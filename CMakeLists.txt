@@ -1,4 +1,4 @@
-﻿cmake_minimum_required(VERSION 3.28)
+cmake_minimum_required(VERSION 3.28)
 project(LivePhotoBoxNative LANGUAGES CXX)
 
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -365,6 +365,16 @@ if(BUILD_TESTING)
     "${CMAKE_SOURCE_DIR}/.ai-tmp/workspace/P9/target-writers/R2/inputs")
   set_tests_properties(P9R2_TargetValidator PROPERTIES TIMEOUT 120
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:LivePhotoBoxNative>")
+  if(LPB_BUILD_TEST_HARNESS)
+    add_executable(lpb_target_writer_candidate_tests tests/native/target_writer_candidate_tests.cpp)
+    target_include_directories(lpb_target_writer_candidate_tests PRIVATE LivePhotoBox.Native/include LivePhotoBox.Native/src)
+    target_compile_options(lpb_target_writer_candidate_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
+    target_link_libraries(lpb_target_writer_candidate_tests PRIVATE LivePhotoBoxNativeTestHarness bcrypt)
+    add_test(NAME ABI20_TargetWriterCandidate COMMAND lpb_target_writer_candidate_tests
+      "${CMAKE_SOURCE_DIR}/.ai-tmp/workspace/P9/target-writers/R1/native-fixtures")
+    set_tests_properties(ABI20_TargetWriterCandidate PROPERTIES TIMEOUT 90
+      ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:LivePhotoBoxNativeTestHarness>")
+  endif()
   add_executable(lpb_target_writer_foundation_tests tests/native/target_writer_foundation_tests.cpp)
   target_include_directories(lpb_target_writer_foundation_tests PRIVATE LivePhotoBox.Native/include LivePhotoBox.Native/src)
   target_compile_options(lpb_target_writer_foundation_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)

@@ -141,19 +141,23 @@ internal static class ProductOutcomeHistoryStore
 
     private static bool HasValidCommittedOutputs(ProductOperationOutcome value)
     {
-        if (value.Status is not (ProductOperationStatus.Success or ProductOperationStatus.Warning)) return value.CommittedOutputs.Count == 0;
-        if (value.Status == ProductOperationStatus.Warning && (string.IsNullOrWhiteSpace(value.IsolationDirectory) || value.Warnings.Count == 0)) return false;
+        if (value.Status is not (ProductOperationStatus.Success or ProductOperationStatus.Warning))
+            return value.CommittedOutputs.Count == 0 || value.CommittedOutputs.All(x => x.Role.StartsWith("Recovered") || x.Role == "OriginalUnconverted");
+        if (value.Status == ProductOperationStatus.Warning && value.Warnings.Count == 0) return false;
         // Validate the schema's terminal shape, without consulting current files or
         // promoting historical paths into current identity/preservation evidence.
         var outputs = value.CommittedOutputs;
+        if (outputs.Count == 0) return value.Status == ProductOperationStatus.Warning;
         bool rolesValid = value.Operation switch
         {
-            ProductOperationKind.Split => outputs.Count == 2 &&
+            ProductOperationKind.Split => (outputs.Count == 2 &&
                 outputs.Count(x => x.Role == "PrimaryImage") == 1 &&
-                outputs.Count(x => x.Role == "MotionVideo") == 1,
+                outputs.Count(x => x.Role == "MotionVideo") == 1) ||
+                outputs.All(x => x.Role.StartsWith("Recovered") || x.Role == "OriginalUnconverted"),
             ProductOperationKind.Merge => (outputs.Count == 1 && outputs[0].Role == "TargetLivePhoto") ||
                 (value.RequestedSelection.TargetProtocol is TargetProtocol.AppleLivePhoto or TargetProtocol.VivoLegacyDualFile &&
-                 outputs.Count == 2 && outputs.Count(x => x.Role == "PrimaryImage") == 1 && outputs.Count(x => x.Role == "MotionVideo") == 1),
+                 outputs.Count == 2 && outputs.Count(x => x.Role == "PrimaryImage") == 1 && outputs.Count(x => x.Role == "MotionVideo") == 1) ||
+                outputs.All(x => x.Role.StartsWith("Recovered") || x.Role == "OriginalUnconverted"),
             _ => false
         };
         if (!rolesValid) return false;

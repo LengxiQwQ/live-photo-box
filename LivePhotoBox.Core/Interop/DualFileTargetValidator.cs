@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,6 +11,7 @@ internal sealed class NativeTargetPairProof
 {
     private readonly ulong _imageLength, _videoLength;
     private readonly string _imageHash, _videoHash;
+
     private unsafe NativeTargetPairProof(NativeTargetWriterOutputV1 image, NativeTargetWriterOutputV1 video)
     {
         _imageLength = image.ByteLength; _videoLength = video.ByteLength;
@@ -38,7 +39,7 @@ internal sealed class NativeTargetPairProof
             status.TargetProfile is not (7 or 8) || outputs[0].ArtifactRole != 0 || outputs[1].ArtifactRole != 1 ||
             outputs[0].Generation != status.Generation || outputs[1].Generation != status.Generation ||
             outputs[0].TargetProfile != status.TargetProfile || outputs[1].TargetProfile != status.TargetProfile)
-            return new(null, new TargetValidationException("Native did not issue a validated complete target pair."));
+            return new(null, new TargetTransportMismatchException("Native did not issue a validated complete target pair."));
         return new(new NativeTargetPairProof(outputs[0], outputs[1]), null);
     }
 
@@ -59,7 +60,7 @@ internal sealed class NativeTargetPairProof
         if ((ulong)image.ByteLength != _imageLength || (ulong)video.ByteLength != _videoLength ||
             !string.Equals(image.Sha256, _imageHash, StringComparison.Ordinal) ||
             !string.Equals(video.Sha256, _videoHash, StringComparison.Ordinal))
-            return new TargetValidationException("Transported pair differs from the complete Native-validated pair.");
+            return new TargetTransportMismatchException("Transported pair differs from the complete Native-validated pair.");
         return null;
     }
 }

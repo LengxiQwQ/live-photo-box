@@ -382,6 +382,32 @@ namespace LivePhotoBox.ViewModels
         [ObservableProperty]
         private ProcessStatus? _filterStatus;
 
+        // 仅筛选需确认与失败的问题项
+        [ObservableProperty]
+        private bool _filterIssuesOnly;
+
+        partial void OnFilterIssuesOnlyChanged(bool value)
+        {
+            if (value) _filterStatus = null;
+            RefreshTaskView();
+            OnPropertyChanged(nameof(FilterStatus));
+        }
+
+        // 批次完成时是否存在需确认或失败项
+        [ObservableProperty]
+        private bool _hasProblematicItems;
+
+        public Visibility ProblematicItemsActionVisible =>
+            HasProblematicItems && !IsProcessing ? Visibility.Visible : Visibility.Collapsed;
+
+        [RelayCommand]
+        public void ViewProblematicItems()
+        {
+            SearchFilterText = string.Empty;
+            FilterStatus = null;
+            FilterIssuesOnly = true;
+        }
+
         // 配对方式：0=文件名, 1=Apple ContentIdentifier, 2=vivo ID, 3=同名且有源实况协议证明。
         public int PairingMethodIndex
         {
@@ -396,7 +422,15 @@ namespace LivePhotoBox.ViewModels
 
         partial void OnSearchFilterTextChanged(string value) => RefreshTaskView();
         partial void OnSortIndexChanged(int value) => RefreshTaskView();
-        partial void OnFilterStatusChanged(ProcessStatus? value) => RefreshTaskView();
+        partial void OnFilterStatusChanged(ProcessStatus? value)
+        {
+            if (value.HasValue)
+            {
+                _filterIssuesOnly = false;
+                OnPropertyChanged(nameof(FilterIssuesOnly));
+            }
+            RefreshTaskView();
+        }
 
         public BulkObservableCollection<MergeTask> DisplayTasks { get; } = [];
 
@@ -441,7 +475,9 @@ namespace LivePhotoBox.ViewModels
                     t.VideoFileName.Contains(s, StringComparison.OrdinalIgnoreCase));
             }
 
-            if (FilterStatus.HasValue)
+            if (FilterIssuesOnly)
+                query = query.Where(t => t.Status is ProcessStatus.Warning or ProcessStatus.Failed);
+            else if (FilterStatus.HasValue)
                 query = query.Where(t => t.Status == FilterStatus.Value);
 
             query = !sort ? query : SortIndex switch
@@ -916,22 +952,37 @@ namespace LivePhotoBox.ViewModels
 
         // UI 更新定时器回调，定期刷新合并进度和进度文本。
         // 通过 _completedTasksCount 和 TotalPairsCount 计算百分比。
+        private int _lastUiProgressCompleted = -1;
+        private int _lastReportedElapsedSecond = -1;
+
+        // UI 更新定时器回调，定期刷新合并进度和进度文本。
+        // 通过 _completedTasksCount 和 TotalPairsCount 计算百分比。
         private void UiUpdateTimer_Tick(object? sender, object e)
         {
             if (TotalPairsCount == 0) return;
             int currentCompleted = _completedTasksCount;
-            MergeProgress = (currentCompleted * 100.0) / TotalPairsCount;
-            Progress = MergeProgress;
-            ProgressText = $"{currentCompleted}/{TotalPairsCount}";
+            if (currentCompleted != _lastUiProgressCompleted)
+            {
+                _lastUiProgressCompleted = currentCompleted;
+                MergeProgress = (currentCompleted * 100.0) / TotalPairsCount;
+                Progress = MergeProgress;
+                ProgressText = $"{currentCompleted}/{TotalPairsCount}";
+                OnPropertyChanged(nameof(FooterProgressValue));
+                OnPropertyChanged(nameof(FooterStatusText));
+            }
             CheckAndApplyPendingState();
             // 暂停时冻结计时，恢复时继续
             if (IsPaused && _stopwatch.IsRunning)
                 _stopwatch.Stop();
             else if (!IsPaused && !_stopwatch.IsRunning && !_mergeStoppedByUser && !_mergeDone)
                 _stopwatch.Start();
-            OnPropertyChanged(nameof(ElapsedTimeText));
-            OnPropertyChanged(nameof(FooterProgressValue));
-            OnPropertyChanged(nameof(FooterStatusText));
+
+            int currentSecond = (int)_stopwatch.Elapsed.TotalSeconds;
+            if (currentSecond != _lastReportedElapsedSecond)
+            {
+                _lastReportedElapsedSecond = currentSecond;
+                OnPropertyChanged(nameof(ElapsedTimeText));
+            }
         }
 
         #endregion
@@ -1004,6 +1055,8 @@ namespace LivePhotoBox.ViewModels
                     NotificationService.ShowBatchCompleted(
                         ResourceService.GetString("Notif_Feature_Merge"), succeeded, failed, elapsed, OutputDirectory);
                 }
+                HasProblematicItems = Tasks.Any(t => t.Status is ProcessStatus.Warning or ProcessStatus.Failed);
+                OnPropertyChanged(nameof(ProblematicItemsActionVisible));
             }
             OnPropertyChanged(nameof(ActionBtnText));
             IsDirectoryPanelOpen = true;
@@ -1331,7 +1384,12 @@ namespace LivePhotoBox.ViewModels
             OnPropertyChanged(nameof(SortDescending));
             OnPropertyChanged(nameof(SortDirectionGlyph));
             _filterStatus = null;
+            _filterIssuesOnly = false;
+            _hasProblematicItems = false;
             OnPropertyChanged(nameof(FilterStatus));
+            OnPropertyChanged(nameof(FilterIssuesOnly));
+            OnPropertyChanged(nameof(HasProblematicItems));
+            OnPropertyChanged(nameof(ProblematicItemsActionVisible));
             _searchFilterText = string.Empty;
             OnPropertyChanged(nameof(SearchFilterText));
             RefreshTaskView();
@@ -1489,18 +1547,23 @@ namespace LivePhotoBox.ViewModels
             string sourceArchive = OriginalDirectory;
             var succeededThisRun = new System.Collections.Concurrent.ConcurrentBag<MergeTask>();
             bool operationFailed = false;
-            int alreadySucceeded = Tasks.Count(task => task.Status is ProcessStatus.Success or ProcessStatus.Warning);
+            int alreadySucceeded = Tasks.Count(task => task.Status == ProcessStatus.Success);
             _completedTasksCount = alreadySucceeded;
-            string capabilityDiagnostic = ProductOutcomePresentation.CapabilityDiagnostic(() => ProductCapabilityQuery.Query(outputProfile));
+            string capabilityDiagnostic = string.Empty;
 
             try
             {
                 Directory.CreateDirectory(outputDir);
-                var tasksToProcess = Tasks.Where(t => t.Status is not (ProcessStatus.Success or ProcessStatus.Warning)).ToList();
+                await Task.Run(() =>
+                {
+                    capabilityDiagnostic = ProductOutcomePresentation.CapabilityDiagnostic(() => ProductCapabilityQuery.Query(outputProfile));
+                });
+                var tasksToProcess = Tasks.Where(t => t.Status != ProcessStatus.Success).ToList();
                 bool hasHeic = tasksToProcess.Any(t => HeicConverterService.IsHeicFile(t.ImagePath));
+                int userThreads = AppSettingsService.GetValue("MergeThreadCount", 4);
                 int maxParallel = hasHeic
-                    ? AppSettingsService.GetValue("MergeThreadCount", 4)
-                    : 20;
+                    ? Math.Clamp(userThreads, 1, 4)
+                    : Math.Clamp(userThreads, 1, 8);
 
                 var options = new LivePhotoMergeRunOptions
                 {
@@ -1575,7 +1638,7 @@ namespace LivePhotoBox.ViewModels
                                 if (processing.Status != "completed")
                                 {
                                     task.Details = ResourceService.GetString("ProductWarning_SourceAction") + ": " + processing.Reason;
-                                    task.Status = ProcessStatus.Warning;
+                                    // P2-01: Keep main product status as Success; source post-processing failure is a notification only
                                     NotifyStatsChanged();
                                     if (processing.Status == "cancelled") break;
                                 }
@@ -1598,8 +1661,8 @@ namespace LivePhotoBox.ViewModels
                                     { SourcePostProcessing = new(sourceAction == 1 ? "move" : "recycle", "failed", ex.Message,
                                         sourceAction == 1 ? sourceArchive : null) });
                                 task.OutcomeSummary += Environment.NewLine + ResourceService.GetString("ProductWarning_SourceAction") + ": " + ex.Message;
-                                task.Details = ResourceService.GetString("ProductWarning_SourceAction");
-                                task.Status = ProcessStatus.Warning;
+                                task.Details = ResourceService.GetString("ProductWarning_SourceAction") + ": " + ex.Message;
+                                // P2-01: Keep main product status as Success; source post-processing failure is a notification only
                                 NotifyStatsChanged();
                                 LogService.Merge("Source post-processing failed: " + ex.Message, LogLevel.Warning, ex);
                             }
@@ -1675,15 +1738,10 @@ namespace LivePhotoBox.ViewModels
                 return;
             }
 
-            var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (!dispatcher.TryEnqueue(() =>
+            dispatcher.TryEnqueue(() =>
             {
-                try { if (!ApplicationShutdown.IsClosing) update(); }
-                finally { completed.TrySetResult(true); }
-            }))
-                return;
-
-            completed.Task.GetAwaiter().GetResult();
+                if (!ApplicationShutdown.IsClosing) update();
+            });
         }
 
 

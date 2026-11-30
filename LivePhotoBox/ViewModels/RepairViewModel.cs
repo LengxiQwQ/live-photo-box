@@ -237,6 +237,7 @@ namespace LivePhotoBox.ViewModels
                 {
                     1 => ResourceService.GetString("RepairPage_FilterStatusRepair"),
                     2 => ResourceService.GetString("RepairPage_FilterStatusPerfect"),
+                    3 => "需确认与失败",
                     _ => ResourceService.GetString("RepairPage_FilterStatusAll"),
                 };
                 return $"{typeText}  •  {statusText}";
@@ -257,6 +258,21 @@ namespace LivePhotoBox.ViewModels
         {
             if (parameter is int i) RepairStatusFilter = i;
             else if (parameter is string s && int.TryParse(s, out var r)) RepairStatusFilter = r;
+        }
+
+        // 批次完成时是否存在需确认或失败项
+        [ObservableProperty]
+        private bool _hasProblematicItems;
+
+        public Visibility ProblematicItemsActionVisible =>
+            HasProblematicItems && !IsProcessing ? Visibility.Visible : Visibility.Collapsed;
+
+        [RelayCommand]
+        public void ViewProblematicItems()
+        {
+            IsFilterEnabled = true;
+            FilterMode = 0;
+            RepairStatusFilter = 3;
         }
 
         // 重置筛选条件到默认（全部）。
@@ -459,6 +475,11 @@ namespace LivePhotoBox.ViewModels
                 // 仅完好：所有 entry 都不需要修复
                 result = result.Where(t => t.Entries.All(e => !e.NeedsRepair)).ToList();
             }
+            else if (RepairStatusFilter == 3)
+            {
+                // 仅问题项（隔离或失败）：整组中任一 entry 的 Status 是 Warning 或 Failed
+                result = result.Where(t => t.Entries.Any(e => e.Status is ProcessStatus.Warning or ProcessStatus.Failed)).ToList();
+            }
 
             // 重新编号：不管筛选哪个分类，序号始终从 1 开始
             int seq = 1;
@@ -656,6 +677,8 @@ namespace LivePhotoBox.ViewModels
                     NotificationService.ShowBatchCompleted(
                         ResourceService.GetString("Notif_Feature_Repair"), succeeded, failed, elapsed, GetRepairResultFolderPath());
                 }
+                HasProblematicItems = Tasks.Any(t => t.Entries.Any(e => e.Status is ProcessStatus.Warning or ProcessStatus.Failed));
+                OnPropertyChanged(nameof(ProblematicItemsActionVisible));
             }
 
             if (_notifyStatsOnFinalize)
@@ -670,6 +693,9 @@ namespace LivePhotoBox.ViewModels
         {
             ResetScanResults();
             ThumbnailService.ClearCache();
+            _hasProblematicItems = false;
+            OnPropertyChanged(nameof(HasProblematicItems));
+            OnPropertyChanged(nameof(ProblematicItemsActionVisible));
             SetStatus("RepairPage_Status_Cleared");
             IsDirectoryPanelOpen = true;
         }
@@ -919,7 +945,7 @@ namespace LivePhotoBox.ViewModels
             ProgressText = "0/0";
 
             using var discoverySession = new DiscoveryInspectionSession();
-            using var scanBatchContext = new RepairBatchContext { DiscoverySession = discoverySession, DiagnosticOptions = new() { FixImageRotation = RepairOptions.FixImageRotation, StripImageThumbnail = RepairOptions.StripImageThumbnail, FixHeicOrientation = RepairOptions.FixHeicOrientation, FixVideoRotation = RepairOptions.FixVideoRotation } };
+            using var scanBatchContext = new RepairBatchContext { DiscoverySession = discoverySession, DiagnosticOptions = new() { FixImageRotation = true, StripImageThumbnail = true, FixHeicOrientation = true, FixVideoRotation = true } };
             SetStatus("Status_Scanning");
             BeginScanSession();
             await Task.Yield();

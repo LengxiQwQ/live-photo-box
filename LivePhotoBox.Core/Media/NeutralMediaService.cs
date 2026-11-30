@@ -202,10 +202,13 @@ public sealed class NeutralMediaService : INeutralMediaService
                 },
                 TargetContainer = requirement?.VideoContainer is VideoContainer.Mp4 or VideoContainer.Mov
                     ? requirement.VideoContainer : companionFacts.Container,
-                TargetCodec = companionFacts.RotationDegrees != 0 || companionFacts.Reflection != 0 || companionFacts.HasDisplayAperture
-                    ? companionFacts.Codec : VideoCodec.Copy,
+                TargetCodec = requirement?.VideoCodec is VideoCodec.H264 or VideoCodec.Hevc && requirement.VideoCodec != companionFacts.Codec
+                    ? requirement.VideoCodec
+                    : companionFacts.RotationDegrees != 0 || companionFacts.Reflection != 0 || companionFacts.HasDisplayAperture
+                        ? companionFacts.Codec : VideoCodec.Copy,
                 TargetDirectory = workspace.RootDirectory, PreservationPolicy = preservationPolicy,
                 KeepVideoStabilizationEdges = requirement?.KeepVideoStabilizationEdges ?? false,
+                RequireAllIntra = requirement?.RequireAllIntra ?? false,
                 TrustedSourceFacts = new VideoConversionSourceFacts
                 {
                     Container = companionFacts.Container, Codec = companionFacts.Codec,
@@ -485,8 +488,11 @@ public sealed class NeutralMediaService : INeutralMediaService
             // The existing compatible MP4 preparation inventories actual audio:
             // AAC is copied; supported non-AAC is encoded once. Do not infer
             // audio compatibility merely from matching video/container facts.
-            bool prepareAudio = requirement.RequireAacAudio && resolvedVideoFacts?.HasAudio == true;
-            bool targetDiffers = prepareAudio || prepareDisplay || (requirement.TargetFps is > 0) ||
+            // An explicit companion has already traversed the compatible target
+            // container path, including its actual AAC inventory/preparation.
+            bool prepareAudio = requirement.RequireAacAudio && resolvedVideoFacts?.HasAudio == true && explicitVideoPreparation is null;
+            bool prepareAllIntra = requirement.RequireAllIntra && explicitVideoPreparation is null;
+            bool targetDiffers = prepareAudio || prepareDisplay || prepareAllIntra || (requirement.TargetFps is > 0) ||
                 (requirement.VideoContainer != VideoContainer.Unknown && requirement.VideoContainer != finalVideo?.VideoContainer) ||
                 (requirement.VideoCodec != VideoCodec.Copy && requirement.VideoCodec != VideoCodec.Unknown && requirement.VideoCodec != finalVideo?.VideoCodec);
 
@@ -511,6 +517,7 @@ public sealed class NeutralMediaService : INeutralMediaService
                     TargetDirectory = workspace.RootDirectory,
                     TargetFps = requirement.TargetFps ?? 0,
                     KeepVideoStabilizationEdges = requirement.KeepVideoStabilizationEdges,
+                    RequireAllIntra = requirement.RequireAllIntra,
                     PreservationPolicy = preservationPolicy,
                     TrustedSourceFacts = new VideoConversionSourceFacts
                     {

@@ -148,7 +148,7 @@ internal static class ProductOutcomeCompletion
                 inspection?.Category == SourceInspectionFailureCategory.Unsupported || cleaner?.Category == CleanerFailureCategory.UnsupportedProtocol ||
                 (stage == ProductOperationStage.Selection && exception is ArgumentException)
                     ? ProductFailureCategory.Unsupported : cleaner is not null ? ProductFailureCategory.Cleanup :
-                inspection is not null || (stage == ProductOperationStage.Inspection && exception is InvalidDataException)
+                inspection is not null || exception is LivePhotoBox.Interop.TargetValidationException || (stage == ProductOperationStage.Inspection && exception is InvalidDataException)
                     ? ProductFailureCategory.Inspection : exception is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception ? ProductFailureCategory.Io :
                 truth is not null ? ProductFailureCategory.Conversion : ProductFailureCategory.Internal,
             Message = exception.Message,

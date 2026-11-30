@@ -91,7 +91,7 @@ public sealed class P8SplitCancellationOwnershipTests
             File.Copy(Sample(), Path.Combine(nested, "live.jpg"));
             string output = Path.Combine(root, "output");
             object?[] args = [Path.Combine(root, "input"), output, null, 0, 0, null,
-                1, true, true, false, false, false, true, null, false, CancellationToken.None];
+                1, true, true, false, false, false, true, null, false, CancellationToken.None, false];
             CliResult result = await CaptureInvocation(typeof(SplitCommand), args, "SplitBatchAsync");
             Assert.Equal(0, result.ExitCode);
             Assert.Equal(2, Directory.GetFiles(Path.Combine(output, "nested")).Length);

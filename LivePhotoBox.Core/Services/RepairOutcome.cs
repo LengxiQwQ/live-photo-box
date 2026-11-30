@@ -58,20 +58,11 @@ public static partial class LivePhotoRepairService
         if (cleanupFailures.Count > 0)
         {
             var messages = cleanupFailures.ToList();
-            if (paths.Length > 0 && !alreadyIsolated)
+            result = result with
             {
-                var outputs = paths.Select(path => new ProductCommittedArtifact { Role = path == result.Image ? "image" : "video", Path = path }).ToArray();
-                var isolation = await CleanupOutputIsolation.TryIsolateAsync(outputs, [source], outputDirectory, token).ConfigureAwait(false);
-                result = result with { Image = isolation.Outputs.FirstOrDefault(output => output.Role == "image")?.Path,
-                    Video = isolation.Outputs.FirstOrDefault(output => output.Role == "video")?.Path,
-                    IsolationDirectory = isolation.Directory };
-                if (isolation.Failure is { } isolationFailure) messages.Add("成品隔离迁移未完成，实际位置已保留：" + isolationFailure.Message);
-            }
-            result = result with { Status = paths.Length > 0 && result.Image is null && result.Video is null ? "failed"
-                    : result.Status is "success" or "copied" or "healthy" or "warning" ? "warning" : result.Status,
-                Message = result.Message + Environment.NewLine + string.Join(Environment.NewLine, messages) +
-                    Environment.NewLine + string.Join(Environment.NewLine, new[] { result.Image, result.Video }.Where(path => path is not null)),
-                Limitations = result.Limitations.Concat(messages.Select(message => new RepairLimitation("workspace_cleanup", message))).ToArray() };
+                Message = result.Message + Environment.NewLine + string.Join(Environment.NewLine, messages.Select(m => "临时文件未能完全清理：" + m)),
+                Limitations = result.Limitations.Concat(messages.Select(message => new RepairLimitation("workspace_cleanup", message))).ToArray()
+            };
         }
         batch.RecordPublished(result.Image, result.Video);
         result = batch.ExplainTrackingFailure(result);
@@ -119,7 +110,7 @@ public static partial class LivePhotoRepairService
             if (path == null) return;
             bool copy = member == "copied" || result.Status == "copied" ||
                 (result.Actions.Length != 0 && result.Actions.All(x => x.State is "not_selected" or "not_needed" or "not_completed"));
-            outputs.Add(new(role, System.IO.Path.GetFullPath(path), result.IsolationDirectory is not null && Path.GetFullPath(path).StartsWith(Path.GetFullPath(result.IsolationDirectory) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            outputs.Add(new(role, System.IO.Path.GetFullPath(path), (result.Status == "warning" || result.IsolationDirectory is not null)
                 ? copy ? "isolated_copy" : "isolated_repaired" : copy ? "copy" : "repaired"));
         }
         Add("image", result.Image, result.ImageStatus); Add("video", result.Video, result.VideoStatus);

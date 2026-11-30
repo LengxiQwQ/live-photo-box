@@ -96,9 +96,19 @@ public sealed class P8ProductOutcomeTests
             Assert.Equal(0, result.ExitCode);
             using var json = JsonDocument.Parse(result.StdOut);
             Assert.Equal("all-variants", json.RootElement.GetProperty("mode").GetString());
-            Assert.NotEmpty(json.RootElement.GetProperty("files").EnumerateArray());
-            foreach (var row in json.RootElement.GetProperty("files").EnumerateArray())
+            var rows = json.RootElement.GetProperty("files").EnumerateArray().ToArray();
+            Assert.NotEmpty(rows);
+            foreach (var row in rows)
                 Assert.Equal(JsonValueKind.Null, row.GetProperty("Outcome").ValueKind);
+            if (merge)
+            {
+                Assert.Equal(20, rows.Length);
+                Assert.Equal(20, rows.Select(row => row.GetProperty("Name").GetString()).Distinct().Count());
+                Assert.Equal(2, rows.Count(row => row.GetProperty("TargetVersion").GetString() == "mpv2"));
+                Assert.Equal(2, rows.Count(row => row.GetProperty("TargetVersion").GetString() == "mpv3"));
+                Assert.Equal(3, rows.Count(row => row.GetProperty("TargetVersion").GetString() == "v6"));
+                Assert.Equal(3, rows.Count(row => row.GetProperty("TargetVersion").GetString() == "honor-v2"));
+            }
         }
         finally { Directory.Delete(root, recursive: true); }
     }

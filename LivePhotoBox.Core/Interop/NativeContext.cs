@@ -281,7 +281,7 @@ internal sealed class NativeContext : IDisposable
 
     // Kept for strict legacy API contracts. Product attempts use CreateFailure,
     // whose recovery categories never depend on diagnostic English text.
-    private Exception CreateStrictFailure(NativeResult res)
+    internal Exception CreateStrictFailure(NativeResult res)
     {
         using (var lease = AcquireOperationLease(allowDisposeRequested: true))
         {

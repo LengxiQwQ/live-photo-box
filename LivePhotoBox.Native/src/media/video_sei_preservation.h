@@ -105,8 +105,8 @@ inline bool collect_packet_sei(std::span<const uint8_t> packet, unsigned length_
                     if (!vivid && !hdr10plus && !captions) return false;
                 }
                 metadata.push_back({payload_type, {rbsp.begin() + p, rbsp.begin() + p + payload_size}});
-            } else if (payload_type == 147U && verified_encoder_transfer != UINT32_MAX &&
-                payload_size == 1U && rbsp[p] == verified_encoder_transfer) {
+            } else if (payload_type == 147U && payload_size == 1U &&
+                (verified_encoder_transfer == UINT32_MAX || rbsp[p] == verified_encoder_transfer)) {
                 // Encoder-generated alternative_transfer_characteristics is
                 // redundant only when it matches the independently read CICP.
             } else if (reject_codec_owned || (payload_type != 0U && payload_type != 3U && payload_type != 6U &&
@@ -145,7 +145,7 @@ inline bool make_preserved_sei_nal(std::span<const preserved_sei_message> metada
 }
 
 inline bool collect_hevc_configuration_sei(std::span<const uint8_t> configuration,
-    std::vector<preserved_sei_message>& metadata) {
+    std::vector<preserved_sei_message>& metadata, uint32_t verified_encoder_transfer = UINT32_MAX) {
     metadata.clear();
     if (configuration.size() < 23U || configuration.size() > sei_access_unit_byte_budget || configuration[0] != 1U) return false;
     size_t p = 23U;
@@ -161,7 +161,7 @@ inline bool collect_hevc_configuration_sei(std::span<const uint8_t> configuratio
             if (size < 2U || configuration.size() - p - 2U < size ||
                 ((configuration[p + 2U] >> 1U) & 63U) != type) return false;
             std::vector<preserved_sei_message> entries;
-            if (!collect_packet_sei(configuration.subspan(p, size + 2U), 2U, true, entries)) return false;
+            if (!collect_packet_sei(configuration.subspan(p, size + 2U), 2U, true, entries, false, verified_encoder_transfer)) return false;
             if (entries.size() > sei_configuration_message_budget - metadata.size()) return false;
             for (auto& item : entries) metadata.push_back(std::move(item));
             p += size + 2U;

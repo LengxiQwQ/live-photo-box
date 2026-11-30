@@ -376,8 +376,22 @@ void observe_tiff_common(const uint8_t* tiff_data, size_t tiff_len, lpb_source_p
             }
         }
 
-        if (entry.tag == 0x0112 && val_bytes.size() >= 2) {
-            out->orientation = is_big_endian ? (val_bytes[0] << 8 | val_bytes[1]) : (val_bytes[0] | (val_bytes[1] << 8));
+        if (entry.tag == 0x0112 && entry.count == 1) {
+            if (entry.type == 4 && val_bytes.size() >= 4) {
+                const uint32_t val32 = is_big_endian
+                    ? ((static_cast<uint32_t>(val_bytes[0]) << 24) | (static_cast<uint32_t>(val_bytes[1]) << 16) | (static_cast<uint32_t>(val_bytes[2]) << 8) | static_cast<uint32_t>(val_bytes[3]))
+                    : (static_cast<uint32_t>(val_bytes[0]) | (static_cast<uint32_t>(val_bytes[1]) << 8) | (static_cast<uint32_t>(val_bytes[2]) << 16) | (static_cast<uint32_t>(val_bytes[3]) << 24));
+                if (val32 == 0) out->orientation = 1;
+                else if (val32 <= 8) out->orientation = static_cast<uint16_t>(val32);
+                else out->orientation = 0;
+            } else if (entry.type == 3 && val_bytes.size() >= 2) {
+                const uint16_t val16 = is_big_endian
+                    ? static_cast<uint16_t>((val_bytes[0] << 8) | val_bytes[1])
+                    : static_cast<uint16_t>(val_bytes[0] | (val_bytes[1] << 8));
+                if (val16 == 0) out->orientation = 1;
+                else if (val16 <= 8) out->orientation = val16;
+                else out->orientation = 0;
+            }
         }
 
         ifd0_entries.push_back({ entry.tag, entry.type, entry.count, std::move(val_bytes) });
@@ -1173,6 +1187,7 @@ bool canonicalize_orientation_matrix(
 
 bool normalize_exif_orientation(uint16_t value, neutral_image_orientation& out) noexcept {
     switch (value) {
+        case 0:
         case 1: out = { 0, LPB_IMAGE_ORIENTATION_REFLECTION_NONE }; return true;
         case 2: out = { 0, LPB_IMAGE_ORIENTATION_REFLECTION_HORIZONTAL }; return true;
         case 3: out = { 180, LPB_IMAGE_ORIENTATION_REFLECTION_NONE }; return true;
@@ -1219,16 +1234,27 @@ bool parse_exif_orientation_value(
     }
 
     if (!orientation_entry) return true;
-    if (orientation_entry->type != 3 || orientation_entry->count != 1 ||
+    if ((orientation_entry->type != 3 && orientation_entry->type != 4) || orientation_entry->count != 1 ||
         orientation_entry->absolute_pos > tiff_size ||
         tiff_size - orientation_entry->absolute_pos < 12) {
         return false;
     }
 
+    if (orientation_entry->count != 1) return false;
     const uint8_t* value = tiff_data + orientation_entry->absolute_pos + 8;
-    out_orientation = is_big_endian
-        ? read_be16u(value)
-        : static_cast<uint16_t>(value[0] | (static_cast<uint16_t>(value[1]) << 8));
+    if (orientation_entry->type == 3) {
+        uint16_t val16 = is_big_endian
+            ? read_be16u(value)
+            : static_cast<uint16_t>(value[0] | (static_cast<uint16_t>(value[1]) << 8));
+        out_orientation = (val16 == 0) ? 1 : val16;
+    } else if (orientation_entry->type == 4) {
+        const uint32_t val32 = is_big_endian ? read_be32u(value) : read_le32u(value);
+        if (val32 == 0) out_orientation = 1;
+        else if (val32 <= 8) out_orientation = static_cast<uint16_t>(val32);
+        else return false;
+    } else {
+        return false;
+    }
     return true;
 }
 
@@ -1272,7 +1298,7 @@ bool parse_jpeg_orientation(
                     exif_orientation)) {
                 return false;
             }
-            if (exif_orientation && (*exif_orientation < 1 || *exif_orientation > 8)) return false;
+            if (exif_orientation && *exif_orientation > 8) return false;
         }
         p += length;
     }

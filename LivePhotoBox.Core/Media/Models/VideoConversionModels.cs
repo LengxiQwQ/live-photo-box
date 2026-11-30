@@ -26,6 +26,7 @@ public sealed record VideoConversionRequest
     public int Crf { get; init; } = 23;
     public bool KeepVideoStabilizationEdges { get; init; }
     public int TargetFps { get; init; } = 0;
+    public bool RequireAllIntra { get; init; } = false;
     public PreservationPolicy PreservationPolicy { get; init; } = PreservationPolicy.BestEffort;
     public VideoConversionSourceFacts? TrustedSourceFacts { get; init; }
 }

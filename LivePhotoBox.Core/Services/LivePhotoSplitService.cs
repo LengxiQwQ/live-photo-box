@@ -119,7 +119,10 @@ namespace LivePhotoBox.Services
             var attempt = await ExecuteSplitCoreAsync(sourcePath, outputDirectory, format, token, inputDirectory,
                 outputBaseName, overwriteExisting, secondaryPath, keyTimestampUs, keepVideoStabilizationEdges).ConfigureAwait(false);
             var outcome = await CleanupCompletion.ApplyAsync(attempt.Outcome, cleanupScope.Failures, outputDirectory, token).ConfigureAwait(false);
-            if (outcome.IsSuccess) outcome = outcome with { SourceActionGuard = LivePhotoMergeRunnerService.CaptureSourceActionGuard(outcome.Inputs, outcome.CommittedOutputs) };
+            if (outcome.Status == ProductOperationStatus.Success && outcome.IsolationDirectory == null)
+                outcome = outcome with { SourceActionGuard = LivePhotoMergeRunnerService.CaptureSourceActionGuard(outcome.Inputs, outcome.CommittedOutputs) };
+            else
+                outcome = outcome with { SourceActionGuard = null };
             var result = attempt.Result;
             if (result is not null && outcome.CommittedOutputs.Count >= 2)
                 result = new LivePhotoSplitResult { ImageOutputPath = outcome.CommittedOutputs[0].Path,
@@ -205,15 +208,15 @@ namespace LivePhotoBox.Services
                 {
                     var error = refusal.ToException(); // Retained only for callers of the strict legacy API.
                     var diagnostic = ProductOutcomeCompletion.Failure(error, ProductOperationStage.Inspection);
-                    var rejected = LivePhotoScanSupport.IsImage(sourcePath) &&
-                        (secondaryPath == null || LivePhotoScanSupport.IsVideo(secondaryPath))
-                        ? Unrecorded((await ProductRecoveryService.SaveOriginalsAsync(
-                            baseline, diagnostic, outputDirectory, token).ConfigureAwait(false)) with { CompletedUtc = DateTimeOffset.UtcNow })
-                        : Unrecorded(baseline with
-                        {
-                            CompletedUtc = DateTimeOffset.UtcNow,
-                            Status = ProductOutcomeCompletion.Status(error, diagnostic), Diagnostic = diagnostic
-                        });
+                    var rejected = Unrecorded(baseline with
+                    {
+                        CompletedUtc = DateTimeOffset.UtcNow,
+                        Status = refusal.Category == LivePhotoBox.Media.Inspection.SourceInspectionFailureCategory.Unsupported
+                            ? ProductOperationStatus.Unsupported : ProductOperationStatus.Failed,
+                        CompletionKind = token.IsCancellationRequested ? ProductCompletionKind.Cancelled : ProductCompletionKind.NoOutput,
+                        CommittedOutputs = [],
+                        Diagnostic = diagnostic
+                    });
                     return new SplitAttempt(rejected, null, error);
                 }
                 if (format != SplitMediaFormat.KeepSource) requirement = requirement with
@@ -246,6 +249,7 @@ namespace LivePhotoBox.Services
                 {
 
                     Status = warnings.Count > 0 ? ProductOperationStatus.Warning : ProductOperationStatus.Success,
+                    CompletionKind = warnings.Count > 0 ? ProductCompletionKind.CompatibleCompleted : ProductCompletionKind.TargetCompleted,
                     Warnings = warnings, IsolationDirectory = isolationDirectory,
 
                     PreparationSemantics = prepared?.Semantics,
@@ -383,20 +387,14 @@ namespace LivePhotoBox.Services
 
             if (!preparation.Succeeded)
             {
-                var diagnostic = ProductOutcomeCompletion.Failure(preparation.Failure!, preparation.Stage, preparation.Execution);
-                var recovered = await ProductRecoveryService.SaveOriginalsAsync(baseline!, diagnostic, outputDirectory,
-                    token, preparation.RecoveryMedia).ConfigureAwait(false);
-                return new(null, recovered, preparation.Failure);
+                return new(null, null, preparation.Failure);
             }
             NeutralMediaBundle bundle = preparation.Bundle!;
             onPrepared?.Invoke(bundle);
 
-            async Task<SplitMediaAttempt> RecoverAsync(Exception error, ProductOperationStage failureStage)
+            Task<SplitMediaAttempt> RecoverAsync(Exception error, ProductOperationStage failureStage)
             {
-                var media = bundle.MotionVideo is { } movie ? new[] { bundle.PrimaryImage, movie } : new[] { bundle.PrimaryImage };
-                var diagnostic = ProductOutcomeCompletion.Failure(error, failureStage, bundle.PreparationExecution);
-                var recovered = await ProductRecoveryService.SaveOriginalsAsync(baseline!, diagnostic, outputDirectory, token, media).ConfigureAwait(false);
-                return new(null, recovered, error);
+                return Task.FromResult(new SplitMediaAttempt(null, null, error));
             }
 
 
@@ -484,12 +482,24 @@ namespace LivePhotoBox.Services
                         return isolatedPaths.ImageOutputPath;
                     }).ConfigureAwait(false);
 
+                if (publication.Receipt is { IsIsolatedCandidate: true } isolatedReceipt)
+                {
+                    var valWarning = isolatedReceipt.ValidationFailure?.Message ?? "Target validation rejected candidate; isolated.";
+                    warnings = [.. warnings, valWarning];
+                    isolationDirectory = isolatedReceipt.IsolationDirectory;
+                    onAssessment?.Invoke(warnings, isolationDirectory);
+                    onTargetNotes?.Invoke(coverNotes.Concat(isolatedReceipt.NotCarried).ToArray());
+                    if (isolatedReceipt.VideoPath is null)
+                        return await RecoverAsync(new IOException("Target writer omitted its companion."), ProductOperationStage.Publication).ConfigureAwait(false);
+                    return new LivePhotoSplitResult
+                    {
+                        ImageOutputPath = isolatedReceipt.FinalPath,
+                        VideoOutputPath = isolatedReceipt.VideoPath
+                    };
+                }
                 if (publication.Failure is { } publicationFailure)
                 {
-                    var diagnostic = ProductOutcomeCompletion.Failure(publicationFailure, ProductOperationStage.Writer);
-                    var recovered = await ProductRecoveryService.SaveOriginalsAsync(baseline!, diagnostic, outputDirectory,
-                        token, new[] { bundle.PrimaryImage, bundle.MotionVideo! }).ConfigureAwait(false);
-                    return new(null, recovered, publicationFailure);
+                    return new(null, null, publicationFailure);
                 }
                 var receipt = publication.Receipt!;
                 onTargetNotes?.Invoke(coverNotes.Concat(receipt.NotCarried).ToArray());
@@ -597,10 +607,7 @@ namespace LivePhotoBox.Services
                 token).ConfigureAwait(false);
             if(splitPublication.Failure is { } splitPublicationFailure)
             {
-                var diagnostic=ProductOutcomeCompletion.Failure(splitPublicationFailure,ProductOperationStage.Publication,bundle.PreparationExecution);
-                var recovered=await ProductRecoveryService.SaveOriginalsAsync(baseline!,diagnostic,outputDirectory,token,
-                    new[]{bundle.PrimaryImage,bundle.MotionVideo}).ConfigureAwait(false);
-                return new(null,recovered,splitPublicationFailure);
+                return new(null, null, splitPublicationFailure);
             }
 
             return new LivePhotoSplitResult

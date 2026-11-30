@@ -1,3 +1,4 @@
+
 #include "video_sidecar_abi.h"
 #include "media/video_sei_preservation.h"
 
@@ -19,6 +20,7 @@
 #include <utility>
 #include <vector>
 #include <cmath>
+
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -100,12 +102,14 @@ bool rotate_frame(const AVFrame* src, AVFrame* dst, int rot_cw, unsigned int dep
 
 bool frame_hdr_matches_container(const AVFrame* frame, const AVCodecParameters* source,
     bool hevc_target, const std::array<bool, 145>& seen_sei,
-    std::span<const lpb::media::preserved_sei_message> current_metadata) noexcept {
+    std::span<const lpb::media::preserved_sei_message> current_metadata,
+    bool hlg_to_sdr = false) noexcept {
     if ((frame->flags & AV_FRAME_FLAG_INTERLACED) != 0 || frame->repeat_pict != 0) return false;
     for (int i = 0; i < frame->nb_side_data; ++i) {
         const auto* side = frame->side_data[i];
         if (side->type == AV_FRAME_DATA_DOVI_METADATA || side->type == AV_FRAME_DATA_DOVI_RPU_BUFFER) return false;
         if (side->type == AV_FRAME_DATA_DYNAMIC_HDR_PLUS || side->type == AV_FRAME_DATA_DYNAMIC_HDR_VIVID) {
+            if (hlg_to_sdr) continue;
             // Retain exact registered T.35 payload on its original picture.
             // H.264 is not an accepted dynamic-HDR delivery route here.
             if (!hevc_target || !std::any_of(current_metadata.begin(), current_metadata.end(), [&](const auto& item) {
@@ -119,6 +123,7 @@ bool frame_hdr_matches_container(const AVFrame* frame, const AVCodecParameters* 
         if (side->type == AV_FRAME_DATA_MASTERING_DISPLAY_METADATA) packet_type = AV_PKT_DATA_MASTERING_DISPLAY_METADATA;
         else if (side->type == AV_FRAME_DATA_CONTENT_LIGHT_LEVEL) packet_type = AV_PKT_DATA_CONTENT_LIGHT_LEVEL;
         else continue;
+        if (hlg_to_sdr) continue;
         const auto* declared = av_packet_side_data_get(source->coded_side_data, source->nb_coded_side_data, packet_type);
         if (declared == nullptr) {
             if (!seen_sei[packet_type == AV_PKT_DATA_MASTERING_DISPLAY_METADATA ? 137U : 144U]) return false;
@@ -1479,10 +1484,28 @@ int transcode_impl(
         input_video->codecpar->extradata[0] != 1U) return LPB_VIDEO_SIDECAR_UNSUPPORTED;
     const unsigned length_bytes = (input_video->codecpar->extradata[length_offset] & 3U) + 1U;
     std::vector<lpb::media::preserved_sei_message> header_sei;
+    const uint32_t verified_transfer = input_video->codecpar->color_trc != AVCOL_TRC_UNSPECIFIED
+        ? static_cast<uint32_t>(input_video->codecpar->color_trc)
+        : (native_profile ? request->source_color_transfer : UINT32_MAX);
     if (source_hevc && !lpb::media::collect_hevc_configuration_sei(
-            {input_video->codecpar->extradata, static_cast<size_t>(input_video->codecpar->extradata_size)}, header_sei))
+            {input_video->codecpar->extradata, static_cast<size_t>(input_video->codecpar->extradata_size)}, header_sei, verified_transfer))
         return LPB_VIDEO_SIDECAR_UNSUPPORTED;
     for (const auto& item : header_sei) seen_sei[item.type] = true;
+    const auto strip_hdr_sei = [](std::vector<lpb::media::preserved_sei_message>& list) {
+        std::erase_if(list, [](const auto& item) {
+            if (item.type == 137U || item.type == 144U) return true;
+            if (item.type == 4U) {
+                const auto& p = item.payload;
+                const bool is_a53 = p.size() >= 8U && p[0] == 0xB5U && p[1] == 0U && p[2] == 0x31U &&
+                                    p[3] == 'G' && p[4] == 'A' && p[5] == '9' && p[6] == '4' && p[7] == 3U;
+                return !is_a53;
+            }
+            return false;
+        });
+    };
+    if (hlg_to_sdr) {
+        strip_hdr_sei(header_sei);
+    }
     std::array<std::vector<uint8_t>, 145> static_sei;
     const auto validate_static_sei = [&](std::span<const lpb::media::preserved_sei_message> entries) {
         for (const auto& item : entries) {
@@ -1536,7 +1559,7 @@ int transcode_impl(
         destination.insert(destination.begin(), std::make_move_iterator(header_sei.begin()), std::make_move_iterator(header_sei.end()));
         header_sei.clear();
         if (hlg_to_sdr) {
-            std::erase_if(destination, [](const auto& item) { return item.type == 137U || item.type == 144U; });
+            strip_hdr_sei(destination);
             if (destination.empty()) pending_sei.erase(pts);
         }
         return true;
@@ -1574,8 +1597,11 @@ int transcode_impl(
             }
             std::vector<lpb::media::preserved_sei_message> metadata;
             if (!lpb::media::collect_packet_sei(
-                    {input_packet->data, static_cast<size_t>(input_packet->size)}, length_bytes, source_hevc, metadata))
+                    {input_packet->data, static_cast<size_t>(input_packet->size)}, length_bytes, source_hevc, metadata, false, verified_transfer))
                 return LPB_VIDEO_SIDECAR_UNSUPPORTED;
+            if (hlg_to_sdr) {
+                strip_hdr_sei(metadata);
+            }
             if (!lpb::media::sei_metadata_supports_target(metadata,
                     request->target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC)) return LPB_VIDEO_SIDECAR_UNSUPPORTED;
             if (!metadata.empty()) {
@@ -1611,7 +1637,7 @@ int transcode_impl(
                     (decoded->chroma_location != AVCHROMA_LOC_UNSPECIFIED &&
                      decoded->chroma_location != encoder_context->chroma_sample_location) ||
                     !frame_hdr_matches_container(decoded.get(), input_video->codecpar,
-                        request->target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC, seen_sei, frame_metadata))
+                        request->target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC, seen_sei, frame_metadata, hlg_to_sdr))
                 {
                     return LPB_VIDEO_SIDECAR_UNSUPPORTED;
                 }
@@ -1744,7 +1770,7 @@ int transcode_impl(
                 (decoded->chroma_location != AVCHROMA_LOC_UNSPECIFIED &&
                  decoded->chroma_location != encoder_context->chroma_sample_location) ||
                 !frame_hdr_matches_container(decoded.get(), input_video->codecpar,
-                    request->target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC, seen_sei, frame_metadata))
+                    request->target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC, seen_sei, frame_metadata, hlg_to_sdr))
             {
                 return LPB_VIDEO_SIDECAR_UNSUPPORTED;
             }

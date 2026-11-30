@@ -221,6 +221,8 @@
                                                         Command="{x:Bind ViewModel.SetStatusFilterCommand}" CommandParameter="1"/>
                                         <MenuFlyoutItem Tag="StatusFilter_2"
                                                         Command="{x:Bind ViewModel.SetStatusFilterCommand}" CommandParameter="2"/>
+                                        <MenuFlyoutItem x:Uid="Queue_Filter_Issues" Text="隔离和失败" Tag="StatusFilter_3"
+                                                        Command="{x:Bind ViewModel.SetStatusFilterCommand}" CommandParameter="3"/>
                                     </MenuFlyout>
                                 </DropDownButton.Flyout>
                             </DropDownButton>
@@ -739,6 +741,10 @@
                                            VerticalAlignment="Center" Margin="1,0,0,0"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                             </StackPanel>
+                            <!-- 问题项入口按钮 -->
+                            <HyperlinkButton x:Uid="Queue_ViewIssues" Content="查看隔离和失败" Command="{x:Bind ViewModel.ViewProblematicItemsCommand}"
+                                             Padding="4,0" FontSize="10" VerticalAlignment="Center"
+                                             Visibility="{x:Bind ViewModel.ProblematicItemsActionVisible, Mode=OneWay}"/>
                             <!-- 耗时 -->
                             <TextBlock FontSize="10" VerticalAlignment="Center"
                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"

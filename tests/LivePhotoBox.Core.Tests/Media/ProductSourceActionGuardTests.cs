@@ -106,4 +106,22 @@ public sealed class ProductSourceActionGuardTests
         Assert.Throws<IOException>(() => guard.Validate(outcome, [input]));
         Assert.True(File.Exists(input));
     }
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CaptureRefusesOutputThatChangedBeforeGuardCreation(bool hashMismatch)
+    {
+        using var workspace = new TestFixtureWorkspace();
+        string source = workspace.AllocateFilePath("source", ".jpg");
+        string output = workspace.AllocateFilePath("output", ".mp4");
+        byte[] original = [1, 2, 3, 4], changed = [4, 3, 2, 1];
+        File.WriteAllBytes(source, original); File.WriteAllBytes(output, changed);
+        ProductCommittedArtifact[] artifacts = [new() { Role = "MotionVideo", Path = output,
+            ByteLength = hashMismatch ? changed.Length : changed.Length + 1,
+            Sha256 = hashMismatch ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(original)) : null }];
+        var capture = ProductSourceActionGuard.TryCapture([source], artifacts);
+        Assert.Null(capture.Guard); Assert.IsType<IOException>(capture.Failure);
+        Assert.Equal(original, File.ReadAllBytes(source));
+    }
+
 }

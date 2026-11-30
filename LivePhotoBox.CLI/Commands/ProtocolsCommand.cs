@@ -292,8 +292,8 @@ namespace LivePhotoBox.Cli.Commands
                     status = MergeSupported[p] ? "Supported" : "Device acceptance pending",
                     writerAvailable = true,
                     defaultFormat = ProtocolFormatMatrix.FormatNames[ProtocolFormatMatrix.GetDefaultFormat(p)],
-                    versions = p == 5 ? new[] { "mpv2", "mpv3" } : p == 6 ? new[] { "v6", "honor-v2" } : new[] { "default" },
-                    defaultVersion = p == 5 ? "mpv3" : p == 6 ? "v6" : "default",
+                    versions = ProtocolNameResolver.GetTargetVersions(p),
+                    defaultVersion = ProtocolNameResolver.GetDefaultTargetVersion(p),
                     formats = Array.FindAll(formats, f => f != null)
                 };
             }

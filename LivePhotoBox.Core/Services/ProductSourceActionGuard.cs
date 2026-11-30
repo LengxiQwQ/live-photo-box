@@ -12,7 +12,7 @@ namespace LivePhotoBox.Services;
 // In-memory receipt only. Log/history DTOs cannot authorize source actions.
 internal sealed class ProductSourceActionGuard
 {
-    private sealed record Snapshot(string Path, WindowsFileIdentity Identity, string Hash);
+    private sealed record Snapshot(string Path, WindowsFileIdentity Identity, string Hash, long Length);
     private readonly Snapshot[] sources;
     private readonly Snapshot[] outputs;
     private ProductSourceActionGuard(Snapshot[] sources, Snapshot[] outputs) =>
@@ -41,7 +41,11 @@ internal sealed class ProductSourceActionGuard
         {
             var snapshot = TryCaptureFile(output.Path);
             if (snapshot.Failure is { } failure) return new(null, failure);
-            outputSnapshots.Add(snapshot.Snapshot!);
+            var observed = snapshot.Snapshot!;
+            if ((output.ByteLength.HasValue && output.ByteLength.Value != observed.Length) ||
+                (output.Sha256 is not null && !string.Equals(output.Sha256, observed.Hash, StringComparison.OrdinalIgnoreCase)))
+                return new(null, new IOException("Published output differs from this operation's receipt; originals retained: " + output.Path));
+            outputSnapshots.Add(observed);
         }
         return new(new ProductSourceActionGuard(sourceSnapshots.ToArray(), outputSnapshots.ToArray()), null);
     }
@@ -56,9 +60,11 @@ internal sealed class ProductSourceActionGuard
             return (null, new IOException($"Cannot capture source action identity (system error {error})."));
         if (identity!.IsReparsePoint || identity.LinkCount != 1)
             return (null, new IOException("Source post-processing cannot authorize a reparse point or multiply linked file."));
-        var hash = MediaFileHashAttempt.Compute(path, default);
+        if (!file.TryGetLength(out long length, out int lengthError))
+            return (null, new IOException($"Cannot capture source action length (system error {lengthError})."));
+        var hash = MediaFileHashAttempt.ComputeHeld(file.Handle, length, default);
         if (hash.Failure is { } failure) return (null, failure);
-        return (new(Path.GetFullPath(path), identity, hash.Sha256!), null);
+        return (new(Path.GetFullPath(path), identity, hash.Sha256!, length), null);
     }
 
     internal void Validate(ProductOperationOutcome outcome, IEnumerable<string> paths, string? moveDirectory = null)
@@ -69,7 +75,7 @@ internal sealed class ProductSourceActionGuard
 
     internal Exception? ValidationFailure(ProductOperationOutcome outcome, IEnumerable<string> paths, string? moveDirectory = null)
     {
-        if (!outcome.IsSuccess || !ReferenceEquals(outcome.SourceActionGuard, this))
+        if (!outcome.IsSuccess || outcome.IsolationDirectory is not null || !ReferenceEquals(outcome.SourceActionGuard, this))
             return new IOException("Source post-processing requires this operation's green completion receipt.");
         var requested = paths.Where(p => !string.IsNullOrWhiteSpace(p)).Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if (!requested.Order(StringComparer.OrdinalIgnoreCase).SequenceEqual(sources.Select(s => s.Path).Order(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase))
@@ -100,7 +106,7 @@ internal sealed class ProductSourceActionGuard
 
     internal Exception? SourceValidationFailure(ProductOperationOutcome outcome, string path)
     {
-        if (!outcome.IsSuccess || !ReferenceEquals(outcome.SourceActionGuard, this))
+        if (!outcome.IsSuccess || outcome.IsolationDirectory is not null || !ReferenceEquals(outcome.SourceActionGuard, this))
             return new IOException("Source post-processing requires this operation's green completion receipt.");
         string fullPath = Path.GetFullPath(path);
         var expected = sources.SingleOrDefault(s => string.Equals(s.Path, fullPath, StringComparison.OrdinalIgnoreCase));
@@ -115,7 +121,7 @@ internal sealed class ProductSourceActionGuard
 
     internal Exception? MoveFailure(ProductOperationOutcome outcome, string path, string destination)
     {
-        if (!outcome.IsSuccess || !ReferenceEquals(outcome.SourceActionGuard, this))
+        if (!outcome.IsSuccess || outcome.IsolationDirectory is not null || !ReferenceEquals(outcome.SourceActionGuard, this))
             return new IOException("Source post-processing requires this operation's green completion receipt.");
         string fullPath = Path.GetFullPath(path);
         var expected = sources.SingleOrDefault(s => string.Equals(s.Path, fullPath, StringComparison.OrdinalIgnoreCase));

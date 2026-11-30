@@ -18,6 +18,8 @@ public sealed record MediaFormatRequirement
     public bool KeepSourceIfSame { get; init; } = true;
     /// <summary>Prepare present audio for targets that require AAC. A silent source stays silent.</summary>
     public bool RequireAacAudio { get; init; }
+    /// <summary>Encode all video frames as independently decodable intra frames (for Apple Live Photos and keyframe-only targets).</summary>
+    public bool RequireAllIntra { get; init; }
     public UnspecifiedImageOrientationHandling UnspecifiedImageOrientationHandling { get; init; }
 }
 

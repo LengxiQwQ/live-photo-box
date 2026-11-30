@@ -20,8 +20,8 @@
 extern "C" {
 #endif
 
-/* ABI14 adds fresh-reader Target Validator; existing PODs are unchanged. */
-#define LPB_NATIVE_ABI_VERSION 19u
+/* ABI20 adds read-only sealed-candidate access; existing POD layouts are unchanged. */
+#define LPB_NATIVE_ABI_VERSION 20u
 
 typedef struct lpb_context lpb_context;
 typedef struct lpb_extraction_plan lpb_extraction_plan;
@@ -829,9 +829,9 @@ typedef struct lpb_video_backend_diagnostics
  * Not coded A/V, codec config or whole-file identity. */
 typedef struct lpb_video_preservation_request_v1 {
     uint32_t struct_size;
-    uint32_t api_version; // 1: conversion; 2: orientation repair; 3: explicit display-area policy.
+    uint32_t api_version; // 1: conversion; 2: orientation repair; 3: explicit display-area / all-intra encoding policy.
     uint32_t policy;
-    uint32_t reserved; // v3 only: bit 0 retains stabilization margins; otherwise apply declared aperture.
+    uint32_t reserved; // v3 only: bit 0 retains stabilization margins; bit 1 encodes all intra frames for independently decodable targets.
 } lpb_video_preservation_request_v1;
 typedef struct lpb_video_preservation_result_v1 {
     uint32_t struct_size;
@@ -1611,20 +1611,27 @@ typedef struct lpb_target_writer_output_v1 {
  lpb_file_identity identity;                           /*48*/
  uint8_t sha256[32],request_fingerprint[32];            /*80,112*/
 } lpb_target_writer_output_v1;                         /*144*/
-/* states Issued0,Claimed1,Succeeded2,Failed3,Cancelled4,ReleaseRequested5;
+/* states Issued0,Claimed1,Succeeded2,Failed3,Cancelled4,ReleaseRequested5,ContentRejected6;
    failure None0,Unsupported1,Malformed2,Ambiguous3,Identity4,Io5,
-   CleanupFailed6,Authority7. Failure details also in last_error. */
+   CleanupFailed6,Authority7,ContentRejected8. Failure details also in last_error. */
 typedef struct lpb_target_writer_status_v1 {
  uint32_t struct_size,version,state,failure_category;
  uint32_t target_profile,output_count;
  uint64_t generation;
 } lpb_target_writer_status_v1;                         /*32*/
+/* ABI 20: state 6 / failure 8 is a sealed content-rejected candidate, never a
+ * successful Writer proof. Only the candidate read-only APIs expose its bytes.
+ * Existing output/read APIs continue to accept state 2 (validated) only. */
 LPB_API lpb_result LPB_CALL lpb_target_writer_prepare_v1(lpb_context*,
  const lpb_target_writer_request_v1*,lpb_target_writer_plan**);
 LPB_API lpb_result LPB_CALL lpb_target_writer_stage_v1(lpb_context*,lpb_target_writer_plan*);
 LPB_API lpb_result LPB_CALL lpb_target_writer_get_outputs_v1(lpb_context*,lpb_target_writer_plan*,
  lpb_target_writer_output_v1*,uint32_t,uint32_t*,lpb_target_writer_status_v1*);
 LPB_API lpb_result LPB_CALL lpb_target_writer_read_stage_v1(lpb_context*,lpb_target_writer_plan*,
+ uint64_t,uint64_t,uint8_t*,uint32_t,uint32_t*);
+LPB_API lpb_result LPB_CALL lpb_target_writer_get_candidates_v1(lpb_context*,lpb_target_writer_plan*,
+ lpb_target_writer_output_v1*,uint32_t,uint32_t*,lpb_target_writer_status_v1*);
+LPB_API lpb_result LPB_CALL lpb_target_writer_read_candidate_v1(lpb_context*,lpb_target_writer_plan*,
  uint64_t,uint64_t,uint8_t*,uint32_t,uint32_t*);
 LPB_API lpb_result LPB_CALL lpb_target_writer_release_v1(lpb_context*,lpb_target_writer_plan*);
 

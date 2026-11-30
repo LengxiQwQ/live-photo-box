@@ -44,6 +44,20 @@ namespace LivePhotoBox.Cli.Infrastructure
         public static bool TryResolveFormat(string name, out int index) =>
             FormatMap.TryGetValue(name.Trim().Replace(" ", ""), out index);
 
+        public static IReadOnlyList<string> GetTargetVersions(int protocol) => protocol switch
+        {
+            5 => ["mpv2", "mpv3"],
+            6 => ["v6", "honor-v2"],
+            _ => ["default"]
+        };
+
+        public static string GetDefaultTargetVersion(int protocol) => protocol switch
+        {
+            5 => "mpv3",
+            6 => "v6",
+            _ => "default"
+        };
+
         public static string GetProtocolDisplayName(int index) => index switch
         {
             0 => "Fusion (universal Android)",

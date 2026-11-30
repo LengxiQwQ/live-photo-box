@@ -131,7 +131,10 @@ namespace LivePhotoBox.Services
                 foreach (var (key, group) in groups)
                 {
                     if (cancellationToken.IsCancellationRequested) return Cancelled();
-                    if (group.Images.Count > 1 || group.Videos.Count > 1)
+                    bool isConflict = options.Mode != PairingMode.Name
+                        ? (group.Images.Count > 1 || group.Videos.Count > 1)
+                        : (group.Images.Count > 1 && group.Videos.Count > 0) || (group.Videos.Count > 1 && group.Images.Count > 0);
+                    if (isConflict)
                     {
                         var paths = group.Images.Concat(group.Videos).ToArray();
                         diagnostics.Add(Conflict(paths[0], paths, options.Mode == PairingMode.Name ? "ConflictMultipleMedia" : "ConflictDuplicateIdentity", key));

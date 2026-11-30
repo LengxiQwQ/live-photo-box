@@ -1262,7 +1262,11 @@ public static class NativeMediaService
         string source, string? output, uint actions, CancellationToken token)
     {
         var attempt = await TryRepairImageExifAsync(source, output, actions, token).ConfigureAwait(false);
-        if (attempt.Failure is { } failure) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        if (attempt.Failure is { } failure)
+        {
+            if (failure is NotSupportedException) throw new InvalidOperationException(failure.Message, failure);
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        }
         return (attempt.Changes, attempt.Evidence);
     }
 
@@ -1343,7 +1347,7 @@ public static class NativeMediaService
         int crf,
         CancellationToken cancellationToken = default,
         PreservationPolicy preservationPolicy = PreservationPolicy.Strict, bool repairOrientation = false,
-        bool keepVideoStabilizationEdges = false)
+        bool keepVideoStabilizationEdges = false, bool requireAllIntra = false)
     {
 
 
@@ -1356,11 +1360,16 @@ public static class NativeMediaService
                 {
                     StructSize = checked((uint)sizeof(NativeVideoBackendDiagnostics))
                 };
+                uint apiVersion = repairOrientation ? 2u : (requireAllIntra || (!repairOrientation && preservationPolicy != PreservationPolicy.Strict && keepVideoStabilizationEdges)) ? 3u : preservationPolicy == PreservationPolicy.Strict ? 1u : 3u;
+                uint reserved = apiVersion == 3u
+                    ? ((!repairOrientation && preservationPolicy != PreservationPolicy.Strict && keepVideoStabilizationEdges ? 1u : 0u) | (requireAllIntra ? 2u : 0u))
+                    : 0u;
                 var preservationRequest = new NativeVideoPreservationRequestV1
                 {
-                    StructSize = 16, ApiVersion = repairOrientation ? 2u : preservationPolicy == PreservationPolicy.Strict ? 1u : 3u,
+                    StructSize = 16,
+                    ApiVersion = apiVersion,
                     Policy = (uint)preservationPolicy,
-                    Reserved = !repairOrientation && preservationPolicy != PreservationPolicy.Strict && keepVideoStabilizationEdges ? 1u : 0u
+                    Reserved = reserved
                 };
                 if (sizeof(NativeVideoPreservationResultV2) != 192)
                     throw new InvalidDataException("Complete video proof ABI layout mismatch.");

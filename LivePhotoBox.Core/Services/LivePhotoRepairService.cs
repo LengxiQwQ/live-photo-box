@@ -804,9 +804,9 @@ namespace LivePhotoBox.Services
                 previous.VideoDurationSeconds = added.VideoDurationSeconds;previous.VideoTrackTransform = added.VideoTrackTransform; }
             previous.DiagnosedActionMask |= added.DiagnosedActionMask;
             previous.IssueDescription += " " + added.IssueDescription;
-            bool actionable = previous.NeedsImageOrientationRepair || previous.HasThumbnail || previous.HasHeicOrientationConflict ||
+            bool hasOrientationOrVideoAction = previous.NeedsImageOrientationRepair || previous.HasHeicOrientationConflict ||
                 previous.NeedsEmbeddedVideoTransform || previous.VideoRotationAngle != 0 || previous.VideoTrackTransform.Length != 0;
-            previous.IssueType = actionable ? RepairIssueType.NeedsRebuild : added.IssueType;
+            previous.IssueType = hasOrientationOrVideoAction ? RepairIssueType.NeedsRebuild : previous.HasThumbnail ? RepairIssueType.NeedsStrip : added.IssueType;
             return previous;
         }
 
@@ -846,14 +846,10 @@ namespace LivePhotoBox.Services
                 ContentIdentifier = facts.PairingIdentifier ?? "",
                 IsVideo = video
             };
-            var selectedActions = batch.DiagnosticOptions;
-            uint actionMask = (selectedActions.FixImageRotation ? 1u : 0u) | (selectedActions.StripImageThumbnail ? 2u : 0u) |
-                (selectedActions.FixHeicOrientation ? 4u : 0u) | (selectedActions.FixVideoRotation ? 8u : 0u);
+            // Diagnostic scan probes all defect facts unconditionally (P1-05)
+            uint actionMask = 15u;
             if (video)
             {
-                if (!selectedActions.FixVideoRotation)
-                    return new() { IsVideo = true, ContentIdentifier = analysis.ContentIdentifier, IssueType = RepairIssueType.Limited,
-                        VideoCheckIncomplete = true, IssueDescription = "Video direction diagnosis was not requested." };
                 var videoProbe = await NativeMediaService.TryProbeVideoRepairAsync(filePath, token);
                 if (videoProbe.Failure is { } videoFailure)
                     return new() { IsVideo = true, VideoCheckIncomplete = true, IssueType = RepairIssueType.Limited, IssueDescription = videoFailure.Message };
@@ -866,7 +862,7 @@ namespace LivePhotoBox.Services
                 analysis.IssueType = observed.RotationDegrees != 0 || reflection != 0
                     ? RepairIssueType.NeedsRebuild : RepairIssueType.Perfect;
                 analysis.IssueDescription = analysis.NeedsRepair ? DescribeVideoTransform(observed, reflection) : "No video orientation repair needed.";
-            return analysis;
+                return analysis;
             }
             if(facts.Protocol is SourceProtocol.SamsungMotionPhotoJpeg or SourceProtocol.SamsungMotionPhotoHeic)
             {
@@ -909,16 +905,13 @@ namespace LivePhotoBox.Services
                 return analysis;
             }
             analysis.VideoCheckIncomplete = facts.MotionVideo?.IsPresent == true;
-            if ((actionMask & 7) == 0)
-                return new() { ContentIdentifier = analysis.ContentIdentifier, VideoCheckIncomplete = true,
-                    IssueType = RepairIssueType.Limited, IssueDescription = "Image diagnosis was not requested; video is diagnosed independently." };
             var imageObservation = await NativeMediaService.TryCapturePreservationObservationAsync(filePath, facts.Protocol, facts.PrimaryImage.Container, token);
             if (imageObservation.Failure is { } imageFailure)
                 return new() { IssueType = RepairIssueType.Limited, IssueDescription = imageFailure.Message };
             var observedImage = imageObservation.Observation!;
-            uint metadataActions = (selectedActions.StripImageThumbnail ? 1u : 0u) | (selectedActions.FixHeicOrientation ? 2u : 0u);
-            var metadataAttempt = metadataActions == 0 ? new NativeMediaService.ImageExifRepairAttempt(0, null, null)
-                : await NativeMediaService.TryRepairImageExifAsync(filePath, null, metadataActions, token);
+            // Unconditionally probe both embedded thumbnail (1u) and HEIC orientation conflict (2u) during diagnosis
+            uint metadataActions = 3u;
+            var metadataAttempt = await NativeMediaService.TryRepairImageExifAsync(filePath, null, metadataActions, token);
             var metadataProbe = new NativeMediaService.ImageExifRepairProbe(metadataAttempt.Failure is null,
                 metadataAttempt.Changes, metadataAttempt.Failure?.Message);
             uint metadata = metadataProbe.Changes;
@@ -926,7 +919,7 @@ namespace LivePhotoBox.Services
             analysis.HasHeicOrientationConflict = (metadata & 2) != 0;
             analysis.HasThumbnail = (metadata & 1) != 0;
             analysis.DateTimeOriginal = observedImage.DateTimeOriginal;
-            bool jpegRotation = selectedActions.FixImageRotation && facts.PrimaryImage.Container == ImageContainer.Jpeg && observedImage.Orientation > 1;
+            bool jpegRotation = facts.PrimaryImage.Container == ImageContainer.Jpeg && observedImage.Orientation > 1;
             analysis.NeedsImageOrientationRepair = jpegRotation;
             analysis.RotationAngle = observedImage.Orientation switch { 3 or 4 => 180, 5 or 6 => 90, 7 or 8 => 270, _ => 0 };
             if (observedImage.CodestreamError)
@@ -942,9 +935,9 @@ namespace LivePhotoBox.Services
                 return analysis;
             }
             string? associationWarning = null;
-            if (selectedActions.FixVideoRotation && (facts.Protocol == SourceProtocol.AppleLivePhoto ||
+            if (facts.Protocol == SourceProtocol.AppleLivePhoto ||
                 (!string.IsNullOrEmpty(facts.PairingIdentifier) &&
-                 (await batch.ReadHintAsync(filePath, token))?.Protocol == SourceProtocol.AppleLivePhoto)))
+                 (await batch.ReadHintAsync(filePath, token))?.Protocol == SourceProtocol.AppleLivePhoto))
             {
                 try
                 {
@@ -994,16 +987,6 @@ namespace LivePhotoBox.Services
             return Task.CompletedTask;
         }
 
-        /// <summary>
-        /// 运行 exiftool（已废弃）。
-        /// </summary>
-        public static Task RunExifToolAsync(params string[] args)
-            => throw new NotSupportedException("ExifTool has been removed from LivePhotoBox.");
 
-        /// <summary>
-        /// 运行 exiftool（已废弃）。
-        /// </summary>
-        public static Task RunExifToolAsync(CancellationToken token, params string[] args)
-            => throw new NotSupportedException("ExifTool has been removed from LivePhotoBox.");
     }
 }

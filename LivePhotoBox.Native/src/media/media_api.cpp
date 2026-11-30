@@ -1,4 +1,4 @@
-﻿#include "containers/isobmff_mebx_transplant.h"
+#include "containers/isobmff_mebx_transplant.h"
 #include "media/media_inspector.h"
 #include "media/compound_primary.h"
 #include "media/jpeg_gainmap_mpf.h"
@@ -1716,15 +1716,18 @@ LPB_API lpb_result LPB_CALL lpb_transcode_video_v4(
     if(proof && proof->struct_size==sizeof(*proof)) {
         *proof={};proof->struct_size=sizeof(*proof);proof->api_version=2;
     }
-    if(!context||!valid||!request||request->struct_size!=sizeof(*request)||(request->api_version<1||request->api_version>3)||
-        request->policy>2||(request->api_version==3 ? request->reserved>1 : request->reserved!=0)||!diagnostics||diagnostics->struct_size!=sizeof(*diagnostics)) {
-        if(context)set_error(context,"Complete video proof request/result has an incompatible size, version, policy or reserved field.");
+    const bool request_valid = request && request->struct_size == sizeof(*request) &&
+        (request->api_version >= 1 && request->api_version <= 3) &&
+        (request->policy <= 2) &&
+        (request->api_version == 3 ? ((request->reserved & ~3u) == 0) : (request->reserved == 0));
+    if(!context || !valid || !request_valid || !diagnostics || diagnostics->struct_size != sizeof(*diagnostics)) {
+        if(context) set_error(context,"Complete video proof request/result has an incompatible size, version, policy or reserved field.");
         return LPB_RESULT_INVALID_ARGUMENT;
     }
     proof->metadata.struct_size=sizeof(proof->metadata);proof->metadata.api_version=1;proof->metadata.policy=request->policy;
     const auto result=transcode_video_file(context,input,output,container,codec,crf,nullptr,0,diagnostics,
         &proof->metadata,codec==LPB_VIDEO_CODEC_COPY?proof:nullptr,request->api_version==2,
-        request->api_version==3,request->reserved==1);
+        request->api_version==3,(request->api_version==3 && (request->reserved & 1u) != 0),(request->api_version==3 && (request->reserved & 2u) != 0));
     if(result!=LPB_RESULT_OK) {
         *proof={};proof->struct_size=sizeof(*proof);proof->api_version=2;
     }

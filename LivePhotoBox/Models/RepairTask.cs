@@ -309,13 +309,13 @@ namespace LivePhotoBox.Models
 
             if (status == ProcessStatus.Success)
             {
-                return entry?.NeedsRepair == true && entry.AnalysisResult?.IssueType != RepairIssueType.NeedsStrip
+                return entry?.NeedsRepair == true
                     ? ResourceService.GetString("Repair_Status_Completed")
                     : ResourceService.GetString("Repair_Status_NoRepairNeeded");
             }
 
             if (entry?.NeedsRepair == false ||
-                entry?.AnalysisResult?.IssueType is RepairIssueType.Perfect or RepairIssueType.NeedsStrip)
+                entry?.AnalysisResult?.IssueType == RepairIssueType.Perfect)
                 return ResourceService.GetString("Repair_Status_NoRepairNeeded");
 
             return ResourceService.GetString("Repair_Status_Waiting");

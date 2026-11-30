@@ -63,8 +63,8 @@ namespace LivePhotoBox.Cli.Commands
 
             var afterOpt = new Option<string>("--after") { DefaultValueFactory = _ => "none", Description = "After successful merge: none (keep source)|move:PATH (move to folder)|recycle (Windows recycle bin)." };
 
-            var allVariantsOpt = new Option<bool>("--all-variants") { Description = "Generate for ALL supported protocol×format combos (single-pair mode only).\n" +
-                "Output goes to {output}/{name}_variants/ (default: input file's directory). Files are named {name}_{Protocol}_{Format}.ext." };
+            var allVariantsOpt = new Option<bool>("--all-variants") { Description = "Generate every supported protocol, target version, and format for one input.\n" +
+                "Output goes to {output}/{name}_variants/. Non-default target versions are included in filenames." };
 
             var keyTimestampOpt = new Option<string?>("--key-timestamp") { Description = "Set the key photo position on the video timeline (single-pair mode only).\n" +
                 "Accepts seconds (2.500), mm:ss (1:30.500) or hh:mm:ss (0:01:30.500).\n" +
@@ -238,8 +238,8 @@ namespace LivePhotoBox.Cli.Commands
                     Environment.ExitCode=1;return;
                 }
                 ProtocolNameResolver.TryResolveProtocol(protocolName, out int selectedProtocol);
-                if (version is not null && !((selectedProtocol == 5 && version is "mpv2" or "mpv3") ||
-                        (selectedProtocol == 6 && version is "v6" or "honor-v2")))
+                if (version is not null && (version == "default" ||
+                        !ProtocolNameResolver.GetTargetVersions(selectedProtocol).Contains(version)))
                 {
                     CliConsole.WriteErrorLine("Error: Invalid protocol or --target-version for selected protocol.");
                     Environment.ExitCode = 1;
@@ -249,10 +249,9 @@ namespace LivePhotoBox.Cli.Commands
                 {
                     KeepVideoStabilizationEdges = parseResult.GetValue(keepEdgesOpt),
                     PreservationPolicy = policyText == "strict" ? PreservationPolicy.Strict : PreservationPolicy.BestEffort,
-                    SamsungVariant = version == "mpv2" ? SamsungTargetVariant.Mpv2 : SamsungTargetVariant.Mpv3,
-                    HuaweiVariant = version == "honor-v2" ? HuaweiTargetVariant.HonorV2 : HuaweiTargetVariant.HuaweiV6,
                     UnspecifiedImageOrientationHandling=unspecifiedDirection=="keep-stored"?UnspecifiedImageOrientationHandling.UseStoredPixels:UnspecifiedImageOrientationHandling.Reject
                 };
+                candidate = ApplyTargetVersion(candidate, version);
                 bool includeLive = parseResult.GetValue(includeLiveOpt);
                 if (parseResult.GetValue(allVariantsOpt) && version is not null)
                 {
@@ -1251,6 +1250,8 @@ namespace LivePhotoBox.Cli.Commands
             public string Image { get; set; } = "";
             public string Video { get; set; } = "";
             public string Name { get; set; } = "";
+            [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+            public string? TargetVersion { get; init; }
             public string Status { get; set; } = "";  // merged / would-merge / failed
             public string Reason { get; set; } = "";  // 失败原因
             public string Output { get; set; } = "";
@@ -1288,7 +1289,7 @@ namespace LivePhotoBox.Cli.Commands
         }
 
         // ══════════════════════════════════════════════════════════════
-        //  --all-variants: generate all protocol × format combos
+        //  --all-variants: generate all protocol × version × format combos
         // ══════════════════════════════════════════════════════════════
 
         private static async Task<int> RunAllVariantsAsync(
@@ -1298,15 +1299,19 @@ namespace LivePhotoBox.Cli.Commands
             string originalBaseName = Path.GetFileNameWithoutExtension(imagePath);
             string variantsDir = Path.Combine(outputDir, $"{originalBaseName}_variants");
             if (!dryRun && !CliOutputDirectory.TryEnsure(variantsDir, json, "merge")) return 1;
-            var combos = new List<(int Proto, int Fmt, string BaseName, string Label)>();
+            var combos = new List<(int Proto, int Fmt, string Version, string BaseName, string Label)>();
             for (int p = 1; p < ProtocolFormatMatrix.Matrix.Length; p++)
                 foreach (int f in ProtocolFormatMatrix.GetAvailableFormats(p))
+                foreach (string version in ProtocolNameResolver.GetTargetVersions(p))
                 {
-                    string name = $"{originalBaseName}_{ProtocolNameResolver.ProtocolNames[p]}_{ProtocolFormatMatrix.FormatNames[f].Replace(" + ", "+")}";
-                    combos.Add((p, f, name, $"{ProtocolNameResolver.ProtocolNames[p]} {ProtocolFormatMatrix.FormatNames[f]}"));
+                    string protocol = ProtocolNameResolver.ProtocolNames[p];
+                    string format = ProtocolFormatMatrix.FormatNames[f];
+                    string versionSuffix = version == ProtocolNameResolver.GetDefaultTargetVersion(p) ? "" : $"_{version}";
+                    string name = $"{originalBaseName}_{protocol}{versionSuffix}_{format.Replace(" + ", "+")}";
+                    combos.Add((p, f, version, name, $"{protocol} {version} {format}"));
                 }
             var entries = combos.Select(c => new MergeJsonFileEntry { Image = imagePath, Video = videoPath,
-                Name = c.BaseName, Status = dryRun ? "would-merge" : "unprocessed" }).ToArray();
+                Name = c.BaseName, TargetVersion = c.Version, Status = dryRun ? "would-merge" : "unprocessed" }).ToArray();
             if (dryRun)
             {
                 if (json) PrintJson(new { command = "merge", mode = "all-variants", targetSupport = "experimental-device-acceptance-pending", output = variantsDir, status = "dry-run", files = entries });
@@ -1327,7 +1332,8 @@ namespace LivePhotoBox.Cli.Commands
                 try
                 {
                     if (ct.IsCancellationRequested) { Interlocked.Exchange(ref cancelledOutcome, 1); entries[index].Status = "unprocessed"; return; }
-                    var options = new LivePhotoMergeRunOptions { OutputDirectory = variantsDir, StructuredOptions = candidate,
+                    var options = new LivePhotoMergeRunOptions { OutputDirectory = variantsDir,
+                        StructuredOptions = ApplyTargetVersion(candidate, c.Version),
                         UnspecifiedImageOrientationHandling=candidate.UnspecifiedImageOrientationHandling,
                         OutputProfile = ProductSelectionAdapter.Merge(c.Proto, c.Fmt), NamingRuleIndex = 0,
                         KeyPhotoTimestampUs = keyTimestampUs, OverwriteExisting = overwrite };
@@ -1355,11 +1361,20 @@ namespace LivePhotoBox.Cli.Commands
             bool cancelled = false;
             try { await Task.WhenAll(tasks); } catch (OperationCanceledException) { cancelled = true; }
             cancelled |= cancelledOutcome != 0;
+            int warnings = entries.Count(e => e.Status == "warning");
             if (json) PrintJson(new { command = "merge", mode = "all-variants", targetSupport = "experimental-device-acceptance-pending", output = variantsDir,
-                status = cancelled ? "cancelled" : "completed", scanned = combos.Count, merged = ok, failed = fail, warnings = entries.Count(e => e.Status == "warning"), files = entries });
-            else Console.WriteLine($"{(cancelled ? "Cancelled" : "Done")}: {ok} SUCCESS, {fail} FAIL, {combos.Count} total");
-            return cancelled ? 130 : fail > 0 ? 1 : entries.Any(e => e.Status == "warning") ? 2 : 0;
+                status = cancelled ? "cancelled" : "completed", scanned = combos.Count, merged = ok, failed = fail, warnings, files = entries });
+            else Console.WriteLine($"{(cancelled ? "Cancelled" : "Done")}: {ok} SUCCESS, {warnings} WARNING, {fail} FAIL, {combos.Count} total");
+            return cancelled ? 130 : fail > 0 ? 1 : warnings > 0 ? 2 : 0;
         }
+
+        private static StructuredMergeOptions ApplyTargetVersion(StructuredMergeOptions options, string? version) =>
+            version switch
+            {
+                "mpv2" => options with { SamsungVariant = SamsungTargetVariant.Mpv2 },
+                "honor-v2" => options with { HuaweiVariant = HuaweiTargetVariant.HonorV2 },
+                _ => options
+            };
 
     }
 }

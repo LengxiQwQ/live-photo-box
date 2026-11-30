@@ -1427,6 +1427,12 @@ namespace LivePhotoBox.Views
         private void QueueFilter_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not MenuFlyoutItem { Tag: string tag }) return;
+            if (tag == "Issues")
+            {
+                ViewModel.ViewProblematicItems();
+                return;
+            }
+            ViewModel.FilterIssuesOnly = false;
             ViewModel.FilterStatus = tag switch
             {
                 "Pending" => ProcessStatus.Pending,
@@ -1463,15 +1469,22 @@ namespace LivePhotoBox.Views
                 mi.Padding = new Thickness(14, 10, 14, 10);
                 mi.MinHeight = 40;
 
-                var itemStatus = tag switch
+                if (tag == "Issues")
                 {
-                    "Pending" => (ProcessStatus?)ProcessStatus.Pending,
-                    "Success" => (ProcessStatus?)ProcessStatus.Success,
-                    "Warning" => (ProcessStatus?)ProcessStatus.Warning,
-                    "Failed" => (ProcessStatus?)ProcessStatus.Failed,
-                    _ => null
-                };
-                mi.Icon = itemStatus == currentStatus ? CreateCheckIcon() : null;
+                    mi.Icon = ViewModel.FilterIssuesOnly ? CreateCheckIcon() : null;
+                }
+                else
+                {
+                    var itemStatus = tag switch
+                    {
+                        "Pending" => (ProcessStatus?)ProcessStatus.Pending,
+                        "Success" => (ProcessStatus?)ProcessStatus.Success,
+                        "Warning" => (ProcessStatus?)ProcessStatus.Warning,
+                        "Failed" => (ProcessStatus?)ProcessStatus.Failed,
+                        _ => null
+                    };
+                    mi.Icon = !ViewModel.FilterIssuesOnly && itemStatus == currentStatus ? CreateCheckIcon() : null;
+                }
             }
         }
 

@@ -173,7 +173,7 @@ namespace LivePhotoBox.Services
                         var gpuInfo = new HardwareInfo
                         {
                             Name = name,
-                            Description = description ?? string.Empty,
+                            Description = string.IsNullOrEmpty(description) ? $"{name} (CPU 软件编码)" : $"{description} (CPU 软件编码)",
                             Type = HardwareType.Gpu
                         };
 
@@ -195,32 +195,11 @@ namespace LivePhotoBox.Services
             return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         }
 
-        // 根据 GPU 名称判断支持的编码器
+        // 根据 GPU 名称判断支持的编码器。
+        // 当前原生视频转码后端（minimal-libav / Media Foundation）采用 CPU 软件编码（libx264/libx265/MF Software）。
+        // 为确保硬件选择与实际执行诊断严格一致，在未经实际硬件编码流水线接入前，如实返回不支持。
         private static (bool supported, string? encoder) DetermineFfmpegEncoder(string gpuName)
         {
-            string lowerName = gpuName.ToLowerInvariant();
-
-            // NVIDIA
-            if (lowerName.Contains("nvidia") || lowerName.Contains("geforce") ||
-                lowerName.Contains("gtx") || lowerName.Contains("rtx") || lowerName.Contains("quadro"))
-            {
-                return (true, "h264_nvenc");
-            }
-
-            // AMD
-            if (lowerName.Contains("amd") || lowerName.Contains("radeon") ||
-                lowerName.Contains("rx ") || lowerName.Contains("vega"))
-            {
-                return (true, "h264_amf");
-            }
-
-            // Intel
-            if (lowerName.Contains("intel") || lowerName.Contains("uhd") ||
-                lowerName.Contains("iris") || lowerName.Contains("arc"))
-            {
-                return (true, "h264_qsv");
-            }
-
             return (false, null);
         }
 
@@ -250,15 +229,21 @@ namespace LivePhotoBox.Services
                 return gpu;
             }
 
-            // 其次选择任何可用的 GPU
+            // 当前实际为 CPU 软件编码，在无硬件加速管线时优先选择 CPU
+            var cpu = hardware.FirstOrDefault(h => h.Type == HardwareType.Cpu);
+            if (cpu != null)
+            {
+                return cpu;
+            }
+
+            // 其次选择 GPU 显示适配器
             gpu = hardware.FirstOrDefault(h => h.Type == HardwareType.Gpu);
             if (gpu != null)
             {
                 return gpu;
             }
 
-            // 最后使用 CPU
-            return hardware.FirstOrDefault(h => h.Type == HardwareType.Cpu);
+            return hardware.FirstOrDefault();
         }
 
         // 获取推荐的默认硬件设置

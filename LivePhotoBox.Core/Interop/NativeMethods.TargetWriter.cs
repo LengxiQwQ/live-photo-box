@@ -108,6 +108,19 @@ internal static partial class NativeMethods
     internal static unsafe partial NativeResult TargetWriterReadStage(nint context, nint plan,
         ulong stageId, ulong offset, byte* output, uint capacity, out uint bytesRead);
 
+    [LibraryImport(LibraryName, EntryPoint = "lpb_target_writer_get_candidates_v1")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static unsafe partial NativeResult TargetWriterGetCandidates(nint context, nint plan,
+        NativeTargetWriterOutputV1* outputs, uint capacity, out uint requiredCount,
+        ref NativeTargetWriterStatusV1 status);
+
+    [LibraryImport(LibraryName, EntryPoint = "lpb_target_writer_read_candidate_v1")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static unsafe partial NativeResult TargetWriterReadCandidate(nint context, nint plan,
+        ulong stageId, ulong offset, byte* output, uint capacity, out uint bytesRead);
+
     [LibraryImport(LibraryName, EntryPoint = "lpb_target_writer_release_v1")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]

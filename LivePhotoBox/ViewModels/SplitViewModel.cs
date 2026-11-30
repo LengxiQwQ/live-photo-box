@@ -382,9 +382,43 @@ namespace LivePhotoBox.ViewModels
         [ObservableProperty]
         private ProcessStatus? _filterStatus;
 
+        // 仅筛选需确认与失败的问题项
+        [ObservableProperty]
+        private bool _filterIssuesOnly;
+
+        partial void OnFilterIssuesOnlyChanged(bool value)
+        {
+            if (value) _filterStatus = null;
+            RefreshTaskView();
+            OnPropertyChanged(nameof(FilterStatus));
+        }
+
+        // 批次完成时是否存在需确认或失败项
+        [ObservableProperty]
+        private bool _hasProblematicItems;
+
+        public Visibility ProblematicItemsActionVisible =>
+            HasProblematicItems && !IsProcessing ? Visibility.Visible : Visibility.Collapsed;
+
+        [RelayCommand]
+        public void ViewProblematicItems()
+        {
+            SearchFilterText = string.Empty;
+            FilterStatus = null;
+            FilterIssuesOnly = true;
+        }
+
         partial void OnSearchFilterTextChanged(string value) => RefreshTaskView();
         partial void OnSortIndexChanged(int value) => RefreshTaskView();
-        partial void OnFilterStatusChanged(ProcessStatus? value) => RefreshTaskView();
+        partial void OnFilterStatusChanged(ProcessStatus? value)
+        {
+            if (value.HasValue)
+            {
+                _filterIssuesOnly = false;
+                OnPropertyChanged(nameof(FilterIssuesOnly));
+            }
+            RefreshTaskView();
+        }
 
         public BulkObservableCollection<SplitTask> DisplayTasks { get; } = [];
 
@@ -428,7 +462,9 @@ namespace LivePhotoBox.ViewModels
                     t.SourceFileName.Contains(s, StringComparison.OrdinalIgnoreCase));
             }
 
-            if (FilterStatus.HasValue)
+            if (FilterIssuesOnly)
+                query = query.Where(t => t.Status is ProcessStatus.Warning or ProcessStatus.Failed);
+            else if (FilterStatus.HasValue)
                 query = query.Where(t => t.Status == FilterStatus.Value);
 
             query = !sort ? query : SortIndex switch
@@ -938,6 +974,8 @@ namespace LivePhotoBox.ViewModels
                     NotificationService.ShowBatchCompleted(
                         ResourceService.GetString("Notif_Feature_Split"), succeeded, failed, elapsed, OutputDirectory);
                 }
+                HasProblematicItems = Tasks.Any(t => t.Status is ProcessStatus.Warning or ProcessStatus.Failed);
+                OnPropertyChanged(nameof(ProblematicItemsActionVisible));
             }
             OnPropertyChanged(nameof(ActionBtnText));
             IsDirectoryPanelOpen = true;
@@ -966,6 +1004,13 @@ namespace LivePhotoBox.ViewModels
         {
             ResetScanResults();
             ThumbnailService.ClearCache();
+            _filterStatus = null;
+            _filterIssuesOnly = false;
+            _hasProblematicItems = false;
+            OnPropertyChanged(nameof(FilterStatus));
+            OnPropertyChanged(nameof(FilterIssuesOnly));
+            OnPropertyChanged(nameof(HasProblematicItems));
+            OnPropertyChanged(nameof(ProblematicItemsActionVisible));
             SetStatus("SplitPage_Status_Cleared");
             IsDirectoryPanelOpen = true;
         }
@@ -1017,22 +1062,36 @@ namespace LivePhotoBox.ViewModels
         #region UI Update Timer
 
         // UI 更新定时器回调，定期刷新拆分进度和进度文本。
+        private int _lastUiProgressCompleted = -1;
+        private int _lastReportedElapsedSecond = -1;
+
+        // UI 更新定时器回调，定期刷新拆分进度和进度文本。
         private void UiUpdateTimer_Tick(object? sender, object e)
         {
             if (TotalCount == 0) return;
             int currentCompleted = _completedTasksCount;
-            SplitProgress = (currentCompleted * 100.0) / TotalCount;
-            Progress = SplitProgress;
-            ProgressText = $"{currentCompleted}/{TotalCount}";
+            if (currentCompleted != _lastUiProgressCompleted)
+            {
+                _lastUiProgressCompleted = currentCompleted;
+                SplitProgress = (currentCompleted * 100.0) / TotalCount;
+                Progress = SplitProgress;
+                ProgressText = $"{currentCompleted}/{TotalCount}";
+                OnPropertyChanged(nameof(FooterProgressValue));
+                OnPropertyChanged(nameof(FooterStatusText));
+            }
             CheckAndApplyPendingState();
             // 暂停时冻结计时，恢复时继续
             if (IsPaused && _stopwatch.IsRunning)
                 _stopwatch.Stop();
             else if (!IsPaused && !_stopwatch.IsRunning && !_splitStoppedByUser && !_splitDone)
                 _stopwatch.Start();
-            OnPropertyChanged(nameof(ElapsedTimeText));
-            OnPropertyChanged(nameof(FooterProgressValue));
-            OnPropertyChanged(nameof(FooterStatusText));
+
+            int currentSecond = (int)_stopwatch.Elapsed.TotalSeconds;
+            if (currentSecond != _lastReportedElapsedSecond)
+            {
+                _lastReportedElapsedSecond = currentSecond;
+                OnPropertyChanged(nameof(ElapsedTimeText));
+            }
         }
 
         #endregion
@@ -1407,14 +1466,14 @@ namespace LivePhotoBox.ViewModels
             int sourceAction = AfterCompletionActionIndex;
             string sourceArchive = OriginalDirectory;
             var succeededThisRun = new System.Collections.Concurrent.ConcurrentBag<SplitTask>();
-            string capabilityDiagnostic = ProductOutcomePresentation.CapabilityDiagnostic(() => ProductCapabilityQuery.Query(outputFormat));
-
+            string capabilityDiagnostic = string.Empty;
             try
             {
                 Directory.CreateDirectory(outputDir);
                 await Task.Run(async () =>
                 {
-                    var tasksToProcess = Tasks.Where(t => t.Status is not (ProcessStatus.Success or ProcessStatus.Warning)).ToList();
+                    capabilityDiagnostic = ProductOutcomePresentation.CapabilityDiagnostic(() => ProductCapabilityQuery.Query(outputFormat));
+                    var tasksToProcess = Tasks.Where(t => t.Status != ProcessStatus.Success).ToList();
                     using var originals = new SourceInputProtection(Tasks.SelectMany(t => new[] { t.SourcePath, t.SecondaryPath }));
                     if (!originals.IsComplete)
                     {
@@ -1426,11 +1485,11 @@ namespace LivePhotoBox.ViewModels
                         return;
                     }
 
-                    int maxParallel = AppSettingsService.GetValue("SplitThreadCount", 4);
+                    int maxParallel = Math.Clamp(AppSettingsService.GetValue("SplitThreadCount", 4), 1, 8);
 
                     var semaphore = new SemaphoreSlim(maxParallel, maxParallel);
                     var pendingTasks = new List<Task>();
-                    int localCompletedCount = Tasks.Count - tasksToProcess.Count;
+                    int localCompletedCount = Tasks.Count(t => t.Status == ProcessStatus.Success);
                     _completedTasksCount = localCompletedCount;
                     var lockObj = new object();
 
@@ -1504,38 +1563,20 @@ namespace LivePhotoBox.ViewModels
                                 }
                             }
 
-                            // 死等 UI 线程把状态更新完毕
-                            var tcs = new TaskCompletionSource<bool>();
-                            if (App.MainWindow?.DispatcherQueue.TryEnqueue(() =>
+                            App.MainWindow?.DispatcherQueue.TryEnqueue(() =>
                             {
-                                try
+                                if (ApplicationShutdown.IsClosing || _isCleaningUp) return;
+                                task.LastOutcome = outcome;
+                                task.OutcomeSummary = outcome is null ? detailMessage : ProductOutcomePresentation.Describe(outcome, capabilityDiagnostic);
+                                task.OutputImagePath = outcome?.HasUsableOutputs == true ? outputImagePath : string.Empty;
+                                task.OutputVideoPath = outcome?.HasUsableOutputs == true ? outputVideoPath : string.Empty;
+                                if (isCanceled)
+                                    UpdateTaskCancelled(task, detailMessage);
+                                else
                                 {
-                                    if (ApplicationShutdown.IsClosing || _isCleaningUp) return;
-                                    task.LastOutcome = outcome;
-                                    task.OutcomeSummary = outcome is null ? detailMessage : ProductOutcomePresentation.Describe(outcome, capabilityDiagnostic);
-                                    task.OutputImagePath = outcome?.HasUsableOutputs == true ? outputImagePath : string.Empty;
-                                    task.OutputVideoPath = outcome?.HasUsableOutputs == true ? outputVideoPath : string.Empty;
-                                    if (isCanceled)
-                                        UpdateTaskCancelled(task, detailMessage);
-                                    else
-                                    {
-                                        task.OutputImagePath = outcome?.HasUsableOutputs == true ? outputImagePath : string.Empty;
-                                        task.OutputVideoPath = outcome?.HasUsableOutputs == true ? outputVideoPath : string.Empty;
-                                        UpdateTaskCompleted(task, isSuccess, detailMessage, currentCompleted);
-                                    }
+                                    UpdateTaskCompleted(task, isSuccess, detailMessage, currentCompleted);
                                 }
-                                finally
-                                {
-                                    tcs.TrySetResult(true);
-                                }
-                            }) == true)
-                            {
-                                await tcs.Task;
-                            }
-                            else
-                            {
-                                tcs.TrySetResult(true);
-                            }
+                            });
 
                             if (isCanceled)
                             {
@@ -1635,7 +1676,7 @@ namespace LivePhotoBox.ViewModels
                                 if (processing.Status != "completed")
                                 {
                                     task.Details = ResourceService.GetString("ProductWarning_SourceAction") + ": " + processing.Reason;
-                                    task.Status = ProcessStatus.Warning;
+                                    // P2-01: Keep main product status as Success; source post-processing failure is a notification only
                                     NotifyStatsChanged();
                                     if (processing.Status == "cancelled") break;
                                 }
@@ -1658,8 +1699,8 @@ namespace LivePhotoBox.ViewModels
                                     { SourcePostProcessing = new(sourceAction == 1 ? "move" : "recycle", "failed", ex.Message,
                                         sourceAction == 1 ? sourceArchive : null) });
                                 task.OutcomeSummary += Environment.NewLine + ResourceService.GetString("ProductWarning_SourceAction") + ": " + ex.Message;
-                                task.Details = ResourceService.GetString("ProductWarning_SourceAction");
-                                task.Status = ProcessStatus.Warning;
+                                task.Details = ResourceService.GetString("ProductWarning_SourceAction") + ": " + ex.Message;
+                                // P2-01: Keep main product status as Success; source post-processing failure is a notification only
                                 NotifyStatsChanged();
                                 LogService.Split("Source post-processing failed: " + ex.Message, LogLevel.Warning, ex);
                             }

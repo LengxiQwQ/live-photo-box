@@ -1,4 +1,4 @@
-﻿<?xml version='1.0' encoding='utf-8'?>
+<?xml version='1.0' encoding='utf-8'?>
 <root xmlns:ns1="urn:schemas-microsoft-com:xml-msdata" xmlns:xs="http://www.w3.org/2001/XMLSchema">
   
   <xs:schema id="root">
@@ -4806,4 +4806,6 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
   <data name="ProductWarning_AudioConverted" xml:space="preserve"><value>为兼容目标格式，声音已重新编码，可能存在有损变化；成品已隔离，请检查声音。</value></data>
   <data name="Repair_Outcome_warning_retained" xml:space="preserve"><value>已生成输出并保留在下列实际位置；存在未完成事项，未确认全部输出已隔离。</value></data>
   <data name="EditPage_ExportCleanupWarning" xml:space="preserve"><value>导出有清理限制</value></data>
+  <data name="Queue_Filter_Issues.Text" xml:space="preserve"><value>隔离和失败</value></data>
+  <data name="Queue_ViewIssues.Content" xml:space="preserve"><value>查看隔离和失败</value></data>
 </root>

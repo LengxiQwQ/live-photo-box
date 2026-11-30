@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Threading;
 using System.Runtime.CompilerServices;
@@ -36,7 +36,8 @@ internal sealed record TargetValidationExpectations(
 internal sealed record TargetAuxiliaryExpectation(uint Semantic, uint Container, ulong ByteLength, string Sha256);
 internal sealed record TargetOrdinaryMetadataExpectation(ulong ByteLength,string Sha256,uint Container);
 
-internal sealed class TargetValidationException(string message) : IOException(message);
+internal class TargetValidationException(string message) : IOException(message);
+internal sealed class TargetTransportMismatchException(string message) : TargetValidationException(message);
 
 internal sealed record TargetValidationReport(NativeResult InvocationResult,
     NativeTargetValidationResultV1 Observed, string Sha256)
@@ -63,7 +64,7 @@ internal static class NativeTargetValidator
         var report=Observe(reader,expected,token);
         RequirePass(report,expected);
         if(report.Observed.ObservedByteLength!=(ulong)stage.ByteLength || !string.Equals(report.Sha256,stage.Sha256,StringComparison.Ordinal))
-            throw new TargetValidationException("Fresh target observations do not match the sealed publication bytes.");
+            throw new TargetTransportMismatchException("Fresh target observations do not match the sealed publication bytes.");
         return report;
     }
 
@@ -79,7 +80,7 @@ internal static class NativeTargetValidator
         var report=ObserveCore(reader,expected,token,false);
         if(PassFailure(report,expected) is { } failure)return new(report,failure);
         if(report.Observed.ObservedByteLength!=(ulong)stage.ByteLength || !string.Equals(report.Sha256,stage.Sha256,StringComparison.Ordinal))
-            return new(report,new TargetValidationException("Fresh target observations do not match the sealed publication bytes."));
+            return new(report,new TargetTransportMismatchException("Fresh target observations do not match the sealed publication bytes."));
         return new(report,null);
     }
 

@@ -10,6 +10,7 @@
 #include "containers/remux_byte_proof.h"
 #include "containers/isobmff_video_profile.h"
 #include "media/video_sidecar_bridge.h"
+#include "media/video_sync_samples.h"
 #include "media/video_sidecar_loader.h"
 #include "media/video_presentation_timing.h"
 #include "media/h264_order_proof.h"
@@ -2694,7 +2695,7 @@ lpb_result transcode_video_file(
     lpb_video_backend_diagnostics* out_diagnostics,
     lpb_video_preservation_result_v1* out_preservation,
     lpb_video_preservation_result_v2* out_complete_proof, bool repair_orientation,
-    bool display_area_policy, bool keep_stabilization_edges) noexcept
+    bool display_area_policy, bool keep_stabilization_edges, bool all_intra) noexcept
 {
     set_backend_diagnostics(out_diagnostics, LPB_VIDEO_BACKEND_UNKNOWN, LPB_VIDEO_HARDWARE_UNKNOWN,
         false, "", "No backend selected.");
@@ -2834,9 +2835,19 @@ lpb_result transcode_video_file(
         set_error(context, "Orientation repair requires a detected rotation and the original codec and container.");
         return LPB_RESULT_INVALID_ARGUMENT;
     }
-    video_conversion_owner owner = (repair_orientation || reflection != 0 ||
+    video_conversion_owner owner = (all_intra || repair_orientation || reflection != 0 ||
         (compatible_profile && src_facts.rotation_degrees != 0) || (display_area_policy && display_geometry.has_aperture)) && original_owner == video_conversion_owner::media_foundation_software
         ? video_conversion_owner::minimal_libav_sidecar : original_owner;
+    if(all_intra) {
+        isobmff_reader_observation sync_obs{};
+        isobmff_reader_diagnostic sync_diag{};
+        if (!inspect_isobmff_reader(semantic_reader, true, sync_obs, sync_diag) || !lpb::media::all_video_samples_sync(sync_obs.moov_bytes)) {
+            owner = video_conversion_owner::minimal_libav_sidecar;
+            if (target_codec == LPB_VIDEO_CODEC_COPY) {
+                target_codec = src_facts.codec;
+            }
+        }
+    }
     // MP4 compatible export normalizes actual non-AAC audio through the
     // existing per-track AAC route while stream-copying the video. Strict
     // retains its exact-copy contract; AAC inputs still use project remux.
@@ -3064,7 +3075,7 @@ lpb_result transcode_video_file(
             context, semantic_reader, stage_a, sidecar_container, target_codec, crf,
             has_mebx,
             semantic_profile,
-            compatible_profile, false, false, reflection, display_area_policy, keep_stabilization_edges);
+            compatible_profile, all_intra, all_intra, reflection, display_area_policy, keep_stabilization_edges);
         if (bridge.native_result != LPB_RESULT_OK) {
             const auto& failed_sidecar = bridge.sidecar_result;
             const bool sidecar_missing = std::strncmp(bridge.reason.data(), "BackendUnavailable:",

@@ -49,6 +49,8 @@ public sealed record OutputProfile
         };
         if (targetProtocol == TargetProtocol.HuaweiMovingPhoto)
             MediaRequirement = MediaRequirement with { RequireAacAudio = true };
+        if (targetProtocol == TargetProtocol.AppleLivePhoto)
+            MediaRequirement = MediaRequirement with { RequireAllIntra = true };
     }
 
     public static OutputProfile Create(TargetProtocol targetProtocol, OutputMediaFormat format)

@@ -198,16 +198,13 @@ public sealed class P8ProductOutcomeTests
 
         var split = await LivePhotoSplitService.SplitWithOutcomeAsync(malformed, splitOutput,
             SplitMediaFormat.KeepSource, CancellationToken.None, outputBaseName: "rejected");
-        Assert.Equal(ProductOperationStatus.Warning, split.Status);
-        Assert.Equal(ProductCompletionKind.OriginalSaved, split.CompletionKind);
+        Assert.Equal(ProductOperationStatus.Failed, split.Status);
+        Assert.Equal(ProductCompletionKind.NoOutput, split.CompletionKind);
         Assert.Equal(ProductOperationStage.Inspection, split.Diagnostic.Stage);
         Assert.Equal(SourceInspectionStage.Metadata, split.Diagnostic.InspectionStage);
         Assert.Equal(SourceInspectionFailureCategory.Ambiguous, split.Diagnostic.InspectionCategory);
-        var preservedOriginal = Assert.Single(split.CommittedOutputs);
-        Assert.Equal("OriginalUnconverted", preservedOriginal.Role);
-        Assert.Equal(Hash(malformed), Hash(preservedOriginal.Path));
-        Assert.StartsWith(split.IsolationDirectory!, preservedOriginal.Path, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain(split.CommittedOutputs, o => o.Role is "TargetLivePhoto" or "PrimaryImage" or "MotionVideo");
+        Assert.Empty(split.CommittedOutputs);
+        Assert.Null(split.IsolationDirectory);
         Assert.True(File.Exists(committedMerge)); // Merge already committed; Split does not undo it.
         Assert.Equal(committedHash, Hash(committedMerge));
         Assert.Equal(imageHash, Hash(Image()));

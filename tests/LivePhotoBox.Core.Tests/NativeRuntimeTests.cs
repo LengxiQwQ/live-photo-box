@@ -48,9 +48,9 @@ public sealed class NativeRuntimeTests
     }
 
     [Fact]
-    public void SupportedAbiVersion_IsNineteen()
+    public void SupportedAbiVersion_IsTwenty()
     {
-        Assert.Equal(19u, NativeRuntime.SupportedAbiVersion);
+        Assert.Equal(20u, NativeRuntime.SupportedAbiVersion);
     }
 
     [Fact]

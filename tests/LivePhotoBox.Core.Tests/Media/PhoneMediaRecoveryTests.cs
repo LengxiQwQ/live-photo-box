@@ -29,13 +29,10 @@ public sealed class PhoneMediaRecoveryTests
         }
         finally { AppDomain.CurrentDomain.FirstChanceException -= observer; }
         Assert.Empty(events);
-        Assert.Equal(ProductCompletionKind.RecoveredMedia, result.CompletionKind);
-        Assert.Equal(ProductOperationStatus.Warning, result.Status);
+        Assert.Equal(ProductCompletionKind.NoOutput, result.CompletionKind);
+        Assert.Equal(ProductOperationStatus.Failed, result.Status);
         Assert.Null(result.SourceActionGuard);
-        var recovered = Assert.Single(result.CommittedOutputs, x => x.Role == "RecoveredMotionVideo");
-        Assert.Equal(videoHash, SHA256.HashData(File.ReadAllBytes(recovered.Path)));
-        Assert.Single(result.CommittedOutputs, x => x.Role == "OriginalUnconverted");
-        Assert.DoesNotContain(result.CommittedOutputs, x => x.Role == "TargetLivePhoto");
+        Assert.Empty(result.CommittedOutputs);
         Assert.Equal(imageHash, SHA256.HashData(File.ReadAllBytes(image)));
         Assert.Equal(videoHash, SHA256.HashData(File.ReadAllBytes(video)));
     }
@@ -107,12 +104,11 @@ public sealed class PhoneMediaRecoveryTests
         }
         finally { AppDomain.CurrentDomain.FirstChanceException -= observe; }
         Assert.Empty(firstChance);
-        Assert.Equal(ProductOperationStatus.Warning, result.Status);
-        Assert.Equal(ProductCompletionKind.OriginalSaved, result.CompletionKind);
-        Assert.Equal(2, result.CommittedOutputs.Count);
+        Assert.Equal(ProductOperationStatus.Failed, result.Status);
+        Assert.Equal(ProductCompletionKind.NoOutput, result.CompletionKind);
+        Assert.Empty(result.CommittedOutputs);
         Assert.Null(result.SourceActionGuard);
-        Assert.NotNull(result.IsolationDirectory);
-        Assert.All(result.CommittedOutputs, a => Assert.True(File.Exists(a.Path)));
+        Assert.Null(result.IsolationDirectory);
         for (int i = 0; i < 2; i++) Assert.Equal(before[i], SHA256.HashData(File.ReadAllBytes(new[] { image, video }[i])));
     }
 

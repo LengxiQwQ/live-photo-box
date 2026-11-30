@@ -127,7 +127,7 @@ public sealed class VideoConverter : IVideoConverter
                 request.TargetCodec,
                 request.Crf,
                 cancellationToken, request.PreservationPolicy,
-                keepVideoStabilizationEdges: request.KeepVideoStabilizationEdges).ConfigureAwait(false);
+                keepVideoStabilizationEdges: request.KeepVideoStabilizationEdges, requireAllIntra: request.RequireAllIntra).ConfigureAwait(false);
             if (!backendAttempt.Succeeded)
             {
                 if (backendAttempt.ResultCode == NativeResult.Cancelled) return CancelledResult();

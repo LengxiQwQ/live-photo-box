@@ -19,7 +19,7 @@ public sealed class ProtocolsCommandTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Contains("Engine: Rebuilt (Native)", result.StdOut);
-        Assert.Contains("merge/split paths are active", result.StdOut);
+        Assert.Contains("Implemented target catalog", result.StdOut);
     }
 
     [Fact]

@@ -163,8 +163,8 @@ namespace LivePhotoBox.Models
                 if (IsImageRepairDisabled) return ProcessStatus.Pending;
                 if (AnalysisResult?.IssueType == RepairIssueType.Limited) return ProcessStatus.Warning;
 
-                // 核心铁律：只要文件最终属于“无需修复”（包含纯健康、多余缩略图、处理后原样跳过保留），一律显示绿色（Success）
-                if (AnalysisResult?.IssueType is RepairIssueType.Perfect or RepairIssueType.NeedsStrip ||
+                // 只有纯健康、处理后原样跳过保留或无需修复的文件显示绿色（Success）；含可清理缩略图（NeedsStrip）在修复前保持等待
+                if (AnalysisResult?.IssueType == RepairIssueType.Perfect ||
                     ExecutionStatus is "healthy" or "not_needed" or "copied" or "skipped" ||
                     !NeedsRepair)
                 {

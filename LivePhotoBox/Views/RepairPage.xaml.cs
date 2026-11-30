@@ -1234,8 +1234,19 @@ namespace LivePhotoBox.Views
                 SetupMenuItem(flyout.Items[1 + i], _filterTypeKeys[i], i == ViewModel.FilterMode, itemMinWidth);
             if (flyout.Items[6] is MenuFlyoutItem statusHeader)
             { statusHeader.Text = ResourceService.GetString("RepairPage_FilterHeaderStatus"); statusHeader.MinWidth = itemMinWidth; }
-            for (int i = 0; i < 3; i++)
-                SetupMenuItem(flyout.Items[7 + i], _filterStatusKeys[i], i == ViewModel.RepairStatusFilter, itemMinWidth);
+            for (int i = 0; i < 4; i++)
+            {
+                if (7 + i < flyout.Items.Count)
+                {
+                    if (i < 3)
+                        SetupMenuItem(flyout.Items[7 + i], _filterStatusKeys[i], i == ViewModel.RepairStatusFilter, itemMinWidth);
+                    else if (flyout.Items[7 + i] is MenuFlyoutItem mi)
+                    {
+                        mi.MinWidth = itemMinWidth;
+                        mi.Icon = (i == ViewModel.RepairStatusFilter) ? CreateCheckedIcon() : null;
+                    }
+                }
+            }
         }
 
         // 设置菜单项的本地化文字、最小宽度和选中图标

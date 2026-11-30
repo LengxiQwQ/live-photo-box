@@ -1,4 +1,4 @@
-﻿<?xml version='1.0' encoding='utf-8'?>
+<?xml version='1.0' encoding='utf-8'?>
 <root xmlns:ns1="urn:schemas-microsoft-com:xml-msdata" xmlns:xs="http://www.w3.org/2001/XMLSchema">
   
   <xs:schema id="root">
@@ -4764,4 +4764,6 @@ Inputs: {1}
   <data name="ProductWarning_AudioConverted" xml:space="preserve"><value>Audio was reencoded for target compatibility and may have lossy changes. Output isolated; review its sound.</value></data>
   <data name="Repair_Outcome_warning_retained" xml:space="preserve"><value>Output was created and retained at the actual paths below. Some work remains incomplete; isolation is not confirmed for every output.</value></data>
   <data name="EditPage_ExportCleanupWarning" xml:space="preserve"><value>Export cleanup needs attention</value></data>
+  <data name="Queue_Filter_Issues.Text" xml:space="preserve"><value>Quarantined and failed</value></data>
+  <data name="Queue_ViewIssues.Content" xml:space="preserve"><value>View quarantined and failed</value></data>
 </root>

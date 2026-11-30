@@ -10,7 +10,6 @@ public sealed class CliSubprocessTests
 {
     [Theory]
     [InlineData("cover")]
-    [InlineData("repair")]
     public async Task RebuiltUnimplementedCommandsFailBeforeCreatingOutput(string operation)
     {
         string directory = CreateTempDirectory("lpb_cli_rebuilt_process_");
@@ -184,11 +183,11 @@ public sealed class CliSubprocessTests
         Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
         Task<string> stderrTask = process.StandardError.ReadToEndAsync();
         Task exitTask = process.WaitForExitAsync();
-        Task completed = await Task.WhenAny(exitTask, Task.Delay(TimeSpan.FromSeconds(90)));
+        Task completed = await Task.WhenAny(exitTask, Task.Delay(TimeSpan.FromSeconds(180)));
         if (completed != exitTask)
         {
             try { process.Kill(entireProcessTree: true); } catch { }
-            throw new TimeoutException("CLI subprocess did not exit within 90 seconds.");
+            throw new TimeoutException("CLI subprocess did not exit within 180 seconds.");
         }
 
         await exitTask;

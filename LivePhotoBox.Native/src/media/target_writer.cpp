@@ -66,6 +66,10 @@ struct lpb_target_writer_session {
     std::shared_ptr<lpb::media::compound_primary_proof> compound;
     std::array<uint8_t,32> fingerprint{};
     uint32_t state{},failure{};
+    bool content_rejected{};
+#if defined(LPB_NATIVE_TEST_HARNESS)
+    bool test_reject_content{};
+#endif
     bool release_requested{};
     uint32_t active_reads{};
     std::mutex stage_io;
@@ -687,6 +691,34 @@ lpb_result serialize_extended_primary(lpb_context* context,lpb_target_writer_ses
     return lpb::target::build_google_primary(context,primary,request,serialized,&session.comment_mapping);
 }
 lpb_result finish(lpb_context* context,const std::shared_ptr<lpb_target_writer_session>& session,lpb_result result) {
+    // Only a fully sealed candidate rejected by an explicit content check can
+    // survive. Recheck all source leases and the exact creating handles before
+    // exposing it through the separate, read-only candidate capability.
+    if (session->content_rejected &&
+        (result == LPB_RESULT_INVALID_ARGUMENT || result == LPB_RESULT_UNSUPPORTED)) {
+        std::string diagnostic;
+        { std::scoped_lock error_lock(context->error_mutex); diagnostic = context->last_error; }
+        auto safety = check_cancel(context);
+        if (safety == LPB_RESULT_OK) safety = revalidate(context, *session);
+        const auto sealed = [](windows_owned_output* file, const lpb_target_writer_output_v1& expected) {
+            lpb_file_identity actual{}; uint64_t size{}; std::array<uint8_t,32> hash{};
+            return file && expected.stage_id && expected.byte_length && file->capture_identity(actual) &&
+                identity_equal(actual, expected.identity) && file->size(size) && size == expected.byte_length &&
+                file->compute_sha256(hash.data()) && std::memcmp(hash.data(), expected.sha256, 32) == 0;
+        };
+        if (safety == LPB_RESULT_OK && sealed(session->stage.get(), session->output) &&
+            (!session->video_stage || sealed(session->video_stage.get(), session->video_output))) {
+            std::scoped_lock lock(context->plan_mutex);
+            if (!session->release_requested) {
+                session->state = 6U;
+                session->failure = 8U;
+                set_error(context, diagnostic.c_str());
+                return result;
+            }
+            safety = LPB_RESULT_CANCELLED;
+        }
+        result = safety == LPB_RESULT_OK ? LPB_RESULT_SOURCE_CHANGED : safety;
+    }
     std::scoped_lock lock(context->plan_mutex);
     if(session->release_requested&&result==LPB_RESULT_OK)result=LPB_RESULT_CANCELLED;
     if(result!=LPB_RESULT_OK && session->video_stage) {
@@ -766,17 +798,29 @@ lpb_result stage_pair(lpb_context* context,lpb_target_writer_session& s) {
         std::memcpy(output.request_fingerprint,s.fingerprint.data(),32);return true;
     };
     if(!write(image_out,0,s.stage,s.output)||!write(video_out,1,s.video_stage,s.video_output))return LPB_RESULT_INTERNAL_ERROR;
+#if defined(LPB_NATIVE_TEST_HARNESS)
+    if (s.test_reject_content) {
+        s.content_rejected = true;
+        set_error(context,"[TargetValidation] Test-injected complete-pair content rejection");
+        return LPB_RESULT_INVALID_ARGUMENT;
+    }
+#endif
     // Validator observes the two complete guarded outputs, not serializer state.
     lpb_source_media_facts facts{};facts.struct_size=sizeof(facts);
     const auto image_path=s.stage->path().u8string(),video_path=s.video_stage->path().u8string();
     const auto validation=lpb::media::inspect_source(context,reinterpret_cast<const char*>(image_path.c_str()),
         reinterpret_cast<const char*>(video_path.c_str()),&facts,nullptr,true);
-    if(validation!=LPB_RESULT_OK)return validation;
+    if(validation!=LPB_RESULT_OK) {
+        s.content_rejected = validation == LPB_RESULT_INVALID_ARGUMENT || validation == LPB_RESULT_UNSUPPORTED;
+        return validation;
+    }
     const auto protocol=s.request.target_profile==LPB_TARGET_APPLE?LPB_SOURCE_PROTOCOL_APPLE_LIVE_PHOTO:LPB_SOURCE_PROTOCOL_VIVO_LEGACY_DUAL;
+    if(std::memcmp(facts.primary_sha256,s.output.sha256,32)||std::memcmp(facts.secondary_sha256,s.video_output.sha256,32))
+        return LPB_RESULT_SOURCE_CHANGED;
     if(facts.protocol!=protocol||std::string_view(facts.pairing_identifier)!=s.pairing_id||
        static_cast<uint32_t>(facts.primary_image.container)!=s.artifacts[0].container||
-       !facts.primary_image.is_present||!facts.motion_video.is_present||!facts.has_secondary_source||
-       std::memcmp(facts.primary_sha256,s.output.sha256,32)||std::memcmp(facts.secondary_sha256,s.video_output.sha256,32)) {
+       !facts.primary_image.is_present||!facts.motion_video.is_present||!facts.has_secondary_source) {
+        s.content_rejected = true;
         set_error(context,"[TargetValidation] Complete pair protocol, identity or media roles differ");return LPB_RESULT_INVALID_ARGUMENT;
     }
     if(s.artifacts[0].container==LPB_IMAGE_CONTAINER_JPEG) {
@@ -785,11 +829,13 @@ lpb_result stage_pair(lpb_context* context,lpb_target_writer_session& s) {
         if(!length||length>image_out.size()||!lpb::media::observe_target_primary(
             std::span<const uint8_t>(image_out.data(),static_cast<size_t>(length)),primary,why)||
             (primary.singleton_mpf&&!primary.singleton_size_matches)) {
+            s.content_rejected = true;
             set_error(context,("[TargetValidation] Dual JPEG auxiliary/index extent differs: "+why).c_str());return LPB_RESULT_INVALID_ARGUMENT;
         }
     }
     isobmff_reader_observation observed;isobmff_reader_diagnostic diagnostic;
     if(!inspect_isobmff_reader(s.video_stage->reader(),true,observed,diagnostic)||observed.video_codec!=s.artifacts[1].video_codec) {
+        s.content_rejected = true;
         set_error(context,(std::string("[TargetValidation] Complete movie reader rejected: ")+diagnostic.detail+
             " offset="+std::to_string(diagnostic.offset)).c_str());return LPB_RESULT_INVALID_ARGUMENT;
     }
@@ -798,6 +844,7 @@ lpb_result stage_pair(lpb_context* context,lpb_target_writer_session& s) {
         const bool valid_cover=inspect_isobmff_still_image_time(video_out,present,cover);
         const bool sync=lpb::media::all_video_samples_sync(observed.moov_bytes);
         if(!valid_cover||!present||cover-s.request.cover_timestamp_us < -23||cover-s.request.cover_timestamp_us > 23||!sync) {
+            s.content_rejected = true;
             set_error(context,("[TargetValidation] Apple cover/sample mismatch: valid="+std::to_string(valid_cover)+
                 " present="+std::to_string(present)+" cover="+std::to_string(cover)+" expected="+
                 std::to_string(s.request.cover_timestamp_us)+" sync="+std::to_string(sync)).c_str());return LPB_RESULT_INVALID_ARGUMENT;
@@ -806,6 +853,7 @@ lpb_result stage_pair(lpb_context* context,lpb_target_writer_session& s) {
         bool has_frame=false,has_cover=false;int64_t frame=0,cover=0;
         if(!lpb::media::observe_vivo_source_positions(video_out,has_frame,frame,has_cover,cover)||
            !has_frame||has_cover||frame!=s.cover_frame) {
+            s.content_rejected = true;
             set_error(context,"[TargetValidation] Legacy vivo frame differs from requested cover");return LPB_RESULT_INVALID_ARGUMENT;
         }
     }
@@ -1123,8 +1171,8 @@ lpb_result LPB_CALL lpb_target_writer_stage_v1(lpb_context* context,lpb_target_w
         set_error(context,"Writer stage failed at exception boundary.");return LPB_RESULT_INTERNAL_ERROR;
     }
 }
-lpb_result LPB_CALL lpb_target_writer_get_outputs_v1(lpb_context* context,lpb_target_writer_plan* plan,
-    lpb_target_writer_output_v1* outputs,uint32_t capacity,uint32_t* count,lpb_target_writer_status_v1* status) {
+static lpb_result writer_get_outputs(lpb_context* context,lpb_target_writer_plan* plan,
+    lpb_target_writer_output_v1* outputs,uint32_t capacity,uint32_t* count,lpb_target_writer_status_v1* status, bool candidate) {
     if(count)*count=0;
     if(reentry(context))return LPB_RESULT_AUTHORITY_VIOLATION;
     lpb_context_operation operation(context);if(!operation.acquired())return LPB_RESULT_AUTHORITY_VIOLATION;
@@ -1133,7 +1181,7 @@ lpb_result LPB_CALL lpb_target_writer_get_outputs_v1(lpb_context* context,lpb_ta
         if(!count||!status||status->struct_size!=sizeof(*status)||status->version!=1||(capacity&&!outputs))return LPB_RESULT_INVALID_ARGUMENT;
         std::scoped_lock lock(context->plan_mutex);const auto session=find_locked(context,plan);
         if(!session)return LPB_RESULT_AUTHORITY_VIOLATION;
-        const uint32_t total=session->state==2&&!session->release_requested&&session->stage?(session->video_stage?2U:1U):0U;
+        const uint32_t total=session->state==(candidate?6U:2U)&&(!candidate||session->failure==8U)&&!session->release_requested&&session->stage?(session->video_stage?2U:1U):0U;
         *status={sizeof(*status),1,session->state,session->failure,session->request.target_profile,total,session->generation};
         *count=total;
         if(total&&capacity<total)return LPB_RESULT_BUFFER_TOO_SMALL;
@@ -1148,8 +1196,8 @@ lpb_result LPB_CALL lpb_target_writer_get_outputs_v1(lpb_context* context,lpb_ta
         return LPB_RESULT_OK;
     } catch(...) {return LPB_RESULT_INTERNAL_ERROR;}
 }
-lpb_result LPB_CALL lpb_target_writer_read_stage_v1(lpb_context* context,lpb_target_writer_plan* plan,
-    uint64_t stage,uint64_t offset,uint8_t* output,uint32_t capacity,uint32_t* count) {
+static lpb_result writer_read_stage(lpb_context* context,lpb_target_writer_plan* plan,
+    uint64_t stage,uint64_t offset,uint8_t* output,uint32_t capacity,uint32_t* count, bool candidate) {
     if(count)*count=0;
     if(reentry(context))return LPB_RESULT_AUTHORITY_VIOLATION;
     lpb_context_operation operation(context);if(!operation.acquired())return LPB_RESULT_AUTHORITY_VIOLATION;
@@ -1160,7 +1208,7 @@ lpb_result LPB_CALL lpb_target_writer_read_stage_v1(lpb_context* context,lpb_tar
         {
             std::scoped_lock lock(context->plan_mutex);session=find_locked(context,plan);
             if(!session)return LPB_RESULT_AUTHORITY_VIOLATION;
-            if(session->state!=2||session->release_requested||!session->stage)return LPB_RESULT_UNSUPPORTED;
+            if(session->state!=(candidate?6U:2U)||(candidate&&session->failure!=8U)||session->release_requested||!session->stage)return LPB_RESULT_UNSUPPORTED;
             if(stage!=session->output.stage_id&&(!session->video_stage||stage!=session->video_output.stage_id))return LPB_RESULT_AUTHORITY_VIOLATION;
             const auto& member=stage==session->output.stage_id?session->output:session->video_output;
             if(offset>member.byte_length||capacity>member.byte_length-offset)return LPB_RESULT_INVALID_ARGUMENT;
@@ -1191,6 +1239,22 @@ lpb_result LPB_CALL lpb_target_writer_read_stage_v1(lpb_context* context,lpb_tar
         return result;
     } catch(...) {return LPB_RESULT_INTERNAL_ERROR;}
 }
+lpb_result LPB_CALL lpb_target_writer_get_outputs_v1(lpb_context* context,lpb_target_writer_plan* plan,
+    lpb_target_writer_output_v1* outputs,uint32_t capacity,uint32_t* count,lpb_target_writer_status_v1* status) {
+    return writer_get_outputs(context,plan,outputs,capacity,count,status,false);
+}
+lpb_result LPB_CALL lpb_target_writer_get_candidates_v1(lpb_context* context,lpb_target_writer_plan* plan,
+    lpb_target_writer_output_v1* outputs,uint32_t capacity,uint32_t* count,lpb_target_writer_status_v1* status) {
+    return writer_get_outputs(context,plan,outputs,capacity,count,status,true);
+}
+lpb_result LPB_CALL lpb_target_writer_read_stage_v1(lpb_context* context,lpb_target_writer_plan* plan,
+    uint64_t stage,uint64_t offset,uint8_t* output,uint32_t capacity,uint32_t* count) {
+    return writer_read_stage(context,plan,stage,offset,output,capacity,count,false);
+}
+lpb_result LPB_CALL lpb_target_writer_read_candidate_v1(lpb_context* context,lpb_target_writer_plan* plan,
+    uint64_t stage,uint64_t offset,uint8_t* output,uint32_t capacity,uint32_t* count) {
+    return writer_read_stage(context,plan,stage,offset,output,capacity,count,true);
+}
 lpb_result LPB_CALL lpb_target_writer_release_v1(lpb_context* context,lpb_target_writer_plan* plan) {
     if(reentry(context))return LPB_RESULT_AUTHORITY_VIOLATION;
     lpb_context_operation operation(context);if(!operation.acquired())return LPB_RESULT_AUTHORITY_VIOLATION;
@@ -1210,3 +1274,15 @@ lpb_result LPB_CALL lpb_target_writer_release_v1(lpb_context* context,lpb_target
         return LPB_RESULT_OK;
     } catch(...) {return LPB_RESULT_INTERNAL_ERROR;}
 }
+
+#if defined(LPB_NATIVE_TEST_HARNESS)
+extern "C" LPB_API lpb_result LPB_CALL lpb_test_target_writer_reject_content(lpb_context* context, lpb_target_writer_plan* plan) {
+    lpb_context_operation operation(context);
+    if (!operation.acquired()) return LPB_RESULT_AUTHORITY_VIOLATION;
+    std::scoped_lock lock(context->plan_mutex);
+    const auto session = find_locked(context, plan);
+    if (!session || session->state != 0) return LPB_RESULT_AUTHORITY_VIOLATION;
+    session->test_reject_content = true;
+    return LPB_RESULT_OK;
+}
+#endif

@@ -64,11 +64,17 @@ bool observe_exif(std::span<const uint8_t> bytes,uint32_t& orientation,exif_obse
     }
     if(entry.tag==0x112){
      if(!image_ifds.count(offset))return false;
-     const uint32_t value=entry.type==3&&entry.count==1?u16(entry.absolute_pos+8):0;
-     if(value<1||value>8){
+     if((entry.type!=3&&entry.type!=4)||entry.count!=1){
       if(!allow_unknown_orientation)return false;
       if(offset==out.ifd0_offset)orientation=0;
-     }else if(offset==out.ifd0_offset)orientation=value;
+     }else{
+      const uint32_t raw=entry.type==4?u32(entry.absolute_pos+8):u16(entry.absolute_pos+8);
+      const uint32_t value=raw==0?1:raw;
+      if(value<1||value>8){
+       if(!allow_unknown_orientation)return false;
+       if(offset==out.ifd0_offset)orientation=0;
+      }else if(offset==out.ifd0_offset)orientation=value;
+     }
     }
     if(entry.tag==0x8769||entry.tag==0x8825||entry.tag==0xa005){
      if(entry.type!=4||entry.count!=1||entry.value_offset<8)return false;

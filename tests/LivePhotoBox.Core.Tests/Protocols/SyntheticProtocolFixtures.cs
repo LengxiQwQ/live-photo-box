@@ -19,6 +19,8 @@ internal static class SyntheticProtocolFixtures
         0x1C, 0x1C, 0x20, 0x24, 0x2E, 0x27, 0x20, 0x22, 0x2C, 0x23, 0x1C, 0x1C, 0x28, 0x37, 0x29, 0x2C,
         0x30, 0x31, 0x34, 0x34, 0x34, 0x1F, 0x27, 0x39, 0x3D, 0x38, 0x32, 0x3C, 0x2E, 0x33, 0x34, 0x32,
         0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x10, 0x00, 0x10, 0x01, 0x01, 0x11, 0x00, // SOF0 16x16
+        0xFF, 0xC4, 0x00, 0x1F, 0x00, 0x00, 0x01, 0x05, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, // DHT DC0
+        0xFF, 0xC4, 0x00, 0x1F, 0x10, 0x00, 0x01, 0x05, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, // DHT AC0
         0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00, // SOS
         0x7F, 0xFF, 0x00, 0x00, // Scan entropy data
         0xFF, 0xD9 // EOI
@@ -800,12 +802,26 @@ internal static class SyntheticProtocolFixtures
 
     public static void CreateVivoLegacyDualJpeg(string outputPath)
     {
-        byte[] jpeg = CreateJpegWithXmp("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"></x:xmpmeta>");
-        byte[] tail = Encoding.UTF8.GetBytes("vivo{\"com.android.camera.livephoto\":\"synthetic-vivo-id\"}cameralbum!");
+        byte[] jpeg = CreateJpegWithXmp("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" /></rdf:RDF></x:xmpmeta>");
+        string id = "synthetic-vivo-id";
+        byte[] idBytes = Encoding.UTF8.GetBytes(id);
+        string jsonStr = "{\"com.android.camera.livephoto\":\"" + id + "\"}";
+        byte[] jsonBytes = Encoding.UTF8.GetBytes(jsonStr);
+
+        using var ms = new MemoryStream();
+        ms.Write(Encoding.ASCII.GetBytes("vivo"));
+        ms.Write(jsonBytes);
+        WriteBe32(ms, (uint)jsonBytes.Length);
+        ms.Write(Encoding.ASCII.GetBytes("cameralbum!"));
+        uint recordLen = (uint)(19 + idBytes.Length);
+        WriteBe32(ms, recordLen);
+        ms.Write(idBytes);
+        ms.Write([0xFF, 0xFF, 0xFF, 0xFF]);
+        ms.Write([0x1B, 0x2A, 0x39, 0x48, 0x57, 0x66, 0x75, 0x84, 0x93, 0xA2, 0xB3]);
 
         using var fs = File.Create(outputPath);
         fs.Write(jpeg);
-        fs.Write(tail);
+        fs.Write(ms.ToArray());
     }
 
     public static void CreateVivoLegacyDualMp4(string outputPath)
@@ -1249,6 +1265,17 @@ internal static class SyntheticProtocolFixtures
         // moov box with meta, keys, and ilst
         using (var moovMs = new MemoryStream())
         {
+            byte[] mvhdPayload = new byte[100];
+            mvhdPayload[14] = 0x03; mvhdPayload[15] = 0xE8; // timescale = 1000
+            mvhdPayload[18] = 0x03; mvhdPayload[19] = 0xE8; // duration = 1000
+            mvhdPayload[21] = 1; // rate = 1.0
+            mvhdPayload[24] = 1; // volume = 1.0
+            mvhdPayload[37] = 1; // matrix
+            mvhdPayload[53] = 1; // matrix
+            mvhdPayload[68] = 0x40; // matrix
+            mvhdPayload[99] = 3; // next track id = 3
+            WriteBox(moovMs, "mvhd", mvhdPayload);
+
             using (var metaMs = new MemoryStream())
             {
                 // hdlr box

@@ -1932,7 +1932,7 @@ lpb_result convert_jpeg_gainmap_to_heic_auxiliary(lpb_context* context,
 
         primary_observation,gainmap_observation,mapped_metadata,image_error))
 
-        return fail(context,"[Unsupported] JPEG HDR ordinary metadata or container padding has no complete mapped image inventory.",LPB_RESULT_UNSUPPORTED);
+        return fail(context,("[Unsupported] JPEG HDR ordinary metadata or container padding has no complete mapped image inventory: " + image_error).c_str(),LPB_RESULT_UNSUPPORTED);
 
     if(!map_hdr_image_exif(context,mapped_metadata.primary_exif,primary_observation))
 

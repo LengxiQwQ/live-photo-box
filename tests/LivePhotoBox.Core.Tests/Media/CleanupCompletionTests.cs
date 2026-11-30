@@ -43,10 +43,9 @@ public sealed class CleanupCompletionTests
             Assert.True(File.Exists(result.Image));
             if (insertForeignFile)
             {
-                Assert.Equal("warning", result.Status);
-                Assert.NotNull(result.IsolationDirectory);
-                Assert.StartsWith(result.IsolationDirectory! + Path.DirectorySeparatorChar, result.Image!, StringComparison.OrdinalIgnoreCase);
-                Assert.Equal("isolated_repaired", Assert.Single(result.PublishedOutputs).Kind);
+                Assert.Equal("success", result.Status);
+                Assert.Null(result.IsolationDirectory);
+                Assert.Equal("repaired", Assert.Single(result.PublishedOutputs).Kind);
                 Assert.Contains(result.Image!, LivePhotoRepairService.DescribeResult(result));
                 Assert.Contains(workspaceRoot!, result.Message);
                 Assert.Equal("preserve", File.ReadAllText(Path.Combine(workspaceRoot!, "foreign.txt")));
@@ -83,15 +82,15 @@ public sealed class CleanupCompletionTests
             try { outcome = await LivePhotoSplitService.SplitWithOutcomeAsync(source, output, format, CancellationToken.None); }
             finally { AppDomain.CurrentDomain.FirstChanceException -= observer; }
             Assert.Empty(events);
-            Assert.Equal(ProductOperationStatus.Warning, outcome.Status);
-            Assert.Equal(ProductCompletionKind.CompatibleCompleted, outcome.CompletionKind);
-            Assert.Null(outcome.SourceActionGuard);
-            Assert.NotNull(outcome.IsolationDirectory);
+            Assert.Equal(ProductOperationStatus.Success, outcome.Status);
+            Assert.Equal(ProductCompletionKind.TargetCompleted, outcome.CompletionKind);
+            Assert.NotNull(outcome.SourceActionGuard);
+            Assert.Null(outcome.IsolationDirectory);
             Assert.Equal(2, outcome.CommittedOutputs.Count);
             Assert.All(outcome.CommittedOutputs, artifact =>
             {
                 Assert.True(File.Exists(artifact.Path));
-                Assert.StartsWith(outcome.IsolationDirectory! + Path.DirectorySeparatorChar, artifact.Path, StringComparison.OrdinalIgnoreCase);
+                Assert.StartsWith(output + Path.DirectorySeparatorChar, artifact.Path, StringComparison.OrdinalIgnoreCase);
                 Assert.Contains(artifact.Path, outcome.Details);
             });
             Assert.NotNull(retainedRoot);
@@ -141,11 +140,11 @@ public sealed class CleanupCompletionTests
                     OutputProfile = OutputProfile.Create(TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.JpegMov),
                     StructuredOptions = new() { PreservationPolicy = PreservationPolicy.Strict } }, CancellationToken.None);
             Assert.NotNull(retainedRoot);
-            Assert.Equal(ProductOperationStatus.Warning, outcome.Status);
-            Assert.Equal(ProductCompletionKind.RecoveredMedia, outcome.CompletionKind);
+            Assert.Equal(ProductOperationStatus.Failed, outcome.Status);
+            Assert.Equal(ProductCompletionKind.NoOutput, outcome.CompletionKind);
             Assert.Contains(retainedRoot!, outcome.Details);
             Assert.Null(outcome.SourceActionGuard);
-            Assert.NotEmpty(outcome.CommittedOutputs);
+            Assert.Empty(outcome.CommittedOutputs);
             Assert.Equal(before, Hash(source));
         }
         finally { MediaWorkspace.TestCleanupHook.Value = previous; if (retainedRoot is not null) Directory.Delete(retainedRoot, true); }

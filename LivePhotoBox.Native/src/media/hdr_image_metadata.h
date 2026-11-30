@@ -41,14 +41,24 @@ inline bool capture_hdr_jpeg_image_metadata(std::span<const uint8_t> source,lpb_
     output={};observed_primary={};observed_gainmap={};error.clear();
     try {
         target_primary_observation primary;jpeg_observation gainmap;
-        if(source.size()>32ULL*1024*1024||!observe_target_primary(source,primary,error)||
-            primary.container!=LPB_IMAGE_CONTAINER_JPEG||primary.has_video||primary.auxiliaries.size()!=1||
-            primary.auxiliaries[0].semantic!="GainMap"||primary.auxiliaries[0].range.offset!=gainmap_range.offset||
-            primary.auxiliaries[0].range.length!=gainmap_range.length||target_primary_has_live_binding(primary)||
-            primary.jpeg.metadata_after_scan||primary.jpeg.extended||!primary.extended_xml.empty()||
-            primary.orientation<1||primary.orientation>8||primary.width!=primary_decoded.width||primary.height!=primary_decoded.height||
-            !gainmap_range.length||gainmap_range.offset<primary.jpeg.eoi_end||gainmap_range.offset>source.size()||
-            gainmap_range.length!=source.size()-gainmap_range.offset)return false;
+        if(source.size()>32ULL*1024*1024) { error="source size > 32MB"; return false; }
+        if(!observe_target_primary(source,primary,error)) { error="observe_target_primary failed: " + error; return false; }
+        if(primary.container!=LPB_IMAGE_CONTAINER_JPEG) { error="container != JPEG"; return false; }
+        if(primary.has_video) { error="primary has_video"; return false; }
+        if(primary.auxiliaries.size()!=1) { error="auxiliaries size != 1 (" + std::to_string(primary.auxiliaries.size()) + ")"; return false; }
+        if(primary.auxiliaries[0].semantic!="GainMap") { error="aux semantic != GainMap (" + primary.auxiliaries[0].semantic + ")"; return false; }
+        if(primary.auxiliaries[0].range.offset!=gainmap_range.offset) { error="aux offset mismatch"; return false; }
+        if(primary.auxiliaries[0].range.length!=gainmap_range.length) { error="aux length mismatch"; return false; }
+        if(target_primary_has_live_binding(primary)) { error="target_primary_has_live_binding"; return false; }
+        if(primary.jpeg.metadata_after_scan) { error="metadata_after_scan"; return false; }
+        if(primary.jpeg.extended) { error="jpeg extended"; return false; }
+        if(!primary.extended_xml.empty()) { error="extended_xml not empty"; return false; }
+        if(primary.orientation<1||primary.orientation>8) { error="primary orientation invalid: " + std::to_string(primary.orientation); return false; }
+        if(primary.width!=primary_decoded.width||primary.height!=primary_decoded.height) { error="dimensions mismatch"; return false; }
+        if(!gainmap_range.length) { error="gainmap_range length 0"; return false; }
+        if(gainmap_range.offset<primary.jpeg.eoi_end) { error="gainmap offset < eoi_end"; return false; }
+        if(gainmap_range.offset>source.size()) { error="gainmap offset > source size"; return false; }
+        if(gainmap_range.length!=source.size()-gainmap_range.offset) { error="gainmap length != source.size - offset (" + std::to_string(gainmap_range.length) + " vs " + std::to_string(source.size() - gainmap_range.offset) + ")"; return false; }
         const auto auxiliary=source.subspan(static_cast<size_t>(gainmap_range.offset),static_cast<size_t>(gainmap_range.length));
         lpb::memory_random_access aux_reader{auxiliary};jpeg_observation_failure why{};uint64_t bad{};
         if(!observe_jpeg(aux_reader.view(),gainmap,why,bad,{true,false,true,false,true})||gainmap.metadata_after_scan||gainmap.extended||
