@@ -257,12 +257,12 @@ python scripts/testing/run-cli-integration-test.py
 <!-- INSIGHTS:START -->
 **📊 仓库流量**
 
-访问次数：**6,083** ｜ 不重复访客：**212**（近 14 天） ｜ 仓库克隆：**8,149** ｜ 不重复克隆：**174**（近 14 天）
+访问次数：**6,118** ｜ 不重复访客：**224**（近 14 天） ｜ 仓库克隆：**8,150** ｜ 不重复克隆：**166**（近 14 天）
 
-**热门来源（近 14 天）：** Google · github.com · Bing · noisedaohang.netlify.app · doubao.com · developer.huawei.com  
-**热门内容（近 14 天）：** releases/tag/v2.2.1 · releases · tree/master · README.md
+**热门来源（近 14 天）：** Google · github.com · Bing · noisedaohang.netlify.app · lengxiqwq.com · developer.huawei.com  
+**热门内容（近 14 天）：** releases/tag/v2.2.1 · releases · issues · tree/master
 
-> 数据开始：2026-08-02 · 最后更新：2026-11-29 (UTC+8)
+> 数据开始：2026-08-02 · 最后更新：2026-11-30 (UTC+8)
 <!-- INSIGHTS:END -->
 
 ---
