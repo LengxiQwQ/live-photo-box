@@ -29,8 +29,8 @@ namespace LivePhotoBox.Services
      */
     public static class ThumbnailService
     {
-        // Disabled at the user's request while they verify the scan workflow.
-        internal static bool IsLoadingEnabled { get; } = false;
+        // Re-enabled for GUI thumbnail and scan/scroll verification.
+        internal static bool IsLoadingEnabled { get; } = true;
         private static readonly ConcurrentDictionary<string, ImageSource> _thumbnailCache = new(StringComparer.OrdinalIgnoreCase);
         private static readonly ConcurrentDictionary<string, Task<ImageSource?>> _inflightLoads = new(StringComparer.OrdinalIgnoreCase);
         private static readonly SemaphoreSlim _loadLimiter = new(4, 4);
