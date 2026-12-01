@@ -32,7 +32,7 @@ if ($distinctImports.Count -ne $parsedImports.Count) {
     throw "The pinned video sidecar contains a duplicate PE import descriptor: $sidecar"
 }
 
-$allowedSystemImports = @('advapi32.dll', 'kernel32.dll', 'ncrypt.dll')
+$allowedSystemImports = @('advapi32.dll', 'kernel32.dll', 'ncrypt.dll', 'ole32.dll')
 $forbiddenCodecImport = $distinctImports | Where-Object {
     $_ -match '^(avcodec|avformat|avutil|swscale|x264|x265).*\.dll$'
 }

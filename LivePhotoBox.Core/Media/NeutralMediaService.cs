@@ -211,6 +211,7 @@ public sealed partial class NeutralMediaService : INeutralMediaService
                 TargetDirectory = workspace.RootDirectory, PreservationPolicy = preservationPolicy,
                 KeepVideoStabilizationEdges = requirement?.KeepVideoStabilizationEdges ?? false,
                 RequireAllIntra = requirement?.RequireAllIntra ?? false,
+                PreferHardwareAcceleration = requirement?.PreferHardwareAcceleration ?? false,
                 TrustedSourceFacts = new VideoConversionSourceFacts
                 {
                     Container = companionFacts.Container, Codec = companionFacts.Codec,
@@ -520,6 +521,7 @@ public sealed partial class NeutralMediaService : INeutralMediaService
                     TargetFps = requirement.TargetFps ?? 0,
                     KeepVideoStabilizationEdges = requirement.KeepVideoStabilizationEdges,
                     RequireAllIntra = requirement.RequireAllIntra,
+                    PreferHardwareAcceleration = requirement.PreferHardwareAcceleration,
                     PreservationPolicy = preservationPolicy,
                     TrustedSourceFacts = new VideoConversionSourceFacts
                     {

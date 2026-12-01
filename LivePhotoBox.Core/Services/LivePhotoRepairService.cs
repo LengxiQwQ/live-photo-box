@@ -688,7 +688,8 @@ namespace LivePhotoBox.Services
             if (before.Codec is not (VideoCodec.H264 or VideoCodec.Hevc))
                 return new(null, new NotSupportedException("Video rotation requires an H.264 or HEVC input."));
             var attempt = await NativeMediaService.TranscodeVideoAttemptAsync(
-                source, staged, before.Container, before.Codec, 18, token, PreservationPolicy.BestEffort, repairOrientation: true);
+                source, staged, before.Container, before.Codec, 18, token, PreservationPolicy.BestEffort,
+                repairOrientation: true, preferHardware: HardwareService.ShouldPreferHardwareAcceleration());
             if (token.IsCancellationRequested || attempt.ResultCode == NativeResult.Cancelled)
                 return new(null, new OperationCanceledException(token));
             if (!attempt.Succeeded)

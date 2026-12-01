@@ -561,6 +561,7 @@ namespace LivePhotoBox.ViewModels
             if (lower.Contains("amf")) return "AMF";
             if (lower.Contains("qsv")) return "QSV";
             if (lower.Contains("vaapi")) return "VAAPI";
+            if (lower.EndsWith("_mf")) return "Media Foundation GPU";
             return "GPU";
         }
 

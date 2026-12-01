@@ -103,6 +103,7 @@ if ($WorkspaceRootOverride) { $workspaceRoot = [System.IO.Path]::GetFullPath($Wo
 $buildInfoPath = Join-Path $projectRoot 'build\native\video\backend-build.json'
 $dependencyManifest = Join-Path $projectRoot 'build\native\video\dependencies\vcpkg.json'
 $sourceArchive = Join-Path $projectRoot 'artifacts\cache\downloads\ffmpeg-n9.0.1.tar.gz'
+$ffnvcodecArchive = Join-Path $projectRoot 'artifacts\cache\downloads\nv-codec-headers-n12.1.14.1.tar.gz'
 $x264SourceArchive = Join-Path $projectRoot 'artifacts\cache\downloads\x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.gz'
 $x264ArchiveName = 'videolan-x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.gz'
 $x264ArchiveSha512 = 'BFAC118DA55DA2FCC4587B17A3184D9ED70D6E03188BC0497F5922DF22B5685FA49FA4325F9C5196C76D03E6E3F56D5906475C540D0DF7E1739DC4182816EEBE'
@@ -135,6 +136,30 @@ $archiveSha512 = Get-LocalFileHash -LiteralPath $sourceArchive -Algorithm SHA512
 if ($archiveSha256 -ne $buildInfo.source.archiveSha256 -or
     $archiveSha512 -ne $buildInfo.source.vcpkgPortArchiveSha512) {
     throw "Pinned FFmpeg archive hash mismatch (SHA-256=$archiveSha256; SHA-512=$archiveSha512)."
+}
+if (-not $buildInfo.ffnvcodec -or $buildInfo.ffnvcodec.version -ne '12.1.14.1' -or
+    -not (Test-Path -LiteralPath $ffnvcodecArchive -PathType Leaf)) {
+    throw "Pinned nv-codec-headers source archive is missing: $ffnvcodecArchive"
+}
+$ffnvcodecArchiveSha256 = Get-LocalFileHash -LiteralPath $ffnvcodecArchive -Algorithm SHA256
+if ($ffnvcodecArchiveSha256 -ne $buildInfo.ffnvcodec.archiveSha256) {
+    throw "Pinned nv-codec-headers archive hash mismatch (SHA-256=$ffnvcodecArchiveSha256)."
+}
+$ffnvcodecRoot = Join-Path $workspaceRoot 'nv-codec-headers-n12.1.14.1'
+$ffnvcodecInclude = Join-Path $ffnvcodecRoot 'include'
+if (-not (Test-Path -LiteralPath (Join-Path $ffnvcodecInclude 'ffnvcodec\nvEncodeAPI.h') -PathType Leaf)) {
+    $ffnvcodecStage = Join-Path $workspaceRoot 'nv-codec-headers-stage'
+    if (Test-Path -LiteralPath $ffnvcodecStage) { Remove-Item -LiteralPath $ffnvcodecStage -Recurse -Force }
+    New-Item -ItemType Directory -Path $ffnvcodecStage -Force | Out-Null
+    & tar -xzf $ffnvcodecArchive -C $ffnvcodecStage
+    if ($LASTEXITCODE -ne 0) { throw "Failed to extract pinned nv-codec-headers archive: $ffnvcodecArchive" }
+    $extractedFfnv = Join-Path $ffnvcodecStage 'nv-codec-headers-n12.1.14.1'
+    if (-not (Test-Path -LiteralPath (Join-Path $extractedFfnv 'include\ffnvcodec\nvEncodeAPI.h') -PathType Leaf)) {
+        throw "Extracted nv-codec-headers archive did not contain include/ffnvcodec/nvEncodeAPI.h."
+    }
+    if (Test-Path -LiteralPath $ffnvcodecRoot) { Remove-Item -LiteralPath $ffnvcodecRoot -Recurse -Force }
+    Move-Item -LiteralPath $extractedFfnv -Destination $ffnvcodecRoot
+    Remove-Item -LiteralPath $ffnvcodecStage -Recurse -Force
 }
 
 $x265OverlayRoot = Join-Path $projectRoot $x265Profile.overlayPortPath
@@ -403,7 +428,7 @@ if (Test-Path -LiteralPath $buildRoot) {
         $featureConfig = Join-Path $buildRoot 'src\ffbuild\config.mak'
         if (-not (Test-Path -LiteralPath $featureConfig -PathType Leaf)) { throw "Missing recorded FFmpeg feature configuration: $featureConfig" }
         $featureText = Get-Content -LiteralPath $featureConfig -Raw
-        foreach ($requiredFeature in @('CONFIG_AAC_ENCODER','CONFIG_PCM_S16LE_DECODER','CONFIG_PCM_S24LE_DECODER')) {
+        foreach ($requiredFeature in @('CONFIG_AAC_ENCODER','CONFIG_PCM_S16LE_DECODER','CONFIG_PCM_S24LE_DECODER','CONFIG_H264_NVENC_ENCODER','CONFIG_HEVC_NVENC_ENCODER','CONFIG_H264_MF_ENCODER','CONFIG_HEVC_MF_ENCODER')) {
             if ($featureText -notmatch "(?m)^$requiredFeature=yes$") { throw "Existing FFmpeg build lacks required feature $requiredFeature; use a new BuildId." }
         }
         $alreadyBuilt = $true
@@ -418,7 +443,9 @@ if (Test-Path -LiteralPath $buildRoot) {
         foreach ($requiredSetting in @(
                 '^CONFIG_LIBX264=yes$', '^CONFIG_LIBX265=yes$', '^CONFIG_AVFORMAT=yes$',
                 '^CONFIG_AVCODEC=yes$', '^CONFIG_AVUTIL=yes$', '^CONFIG_SWSCALE=yes$',
-                '^CONFIG_AAC_ENCODER=yes$', '^CONFIG_PCM_S16LE_DECODER=yes$', '^CONFIG_PCM_S24LE_DECODER=yes$')) {
+                '^CONFIG_AAC_ENCODER=yes$', '^CONFIG_PCM_S16LE_DECODER=yes$', '^CONFIG_PCM_S24LE_DECODER=yes$',
+                '^CONFIG_H264_NVENC_ENCODER=yes$', '^CONFIG_HEVC_NVENC_ENCODER=yes$',
+                '^CONFIG_H264_MF_ENCODER=yes$', '^CONFIG_HEVC_MF_ENCODER=yes$')) {
             if ($configuredText -notmatch "(?m)$requiredSetting") {
                 throw "Existing FFmpeg configure output is not the frozen P5-R5 feature set: $requiredSetting"
             }
@@ -482,10 +509,6 @@ if (-not $alreadyBuilt) {
         return $normalized
     }
     function Quote-Bash([string]$Value) { return "'" + ($Value -replace "'", "'\\''") + "'" }
-    $env:PKG_CONFIG_PATH = @(
-        (ConvertTo-MsysPath (Join-Path $codecPrefix 'lib\pkgconfig')),
-        (ConvertTo-MsysPath (Join-Path $codecPrefix 'share\pkgconfig'))) -join ':'
-
     $bashSource = ConvertTo-BashPath $buildSource
     # FFmpeg expands compiler flags as shell words and emits Make paths without
     # escaping spaces. Build in-tree and use paths relative to src, including
@@ -493,6 +516,20 @@ if (-not $alreadyBuilt) {
     $sourceUri = [Uri]((ConvertTo-BashPath $buildSource).TrimEnd('/') + '/')
     $bashPrefix = [Uri]::UnescapeDataString($sourceUri.MakeRelativeUri([Uri](ConvertTo-BashPath $prefix)).ToString())
     $bashCodecPrefix = [Uri]::UnescapeDataString($sourceUri.MakeRelativeUri([Uri](ConvertTo-BashPath $codecPrefix)).ToString())
+    $bashFfnvcodecInclude = [Uri]::UnescapeDataString($sourceUri.MakeRelativeUri([Uri](ConvertTo-BashPath $ffnvcodecInclude)).ToString())
+    $ffnvcodecPkgConfigDir = Join-Path $buildRoot 'ffnvcodec-pkgconfig'
+    New-Item -ItemType Directory -Path $ffnvcodecPkgConfigDir -Force | Out-Null
+    $ffnvcodecPcContent = @(
+        'Name: ffnvcodec',
+        'Description: FFmpeg version of Nvidia Codec SDK headers',
+        'Version: 12.1.14.1',
+        "Cflags: -I$bashFfnvcodecInclude"
+    ) -join "`n"
+    [System.IO.File]::WriteAllText((Join-Path $ffnvcodecPkgConfigDir 'ffnvcodec.pc'), $ffnvcodecPcContent + "`n", [System.Text.UTF8Encoding]::new($false))
+    $env:PKG_CONFIG_PATH = @(
+        (ConvertTo-MsysPath $ffnvcodecPkgConfigDir),
+        (ConvertTo-MsysPath (Join-Path $codecPrefix 'lib\pkgconfig')),
+        (ConvertTo-MsysPath (Join-Path $codecPrefix 'share\pkgconfig'))) -join ':'
     $bashToolPath = @(
         (ConvertTo-MsysPath $clDirectory),
         (ConvertTo-MsysPath $rcDirectory),
@@ -505,9 +542,10 @@ if (-not $alreadyBuilt) {
         '--disable-programs', '--disable-doc', '--disable-debug', '--disable-autodetect', '--disable-network',
         '--disable-avdevice', '--disable-avfilter', '--disable-swresample',
         '--enable-avutil', '--enable-avcodec', '--enable-avformat', '--enable-swscale', '--enable-gpl',
-        '--enable-libx264', '--enable-libx265', '--enable-protocol=file', '--enable-demuxer=mov',
+        '--enable-libx264', '--enable-libx265', '--enable-ffnvcodec', '--enable-nvenc', '--enable-d3d11va', '--enable-mediafoundation',
+        '--enable-protocol=file', '--enable-demuxer=mov',
         '--enable-muxer=mov,mp4', '--enable-decoder=h264,hevc,aac,pcm_s16le,pcm_s24le', '--enable-parser=h264,hevc,aac',
-        '--enable-encoder=libx264,libx265,aac', '--enable-bsf=aac_adtstoasc', '--enable-runtime-cpudetect',
+        '--enable-encoder=libx264,libx265,aac,h264_nvenc,hevc_nvenc,h264_mf,hevc_mf', '--enable-bsf=aac_adtstoasc', '--enable-runtime-cpudetect',
         '--enable-w32threads', '--target-os=win32', '--cc=cl.exe', '--host-cc=cl.exe', '--cxx=cl.exe',
         '--windres=rc.exe', '--ld=link.exe', "--ar=$(Quote-Bash 'ar-lib lib.exe')", "--ranlib=$(Quote-Bash ':')",
         "--pkg-config=$(Quote-Bash ([IO.Path]::GetFileName($pkgConfig)))", "--pkg-config-flags=$(Quote-Bash "--static --define-variable=prefix=$bashCodecPrefix")",

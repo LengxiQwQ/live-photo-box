@@ -588,7 +588,9 @@ namespace LivePhotoBox.Services
 
                     { UnspecifiedImageOrientationHandling = orientationHandling,
 
-                      KeepVideoStabilizationEdges = options.KeepVideoStabilizationEdges || options.StructuredOptions.KeepVideoStabilizationEdges };
+                      KeepVideoStabilizationEdges = options.KeepVideoStabilizationEdges || options.StructuredOptions.KeepVideoStabilizationEdges,
+
+                      PreferHardwareAcceleration = HardwareService.ShouldPreferHardwareAcceleration() };
 
 
 

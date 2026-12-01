@@ -15,7 +15,8 @@ lpb_result transcode_video_file(
     lpb_video_backend_diagnostics* out_diagnostics,
     lpb_video_preservation_result_v1* out_preservation,
     lpb_video_preservation_result_v2* out_complete_proof, bool repair_orientation,
-    bool display_area_policy, bool keep_stabilization_edges, bool all_intra) noexcept
+    bool display_area_policy, bool keep_stabilization_edges, bool all_intra,
+    bool prefer_hardware) noexcept
 {
     set_backend_diagnostics(out_diagnostics, LPB_VIDEO_BACKEND_UNKNOWN, LPB_VIDEO_HARDWARE_UNKNOWN,
         false, "", "No backend selected.");
@@ -181,8 +182,19 @@ lpb_result transcode_video_file(
         if(audio_inventory.other_audio_tracks)owner=video_conversion_owner::minimal_libav_sidecar;
     }
     bool mf_fallback = false;
+    bool hw_fallback_occurred = false;
+    bool active_hardware_used = false;
     mf_deployment_probe deployment{};
     isobmff_video_presentation_timeline fallback_source_timeline{};
+    if (prefer_hardware && owner == video_conversion_owner::media_foundation_software &&
+        target_codec == LPB_VIDEO_CODEC_H264) {
+        uint32_t compiled_hw = 0U;
+        uint32_t available_hw = 0U;
+        if (probe_video_sidecar_hardware(compiled_hw, available_hw) &&
+            (available_hw & (LPB_VIDEO_HW_ENCODER_H264_NVENC | LPB_VIDEO_HW_ENCODER_H264_MF)) != 0U) {
+            owner = video_conversion_owner::minimal_libav_sidecar;
+        }
+    }
     if (owner == video_conversion_owner::media_foundation_software &&
         target_codec == LPB_VIDEO_CODEC_H264) {
         deployment = probe_software_video_encoder(context, target_codec);
@@ -205,13 +217,20 @@ lpb_result transcode_video_file(
     }
     const auto set_sidecar_diagnostics = [&](const char* identity, const char* detail) noexcept {
         char reason[128]{};
+        const bool fallback_flag = mf_fallback || hw_fallback_occurred;
+        const lpb_video_hardware_mode hw_mode = active_hardware_used
+            ? LPB_VIDEO_HARDWARE_ACCELERATED
+            : LPB_VIDEO_HARDWARE_SOFTWARE_FORCED;
         if (mf_fallback) {
             std::snprintf(reason, sizeof(reason), "%s controlled x264 route; %s",
                 deployment.state == mf_deployment_state::component_missing ? "MFComponentMissing:" : "MFH264EncoderAbsent:",
                 detail != nullptr ? detail : "");
+        } else if (hw_fallback_occurred) {
+            std::snprintf(reason, sizeof(reason), "HardwareFallback: CPU software retry succeeded; %s",
+                detail != nullptr ? detail : "");
         }
         set_backend_diagnostics(out_diagnostics, LPB_VIDEO_BACKEND_MINIMAL_LIBAV,
-            LPB_VIDEO_HARDWARE_SOFTWARE_FORCED, mf_fallback, identity, mf_fallback ? reason : detail);
+            hw_mode, fallback_flag, identity, fallback_flag ? reason : detail);
     };
 
     // Only an explicit Copy request selects the project-owned stream remux.
@@ -386,138 +405,189 @@ lpb_result transcode_video_file(
             return LPB_RESULT_INTERNAL_ERROR;
         };
 
-        if (!stage_a.create(p_out, L"lpb-video-sidecar-stage-a", L".tmp", true)) {
-            return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
-                "Cannot create an owned staging object for the preservation-critical sidecar conversion.");
-        }
-
-        const auto bridge = run_video_sidecar_transcode(
-            context, semantic_reader, stage_a, sidecar_container, target_codec, crf,
-            has_mebx,
-            semantic_profile,
-            compatible_profile, all_intra, all_intra, reflection, display_area_policy, keep_stabilization_edges);
-        if (bridge.native_result != LPB_RESULT_OK) {
-            const auto& failed_sidecar = bridge.sidecar_result;
-            const bool sidecar_missing = std::strncmp(bridge.reason.data(), "BackendUnavailable:",
-                sizeof("BackendUnavailable:") - 1U) == 0;
-            char failure_identity[64]{};
-            if (sidecar_identity('s', sidecar_missing ? "np" :
-                    (failed_sidecar.library_version[0] == '\0' ? "?" : failed_sidecar.library_version),
-                    failed_sidecar.encoder_name[0] == '\0' ? "na" : failed_sidecar.encoder_name,
-                    semantic_profile, nullptr, failure_identity, sizeof(failure_identity))) {
-                set_sidecar_diagnostics(failure_identity, mf_fallback ? "Selected attempt failed; no retry." :
-                    "minimal-libav selected from the Native preservation profile; no fallback.");
-            }
-            return fail_sidecar(bridge.native_result, bridge.reason.data());
-        }
-        if (lpb_context_check_cancelled(context) == LPB_RESULT_CANCELLED) {
-            return fail_sidecar(LPB_RESULT_CANCELLED, "Video sidecar conversion was cancelled before Native post-validation.");
-        }
-
-        const auto& sidecar_facts = bridge.sidecar_result;
-        char candidate_identity[64]{};
-        if (!sidecar_identity('c', sidecar_facts.library_version, sidecar_facts.encoder_name,
-                semantic_profile, nullptr, candidate_identity, sizeof(candidate_identity))) {
-            return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
-                "Native could not encode bounded minimal-libav candidate diagnostics.");
-        }
-        set_sidecar_diagnostics(candidate_identity, mf_fallback ? "Stage A candidate; no retry." :
-            "minimal-libav Stage A candidate; no fallback.");
-
-        lpb_video_item_facts stage_a_facts{};
-        stage_a_facts.struct_size = sizeof(stage_a_facts);
-        const lpb::random_access_reader stage_a_reader = stage_a.reader();
-        isobmff_video_profile stage_a_profile{};
-        video_profile_failure stage_a_profile_failure{};
-        video_profile_diagnostic stage_a_profile_diagnostic{};
-        uint64_t stage_a_size = 0U;
-        const bool stage_a_ready = stage_a.ready_to_consume() &&
-            stage_a.size(stage_a_size) && stage_a_size > 0U;
-        const lpb_result stage_a_probe_result = stage_a_ready
-            ? probe_video_reader(context, stage_a_reader, &stage_a_facts)
-            : LPB_RESULT_INTERNAL_ERROR;
-        const bool stage_a_profile_inspected = stage_a_ready &&
-            stage_a_probe_result == LPB_RESULT_OK &&
-            inspect_isobmff_video_profile(stage_a_reader, stage_a_profile, stage_a_profile_failure,
-                &stage_a_profile_diagnostic);
-        if (!stage_a_ready || stage_a_probe_result != LPB_RESULT_OK) {
-            return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
-                "Minimal-libav Stage A failed Native pre-publication container/profile validation.");
-        }
-        if (!stage_a_profile_inspected) {
-            if (target_codec == LPB_VIDEO_CODEC_H264 &&
-                semantic_profile.classification == video_profile_class::preservation_critical) {
-                return fail_sidecar(LPB_RESULT_INVALID_ARGUMENT,
-                    "Unsupported: Native cannot verify that minimal-libav H.264 output preserves the required HDR profile; no Media Foundation retry.");
-            }
-            char message[256]{};
-            std::snprintf(message, sizeof(message),
-                "OutputValidation: minimal-libav Stage A profile rejected (failure=%u, diagnostic=%u); no fallback.",
-                static_cast<unsigned>(stage_a_profile_failure), static_cast<unsigned>(stage_a_profile_diagnostic));
-            return fail_sidecar(LPB_RESULT_INTERNAL_ERROR, message);
-        }
-
-        if (!sidecar_identity('c', sidecar_facts.library_version, sidecar_facts.encoder_name,
-                semantic_profile, &stage_a_profile, candidate_identity, sizeof(candidate_identity))) {
-            return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
-                "Native could not encode bounded minimal-libav Stage A profile diagnostics.");
-        }
-        set_sidecar_diagnostics(candidate_identity, mf_fallback ? "Stage A profile inspected; no retry." :
-            "minimal-libav Stage A profile inspected; no fallback.");
-
-        const uint32_t stage_a_profile_depth = std::min<uint32_t>(
-            stage_a_profile.bit_depth_luma, stage_a_profile.bit_depth_chroma);
-        const int32_t stage_a_expected_range = stage_a_profile.full_range != 0U ? 2 : 1;
-        std::vector<uint8_t> stage_a_bytes;
-        if (!read_all_bytes(stage_a_reader, stage_a_bytes)) {
-            return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
-                "Minimal-libav Stage A could not be re-read.");
-        }
-        if (mf_fallback) {
-            isobmff_video_presentation_timeline timeline{};
-            uint32_t failed_frame = 0U;
-            if (!inspect_isobmff_video_presentation_timeline(stage_a_bytes, timeline) ||
-                !presentation_timing_within_source_frame_intervals(fallback_source_timeline, timeline, failed_frame))
-                return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
-                    "OutputValidation: controlled H264 Stage A failed exact source-frame interval timing; no retry.");
-        }
         const bool rotated = (target_codec != LPB_VIDEO_CODEC_COPY) && (src_facts.rotation_degrees != 0 || reflection);
         const uint32_t frame_w = src_facts.width - (display_area_policy && !keep_stabilization_edges ? display_geometry.left + display_geometry.right : 0);
         const uint32_t frame_h = src_facts.height - (display_area_policy && !keep_stabilization_edges ? display_geometry.top + display_geometry.bottom : 0);
         const uint32_t expected_w = rotated && (src_facts.rotation_degrees == 90 || src_facts.rotation_degrees == 270) ? frame_h : frame_w;
         const uint32_t expected_h = rotated && (src_facts.rotation_degrees == 90 || src_facts.rotation_degrees == 270) ? frame_w : frame_h;
         const int32_t expected_rot = rotated ? 0 : src_facts.rotation_degrees;
-        const bool stage_a_profile_valid =
-            stage_a_facts.container == sidecar_container &&
-            (target_codec == LPB_VIDEO_CODEC_COPY ? (stage_a_facts.codec == src_facts.codec) : (stage_a_facts.codec == target_codec)) &&
-            stage_a_facts.width == sidecar_facts.output_width && stage_a_facts.height == sidecar_facts.output_height &&
-            stage_a_facts.width == expected_w && stage_a_facts.height == expected_h &&
-            stage_a_facts.rotation_degrees == expected_rot &&
-            (compatible_profile || stage_a_facts.has_audio == src_facts.has_audio) &&
-            stage_a_profile.classification == expected_profile.classification &&
-            stage_a_profile.bit_depth_luma == expected_profile.bit_depth_luma &&
-            stage_a_profile.bit_depth_chroma == expected_profile.bit_depth_chroma &&
-            stage_a_profile.chroma_format == expected_profile.chroma_format &&
-            sidecar_facts.output_pixel_depth == stage_a_profile_depth &&
-            stage_a_profile.color_primaries == expected_profile.color_primaries &&
-            stage_a_profile.transfer_characteristics == expected_profile.transfer_characteristics &&
-            stage_a_profile.matrix_coefficients == expected_profile.matrix_coefficients &&
-            stage_a_profile.full_range_known != 0U && expected_profile.full_range_known != 0U &&
-            stage_a_profile.full_range == expected_profile.full_range &&
-            sidecar_facts.color_range == stage_a_expected_range &&
-            sidecar_facts.color_primaries == stage_a_profile.color_primaries &&
-            sidecar_facts.color_transfer == stage_a_profile.transfer_characteristics &&
-            sidecar_facts.color_matrix == stage_a_profile.matrix_coefficients &&
-            sidecar_facts.output_bytes == stage_a_size && sidecar_facts.video_frames > 0U &&
-            (src_facts.has_audio == 0 || sidecar_facts.audio_packets > 0U || compatible_profile);
-        if (!stage_a_profile_valid) {
-            if (target_codec == LPB_VIDEO_CODEC_H264) {
-                return fail_sidecar(LPB_RESULT_INVALID_ARGUMENT,
-                    "Unsupported: minimal-libav H.264 output did not preserve the required HDR codec, depth, CICP/range, audio, or orientation facts; no Media Foundation retry.");
+
+        video_sidecar_bridge_result bridge{};
+        lpb_video_item_facts stage_a_facts{};
+        isobmff_video_profile stage_a_profile{};
+        std::vector<uint8_t> stage_a_bytes;
+        lpb::random_access_reader stage_a_reader{};
+        char candidate_identity[64]{};
+
+        bool attempt_hardware = prefer_hardware && (target_codec != LPB_VIDEO_CODEC_COPY);
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            const auto retry_on_cpu_if_hardware = [&]() noexcept -> bool {
+                if (attempt != 0 || !attempt_hardware) return false;
+                if (!stage_a.abort_and_confirm()) return false;
+                attempt_hardware = false;
+                hw_fallback_occurred = true;
+                active_hardware_used = false;
+                return true;
+            };
+
+            if (!stage_a.create(p_out, L"lpb-video-sidecar-stage-a", L".tmp", true)) {
+                return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
+                    "Cannot create an owned staging object for the preservation-critical sidecar conversion.");
             }
-            return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
-                "Minimal-libav Stage A did not preserve the requested codec, container, depth, CICP/range, audio, or orientation facts.");
+
+            bridge = run_video_sidecar_transcode(
+                context, semantic_reader, stage_a, sidecar_container, target_codec, crf,
+                has_mebx,
+                semantic_profile,
+                compatible_profile, all_intra, all_intra, reflection, display_area_policy, keep_stabilization_edges,
+                attempt_hardware);
+            active_hardware_used = bridge.used_hardware;
+            if (lpb_context_check_cancelled(context) == LPB_RESULT_CANCELLED || bridge.native_result == LPB_RESULT_CANCELLED) {
+                return fail_sidecar(LPB_RESULT_CANCELLED,
+                    bridge.native_result == LPB_RESULT_CANCELLED
+                        ? bridge.reason.data()
+                        : "Video sidecar conversion was cancelled before Native post-validation.");
+            }
+            if (bridge.native_result != LPB_RESULT_OK) {
+                const auto& failed_sidecar = bridge.sidecar_result;
+                const bool sidecar_missing = std::strncmp(bridge.reason.data(), "BackendUnavailable:",
+                    sizeof("BackendUnavailable:") - 1U) == 0;
+                if (!sidecar_missing && retry_on_cpu_if_hardware()) {
+                    continue;
+                }
+                char failure_identity[64]{};
+                if (sidecar_identity('s', sidecar_missing ? "np" :
+                        (failed_sidecar.library_version[0] == '\0' ? "?" : failed_sidecar.library_version),
+                        failed_sidecar.encoder_name[0] == '\0' ? "na" : failed_sidecar.encoder_name,
+                        semantic_profile, nullptr, failure_identity, sizeof(failure_identity))) {
+                    set_sidecar_diagnostics(failure_identity, mf_fallback ? "Selected attempt failed; no retry." :
+                        "minimal-libav selected from the Native preservation profile; no fallback.");
+                }
+                return fail_sidecar(bridge.native_result, bridge.reason.data());
+            }
+
+            const auto& sidecar_facts_try = bridge.sidecar_result;
+            if (!sidecar_identity('c', sidecar_facts_try.library_version, sidecar_facts_try.encoder_name,
+                    semantic_profile, nullptr, candidate_identity, sizeof(candidate_identity))) {
+                return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
+                    "Native could not encode bounded minimal-libav candidate diagnostics.");
+            }
+            set_sidecar_diagnostics(candidate_identity, mf_fallback ? "Stage A candidate; no retry." :
+                "minimal-libav Stage A candidate; no fallback.");
+
+            stage_a_facts = {};
+            stage_a_facts.struct_size = sizeof(stage_a_facts);
+            stage_a_reader = stage_a.reader();
+            stage_a_profile = {};
+            video_profile_failure stage_a_profile_failure{};
+            video_profile_diagnostic stage_a_profile_diagnostic{};
+            uint64_t stage_a_size = 0U;
+            const bool stage_a_ready = stage_a.ready_to_consume() &&
+                stage_a.size(stage_a_size) && stage_a_size > 0U;
+            const lpb_result stage_a_probe_result = stage_a_ready
+                ? probe_video_reader(context, stage_a_reader, &stage_a_facts)
+                : LPB_RESULT_INTERNAL_ERROR;
+            const bool stage_a_profile_inspected = stage_a_ready &&
+                stage_a_probe_result == LPB_RESULT_OK &&
+                inspect_isobmff_video_profile(stage_a_reader, stage_a_profile, stage_a_profile_failure,
+                    &stage_a_profile_diagnostic);
+            if (!stage_a_ready || stage_a_probe_result != LPB_RESULT_OK) {
+                if (bridge.used_hardware && retry_on_cpu_if_hardware()) continue;
+                return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
+                    "Minimal-libav Stage A failed Native pre-publication container/profile validation.");
+            }
+            if (!stage_a_profile_inspected) {
+                if (bridge.used_hardware && retry_on_cpu_if_hardware()) continue;
+                if (target_codec == LPB_VIDEO_CODEC_H264 &&
+                    semantic_profile.classification == video_profile_class::preservation_critical) {
+                    return fail_sidecar(LPB_RESULT_INVALID_ARGUMENT,
+                        "Unsupported: Native cannot verify that minimal-libav H.264 output preserves the required HDR profile; no Media Foundation retry.");
+                }
+                char message[256]{};
+                std::snprintf(message, sizeof(message),
+                    "OutputValidation: minimal-libav Stage A profile rejected (failure=%u, diagnostic=%u); no fallback.",
+                    static_cast<unsigned>(stage_a_profile_failure), static_cast<unsigned>(stage_a_profile_diagnostic));
+                return fail_sidecar(LPB_RESULT_INTERNAL_ERROR, message);
+            }
+
+            if (!sidecar_identity('c', sidecar_facts_try.library_version, sidecar_facts_try.encoder_name,
+                    semantic_profile, &stage_a_profile, candidate_identity, sizeof(candidate_identity))) {
+                return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
+                    "Native could not encode bounded minimal-libav Stage A profile diagnostics.");
+            }
+            set_sidecar_diagnostics(candidate_identity, mf_fallback ? "Stage A profile inspected; no retry." :
+                "minimal-libav Stage A profile inspected; no fallback.");
+
+            const uint32_t stage_a_profile_depth = std::min<uint32_t>(
+                stage_a_profile.bit_depth_luma, stage_a_profile.bit_depth_chroma);
+            const int32_t stage_a_expected_range = stage_a_profile.full_range != 0U ? 2 : 1;
+            stage_a_bytes.clear();
+            if (!read_all_bytes(stage_a_reader, stage_a_bytes)) {
+                return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
+                    "Minimal-libav Stage A could not be re-read.");
+            }
+            if (mf_fallback) {
+                isobmff_video_presentation_timeline timeline{};
+                uint32_t failed_frame = 0U;
+                if (!inspect_isobmff_video_presentation_timeline(stage_a_bytes, timeline) ||
+                    !presentation_timing_within_source_frame_intervals(fallback_source_timeline, timeline, failed_frame)) {
+                    if (bridge.used_hardware && retry_on_cpu_if_hardware()) continue;
+                    return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
+                        "OutputValidation: controlled H264 Stage A failed exact source-frame interval timing; no retry.");
+                }
+            }
+            const bool stage_a_profile_valid =
+                stage_a_facts.container == sidecar_container &&
+                (target_codec == LPB_VIDEO_CODEC_COPY ? (stage_a_facts.codec == src_facts.codec) : (stage_a_facts.codec == target_codec)) &&
+                stage_a_facts.width == sidecar_facts_try.output_width && stage_a_facts.height == sidecar_facts_try.output_height &&
+                stage_a_facts.width == expected_w && stage_a_facts.height == expected_h &&
+                stage_a_facts.rotation_degrees == expected_rot &&
+                (compatible_profile || stage_a_facts.has_audio == src_facts.has_audio) &&
+                stage_a_profile.classification == expected_profile.classification &&
+                stage_a_profile.bit_depth_luma == expected_profile.bit_depth_luma &&
+                stage_a_profile.bit_depth_chroma == expected_profile.bit_depth_chroma &&
+                stage_a_profile.chroma_format == expected_profile.chroma_format &&
+                sidecar_facts_try.output_pixel_depth == stage_a_profile_depth &&
+                stage_a_profile.color_primaries == expected_profile.color_primaries &&
+                stage_a_profile.transfer_characteristics == expected_profile.transfer_characteristics &&
+                stage_a_profile.matrix_coefficients == expected_profile.matrix_coefficients &&
+                stage_a_profile.full_range_known != 0U && expected_profile.full_range_known != 0U &&
+                stage_a_profile.full_range == expected_profile.full_range &&
+                sidecar_facts_try.color_range == stage_a_expected_range &&
+                sidecar_facts_try.color_primaries == stage_a_profile.color_primaries &&
+                sidecar_facts_try.color_transfer == stage_a_profile.transfer_characteristics &&
+                sidecar_facts_try.color_matrix == stage_a_profile.matrix_coefficients &&
+                sidecar_facts_try.output_bytes == stage_a_size && sidecar_facts_try.video_frames > 0U &&
+                (src_facts.has_audio == 0 || sidecar_facts_try.audio_packets > 0U || compatible_profile);
+            if (!stage_a_profile_valid) {
+                if (bridge.used_hardware && retry_on_cpu_if_hardware()) continue;
+                if (target_codec == LPB_VIDEO_CODEC_H264) {
+                    return fail_sidecar(LPB_RESULT_INVALID_ARGUMENT,
+                        "Unsupported: minimal-libav H.264 output did not preserve the required HDR codec, depth, CICP/range, audio, or orientation facts; no Media Foundation retry.");
+                }
+                return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
+                    "Minimal-libav Stage A did not preserve the requested codec, container, depth, CICP/range, audio, or orientation facts.");
+            }
+            if (bridge.used_hardware && all_intra && !bridge.stream_copied) {
+                isobmff_reader_observation stage_a_sync_obs{};
+                isobmff_reader_diagnostic stage_a_sync_diag{};
+                if (!inspect_isobmff_reader(stage_a_reader, true, stage_a_sync_obs, stage_a_sync_diag) ||
+                    !lpb::media::all_video_samples_sync(stage_a_sync_obs.moov_bytes)) {
+                    if (retry_on_cpu_if_hardware()) continue;
+                }
+            }
+            if (bridge.used_hardware && compatible_profile && !bridge.stream_copied) {
+                isobmff_video_presentation_timeline src_tl{}, out_tl{};
+                uint32_t bad_frame = 0U;
+                if (!inspect_isobmff_video_presentation_timeline(source_bytes, src_tl) ||
+                    !inspect_isobmff_video_presentation_timeline(stage_a_bytes, out_tl) ||
+                    !presentation_timing_within_source_frame_intervals(src_tl, out_tl, bad_frame)) {
+                    if (retry_on_cpu_if_hardware()) continue;
+                }
+            }
+            break;
         }
+        const auto& sidecar_facts = bridge.sidecar_result;
 
         windows_owned_output* publish_stage = &stage_a;
         lpb::random_access_reader final_staged_reader = stage_a_reader;

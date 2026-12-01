@@ -21,13 +21,14 @@ namespace LivePhotoBox.Services
 
         // ── 硬件编码器判定 ─────────────────────────────
 
-        // 判断编码器名是否为硬件加速编码器（NVENC / QSV / AMF / VAAPI）。
+        // 判断编码器名是否为硬件加速编码器（NVENC / QSV / AMF / VAAPI / MF）。
         public static bool IsHardwareEncoder(string encoder)
         {
             if (string.IsNullOrEmpty(encoder)) return false;
             string lower = encoder.ToLowerInvariant();
             return lower.Contains("nvenc") || lower.Contains("qsv")
-                || lower.Contains("amf") || lower.Contains("vaapi");
+                || lower.Contains("amf") || lower.Contains("vaapi")
+                || lower.EndsWith("_mf", StringComparison.Ordinal);
         }
 
         // 检查当前设置中是否启用了硬件加速（两个 codec 任一有 HW 编码器即 true）。
@@ -133,7 +134,7 @@ namespace LivePhotoBox.Services
                 AppSettingsService.SetValue("SplitEncoder_h264", encoder);
                 string? hevcEncoder = DeriveCrossCodecEncoder(encoder);
                 AppSettingsService.SetValue("SplitEncoder_hevc",
-                    !string.IsNullOrEmpty(hevcEncoder) && IsEncoderAvailable(hevcEncoder)
+                    !string.IsNullOrEmpty(hevcEncoder) && HardwareService.IsEncoderSupported(hevcEncoder)
                         ? hevcEncoder : string.Empty);
             }
             else if (lower.StartsWith("hevc_"))
@@ -141,7 +142,7 @@ namespace LivePhotoBox.Services
                 AppSettingsService.SetValue("SplitEncoder_hevc", encoder);
                 string? h264Encoder = DeriveCrossCodecEncoder(encoder);
                 AppSettingsService.SetValue("SplitEncoder_h264",
-                    !string.IsNullOrEmpty(h264Encoder) && IsEncoderAvailable(h264Encoder)
+                    !string.IsNullOrEmpty(h264Encoder) && HardwareService.IsEncoderSupported(h264Encoder)
                         ? h264Encoder : string.Empty);
             }
             else

@@ -153,6 +153,35 @@ lpb_result map_status(int32_t status) noexcept
 
 } // namespace
 
+bool is_sidecar_hardware_encoder_name(const char* name) noexcept
+{
+    if (name == nullptr || name[0] == '\0') return false;
+    return std::strcmp(name, "h264_nvenc") == 0 ||
+        std::strcmp(name, "hevc_nvenc") == 0 ||
+        std::strcmp(name, "h264_mf") == 0 ||
+        std::strcmp(name, "hevc_mf") == 0;
+}
+
+bool probe_video_sidecar_hardware(uint32_t& compiled_flags, uint32_t& available_flags) noexcept
+{
+    compiled_flags = 0U;
+    available_flags = 0U;
+    VideoSidecarModule sidecar;
+    if (!sidecar.load() || sidecar.probe_hardware() == nullptr)
+    {
+        return false;
+    }
+    lpb_video_sidecar_hardware_info_v1 hw_info{};
+    hw_info.struct_size = sizeof(hw_info);
+    if (sidecar.probe_hardware()(&hw_info) != LPB_VIDEO_SIDECAR_OK)
+    {
+        return false;
+    }
+    compiled_flags = hw_info.compiled_hw_flags;
+    available_flags = hw_info.available_hw_flags;
+    return true;
+}
+
 video_sidecar_bridge_result run_video_sidecar_transcode(
     lpb_context* context,
     const lpb::random_access_reader& input,
@@ -163,7 +192,8 @@ video_sidecar_bridge_result run_video_sidecar_transcode(
     bool native_transplants_mebx,
     const isobmff_video_profile& source_profile,
     bool compatible_profile, bool all_intra, bool aac_audio, uint32_t reflection,
-    bool display_area_policy, bool keep_stabilization_edges) noexcept
+    bool display_area_policy, bool keep_stabilization_edges,
+    bool prefer_hardware) noexcept
 {
     video_sidecar_bridge_result outcome{};
     const uint32_t expected_pixel_depth = source_profile.bit_depth_luma;
@@ -221,6 +251,7 @@ video_sidecar_bridge_result run_video_sidecar_transcode(
     if (keep_stabilization_edges) request.flags |= LPB_VIDEO_SIDECAR_REQUEST_KEEP_EDGES;
     if (all_intra) request.flags |= LPB_VIDEO_SIDECAR_REQUEST_ALL_INTRA;
     if (aac_audio) request.flags |= LPB_VIDEO_SIDECAR_REQUEST_AAC_AUDIO;
+    if (prefer_hardware) request.flags |= LPB_VIDEO_SIDECAR_REQUEST_PREFER_HARDWARE;
     request.source_color_range = source_profile.full_range != 0U ? 2 : 1;
     request.source_color_primaries = source_profile.color_primaries;
     request.source_color_transfer = source_profile.transfer_characteristics;
@@ -306,9 +337,12 @@ video_sidecar_bridge_result run_video_sidecar_transcode(
         return outcome;
     }
 
+    outcome.used_hardware = is_sidecar_hardware_encoder_name(outcome.sidecar_result.encoder_name);
     outcome.native_result = LPB_RESULT_OK;
     static_cast<void>(_snprintf_s(outcome.reason.data(), outcome.reason.size(), _TRUNCATE,
-        "Minimal-libav sidecar completed with %s using FFmpeg %s; software-forced, no fallback.",
+        outcome.used_hardware
+            ? "Minimal-libav sidecar completed with %s using FFmpeg %s; hardware-accelerated, no fallback."
+            : "Minimal-libav sidecar completed with %s using FFmpeg %s; software-forced, no fallback.",
         outcome.sidecar_result.encoder_name, outcome.sidecar_result.library_version));
     return outcome;
 }

@@ -10,6 +10,16 @@
     "vcpkgBaseline": "9e44ec0e9f247d77c230ced0ee66c76296837807",
     "license": "GPL-3.0-or-later"
   },
+  "ffnvcodec": {
+    "name": "nv-codec-headers",
+    "version": "12.1.14.1",
+    "tag": "n12.1.14.1",
+    "archiveUrl": "https://github.com/FFmpeg/nv-codec-headers/archive/refs/tags/n12.1.14.1.tar.gz",
+    "archiveSha256": "F40C8A27417EB2688412DA32985E382E811196311C4D103D1FCAAFAD2876CFC1",
+    "license": "MIT",
+    "headerOnly": true,
+    "runtimeDynamicLoad": true
+  },
   "staticCodecs": [
     {
       "name": "x264",
@@ -110,12 +120,16 @@
     "--enable-gpl",
     "--enable-libx264",
     "--enable-libx265",
+    "--enable-ffnvcodec",
+    "--enable-nvenc",
+    "--enable-d3d11va",
+    "--enable-mediafoundation",
     "--enable-protocol=file",
     "--enable-demuxer=mov",
     "--enable-muxer=mov,mp4",
-    "--enable-decoder=h264,hevc,aac,pcm_s24le",
+    "--enable-decoder=h264,hevc,aac,pcm_s16le,pcm_s24le",
     "--enable-parser=h264,hevc,aac",
-    "--enable-encoder=libx264,libx265",
+    "--enable-encoder=libx264,libx265,aac,h264_nvenc,hevc_nvenc,h264_mf,hevc_mf",
     "--enable-bsf=aac_adtstoasc",
     "--enable-runtime-cpudetect",
     "--enable-w32threads",

@@ -17,6 +17,7 @@ public:
     bool load() noexcept;
     const lpb_video_sidecar_abi_info_v1* info() const noexcept;
     lpb_video_sidecar_transcode_fn_v1 transcode() const noexcept;
+    lpb_video_sidecar_probe_hw_fn_v1 probe_hardware() const noexcept;
     const char* failure_reason() const noexcept;
 
 private:
@@ -24,6 +25,7 @@ private:
     void* pinned_file_{};
     lpb_video_sidecar_query_fn_v1 query_{};
     lpb_video_sidecar_transcode_fn_v1 transcode_{};
+    lpb_video_sidecar_probe_hw_fn_v1 probe_hardware_{};
     lpb_video_sidecar_abi_info_v1 info_{};
     const char* failure_reason_{"The exact video sidecar has not been loaded."};
 };

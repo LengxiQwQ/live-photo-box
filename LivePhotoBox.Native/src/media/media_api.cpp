@@ -7,6 +7,7 @@
 #include "media/heic_backend.h"
 #include "media/jpeg_backend.h"
 #include "media/video_converter.h"
+#include "media/video_sidecar_bridge.h"
 #include "media/media_cleaner.h"
 #include "metadata/jpeg.h"
 #include "protocols/clean/xmp_cleaner.h"
@@ -1256,6 +1257,26 @@ LPB_API lpb_result LPB_CALL lpb_transcode_video_v2(
         nullptr, 0, out_diagnostics);
 }
 
+LPB_API lpb_result LPB_CALL lpb_probe_video_hardware_encoders_v1(
+    lpb_context* context,
+    lpb_video_hardware_encoders_v1* out_info)
+{
+    if (!out_info || out_info->struct_size < sizeof(lpb_video_hardware_encoders_v1)) {
+        if (context) set_error(context, "Video hardware encoder probe received an incompatible struct size.");
+        return LPB_RESULT_INVALID_ARGUMENT;
+    }
+    const uint32_t declared_size = out_info->struct_size;
+    *out_info = {};
+    out_info->struct_size = declared_size;
+    uint32_t compiled = 0U;
+    uint32_t available = 0U;
+    if (probe_video_sidecar_hardware(compiled, available)) {
+        out_info->compiled_flags = compiled;
+        out_info->available_flags = available;
+    }
+    return LPB_RESULT_OK;
+}
+
 LPB_API lpb_result LPB_CALL lpb_transcode_video_v4(
     lpb_context* context,const char* input,const char* output,
     lpb_video_container container,lpb_video_codec codec,int32_t crf,
@@ -1270,7 +1291,9 @@ LPB_API lpb_result LPB_CALL lpb_transcode_video_v4(
     const bool request_valid = request && request->struct_size == sizeof(*request) &&
         (request->api_version >= 1 && request->api_version <= 3) &&
         (request->policy <= 2) &&
-        (request->api_version == 3 ? ((request->reserved & ~3u) == 0) : (request->reserved == 0));
+        (request->api_version == 3 ? ((request->reserved & ~7u) == 0) :
+         request->api_version == 2 ? ((request->reserved & ~4u) == 0) :
+         (request->reserved == 0));
     if(!context || !valid || !request_valid || !diagnostics || diagnostics->struct_size != sizeof(*diagnostics)) {
         if(context) set_error(context,"Complete video proof request/result has an incompatible size, version, policy or reserved field.");
         return LPB_RESULT_INVALID_ARGUMENT;
@@ -1278,9 +1301,11 @@ LPB_API lpb_result LPB_CALL lpb_transcode_video_v4(
     proof->metadata.struct_size=sizeof(proof->metadata);proof->metadata.api_version=1;proof->metadata.policy=request->policy;
     const bool display_area_policy = request->api_version == 3 && request->policy != 0 &&
         (codec != LPB_VIDEO_CODEC_COPY || (request->reserved & 1u) != 0);
+    const bool prefer_hardware = (request->api_version == 2 || request->api_version == 3) && ((request->reserved & 4u) != 0);
     const auto result=transcode_video_file(context,input,output,container,codec,crf,nullptr,0,diagnostics,
         &proof->metadata,codec==LPB_VIDEO_CODEC_COPY?proof:nullptr,request->api_version==2,
-        display_area_policy,(display_area_policy && (request->reserved & 1u) != 0),(request->api_version==3 && (request->reserved & 2u) != 0));
+        display_area_policy,(display_area_policy && (request->reserved & 1u) != 0),
+        (request->api_version==3 && (request->reserved & 2u) != 0), prefer_hardware);
     if(result!=LPB_RESULT_OK) {
         *proof={};proof->struct_size=sizeof(*proof);proof->api_version=2;
     }

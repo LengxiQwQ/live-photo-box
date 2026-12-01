@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Management;
 using System.Threading.Tasks;
+using LivePhotoBox.Interop;
 using LogSource = LivePhotoBox.Models.LogSource;
 
 namespace LivePhotoBox.Services
@@ -30,6 +31,8 @@ namespace LivePhotoBox.Services
 
         private static List<HardwareInfo>? _cachedHardwareList;
         private static readonly object _hwLock = new();
+        private static HashSet<string>? _cachedEncoders;
+        private static readonly object _encLock = new();
 
         // 异步获取所有可用的硬件加速器（不阻塞 UI 线程）
         public static Task<List<HardwareInfo>> GetAvailableHardwareAsync()
@@ -170,14 +173,21 @@ namespace LivePhotoBox.Services
                             continue;
                         }
 
+                        (bool supported, string? encoder) = DetermineFfmpegEncoder(name);
+                        string baseDescription = string.IsNullOrEmpty(description) ? name : description;
+                        string modeSuffix = !supported
+                            ? "(CPU 软件编码)"
+                            : encoder is not null && encoder.Contains("nvenc", StringComparison.OrdinalIgnoreCase)
+                                ? "(NVENC 硬件加速)"
+                                : "(Media Foundation 硬件加速)";
                         var gpuInfo = new HardwareInfo
                         {
                             Name = name,
-                            Description = string.IsNullOrEmpty(description) ? $"{name} (CPU 软件编码)" : $"{description} (CPU 软件编码)",
-                            Type = HardwareType.Gpu
+                            Description = $"{baseDescription} {modeSuffix}",
+                            Type = HardwareType.Gpu,
+                            IsHardwareEncodingSupported = supported,
+                            FfmpegEncoder = encoder
                         };
-
-                        (gpuInfo.IsHardwareEncodingSupported, gpuInfo.FfmpegEncoder) = DetermineFfmpegEncoder(name);
                         gpus.Add(gpuInfo);
                     }
                 }
@@ -192,14 +202,103 @@ namespace LivePhotoBox.Services
 
         public static HashSet<string> GetAvailableEncoders()
         {
-            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (_cachedEncoders != null)
+                return new HashSet<string>(_cachedEncoders, StringComparer.OrdinalIgnoreCase);
+
+            lock (_encLock)
+            {
+                if (_cachedEncoders == null)
+                {
+                    var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    try
+                    {
+                        var caps = NativeRuntime.ProbeVideoHardwareEncoders();
+                        if (caps.HasH264Nvenc) found.Add("h264_nvenc");
+                        if (caps.HasHevcNvenc) found.Add("hevc_nvenc");
+                        if (caps.HasH264Mf) found.Add("h264_mf");
+                        if (caps.HasHevcMf) found.Add("hevc_mf");
+                    }
+                    catch (Exception ex)
+                    {
+                        LogService.Warn($"Native hardware encoder probe error: {ex.Message}", source: LogSource.System);
+                    }
+                    _cachedEncoders = found;
+                }
+                return new HashSet<string>(_cachedEncoders, StringComparer.OrdinalIgnoreCase);
+            }
         }
 
-        // 根据 GPU 名称判断支持的编码器。
-        // 当前原生视频转码后端（minimal-libav / Media Foundation）采用 CPU 软件编码（libx264/libx265/MF Software）。
-        // 为确保硬件选择与实际执行诊断严格一致，在未经实际硬件编码流水线接入前，如实返回不支持。
+        // 是否在产品转码流程中优先使用 GPU 硬件编码（支持环境变量覆盖与设置页 CPU 强制选择）。
+        public static bool ShouldPreferHardwareAcceleration()
+        {
+            string? envMode = Environment.GetEnvironmentVariable("LPB_VIDEO_HARDWARE_MODE");
+            if (!string.IsNullOrWhiteSpace(envMode))
+            {
+                string trimmed = envMode.Trim();
+                if (trimmed.Equals("software", StringComparison.OrdinalIgnoreCase) ||
+                    trimmed.Equals("cpu", StringComparison.OrdinalIgnoreCase) ||
+                    trimmed.Equals("off", StringComparison.OrdinalIgnoreCase) ||
+                    trimmed.Equals("0", StringComparison.OrdinalIgnoreCase) ||
+                    trimmed.Equals("false", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+                if (trimmed.Equals("hardware", StringComparison.OrdinalIgnoreCase) ||
+                    trimmed.Equals("gpu", StringComparison.OrdinalIgnoreCase) ||
+                    trimmed.Equals("auto", StringComparison.OrdinalIgnoreCase) ||
+                    trimmed.Equals("on", StringComparison.OrdinalIgnoreCase) ||
+                    trimmed.Equals("1", StringComparison.OrdinalIgnoreCase) ||
+                    trimmed.Equals("true", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            try
+            {
+                int savedIndex = AppSettingsService.GetValue("SplitHardwareIndex", -1);
+                string savedEncoder = AppSettingsService.GetValue<string?>("SplitHardwareEncoder", null) ?? string.Empty;
+                if (savedIndex == 0 && string.IsNullOrWhiteSpace(savedEncoder))
+                {
+                    return false;
+                }
+            }
+            catch
+            {
+                // Non-fatal in headless / test environments where settings storage is absent.
+            }
+
+            return true;
+        }
+
+        // 根据 GPU 名称与 Native 视频 sidecar 实测可用硬件编码器能力，返回真实可用的内置硬件编码器。
         private static (bool supported, string? encoder) DetermineFfmpegEncoder(string gpuName)
         {
+            var encoders = GetAvailableEncoders();
+            if (encoders.Count == 0)
+            {
+                return (false, null);
+            }
+
+            string lower = gpuName.ToLowerInvariant();
+            if (lower.Contains("nvidia") || lower.Contains("geforce") ||
+                lower.Contains("gtx") || lower.Contains("rtx") || lower.Contains("quadro"))
+            {
+                if (encoders.Contains("hevc_nvenc")) return (true, "hevc_nvenc");
+                if (encoders.Contains("h264_nvenc")) return (true, "h264_nvenc");
+                if (encoders.Contains("hevc_mf")) return (true, "hevc_mf");
+                if (encoders.Contains("h264_mf")) return (true, "h264_mf");
+                return (false, null);
+            }
+
+            if (lower.Contains("intel") || lower.Contains("amd") ||
+                lower.Contains("radeon") || lower.Contains("rx ") || lower.Contains("vega"))
+            {
+                if (encoders.Contains("hevc_mf")) return (true, "hevc_mf");
+                if (encoders.Contains("h264_mf")) return (true, "h264_mf");
+                return (false, null);
+            }
+
             return (false, null);
         }
 
@@ -259,10 +358,10 @@ namespace LivePhotoBox.Services
             return Environment.ProcessorCount;
         }
 
-        // 检查是否支持特定的硬件编码器（委托给 EncoderHelper）。
+        // 检查是否支持特定的内置硬件编码器（通过 Native sidecar 探测）。
         public static bool IsEncoderSupported(string encoder)
         {
-            return EncoderHelper.IsEncoderAvailable(encoder);
+            return !string.IsNullOrWhiteSpace(encoder) && GetAvailableEncoders().Contains(encoder);
         }
 
         // 清除硬件检测结果和编码器缓存，强制重新检测。
@@ -279,6 +378,10 @@ namespace LivePhotoBox.Services
         // 清除编码器缓存，强制重新检测（下次获取硬件信息时会重新检测）
         public static void ClearEncoderCache()
         {
+            lock (_encLock)
+            {
+                _cachedEncoders = null;
+            }
         }
     }
 }

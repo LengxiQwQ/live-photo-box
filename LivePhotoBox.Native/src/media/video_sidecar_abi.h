@@ -34,7 +34,19 @@ enum lpb_video_sidecar_capability_v1
     LPB_VIDEO_SIDECAR_CAP_H264 = 1U << 1U,
     LPB_VIDEO_SIDECAR_CAP_HEVC = 1U << 2U,
     LPB_VIDEO_SIDECAR_CAP_H264_10BIT = 1U << 3U,
-    LPB_VIDEO_SIDECAR_CAP_HEVC_10BIT = 1U << 4U
+    LPB_VIDEO_SIDECAR_CAP_HEVC_10BIT = 1U << 4U,
+    LPB_VIDEO_SIDECAR_CAP_HW_H264_NVENC = 1U << 5U,
+    LPB_VIDEO_SIDECAR_CAP_HW_HEVC_NVENC = 1U << 6U,
+    LPB_VIDEO_SIDECAR_CAP_HW_H264_MF = 1U << 7U,
+    LPB_VIDEO_SIDECAR_CAP_HW_HEVC_MF = 1U << 8U
+};
+
+enum lpb_video_sidecar_hw_encoder_flag_v1
+{
+    LPB_VIDEO_SIDECAR_HW_H264_NVENC = 1U << 0U,
+    LPB_VIDEO_SIDECAR_HW_HEVC_NVENC = 1U << 1U,
+    LPB_VIDEO_SIDECAR_HW_H264_MF = 1U << 2U,
+    LPB_VIDEO_SIDECAR_HW_HEVC_MF = 1U << 3U
 };
 
 enum lpb_video_sidecar_codec_v1
@@ -59,7 +71,9 @@ enum lpb_video_sidecar_request_flag_v1
     LPB_VIDEO_SIDECAR_REQUEST_FLIP_HORIZONTAL = 1U << 5U,
     LPB_VIDEO_SIDECAR_REQUEST_FLIP_VERTICAL = 1U << 6U,
     LPB_VIDEO_SIDECAR_REQUEST_DISPLAY_AREA = 1U << 7U,
-    LPB_VIDEO_SIDECAR_REQUEST_KEEP_EDGES = 1U << 8U
+    LPB_VIDEO_SIDECAR_REQUEST_KEEP_EDGES = 1U << 8U,
+    // Prefer GPU hardware-accelerated video encoding (NVENC / MF HW) with automatic CPU fallback.
+    LPB_VIDEO_SIDECAR_REQUEST_PREFER_HARDWARE = 1U << 9U
 };
 
 enum lpb_video_sidecar_container_v1
@@ -169,8 +183,18 @@ typedef struct lpb_video_sidecar_result_v1
     char library_version[LPB_VIDEO_SIDECAR_VERSION_CAPACITY];
 } lpb_video_sidecar_result_v1;
 
+typedef struct lpb_video_sidecar_hardware_info_v1
+{
+    uint32_t struct_size;
+    uint32_t compiled_hw_flags;
+    uint32_t available_hw_flags;
+    uint32_t reserved[5];
+} lpb_video_sidecar_hardware_info_v1;
+
 typedef int32_t(LPB_VIDEO_SIDECAR_CALL* lpb_video_sidecar_query_fn_v1)(
     lpb_video_sidecar_abi_info_v1* info);
+typedef int32_t(LPB_VIDEO_SIDECAR_CALL* lpb_video_sidecar_probe_hw_fn_v1)(
+    lpb_video_sidecar_hardware_info_v1* info);
 typedef int32_t(LPB_VIDEO_SIDECAR_CALL* lpb_video_sidecar_transcode_fn_v1)(
     const lpb_video_sidecar_request_v1* request,
     const lpb_video_sidecar_io_v1* io,
@@ -178,6 +202,7 @@ typedef int32_t(LPB_VIDEO_SIDECAR_CALL* lpb_video_sidecar_transcode_fn_v1)(
 
 #ifdef __cplusplus
 static_assert(offsetof(lpb_video_sidecar_abi_info_v1, library_version) == 48U);
+static_assert(sizeof(lpb_video_sidecar_hardware_info_v1) == 32U);
 static_assert(offsetof(lpb_video_sidecar_request_v1, crf) == 12U);
 static_assert(sizeof(lpb_video_sidecar_request_v1) == 52U);
 static_assert(offsetof(lpb_video_sidecar_result_v1, video_frames) == 32U);

@@ -14,7 +14,8 @@ public enum VideoHardwareMode
 {
     NotApplicable = 0,
     SoftwareForced = 1,
-    Unknown = 2
+    Unknown = 2,
+    HardwareAccelerated = 3
 }
 
 public sealed record VideoConversionRequest
@@ -27,6 +28,7 @@ public sealed record VideoConversionRequest
     public bool KeepVideoStabilizationEdges { get; init; }
     public int TargetFps { get; init; } = 0;
     public bool RequireAllIntra { get; init; } = false;
+    public bool PreferHardwareAcceleration { get; init; } = false;
     public PreservationPolicy PreservationPolicy { get; init; } = PreservationPolicy.BestEffort;
     public VideoConversionSourceFacts? TrustedSourceFacts { get; init; }
 }

@@ -378,7 +378,7 @@ bool imports_match_build(HANDLE file) noexcept
     {
         if (actual_imports[index] != build_identity::sidecar_imports[index]) return false;
         const std::string_view name = build_identity::sidecar_imports[index];
-        if (name != "advapi32.dll" && name != "kernel32.dll" && name != "ncrypt.dll") return false;
+        if (name != "advapi32.dll" && name != "kernel32.dll" && name != "ncrypt.dll" && name != "ole32.dll") return false;
         if (name.starts_with("avcodec") || name.starts_with("avformat") || name.starts_with("avutil") ||
             name.starts_with("swscale") || name.starts_with("x264") || name.starts_with("x265")) return false;
     }
@@ -532,6 +532,7 @@ bool VideoSidecarModule::load() noexcept
 
     lpb_video_sidecar_query_fn_v1 query = nullptr;
     lpb_video_sidecar_transcode_fn_v1 transcode = nullptr;
+    lpb_video_sidecar_probe_hw_fn_v1 probe_hw = nullptr;
     if (!resolve_export(loaded, "lpb_video_sidecar_query_abi_v1", query) ||
         !resolve_export(loaded, "lpb_video_sidecar_transcode_v1", transcode))
     {
@@ -540,6 +541,7 @@ bool VideoSidecarModule::load() noexcept
         failure_reason_ = "The exact video sidecar is missing a required versioned ABI export.";
         return false;
     }
+    static_cast<void>(resolve_export(loaded, "lpb_video_sidecar_probe_hardware_v1", probe_hw));
 
     lpb_video_sidecar_abi_info_v1 info{};
     info.struct_size = sizeof(info);
@@ -570,6 +572,7 @@ bool VideoSidecarModule::load() noexcept
     pinned_file_ = pinned;
     query_ = query;
     transcode_ = transcode;
+    probe_hardware_ = probe_hw;
     info_ = info;
     failure_reason_ = "The exact versioned video sidecar was loaded and validated.";
     return true;
@@ -584,6 +587,11 @@ const lpb_video_sidecar_abi_info_v1* VideoSidecarModule::info() const noexcept
 lpb_video_sidecar_transcode_fn_v1 VideoSidecarModule::transcode() const noexcept
 {
     return module_ == nullptr ? nullptr : transcode_;
+}
+
+lpb_video_sidecar_probe_hw_fn_v1 VideoSidecarModule::probe_hardware() const noexcept
+{
+    return module_ == nullptr ? nullptr : probe_hardware_;
 }
 
 const char* VideoSidecarModule::failure_reason() const noexcept

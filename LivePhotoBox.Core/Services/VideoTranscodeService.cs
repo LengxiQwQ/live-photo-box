@@ -179,7 +179,8 @@ namespace LivePhotoBox.Services
                     TargetContainer = targetContainer,
                     TargetCodec = targetCodec,
                     TargetDirectory = outDir,
-                    Crf = 23
+                    Crf = 23,
+                    PreferHardwareAcceleration = HardwareService.ShouldPreferHardwareAcceleration()
                 }, token).ConfigureAwait(false);
 
                 sw.Stop();

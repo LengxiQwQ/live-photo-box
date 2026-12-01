@@ -203,7 +203,8 @@ namespace LivePhotoBox.Services
                 }
 
                 MediaFormatRequirement requirement = SplitMediaRequirements.Get(format) with
-                    { KeepVideoStabilizationEdges = keepVideoStabilizationEdges };
+                    { KeepVideoStabilizationEdges = keepVideoStabilizationEdges,
+                      PreferHardwareAcceleration = HardwareService.ShouldPreferHardwareAcceleration() };
                 if (await ProductInputAssessment.RejectionAsync(sourcePath, secondaryPath, token).ConfigureAwait(false) is { } refusal)
                 {
                     var error = refusal.ToException(); // Retained only for callers of the strict legacy API.

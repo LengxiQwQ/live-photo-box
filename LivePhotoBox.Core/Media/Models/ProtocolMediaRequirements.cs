@@ -20,6 +20,8 @@ public sealed record MediaFormatRequirement
     public bool RequireAacAudio { get; init; }
     /// <summary>Encode all video frames as independently decodable intra frames (for Apple Live Photos and keyframe-only targets).</summary>
     public bool RequireAllIntra { get; init; }
+    /// <summary>Prefer GPU hardware-accelerated video encoding (NVENC / Media Foundation HW) with automatic CPU fallback.</summary>
+    public bool PreferHardwareAcceleration { get; init; }
     public UnspecifiedImageOrientationHandling UnspecifiedImageOrientationHandling { get; init; }
 }
 

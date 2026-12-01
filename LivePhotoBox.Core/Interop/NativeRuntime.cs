@@ -110,11 +110,58 @@ namespace LivePhotoBox.Interop
         public string? Diagnostic { get; }
     }
 
+    public sealed record NativeVideoHardwareCapabilities(
+        uint CompiledFlags,
+        uint AvailableFlags)
+    {
+        public const uint H264NvencBit = 1u << 0;
+        public const uint HevcNvencBit = 1u << 1;
+        public const uint H264MfBit = 1u << 2;
+        public const uint HevcMfBit = 1u << 3;
+
+        public bool HasH264Nvenc => (AvailableFlags & H264NvencBit) != 0;
+        public bool HasHevcNvenc => (AvailableFlags & HevcNvencBit) != 0;
+        public bool HasH264Mf => (AvailableFlags & H264MfBit) != 0;
+        public bool HasHevcMf => (AvailableFlags & HevcMfBit) != 0;
+        public bool AnyHardwareEncoderAvailable => AvailableFlags != 0;
+    }
+
     /// <summary>
     /// Performs a non-mutating health check of the LivePhotoBox native runtime.
     /// </summary>
     public static class NativeRuntime
     {
+        public static NativeVideoHardwareCapabilities ProbeVideoHardwareEncoders()
+        {
+            nint context = nint.Zero;
+            try
+            {
+                if (NativeMethods.GetAbiVersion() != SupportedAbiVersion)
+                    return new NativeVideoHardwareCapabilities(0u, 0u);
+                if (NativeMethods.CreateContext(nint.Zero, out context) != NativeResult.Ok || context == nint.Zero)
+                    return new NativeVideoHardwareCapabilities(0u, 0u);
+                var info = new NativeVideoHardwareEncodersV1
+                {
+                    StructSize = checked((uint)Marshal.SizeOf<NativeVideoHardwareEncodersV1>())
+                };
+                if (NativeMethods.ProbeVideoHardwareEncoders(context, ref info) != NativeResult.Ok)
+                    return new NativeVideoHardwareCapabilities(0u, 0u);
+                return new NativeVideoHardwareCapabilities(info.CompiledFlags, info.AvailableFlags);
+            }
+            catch (Exception ex) when (
+                ex is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
+            {
+                return new NativeVideoHardwareCapabilities(0u, 0u);
+            }
+            finally
+            {
+                if (context != nint.Zero)
+                {
+                    try { NativeMethods.DestroyContext(context); }
+                    catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException) { }
+                }
+            }
+        }
         /// <summary>The ABI version supported by this managed interop layer.</summary>
         public const uint SupportedAbiVersion = NativeMethods.RequiredAbiVersion;
 

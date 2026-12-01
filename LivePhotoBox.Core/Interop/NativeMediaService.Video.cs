@@ -160,7 +160,7 @@ public static partial class NativeMediaService
         int crf,
         CancellationToken cancellationToken = default,
         PreservationPolicy preservationPolicy = PreservationPolicy.Strict, bool repairOrientation = false,
-        bool keepVideoStabilizationEdges = false, bool requireAllIntra = false)
+        bool keepVideoStabilizationEdges = false, bool requireAllIntra = false, bool preferHardware = false)
     {
 
 
@@ -175,10 +175,12 @@ public static partial class NativeMediaService
                 };
                 bool useDisplayAreaPolicy = !repairOrientation && preservationPolicy != PreservationPolicy.Strict &&
                     (targetCodec != VideoCodec.Copy || keepVideoStabilizationEdges);
-                uint apiVersion = repairOrientation ? 2u : (requireAllIntra || useDisplayAreaPolicy) ? 3u : 1u;
+                uint apiVersion = repairOrientation ? 2u : (requireAllIntra || useDisplayAreaPolicy || preferHardware) ? 3u : 1u;
                 uint reserved = apiVersion == 3u
-                    ? ((useDisplayAreaPolicy && keepVideoStabilizationEdges ? 1u : 0u) | (requireAllIntra ? 2u : 0u))
-                    : 0u;
+                    ? ((useDisplayAreaPolicy && keepVideoStabilizationEdges ? 1u : 0u) | (requireAllIntra ? 2u : 0u) | (preferHardware ? 4u : 0u))
+                    : apiVersion == 2u
+                        ? (preferHardware ? 4u : 0u)
+                        : 0u;
                 var preservationRequest = new NativeVideoPreservationRequestV1
                 {
                     StructSize = 16,

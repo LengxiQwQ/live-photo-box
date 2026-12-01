@@ -921,7 +921,8 @@ public sealed class EditExportService : IDisposable
             TargetContainer = targetContainer,
             TargetCodec = targetCodec,
             TargetDirectory = conversionWorkspace.RootDirectory,
-            Crf = 23
+            Crf = 23,
+            PreferHardwareAcceleration = HardwareService.ShouldPreferHardwareAcceleration()
         }, token).ConfigureAwait(false);
 
         if (!result.Success || result.OutputArtifact == null)

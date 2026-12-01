@@ -303,6 +303,13 @@ internal static partial class NativeMethods
         int crf,
         ref NativeVideoBackendDiagnostics outDiagnostics);
 
+    [LibraryImport(LibraryName, EntryPoint = "lpb_probe_video_hardware_encoders_v1")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeResult ProbeVideoHardwareEncoders(
+        nint context,
+        ref NativeVideoHardwareEncodersV1 outInfo);
+
     [LibraryImport(LibraryName, EntryPoint = "lpb_transcode_video_v4", StringMarshalling = StringMarshalling.Utf8)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]

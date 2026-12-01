@@ -22,7 +22,12 @@ struct video_sidecar_bridge_result
     uint32_t dropped_mebx{};
     uint32_t dropped_other{};
     bool stream_copied{};
+    bool used_hardware{};
 };
+
+bool is_sidecar_hardware_encoder_name(const char* name) noexcept;
+
+bool probe_video_sidecar_hardware(uint32_t& compiled_flags, uint32_t& available_flags) noexcept;
 
 video_sidecar_bridge_result run_video_sidecar_transcode(
     lpb_context* context,
@@ -34,6 +39,7 @@ video_sidecar_bridge_result run_video_sidecar_transcode(
     bool native_transplants_mebx,
     const isobmff_video_profile& source_profile,
     bool compatible_profile = false, bool all_intra = false, bool aac_audio = false, uint32_t reflection = 0,
-    bool display_area_policy = false, bool keep_stabilization_edges = false) noexcept;
+    bool display_area_policy = false, bool keep_stabilization_edges = false,
+    bool prefer_hardware = false) noexcept;
 
 } // namespace lpb::media

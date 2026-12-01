@@ -241,8 +241,25 @@ typedef enum lpb_video_hardware_mode
 {
     LPB_VIDEO_HARDWARE_NOT_APPLICABLE = 0,
     LPB_VIDEO_HARDWARE_SOFTWARE_FORCED = 1,
-    LPB_VIDEO_HARDWARE_UNKNOWN = 2
+    LPB_VIDEO_HARDWARE_UNKNOWN = 2,
+    LPB_VIDEO_HARDWARE_ACCELERATED = 3
 } lpb_video_hardware_mode;
+
+enum lpb_video_hardware_encoder_flag
+{
+    LPB_VIDEO_HW_ENCODER_H264_NVENC = 1u << 0u,
+    LPB_VIDEO_HW_ENCODER_HEVC_NVENC = 1u << 1u,
+    LPB_VIDEO_HW_ENCODER_H264_MF = 1u << 2u,
+    LPB_VIDEO_HW_ENCODER_HEVC_MF = 1u << 3u
+};
+
+typedef struct lpb_video_hardware_encoders_v1
+{
+    uint32_t struct_size;
+    uint32_t compiled_flags;
+    uint32_t available_flags;
+    uint32_t reserved[5];
+} lpb_video_hardware_encoders_v1;
 
 typedef struct lpb_video_backend_diagnostics
 {
@@ -267,7 +284,7 @@ typedef struct lpb_video_preservation_request_v1 {
     uint32_t struct_size;
     uint32_t api_version; // 1: conversion; 2: orientation repair; 3: explicit display-area / all-intra encoding policy.
     uint32_t policy;
-    uint32_t reserved; // v3 only: bit 0 retains stabilization margins; bit 1 encodes all intra frames for independently decodable targets.
+    uint32_t reserved; // v3: bit 0 retains stabilization margins; bit 1 encodes all intra frames; v2/v3: bit 2 prefers GPU hardware encoding with automatic CPU fallback.
 } lpb_video_preservation_request_v1;
 typedef struct lpb_video_preservation_result_v1 {
     uint32_t struct_size;
@@ -371,6 +388,10 @@ LPB_API lpb_result LPB_CALL lpb_transform_jpeg_losslessly(
     const char* output_image_path,
     lpb_jpeg_transform transform);
 
+
+LPB_API lpb_result LPB_CALL lpb_probe_video_hardware_encoders_v1(
+    lpb_context* context,
+    lpb_video_hardware_encoders_v1* out_info);
 
 LPB_API lpb_result LPB_CALL lpb_transcode_video_v4(
     lpb_context* context, const char* input_video_path, const char* output_video_path,

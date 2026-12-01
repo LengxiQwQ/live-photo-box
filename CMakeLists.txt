@@ -189,7 +189,7 @@ if(LPB_BUILD_VIDEO_SIDECAR)
     "${LPB_P5_R5_FFMPEG_PREFIX}/lib/avutil.lib"
     "${LPB_P5_R5_CODEC_PREFIX}/lib/libx264.lib"
     "${LPB_P5_R5_CODEC_PREFIX}/lib/x265-static.lib"
-    secur32 ncrypt crypt32 ws2_32 advapi32 ole32 user32 bcrypt)
+    secur32 ncrypt crypt32 ws2_32 advapi32 ole32 user32 bcrypt mfuuid strmiids)
   set_target_properties(LivePhotoBoxVideoLibav PROPERTIES
     # The pinned codec archives use /MT in both product configurations. The
     # sidecar owns its allocations behind C ABI, independently of Native /MTd.

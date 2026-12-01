@@ -96,6 +96,15 @@ internal struct NativeVideoPreservationRequestV1
 }
 
 [StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeVideoHardwareEncodersV1
+{
+    public uint StructSize;
+    public uint CompiledFlags;
+    public uint AvailableFlags;
+    public fixed uint Reserved[5];
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal unsafe struct NativeVideoPreservationResultV1
 {
     public uint StructSize, ApiVersion, Policy, Status;
