@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Runs the repository's repeatable verification gates without packaging release artifacts.
 
@@ -157,18 +157,27 @@ try {
     }
 
     if ($Scope -eq 'Release') {
-        Write-Host 'The CLI integration test uses only the ignored .ai-tmp/workspace/CLI/integration/ workspace.' -ForegroundColor DarkGray
-        $pythonCmd = if (Get-Command python -ErrorAction SilentlyContinue) {
-            'python'
-        }
-        elseif (Get-Command py -ErrorAction SilentlyContinue) {
-            'py'
+        $realSamplesDir = Join-Path $projectRoot 'designs\各个机型测试'
+        if ($env:CI -eq 'true' -and -not (Test-Path -LiteralPath $realSamplesDir)) {
+            Write-Host 'CI 环境中无私有真机样本 designs/各个机型测试，跳过依赖私有样本的 split CLI 集成；本地发版前仍必须带样本完整运行 -Scope Release。' -ForegroundColor Yellow
         }
         else {
-            throw "Python executable ('python' or 'py') was not found on PATH."
-        }
-        Invoke-VerificationStep -Name 'Run CLI real-sample integration tests' -Action {
-            & $pythonCmd $cliIntegrationScript --phases split
+            if (-not (Test-Path -LiteralPath $realSamplesDir)) {
+                throw "Release verification requires private real samples at '$realSamplesDir'."
+            }
+            Write-Host 'The CLI integration test uses only the ignored .ai-tmp/workspace/CLI/integration/ workspace.' -ForegroundColor DarkGray
+            $pythonCmd = if (Get-Command python -ErrorAction SilentlyContinue) {
+                'python'
+            }
+            elseif (Get-Command py -ErrorAction SilentlyContinue) {
+                'py'
+            }
+            else {
+                throw "Python executable ('python' or 'py') was not found on PATH."
+            }
+            Invoke-VerificationStep -Name 'Run CLI real-sample integration tests' -Action {
+                & $pythonCmd $cliIntegrationScript --phases split
+            }
         }
     }
 

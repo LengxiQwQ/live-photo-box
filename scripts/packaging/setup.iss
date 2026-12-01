@@ -8,7 +8,16 @@
 #define AppPublisher "LengxiQwQ"
 #define AppURL "https://github.com/LengxiQwQ/live-photo-box"
 #define AppExeName "Live Photo Box.exe"
-#define SourceDir "..\..\publish\portable_x64"
+#ifndef SOURCE_DIR
+  #define SourceDir "..\..\publish\portable_x64"
+#else
+  #define SourceDir SOURCE_DIR
+#endif
+#ifndef OUTPUT_DIR
+  #define OutputDir "..\..\publish"
+#else
+  #define OutputDir OUTPUT_DIR
+#endif
 #define IconFile "..\..\LivePhotoBox\Assets\Icons\AppIcon.ico"
 
 ; 版本号从 Package.appxmanifest 读取（命令行 /dVERSION=x.x.x.x 传入）
@@ -31,7 +40,7 @@ DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 AllowNoIcons=yes
 LicenseFile=..\..\LICENSE
-OutputDir=..\..\publish
+OutputDir={#OutputDir}
 OutputBaseFilename=Live-Photo-Box-v{#VERSION_SHORT}-x64-setup
 SetupIconFile={#IconFile}
 UninstallDisplayIcon={app}\{#AppExeName}

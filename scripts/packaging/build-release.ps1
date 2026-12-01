@@ -1,8 +1,12 @@
-# LivePhotoBox Release Build — 编译 + 打包 3 个产物: 便携版 zip + CLI zip + 安装包
+﻿# LivePhotoBox Release Build — 编译 + 打包 3 个产物: 便携版 zip + CLI zip + 安装包
 # 用法: powershell -ExecutionPolicy Bypass -File scripts/packaging/build-release.ps1
 #       powershell -ExecutionPolicy Bypass -File scripts/packaging/build-release.ps1 -CI  (GitHub Actions)
+#       powershell -ExecutionPolicy Bypass -File scripts/packaging/build-release.ps1 -CI -OutputRoot .ai-tmp\workspace\packaging\wave5c-release-check
 
-param([switch]$CI)
+param(
+    [switch]$CI,
+    [string]$OutputRoot = 'publish'
+)
 
 # ── zip 完整性辅助函数 ──────────────────────────────────────────
 # 注意：Windows PowerShell 5.1 的 Compress-Archive 对「刚写入 / 仍被杀软扫描」的文件
@@ -94,15 +98,17 @@ Write-Host "  Live Photo Box Release Build v$version" -ForegroundColor Cyan
 Write-Host '============================================' -ForegroundColor Cyan
 Write-Host ''
 
-if (Test-Path publish) { Remove-Item -Recurse -Force publish }
-New-Item -ItemType Directory publish | Out-Null
+$publishRoot = if ([System.IO.Path]::IsPathRooted($OutputRoot)) { $OutputRoot } else { Join-Path $projectRoot $OutputRoot }
+if (Test-Path -LiteralPath $publishRoot) { Remove-Item -Recurse -Force -LiteralPath $publishRoot }
+New-Item -ItemType Directory -Force -Path $publishRoot | Out-Null
+$publishRoot = (Resolve-Path -LiteralPath $publishRoot).Path
 
 # ═══════════════════════════════════════════════════════════════
 # [1/7] Build GUI x64 (SelfContained)
 # ═══════════════════════════════════════════════════════════════
 Write-Host '[1/7] Building GUI x64 (SelfContained)...' -ForegroundColor Yellow
 
-$outDir = 'publish\portable_x64'
+$outDir = Join-Path $publishRoot 'portable_x64'
 $publishArgs = @(
     'publish', 'LivePhotoBox\LivePhotoBox.csproj',
     '-c', 'Release',
@@ -138,17 +144,18 @@ Write-Host '       GUI build OK' -ForegroundColor Green
 Write-Host ''
 Write-Host '[2/7] Building CLI x64 (SelfContained, multi-file)...' -ForegroundColor Yellow
 
-# 多文件 CLI：别名 exe 为 apphost 副本（几百 KB），依赖同目录 DLL 运行 → merge 时 GUI 已有 DLL 被跳过，增量仅 2~3MB
-dotnet publish 'LivePhotoBox.CLI\LivePhotoBox.CLI.csproj' -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:SkipNativeBuild=true -o publish\cli_multi
+$cliMultiDir = Join-Path $publishRoot 'cli_multi'
+dotnet publish 'LivePhotoBox.CLI\LivePhotoBox.CLI.csproj' -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:SkipNativeBuild=true -o $cliMultiDir
 
 if ($LASTEXITCODE -ne 0) {
     throw "CLI multi-file dotnet publish failed with exit code $LASTEXITCODE."
 }
 
-if (Test-Path 'publish\cli_multi\livephotobox-boot.exe') {
+if (Test-Path (Join-Path $cliMultiDir 'livephotobox-boot.exe')) {
     # 只复制 GUI 目录中不存在的文件，避免 CLI 的 SDK 投影 DLL 覆盖 GUI 版本
-    Get-ChildItem 'publish\cli_multi' -Recurse | ForEach-Object {
-        $target = Join-Path $outDir $_.FullName.Substring((Get-Item 'publish\cli_multi').FullName.Length + 1)
+    $cliMultiFullLength = (Get-Item $cliMultiDir).FullName.Length + 1
+    Get-ChildItem $cliMultiDir -Recurse | ForEach-Object {
+        $target = Join-Path $outDir $_.FullName.Substring($cliMultiFullLength)
         if ($_.PSIsContainer) {
             if (-not (Test-Path $target)) { New-Item -ItemType Directory -Path $target -Force | Out-Null }
         } else {
@@ -159,7 +166,7 @@ if (Test-Path 'publish\cli_multi\livephotobox-boot.exe') {
         throw 'Portable output is missing livephotobox-boot.exe after the CLI merge.'
     }
     Write-Host '       CLI merged into portable' -ForegroundColor Green
-    Remove-Item -Recurse -Force 'publish\cli_multi' -ErrorAction SilentlyContinue
+    Remove-Item -Recurse -Force $cliMultiDir -ErrorAction SilentlyContinue
 } else {
     throw 'CLI multi-file publish is missing livephotobox-boot.exe.'
 }
@@ -170,15 +177,15 @@ if (Test-Path 'publish\cli_multi\livephotobox-boot.exe') {
 Write-Host ''
 Write-Host '[3/7] Building CLI single-file & packaging standalone...' -ForegroundColor Yellow
 
-# 单文件 CLI：托管核心打进 boot exe，原生库（Magick.Native / heif）外置 → 启动零解压
-dotnet publish 'LivePhotoBox.CLI\LivePhotoBox.CLI.csproj' -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:PublishSingleFile=true -p:SkipNativeBuild=true -o publish\cli_single
+$cliSingleDir = Join-Path $publishRoot 'cli_single'
+dotnet publish 'LivePhotoBox.CLI\LivePhotoBox.CLI.csproj' -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:PublishSingleFile=true -p:SkipNativeBuild=true -o $cliSingleDir
 
 if ($LASTEXITCODE -ne 0) {
     throw "CLI single-file dotnet publish failed with exit code $LASTEXITCODE."
 }
 
-if (Test-Path 'publish\cli_single\livephotobox-boot.exe') {
-    if (-not (Test-Path 'publish\cli_single\LivePhotoBox.Native.dll')) {
+if (Test-Path (Join-Path $cliSingleDir 'livephotobox-boot.exe')) {
+    if (-not (Test-Path (Join-Path $cliSingleDir 'LivePhotoBox.Native.dll'))) {
         throw 'CLI single-file publish is missing LivePhotoBox.Native.dll.'
     }
     # Replace alias copies with Go symlink-safe launchers
@@ -188,15 +195,15 @@ if (Test-Path 'publish\cli_single\livephotobox-boot.exe') {
     if ($goCmd -and (Test-Path $shimSrc)) {
         $cliAliases = @('livephotobox', 'livebox', 'lpb', 'livephoto')
         foreach ($alias in $cliAliases) {
-            $outExe = "publish\cli_single\$alias.exe"
+            $outExe = Join-Path $cliSingleDir "$alias.exe"
             & $goCmd build -ldflags="-s -w" -o $outExe $shimSrc 2>&1 | Out-Null
             if ($LASTEXITCODE -eq 0 -and (Test-Path $outExe)) {
                 $shimSize = '{0:N1} KB' -f ((Get-Item $outExe).Length / 1KB)
                 Write-Host "       $alias.exe  ($shimSize)" -ForegroundColor Green
                 # Remove apphost-copy leftovers (Go shim doesn't need these)
-                Remove-Item -Force "publish\cli_single\$alias.runtimeconfig.json" -ErrorAction SilentlyContinue
-                Remove-Item -Force "publish\cli_single\$alias.deps.json" -ErrorAction SilentlyContinue
-                Remove-Item -Force "publish\cli_single\$alias.pdb" -ErrorAction SilentlyContinue
+                Remove-Item -Force (Join-Path $cliSingleDir "$alias.runtimeconfig.json") -ErrorAction SilentlyContinue
+                Remove-Item -Force (Join-Path $cliSingleDir "$alias.deps.json") -ErrorAction SilentlyContinue
+                Remove-Item -Force (Join-Path $cliSingleDir "$alias.pdb") -ErrorAction SilentlyContinue
             } else {
                 Write-Host "       $alias.exe  BUILD FAILED - keeping apphost copy" -ForegroundColor DarkYellow
             }
@@ -206,10 +213,10 @@ if (Test-Path 'publish\cli_single\livephotobox-boot.exe') {
         if (-not (Test-Path $shimSrc)) { Write-Host "       $shimSrc not found" -ForegroundColor DarkYellow }
     }
 
-    $cliDir = 'publish\cli_standalone'
+    $cliDir = Join-Path $publishRoot 'cli_standalone'
 
     # 复制 CLI 发布输出
-    Copy-Item 'publish\cli_single' $cliDir -Recurse -Force
+    Copy-Item $cliSingleDir $cliDir -Recurse -Force
 
     # Strip all locale satellite dirs (CLI is English-only, resw embedded in Core.dll)
     foreach ($dir in (Get-ChildItem $cliDir -Directory -ErrorAction SilentlyContinue)) {
@@ -235,13 +242,13 @@ if (Test-Path 'publish\cli_single\livephotobox-boot.exe') {
 
     # 打包 CLI zip
     $cliZipName = "Live-Photo-Box-v$version-x64-cli.zip"
-    $cliZipPath = "publish\$cliZipName"
+    $cliZipPath = Join-Path $publishRoot $cliZipName
     Invoke-ReliableZip -SourceDir $cliDir -ZipPath $cliZipPath -RequiredNames @('livephotobox-boot.exe','LivePhotoBox.Native.dll','LivePhotoBox.Video.Libav.dll','FFmpeg-COPYING.GPLv3','x264-copyright.txt','x265-copyright.txt','README.md','README.en.md','LICENSE','CLI-User-Guide.zh-CN.md','CLI-User-Guide.en.md','add-to-path.cmd','remove-from-path.cmd') -CI:$CI
     $cliZipSize = '{0:N1} MB' -f ((Get-Item $cliZipPath).Length / 1MB)
     Write-Host "       $cliZipName  ($cliZipSize)" -ForegroundColor Green
 
     Remove-Item -Recurse -Force $cliDir -ErrorAction SilentlyContinue
-    Remove-Item -Recurse -Force 'publish\cli_single' -ErrorAction SilentlyContinue
+    Remove-Item -Recurse -Force $cliSingleDir -ErrorAction SilentlyContinue
 } else {
     throw 'CLI single-file publish is missing livephotobox-boot.exe.'
 }
@@ -329,7 +336,7 @@ Copy-Item 'scripts\packaging\add-to-path.cmd'      "$outDir\add-to-path.cmd"    
 Copy-Item 'scripts\packaging\remove-from-path.cmd' "$outDir\remove-from-path.cmd" -Force
 
 $zipName = "Live-Photo-Box-v$version-x64-portable.zip"
-$zipPath = "publish\$zipName"
+$zipPath = Join-Path $publishRoot $zipName
 Invoke-ReliableZip -SourceDir $outDir -ZipPath $zipPath -RequiredNames @('Live Photo Box.exe','livephotobox-boot.exe','LivePhotoBox.Native.dll','LivePhotoBox.Video.Libav.dll','FFmpeg-COPYING.GPLv3','x264-copyright.txt','x265-copyright.txt','README.md','README.en.md','LICENSE','CLI-User-Guide.zh-CN.md','CLI-User-Guide.en.md','add-to-path.cmd','remove-from-path.cmd') -CI:$CI
 $zipSize = '{0:N1} MB' -f ((Get-Item $zipPath).Length / 1MB)
 Write-Host "       $zipName  ($zipSize)" -ForegroundColor Green
@@ -340,12 +347,12 @@ Write-Host "       $zipName  ($zipSize)" -ForegroundColor Green
 Write-Host ''
 Write-Host '[7/7] Creating installer...' -ForegroundColor Yellow
 
-& $iscc /Qp "/dVERSION=$versionFull" "/dVERSION_SHORT=$version" 'scripts\packaging\setup.iss'
+& $iscc /Qp "/dVERSION=$versionFull" "/dVERSION_SHORT=$version" "/dSOURCE_DIR=$outDir" "/dOUTPUT_DIR=$publishRoot" 'scripts\packaging\setup.iss'
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup failed with exit code $LASTEXITCODE."
 }
 $setupName = "Live-Photo-Box-v$version-x64-setup.exe"
-$setupPath = "publish\$setupName"
+$setupPath = Join-Path $publishRoot $setupName
 if (-not (Test-Path -LiteralPath $setupPath -PathType Leaf)) {
     throw "Inno Setup completed without producing the declared installer: $setupPath"
 }
@@ -359,7 +366,7 @@ Write-Host '============================================' -ForegroundColor Cyan
 Write-Host '  Build Complete!' -ForegroundColor Cyan
 Write-Host '============================================' -ForegroundColor Cyan
 Write-Host ''
-Get-ChildItem publish | ForEach-Object {
+Get-ChildItem $publishRoot | ForEach-Object {
     $s = '{0:N1} MB' -f ($_.Length / 1MB)
     Write-Host "  $($_.Name)  ($s)" -ForegroundColor White
 }
