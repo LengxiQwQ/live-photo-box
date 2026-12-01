@@ -692,6 +692,8 @@ namespace LivePhotoBox.Cli.Commands
             }
             int ok = 0, fail = 0, completed = 0;
             using var semaphore = new SemaphoreSlim(Math.Max(1, parallel));
+            var cacheAttempt = NeutralPreparationSessionCache.TryCreate(ct);
+            using var preparationCache = cacheAttempt.Cache;
             int cancelledOutcome = 0;
             var tasks = variants.Select(async (v, index) =>
             {
@@ -703,7 +705,8 @@ namespace LivePhotoBox.Cli.Commands
                     if (!json) Console.WriteLine($"Preparation capability: {entries[index].Capability!.Diagnostic}");
                     var outcome = await LivePhotoSplitService.SplitWithOutcomeAsync(
                         sourcePath, variantsDir, ProductSelectionAdapter.Split(v.Proto, v.Fmt), ct,
-                        inputDirectory: null, outputBaseName: v.BaseName, overwriteExisting: true, secondaryPath: companionPath, keepVideoStabilizationEdges: keepVideoStabilizationEdges);
+                        inputDirectory: null, outputBaseName: v.BaseName, overwriteExisting: true, secondaryPath: companionPath, keepVideoStabilizationEdges: keepVideoStabilizationEdges,
+                        preparationCache: preparationCache);
                     var entry = entries[index];
                     entry.Outcome = outcome; entry.Status = OutcomeStatus(outcome);
                     entry.ImageOutput = CommittedPath(outcome, "PrimaryImage"); entry.VideoOutput = CommittedPath(outcome, "MotionVideo");

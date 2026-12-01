@@ -434,9 +434,9 @@
             </StackPanel>
 
             <!-- ====================================================================== -->
-            <!--  实况照片编辑（首版隐藏未完工 EditPage 相关设置）                        -->
+            <!--  实况照片编辑                                                            -->
             <!-- ====================================================================== -->
-            <StackPanel x:Name="LivePhotoEditSettingsSection" Visibility="Collapsed" Spacing="4">
+            <StackPanel x:Name="LivePhotoEditSettingsSection" Spacing="4">
                 <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,6">
                     <FontIcon Glyph="&#xE8B2;" FontSize="18" Foreground="{ThemeResource SystemAccentColor}"/>
                     <TextBlock x:Uid="SettingsPage_LivePhotoEdit_Header" FontSize="18" FontWeight="SemiBold" FontFamily="Microsoft YaHei UI"/>
@@ -963,37 +963,6 @@
                                     </StackPanel>
                                 </Button>
                                 <ToggleSwitch IsOn="{x:Bind ViewModel.IsHistoryPageVisible, Mode=TwoWay}"
-                                              x:Uid="Toggle_EnabledDisabled">
-                                    <!-- 警告：调试工具区的开关统一使用红色（警告色），文本显示"已启用/已禁用"，不要跟随主题色 -->
-                                    <ToggleSwitch.Resources>
-                                        <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#D32F2F"/>
-                                        <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#EF5350"/>
-                                        <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#C62828"/>
-                                    </ToggleSwitch.Resources>
-                                </ToggleSwitch>
-                            </StackPanel>
-                        </controls:SettingsCard>
-
-                        <!-- 照片自动分类页面显示开关（首版隐藏未完工功能开关） -->
-                        <controls:SettingsCard x:Name="PhotoClassifyDebugCard" Visibility="Collapsed" FontFamily="Microsoft YaHei UI">
-                            <controls:SettingsCard.Header>
-                                <TextBlock x:Uid="SettingsPage_Debug_PhotoClassifyHeader" FontFamily="Microsoft YaHei UI"/>
-                            </controls:SettingsCard.Header>
-                            <controls:SettingsCard.Description>
-                                <TextBlock x:Uid="SettingsPage_Debug_PhotoClassifyDesc" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
-                            </controls:SettingsCard.Description>
-                            <controls:SettingsCard.HeaderIcon>
-                                <FontIcon Glyph="&#xED43;" FontSize="16"/>
-                            </controls:SettingsCard.HeaderIcon>
-                            <StackPanel Orientation="Horizontal" Spacing="12">
-                                <Button Click="OpenPhotoClassifyPage_Click" MinWidth="0" Padding="8,4"
-                                        Visibility="{x:Bind ViewModel.IsPhotoClassifyPageVisible, Converter={StaticResource InverseVisibilityConverter}}">
-                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                        <FontIcon Glyph="&#xE8E5;" FontSize="12"/>
-                                        <TextBlock x:Uid="SettingsPage_Debug_OpenHistoryBtn" FontSize="12"/>
-                                    </StackPanel>
-                                </Button>
-                                <ToggleSwitch IsOn="{x:Bind ViewModel.IsPhotoClassifyPageVisible, Mode=TwoWay}"
                                               x:Uid="Toggle_EnabledDisabled">
                                     <!-- 警告：调试工具区的开关统一使用红色（警告色），文本显示"已启用/已禁用"，不要跟随主题色 -->
                                     <ToggleSwitch.Resources>

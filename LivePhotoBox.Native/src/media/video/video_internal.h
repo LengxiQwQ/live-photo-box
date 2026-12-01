@@ -51,6 +51,27 @@ lpb_result apple_movie(lpb_context*, const std::vector<uint8_t>&, int64_t,
     const std::string&, std::vector<uint8_t>&);
 }
 
+namespace lpb::media {
+lpb_result extract_video_frame(
+    lpb_context* context,
+    const char* input_video_path,
+    const char* output_image_path,
+    const char* metadata_source_image_path,
+    const lpb_extract_video_frame_request_v1* request,
+    lpb_extracted_frame_info_v1* out_info) noexcept;
+
+lpb_result extract_video_timeline_frames(
+    lpb_context* context,
+    const char* input_video_path,
+    const char* output_directory_utf8,
+    uint32_t max_dimension,
+    uint32_t max_frames,
+    int32_t quality,
+    lpb_timeline_frame_entry_v1* out_entries,
+    uint32_t entries_capacity,
+    uint32_t* out_count) noexcept;
+}
+
 namespace fs = std::filesystem;
 
 namespace lpb::media::video_detail {
@@ -248,7 +269,8 @@ bool record_static_preservation(std::span<const uint8_t> source,
     std::span<const uint8_t> output, lpb_video_preservation_result_v1* result,
     std::span<const isobmff_media_data_range> source_mdats = {},
     std::span<const isobmff_media_data_range> output_mdats = {}, bool auxiliary_copy = false,
-    bool aperture_retired = false) noexcept;
+    bool aperture_retired = false, bool hdr_degraded_to_sdr = false,
+    bool compatible_source_extras = false) noexcept;
 lpb_result remux_video_reader(
     lpb_context* context,
     const lpb::random_access_reader& source,

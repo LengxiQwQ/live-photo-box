@@ -10,8 +10,9 @@ public sealed class CliSubprocessTests
 {
     [Theory]
     [InlineData("cover")]
-    public async Task RebuiltUnimplementedCommandsFailBeforeCreatingOutput(string operation)
+    public async Task Cover_InvalidOrNonLiveInput_FailsBeforeCreatingOutput(string operation)
     {
+        _ = operation;
         string directory = CreateTempDirectory("lpb_cli_rebuilt_process_");
         try
         {
@@ -19,25 +20,73 @@ public sealed class CliSubprocessTests
             string outputDirectory = Path.Combine(directory, "output");
             await File.WriteAllBytesAsync(imagePath, [0xFF, 0xD8, 0xFF, 0xD9]);
 
-            string[] arguments = operation switch
-            {
-                "cover" => ["cover", imagePath, "--at", "0.1", "--output", outputDirectory, "--json"],
-                "repair" => ["repair", imagePath, "--output", outputDirectory, "--json"],
-                _ => throw new ArgumentOutOfRangeException(nameof(operation), operation, null)
-            };
-
             CliResult result = await RunCliAsync(
                 directory,
                 settingsPath: Path.Combine(directory, "missing-settings.json"),
-                arguments);
+                "cover", imagePath, "--at", "0.1", "--output", outputDirectory, "--json");
 
             Assert.NotEqual(0, result.ExitCode);
             using JsonDocument json = JsonDocument.Parse(result.StdOut);
             Assert.Equal("failed", json.RootElement.GetProperty("status").GetString());
-            Assert.Equal("rebuilt_not_ready", json.RootElement.GetProperty("errorCode").GetString());
-            Assert.Equal(operation, json.RootElement.GetProperty("operation").GetString());
             Assert.False(Directory.Exists(outputDirectory));
             Assert.DoesNotContain("unknown bug", result.StdErr, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "RealSamples")]
+    public async Task Cover_OppoSample_InspectDryRunAndExecuteSucceed()
+    {
+        string directory = CreateTempDirectory("lpb_cli_cover_oppo_");
+        string sourcePath = ResolveSample("oppo.jpg");
+        string dryRunOut = Path.Combine(directory, "dry-run-out");
+        string execOut = Path.Combine(directory, "exec-out");
+        string settingsPath = Path.Combine(directory, "rebuilt-settings.json");
+
+        try
+        {
+            CliResult inspect = await RunCliAsync(
+                directory, settingsPath,
+                "cover", sourcePath, "--json");
+            Assert.True(inspect.ExitCode == 0, $"inspect stdout: {inspect.StdOut}\ninspect stderr: {inspect.StdErr}");
+            using (JsonDocument inspectJson = JsonDocument.Parse(inspect.StdOut))
+            {
+                Assert.Equal("ok", inspectJson.RootElement.GetProperty("status").GetString());
+                Assert.Equal("inspect", inspectJson.RootElement.GetProperty("mode").GetString());
+                Assert.True(inspectJson.RootElement.GetProperty("totalFrames").GetInt32() > 0);
+            }
+
+            CliResult dryRun = await RunCliAsync(
+                directory, settingsPath,
+                "cover", sourcePath, "--at", "0.5", "--output", dryRunOut, "--dry-run", "--json");
+            Assert.True(dryRun.ExitCode == 0, $"dry-run stdout: {dryRun.StdOut}\ndry-run stderr: {dryRun.StdErr}");
+            using (JsonDocument dryJson = JsonDocument.Parse(dryRun.StdOut))
+            {
+                Assert.Equal("dry_run", dryJson.RootElement.GetProperty("status").GetString());
+            }
+            Assert.False(Directory.Exists(dryRunOut));
+
+            CliResult exec = await RunCliAsync(
+                directory, settingsPath,
+                "cover", sourcePath, "--at", "0.5", "--output", execOut, "--json");
+            Assert.True(exec.ExitCode == 0, $"exec stdout: {exec.StdOut}\nexec stderr: {exec.StdErr}");
+            using JsonDocument execJson = JsonDocument.Parse(exec.StdOut);
+            Assert.Equal("ok", execJson.RootElement.GetProperty("status").GetString());
+            string outputImagePath = execJson.RootElement.GetProperty("outputImagePath").GetString()!;
+            long actualTimestampUs = execJson.RootElement.GetProperty("actualTimestampUs").GetInt64();
+            Assert.True(File.Exists(outputImagePath));
+            Assert.True(actualTimestampUs > 0);
+
+            CliResult reinspect = await RunCliAsync(
+                directory, settingsPath,
+                "cover", outputImagePath, "--json");
+            Assert.Equal(0, reinspect.ExitCode);
+            using JsonDocument reinspectJson = JsonDocument.Parse(reinspect.StdOut);
+            Assert.Equal(actualTimestampUs, reinspectJson.RootElement.GetProperty("coverTimestampUs").GetInt64());
         }
         finally
         {
@@ -130,7 +179,7 @@ public sealed class CliSubprocessTests
             Assert.Contains("\"backendMode\": \"rebuilt\"", protocolsResult.StdOut);
             Assert.DoesNotContain("\"backendMode\": \"legacy\"", protocolsResult.StdOut, StringComparison.OrdinalIgnoreCase);
 
-            // Verify cover still fails with rebuilt_not_ready and does NOT route to any legacy runtime
+            // Verify cover rejects non-live input cleanly under Rebuilt runtime (never routes to legacy)
             string dummyPath = Path.Combine(directory, "dummy.jpg");
             await File.WriteAllBytesAsync(dummyPath, [0xFF, 0xD8, 0xFF, 0xD9]);
             CliResult coverResult = await RunCliAsync(
@@ -139,7 +188,7 @@ public sealed class CliSubprocessTests
                 "cover", dummyPath, "--json");
 
             Assert.NotEqual(0, coverResult.ExitCode);
-            Assert.Contains("rebuilt_not_ready", coverResult.StdOut + coverResult.StdErr,
+            Assert.Contains("invalid_input", coverResult.StdOut + coverResult.StdErr,
                 StringComparison.OrdinalIgnoreCase);
         }
         finally

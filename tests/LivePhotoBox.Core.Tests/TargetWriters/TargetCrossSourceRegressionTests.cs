@@ -650,4 +650,150 @@ public sealed class SplitInputLoopTests
         Assert.Empty(conflict.DualFilePairs);
         Assert.Contains(conflict.Diagnostics, d => d.DiagnosticCode == "ConflictDuplicateIdentity");
     }
+
+    [Theory]
+    [Trait("Category", "RealSamples")]
+    [InlineData("苹果-双文件.JPG", "苹果-双文件.MOV", "Apple", "iPhone 16 Pro Max", "2025-12-18T16:23:54+0700")]
+    [InlineData("苹果双文件.HEIC", "苹果双文件.MOV", "Apple", "iPhone 13 Pro", "2025-01-02T16:17:56+0800")]
+    [InlineData("oppo.jpg", null, null, null, "2026-08-27T10:55:54Z")]
+    [InlineData("华为Mate80.heic", null, null, null, "2026-07-27T06:18:21Z")]
+    public async Task FRZ06_AppleAllIntraMergePreservesMovieCreationTimestampAndQuickTimeKeys(
+        string imageName, string? videoName, string? expectedMake, string? expectedModel, string expectedCreationDate)
+    {
+        using var ws = new Support.TestFixtureWorkspace();
+        string imagePath = Sample(imageName);
+        string videoPath = videoName is null ? string.Empty : Sample(videoName);
+        var options = new LivePhotoMergeRunOptions
+        {
+            OutputDirectory = ws.RootDirectory,
+            OutputProfile = OutputProfile.Create(TargetProtocol.AppleLivePhoto, OutputMediaFormat.HeicMov)
+        };
+        var outcome = await LivePhotoMergeRunnerService.ProcessSinglePairWithOutcomeAsync(
+            imagePath, videoPath, "apple_meta_check", 0, options, CancellationToken.None);
+        Assert.True(outcome.IsSuccess, outcome.Details);
+        string movPath = Assert.Single(outcome.CommittedOutputs, a => a.Role == "MotionVideo").Path;
+        byte[] movBytes = await File.ReadAllBytesAsync(movPath);
+
+        int mvhdIdx = movBytes.AsSpan().IndexOf("mvhd"u8);
+        Assert.True(mvhdIdx >= 4 && mvhdIdx + 16 <= movBytes.Length);
+        ulong mvhdCreated = movBytes[mvhdIdx + 4] == 1
+            ? BinaryPrimitives.ReadUInt64BigEndian(movBytes.AsSpan(mvhdIdx + 8, 8))
+            : BinaryPrimitives.ReadUInt32BigEndian(movBytes.AsSpan(mvhdIdx + 8, 4));
+        Assert.NotEqual(0ul, mvhdCreated);
+
+        string movAscii = Encoding.UTF8.GetString(movBytes);
+        Assert.Contains("com.apple.quicktime.creationdate", movAscii, StringComparison.Ordinal);
+        Assert.Contains(expectedCreationDate, movAscii, StringComparison.Ordinal);
+        if (expectedMake is not null)
+        {
+            Assert.Contains("com.apple.quicktime.make", movAscii, StringComparison.Ordinal);
+            Assert.Contains(expectedMake, movAscii, StringComparison.Ordinal);
+            Assert.Contains("com.apple.quicktime.model", movAscii, StringComparison.Ordinal);
+            Assert.Contains(expectedModel!, movAscii, StringComparison.Ordinal);
+            Assert.Contains("com.apple.quicktime.location.ISO6709", movAscii, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "RealSamples")]
+    public async Task FRZ02_NeutralPreparationSessionCache_DeduplicatesBundleAndMediaConversionsAcrossVariants()
+    {
+        using var ws = new Support.TestFixtureWorkspace();
+        string imagePath = Sample("oppo.jpg");
+        var cacheAttempt = NeutralPreparationSessionCache.TryCreate(CancellationToken.None);
+        Assert.Null(cacheAttempt.Failure);
+        Assert.NotNull(cacheAttempt.Cache);
+
+        string workspaceRoot;
+        using (var cache = cacheAttempt.Cache!)
+        {
+            workspaceRoot = cache.WorkspaceRootDirectory;
+            Assert.True(Directory.Exists(workspaceRoot));
+
+            var profiles = new[]
+            {
+                OutputProfile.Create(TargetProtocol.VivoLivePhoto, OutputMediaFormat.JpegMp4),
+                OutputProfile.Create(TargetProtocol.OppoLivePhoto, OutputMediaFormat.JpegMp4),
+                OutputProfile.Create(TargetProtocol.AppleLivePhoto, OutputMediaFormat.JpegMov),
+                OutputProfile.Create(TargetProtocol.AppleLivePhoto, OutputMediaFormat.HeicMov),
+            };
+
+            var outcomes = await Task.WhenAll(profiles.Select((profile, i) =>
+            {
+                string outDir = Path.Combine(ws.RootDirectory, $"v{i}");
+                Directory.CreateDirectory(outDir);
+                var options = new LivePhotoMergeRunOptions
+                {
+                    OutputDirectory = outDir,
+                    OutputProfile = profile
+                };
+                return LivePhotoMergeRunnerService.ProcessSinglePairWithOutcomeAsync(
+                    imagePath, string.Empty, $"frz02_{i}", 0, options, CancellationToken.None, cache);
+            }));
+
+            Assert.All(outcomes, outcome => Assert.True(outcome.IsSuccess, outcome.Details));
+            Assert.True(cache.BundleHits >= 1, $"Expected Level-1 bundle reuse, hits={cache.BundleHits}, misses={cache.BundleMisses}.");
+            Assert.True(cache.VideoHits >= 1, $"Expected Level-2 video conversion reuse, hits={cache.VideoHits}, misses={cache.VideoMisses}.");
+        }
+
+        Assert.False(Directory.Exists(workspaceRoot));
+    }
+
+    [Fact]
+    [Trait("Category", "RealSamples")]
+    public async Task FRZ02_NeutralPreparationSessionCache_CancelledAttemptDoesNotPoisonSubsequentCall()
+    {
+        string imagePath = Sample("oppo.jpg");
+        var cacheAttempt = NeutralPreparationSessionCache.TryCreate(CancellationToken.None);
+        Assert.Null(cacheAttempt.Failure);
+        using var cache = cacheAttempt.Cache!;
+
+        var requirement = OutputProfile.Create(TargetProtocol.OppoLivePhoto, OutputMediaFormat.JpegMp4).MediaRequirement;
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var cancelled = await cache.GetOrPrepareAsync(
+            imagePath,
+            null,
+            requirement,
+            PreservationPolicy.BestEffort,
+            SelectionIntent.UserComposition,
+            cts.Token);
+        Assert.False(cancelled.Succeeded);
+        Assert.IsType<OperationCanceledException>(cancelled.Failure);
+
+        var recovered = await cache.GetOrPrepareAsync(
+            imagePath,
+            null,
+            requirement,
+            PreservationPolicy.BestEffort,
+            SelectionIntent.UserComposition,
+            CancellationToken.None);
+        Assert.True(recovered.Succeeded, recovered.Failure?.Message);
+        Assert.NotNull(recovered.Bundle);
+    }
+
+    [Fact]
+    [Trait("Category", "RealSamples")]
+    public async Task FRZ06_AppleJpgMov_ToHuawei_PreservesFreeBoxAndQuickTimeKeys()
+    {
+        using var ws = new Support.TestFixtureWorkspace();
+        string imagePath = Sample("苹果-双文件.JPG");
+        string videoPath = Sample("苹果-双文件.MOV");
+        var options = new LivePhotoMergeRunOptions
+        {
+            OutputDirectory = ws.RootDirectory,
+            OutputProfile = OutputProfile.Create(TargetProtocol.HuaweiMovingPhoto, OutputMediaFormat.JpegMp4)
+        };
+
+        var outcome = await LivePhotoMergeRunnerService.ProcessSinglePairWithOutcomeAsync(
+            imagePath, videoPath, "apple_to_huawei", 0, options, CancellationToken.None);
+        Assert.True(outcome.IsSuccess, outcome.Details);
+        string outputJpg = Assert.Single(outcome.CommittedOutputs, a => a.Role == "TargetLivePhoto").Path;
+        byte[] outputBytes = await File.ReadAllBytesAsync(outputJpg);
+        string ascii = Encoding.UTF8.GetString(outputBytes);
+        Assert.Contains("com.openharmony.covertime", ascii, StringComparison.Ordinal);
+        Assert.Contains("com.apple.quicktime.make", ascii, StringComparison.Ordinal);
+        Assert.Contains("iPhone 16 Pro Max", ascii, StringComparison.Ordinal);
+    }
 }

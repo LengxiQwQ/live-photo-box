@@ -319,7 +319,6 @@ namespace LivePhotoBox
             UpdateBackdrop();
             UpdateStatusBarVisibility();
             UpdateHistoryNavVisibility();
-            UpdatePhotoClassifyNavVisibility();
 
             // 应用持久化的窗口透明度
             if (ViewModel.Settings.WindowOpacity < 1.0)
@@ -521,22 +520,12 @@ namespace LivePhotoBox
                 : Visibility.Collapsed;
         }
 
-        // 更新导航栏中照片自动分类页面的可见性
-        private void UpdatePhotoClassifyNavVisibility()
-        {
-            NavPhotoClassify.Visibility = ViewModel.Settings.IsPhotoClassifyPageVisible
-                ? Visibility.Visible
-                : Visibility.Collapsed;
-        }
-
-        // 响应历史页面与分类页面可见性设置变更
+        // 响应历史页面可见性设置变更
         private void OnSettingsHistoryVisibilityChanged(object? sender, PropertyChangedEventArgs e)
         {
             if (_isShuttingDown || ApplicationShutdown.IsClosing) return;
             if (e.PropertyName == nameof(SettingsViewModel.IsHistoryPageVisible))
                 UpdateHistoryNavVisibility();
-            else if (e.PropertyName == nameof(SettingsViewModel.IsPhotoClassifyPageVisible))
-                UpdatePhotoClassifyNavVisibility();
         }
 
         // 更新窗口背景材质。根据 BackdropIndex 选择：
@@ -729,7 +718,6 @@ namespace LivePhotoBox
                 case "Split": NavigateToPage(typeof(Views.SplitPage), null, transitionInfo); break;
                 case "History": NavigateToPage(typeof(Views.HistoryPage), null, transitionInfo); break;
                 case "Edit": NavigateToPage(typeof(Views.EditPage), null, transitionInfo); break;
-                case "PhotoClassify": NavigateToPage(typeof(Views.PhotoClassifyPage), null, transitionInfo); break;
                 case "Repair": NavigateToPage(typeof(Views.RepairPage), "Repair", transitionInfo); break;
                 case "About": NavigateToPage(typeof(Views.AboutPage), null, transitionInfo); break;
             }

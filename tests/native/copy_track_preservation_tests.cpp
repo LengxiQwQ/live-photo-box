@@ -270,9 +270,97 @@ void run_opaque(const std::filesystem::path& path,const std::filesystem::path& m
  }
  std::cout<<"Copy opaque timed metadata: actual local grammar, payload/address/table/matrix negative and nonCopy/transplant refusal passed\n";
 }
+ bytes make_box(const char* kind,const bytes& body){bytes r(8+body.size());put(r,0,static_cast<uint32_t>(r.size()));std::memcpy(r.data()+4,kind,4);if(!body.empty())std::memcpy(r.data()+8,body.data(),body.size());return r;}
+ bytes full_box(const char* kind,uint32_t vf,const bytes& body){bytes b(4+body.size());put(b,0,vf);if(!body.empty())std::memcpy(b.data()+4,body.data(),body.size());return make_box(kind,b);}
+ void check_wave_aac_and_hdr_degradation() {
+  const auto build_movie=[&](bool with_wave,bool with_direct_esds,bool bad_wave_child,bool with_hdr_boxes,bool with_cuvv_only){
+   bytes ftyp=make_box("ftyp",{'q','t',' ',' ',0,0,2,0,'q','t',' ',' '});
+   bytes mdat=make_box("mdat",bytes(16,0xAA));
+   const uint32_t mdat_payload=static_cast<uint32_t>(ftyp.size()+8U);
+   // Minimal valid hvcC (23 bytes header + 0 arrays) and valid AAC-LC esds (48kHz mono: 0x11, 0x88)
+   bytes hvcc=make_box("hvcC",{1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,0});
+   bytes cuvv=make_box("cuvv",{0,1,0,4,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0});
+   bytes mdcv=make_box("mdcv",bytes(24,1));
+   bytes clli=make_box("clli",{3,0xE8,1,0x90});
+   bytes v_entry_body(78,0);v_entry_body[7]=1;v_entry_body[24]=0;v_entry_body[25]=16;v_entry_body[26]=0;v_entry_body[27]=16;
+   v_entry_body.insert(v_entry_body.end(),hvcc.begin(),hvcc.end());
+   if(with_hdr_boxes){v_entry_body.insert(v_entry_body.end(),mdcv.begin(),mdcv.end());v_entry_body.insert(v_entry_body.end(),clli.begin(),clli.end());v_entry_body.insert(v_entry_body.end(),cuvv.begin(),cuvv.end());}
+   else if(with_cuvv_only){v_entry_body.insert(v_entry_body.end(),cuvv.begin(),cuvv.end());}
+   bytes v_stsd_body(4,0);put(v_stsd_body,0,1);auto v_entry=make_box("hvc1",v_entry_body);v_stsd_body.insert(v_stsd_body.end(),v_entry.begin(),v_entry.end());
+   bytes dref_url=full_box("url ",1,{});bytes dref_body(4,0);put(dref_body,0,1);dref_body.insert(dref_body.end(),dref_url.begin(),dref_url.end());
+   bytes dinf=make_box("dinf",full_box("dref",0,dref_body));
+   const auto make_stbl=[&](const bytes& stsd){
+    bytes stts=full_box("stts",0,{0,0,0,1,0,0,0,1,0,0,0,10});
+    bytes stsc=full_box("stsc",0,{0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1});
+    bytes stsz=full_box("stsz",0,{0,0,0,0,0,0,0,1,0,0,0,8});
+    bytes stco=full_box("stco",0,{0,0,0,1,0,0,0,0});put(stco,stco.size()-4,mdat_payload);
+    bytes b=stsd;for(const auto& x:{stts,stsc,stsz,stco})b.insert(b.end(),x.begin(),x.end());return make_box("stbl",b);
+   };
+   const auto make_tkhd=[&](uint32_t id,uint32_t w,uint32_t h){
+    bytes b(80,0);put(b,0,0xE5000001U);put(b,4,0xE5000001U);put(b,8,id);put(b,16,10);
+    b[37]=0x01;b[53]=0x01;b[68]=0x40;b[72]=uint8_t(w>>8);b[73]=uint8_t(w);b[76]=uint8_t(h>>8);b[77]=uint8_t(h);
+    return full_box("tkhd",7,b);
+   };
+   bytes v_mdhd_body(20,0);put(v_mdhd_body,0,0xE5000001U);put(v_mdhd_body,4,0xE5000001U);put(v_mdhd_body,8,600);put(v_mdhd_body,12,10);v_mdhd_body[16]=0x55;v_mdhd_body[17]=0xC4;
+   bytes v_hdlr_body(20,0);std::memcpy(v_hdlr_body.data()+4,"vide",4);
+   bytes v_minf_body=full_box("vmhd",1,bytes(8,0));v_minf_body.insert(v_minf_body.end(),dinf.begin(),dinf.end());
+   auto v_stbl=make_stbl(full_box("stsd",0,v_stsd_body));v_minf_body.insert(v_minf_body.end(),v_stbl.begin(),v_stbl.end());
+   bytes v_mdia_body=full_box("mdhd",0,v_mdhd_body);auto vh=full_box("hdlr",0,v_hdlr_body);auto vm=make_box("minf",v_minf_body);
+   v_mdia_body.insert(v_mdia_body.end(),vh.begin(),vh.end());v_mdia_body.insert(v_mdia_body.end(),vm.begin(),vm.end());
+   bytes v_trak_body=make_tkhd(1,16,16);auto vmd=make_box("mdia",v_mdia_body);v_trak_body.insert(v_trak_body.end(),vmd.begin(),vmd.end());
+   bytes v_trak=make_box("trak",v_trak_body);
+
+   bytes esds=full_box("esds",0,{3,25,0,2,0,4,17,0x40,0x15,0,0,0,0,0,0xFA,0,0,0,0xFA,0,5,2,0x11,0x88,6,1,2});
+   bytes a_entry_body(44,0);a_entry_body[7]=1;a_entry_body[9]=1;a_entry_body[17]=1;a_entry_body[19]=16;a_entry_body[24]=0xBB;a_entry_body[25]=0x80;
+   if(with_direct_esds)a_entry_body.insert(a_entry_body.end(),esds.begin(),esds.end());
+   if(with_wave){
+    bytes wb=make_box("frma",{'m','p','4','a'});auto mp4a_stub=make_box("mp4a",{0,0,0,0});wb.insert(wb.end(),mp4a_stub.begin(),mp4a_stub.end());
+    wb.insert(wb.end(),esds.begin(),esds.end());if(bad_wave_child){auto unk=make_box("zzzz",{1,2});wb.insert(wb.end(),unk.begin(),unk.end());}
+    bytes term(8,0);wb.insert(wb.end(),term.begin(),term.end());auto w=make_box("wave",wb);a_entry_body.insert(a_entry_body.end(),w.begin(),w.end());
+   }
+   bytes chan=full_box("chan",0,{0,0x64,0,1,0,0,0,0,0,0,0,0});a_entry_body.insert(a_entry_body.end(),chan.begin(),chan.end());
+   bytes a_stsd_body(4,0);put(a_stsd_body,0,1);auto a_entry=make_box("mp4a",a_entry_body);a_stsd_body.insert(a_stsd_body.end(),a_entry.begin(),a_entry.end());
+   bytes a_hdlr_body(20,0);std::memcpy(a_hdlr_body.data()+4,"soun",4);
+   bytes a_minf_body=full_box("smhd",0,bytes(4,0));a_minf_body.insert(a_minf_body.end(),dinf.begin(),dinf.end());
+   auto a_stbl=make_stbl(full_box("stsd",0,a_stsd_body));a_minf_body.insert(a_minf_body.end(),a_stbl.begin(),a_stbl.end());
+   bytes a_mdia_body=full_box("mdhd",0,v_mdhd_body);auto ah=full_box("hdlr",0,a_hdlr_body);auto am=make_box("minf",a_minf_body);
+   a_mdia_body.insert(a_mdia_body.end(),ah.begin(),ah.end());a_mdia_body.insert(a_mdia_body.end(),am.begin(),am.end());
+   bytes a_trak_body=make_tkhd(2,0,0);auto amd=make_box("mdia",a_mdia_body);a_trak_body.insert(a_trak_body.end(),amd.begin(),amd.end());
+   bytes a_trak=make_box("trak",a_trak_body);
+
+   bytes mvhd_body(96,0);put(mvhd_body,0,0xE5000001U);put(mvhd_body,4,0xE5000001U);put(mvhd_body,8,600);put(mvhd_body,12,10);
+   mvhd_body[17]=1;mvhd_body[20]=1;mvhd_body[33]=1;mvhd_body[49]=1;mvhd_body[64]=0x40;put(mvhd_body,92,3);
+   bytes mvhd=full_box("mvhd",0,mvhd_body);
+   bytes m_hdlr_b(20,0);std::memcpy(m_hdlr_b.data()+4,"mdta",4);
+   bytes keys_b(4,0);put(keys_b,0,1);auto ke=make_box("mdta",{'c','o','m','.','a','p','p','l','e','.','q','u','i','c','k','t','i','m','e','.','m','a','k','e'});keys_b.insert(keys_b.end(),ke.begin(),ke.end());
+   bytes data_b(8,0);data_b[3]=1;for(char c:std::string("Apple"))data_b.push_back(uint8_t(c));
+   bytes ilst_entry=make_box("    ",make_box("data",data_b));put(ilst_entry,4,1);
+   bytes meta_b=full_box("hdlr",0,m_hdlr_b);auto kb=full_box("keys",0,keys_b);auto ib=make_box("ilst",ilst_entry);
+   meta_b.insert(meta_b.end(),kb.begin(),kb.end());meta_b.insert(meta_b.end(),ib.begin(),ib.end());
+   bytes meta=make_box("meta",meta_b);
+   bytes moov_b=mvhd;for(const auto& x:{v_trak,a_trak,meta})moov_b.insert(moov_b.end(),x.begin(),x.end());
+   bytes file=ftyp;auto mv=make_box("moov",moov_b);file.insert(file.end(),mdat.begin(),mdat.end());file.insert(file.end(),mv.begin(),mv.end());
+   return file;
+  };
+  const auto src=build_movie(true,false,false,true,false);
+  const auto stg=build_movie(true,false,false,false,false);
+  bytes out;bool changed=false;const char* reason=nullptr;
+  if(!lpb::media::preserve_isobmff_static_metadata(src,stg,out,changed,&reason,false,true,true)){
+   std::cerr<<"preserve_isobmff_static_metadata failed: "<<(reason?reason:"null")<<'\n';
+   require(false,"wave AAC + hdr_degraded_to_sdr preserves metadata and timestamps");
+  }
+  require(lpb::media::validate_isobmff_static_metadata(src,out,false,true,true),"hdr_degraded_to_sdr validation accepts clean output");
+  const auto bad_both=build_movie(true,true,false,false,false);
+  require(!lpb::media::preserve_isobmff_static_metadata(bad_both,stg,out,changed,&reason,false,true,true),"dual direct esds + wave rejects fail-closed");
+  const auto bad_child=build_movie(true,false,true,false,false);
+  require(!lpb::media::preserve_isobmff_static_metadata(bad_child,stg,out,changed,&reason,false,true,true),"unknown wave child rejects fail-closed");
+  const auto leaked_cuvv=build_movie(true,false,false,false,true);
+  require(!lpb::media::validate_isobmff_static_metadata(src,leaked_cuvv,false,true,true),"leaked cuvv in SDR output rejects fail-closed");
+  std::cout<<"FRZ-04/06 static metadata wave AAC and HDR degradation tests passed\n";
+ }
 }
 #ifdef _WIN32
-int wmain(int argc,wchar_t** argv){try{require(argc>=2&&argc<=4,"one real cached MOV input required");check_transform_json();if(argc==3&&std::wstring_view(argv[2])==L"--scene"){run_scene(std::filesystem::path(argv[1]));return 0;}if(argc>=3){require(std::wstring_view(argv[2])==L"--opaque","known test mode");run_opaque(std::filesystem::path(argv[1]),argc==4?std::filesystem::path(argv[3]):std::filesystem::path{});}else run(std::filesystem::path(argv[1]));return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int wmain(int argc,wchar_t** argv){try{require(argc>=2&&argc<=4,"one real cached MOV input required");check_transform_json();check_wave_aac_and_hdr_degradation();if(argc==3&&std::wstring_view(argv[2])==L"--scene"){run_scene(std::filesystem::path(argv[1]));return 0;}if(argc>=3){require(std::wstring_view(argv[2])==L"--opaque","known test mode");run_opaque(std::filesystem::path(argv[1]),argc==4?std::filesystem::path(argv[3]):std::filesystem::path{});}else run(std::filesystem::path(argv[1]));return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
 #else
-int main(int argc,char** argv){try{require(argc>=2&&argc<=4,"one real cached MOV input required");check_transform_json();if(argc==3&&std::string_view(argv[2])=="--scene"){run_scene(std::filesystem::path(argv[1]));return 0;}if(argc>=3){require(std::string_view(argv[2])=="--opaque","known test mode");run_opaque(std::filesystem::path(argv[1]),argc==4?std::filesystem::path(argv[3]):std::filesystem::path{});}else run(std::filesystem::path(argv[1]));return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(int argc,char** argv){try{require(argc>=2&&argc<=4,"one real cached MOV input required");check_transform_json();check_wave_aac_and_hdr_degradation();if(argc==3&&std::string_view(argv[2])=="--scene"){run_scene(std::filesystem::path(argv[1]));return 0;}if(argc>=3){require(std::string_view(argv[2])=="--opaque","known test mode");run_opaque(std::filesystem::path(argv[1]),argc==4?std::filesystem::path(argv[3]):std::filesystem::path{});}else run(std::filesystem::path(argv[1]));return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
 #endif

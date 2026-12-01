@@ -1325,6 +1325,8 @@ namespace LivePhotoBox.Cli.Commands
             }
             int ok = 0, fail = 0, completed = 0;
             using var semaphore = new SemaphoreSlim(Math.Max(1, parallel));
+            var cacheAttempt = NeutralPreparationSessionCache.TryCreate(ct);
+            using var preparationCache = cacheAttempt.Cache;
             int cancelledOutcome = 0;
             var tasks = combos.Select(async (c, index) =>
             {
@@ -1340,7 +1342,7 @@ namespace LivePhotoBox.Cli.Commands
                     entries[index].Capability = ProductCapabilityQuery.Query(options.OutputProfile!);
                     if (!json) Console.WriteLine($"Preparation capability: {entries[index].Capability!.Diagnostic}");
                     var outcome = await LivePhotoMergeRunnerService.ProcessSinglePairWithOutcomeAsync(
-                        imagePath, videoPath, c.BaseName, taskIndex: 0, options, tempDir, ct);
+                        imagePath, videoPath, c.BaseName, taskIndex: 0, options, tempDir, ct, preparationCache);
                     var entry = entries[index];
                     entry.Outcome = outcome; entry.Status = OutcomeStatus(outcome); entry.Output = CommittedPath(outcome);
                     entry.Reason = outcome.IsSuccess ? "" : outcome.Details; entry.HistoryWarning = outcome.HistoryWarning; entry.NotCarried = outcome.NotCarried;

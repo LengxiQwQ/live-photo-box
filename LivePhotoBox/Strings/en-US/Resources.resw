@@ -74,9 +74,6 @@
   <data name="Nav_KeyPhoto.Content" xml:space="preserve">
     <value>Edit Live Photo</value>
   </data>
-  <data name="Nav_PhotoClassify.Content" xml:space="preserve">
-    <value>Photo Organize</value>
-  </data>
   <data name="Nav_Home.Content" xml:space="preserve">
     <value>Home &amp; Tutorial</value>
   </data>
@@ -212,12 +209,6 @@ Do you want to restart now?</value>
   </data>
   <data name="EditPage_PlaceholderDescription.Text" xml:space="preserve">
     <value>Freely replace the key photo (cover image) of your Live Photos. By parsing the underlying data structure, pick your favorite frame from the motion video and losslessly swap it in as the new static key photo — so every Live Photo freezes at its most perfect moment.</value>
-  </data>
-  <data name="PhotoClassifyPage_PlaceholderTitle.Text" xml:space="preserve">
-    <value>Photo Organize is not available yet</value>
-  </data>
-  <data name="PhotoClassifyPage_PlaceholderDescription.Text" xml:space="preserve">
-    <value>Automatically reads photo metadata to intelligently identify Live Photos, Portrait mode, bursts, and other capture types, then organizes them into classified albums. Initial support for Apple-shot photos, with mainstream Android vendor formats to follow — building a truly cross-platform, one-stop photo management solution.</value>
   </data>
   <data name="RepairPage_PlaceholderDescription.Text" xml:space="preserve">
     <value>This page is currently reserved as an extension entry and will be connected to actual content later if needed.</value>
@@ -2327,12 +2318,6 @@ Then click "Start Split".</value>
   </data>
   <data name="SettingsPage_Debug_PhotoHistoryDesc.Text" xml:space="preserve">
     <value>Show the Photo History page in the navigation bar to view operation records of photos processed by LivePhotoBox</value>
-  </data>
-  <data name="SettingsPage_Debug_PhotoClassifyHeader.Text" xml:space="preserve">
-    <value>Photo Auto-Classification Page</value>
-  </data>
-  <data name="SettingsPage_Debug_PhotoClassifyDesc.Text" xml:space="preserve">
-    <value>Show the Photo Auto-Classification page in the navigation bar to automatically categorize live photos</value>
   </data>
   <data name="SettingsPage_Debug_OpenHistoryBtn.Text" xml:space="preserve">
     <value>Open</value>

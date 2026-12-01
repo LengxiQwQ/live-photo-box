@@ -533,6 +533,7 @@ bool VideoSidecarModule::load() noexcept
     lpb_video_sidecar_query_fn_v1 query = nullptr;
     lpb_video_sidecar_transcode_fn_v1 transcode = nullptr;
     lpb_video_sidecar_probe_hw_fn_v1 probe_hw = nullptr;
+    lpb_video_sidecar_extract_frames_fn_v1 extract_frames = nullptr;
     if (!resolve_export(loaded, "lpb_video_sidecar_query_abi_v1", query) ||
         !resolve_export(loaded, "lpb_video_sidecar_transcode_v1", transcode))
     {
@@ -542,6 +543,7 @@ bool VideoSidecarModule::load() noexcept
         return false;
     }
     static_cast<void>(resolve_export(loaded, "lpb_video_sidecar_probe_hardware_v1", probe_hw));
+    static_cast<void>(resolve_export(loaded, "lpb_video_sidecar_extract_frames_v1", extract_frames));
 
     lpb_video_sidecar_abi_info_v1 info{};
     info.struct_size = sizeof(info);
@@ -573,6 +575,7 @@ bool VideoSidecarModule::load() noexcept
     query_ = query;
     transcode_ = transcode;
     probe_hardware_ = probe_hw;
+    extract_frames_ = extract_frames;
     info_ = info;
     failure_reason_ = "The exact versioned video sidecar was loaded and validated.";
     return true;
@@ -592,6 +595,11 @@ lpb_video_sidecar_transcode_fn_v1 VideoSidecarModule::transcode() const noexcept
 lpb_video_sidecar_probe_hw_fn_v1 VideoSidecarModule::probe_hardware() const noexcept
 {
     return module_ == nullptr ? nullptr : probe_hardware_;
+}
+
+lpb_video_sidecar_extract_frames_fn_v1 VideoSidecarModule::extract_frames() const noexcept
+{
+    return module_ == nullptr ? nullptr : extract_frames_;
 }
 
 const char* VideoSidecarModule::failure_reason() const noexcept

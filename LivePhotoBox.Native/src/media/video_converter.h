@@ -61,4 +61,23 @@ lpb_result transcode_video_file(
 
 lpb_result probe_video_display_geometry(lpb_context*, const char*, uint32_t* edges) noexcept;
 
+lpb_result extract_video_frame(
+    lpb_context* context,
+    const char* input_video_path,
+    const char* output_image_path,
+    const char* metadata_source_image_path,
+    const lpb_extract_video_frame_request_v1* request,
+    lpb_extracted_frame_info_v1* out_info) noexcept;
+
+lpb_result extract_video_timeline_frames(
+    lpb_context* context,
+    const char* input_video_path,
+    const char* output_directory_utf8,
+    uint32_t max_dimension,
+    uint32_t max_frames,
+    int32_t quality,
+    lpb_timeline_frame_entry_v1* out_entries,
+    uint32_t entries_capacity,
+    uint32_t* out_count) noexcept;
+
 } // namespace lpb::media

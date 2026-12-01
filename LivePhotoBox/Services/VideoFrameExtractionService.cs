@@ -1,16 +1,16 @@
 /*
  * VideoFrameExtractionService.cs
  *
- * 视频帧提取服务（占位接口，当前 Native 完整实现尚未就绪，安全返回 null）。
- * 外部 FFmpeg 进程已移除。
+ * 视频帧提取服务（通过 Native/Libav 提取全量时间轴帧 JPEG）。
  */
 
+using LivePhotoBox.Interop;
+using LivePhotoBox.Models;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using LivePhotoBox.Models;
 
 namespace LivePhotoBox.Services
 {
@@ -30,15 +30,74 @@ namespace LivePhotoBox.Services
     public static class VideoFrameExtractionService
     {
         /// <summary>
-        /// 使用 Native 提取视频帧（当前未开放，安全返回 null）。
+        /// 使用 Native 提取视频全部帧为 JPEG，调用方负责清理 TempDirectory。
         /// </summary>
-        public static Task<FrameExtractionResult?> ExtractAllFramesAsync(
+        public static async Task<FrameExtractionResult?> ExtractAllFramesAsync(
             string videoPath, CancellationToken ct)
         {
-            LogService.FileOp(
-                "VideoFrameExtraction skipped: Rebuilt uses Native media execution; FFmpeg has been removed.",
-                Models.LogLevel.Info);
-            return Task.FromResult<FrameExtractionResult?>(null);
+            if (string.IsNullOrWhiteSpace(videoPath) || !File.Exists(videoPath))
+                return null;
+
+            ct.ThrowIfCancellationRequested();
+
+            string tempDir = Path.Combine(
+                Path.GetTempPath(),
+                "LivePhotoBox",
+                "frames",
+                Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+
+            try
+            {
+                var attempt = await NativeMediaService.TryExtractVideoTimelineFramesAsync(
+                    videoPath,
+                    tempDir,
+                    maxDimension: 1280,
+                    maxFrames: 300,
+                    quality: 85,
+                    token: ct).ConfigureAwait(false);
+
+                if (!attempt.Succeeded)
+                {
+                    LogService.FileOp(
+                        $"VideoFrameExtraction failed: {attempt.Diagnostic ?? attempt.Failure?.Message ?? "unknown error"}",
+                        LogLevel.Warning);
+                    TryDeleteTempDirectory(tempDir);
+                    return null;
+                }
+
+                var paths = new List<string>(attempt.Frames.Count);
+                foreach (var frame in attempt.Frames)
+                {
+                    if (File.Exists(frame.FilePath))
+                        paths.Add(frame.FilePath);
+                }
+
+                return new FrameExtractionResult
+                {
+                    TempDirectory = tempDir,
+                    FrameCount = paths.Count,
+                    JpegPaths = paths
+                };
+            }
+            catch
+            {
+                TryDeleteTempDirectory(tempDir);
+                throw;
+            }
+        }
+
+        private static void TryDeleteTempDirectory(string dir)
+        {
+            try
+            {
+                if (Directory.Exists(dir))
+                    Directory.Delete(dir, recursive: true);
+            }
+            catch
+            {
+                // Best-effort cleanup.
+            }
         }
     }
 }

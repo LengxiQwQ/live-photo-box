@@ -68,7 +68,6 @@ namespace LivePhotoBox.Cli
                     var scanMeasureCommand = ScanMeasureCommand.Create();
                     scanMeasureCommand.Hidden = true;
                     var coverCommand = CoverCommand.Create();
-                    coverCommand.Hidden = true;
 
                     var root = new RootCommand(
                         "Convert images and videos into phone-compatible live photos.\n\n" +

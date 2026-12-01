@@ -414,7 +414,9 @@ namespace LivePhotoBox.Services
 
             string imagePath, string videoPath, string baseName, int taskIndex, LivePhotoMergeRunOptions options,
 
-            SelectionIntent selectionIntent, bool selectionConfirmed, CancellationToken token)
+            SelectionIntent selectionIntent, bool selectionConfirmed, CancellationToken token,
+
+            NeutralPreparationSessionCache? preparationCache = null)
 
         {
 
@@ -422,7 +424,7 @@ namespace LivePhotoBox.Services
 
             var outcome = await ProcessSinglePairCoreAsync(imagePath, videoPath, baseName, taskIndex, options,
 
-                selectionIntent, selectionConfirmed, token).ConfigureAwait(false);
+                selectionIntent, selectionConfirmed, token, preparationCache).ConfigureAwait(false);
 
             outcome = await CleanupCompletion.ApplyAsync(outcome, cleanupScope.Failures,
 
@@ -460,7 +462,9 @@ namespace LivePhotoBox.Services
 
             bool selectionConfirmed,
 
-            CancellationToken token)
+            CancellationToken token,
+
+            NeutralPreparationSessionCache? preparationCache = null)
 
         {
 
@@ -642,25 +646,39 @@ namespace LivePhotoBox.Services
 
                 stage = ProductOperationStage.Inspection;
 
-                NeutralPreparationAttempt preparation = selectionIntent == SelectionIntent.UserComposition && !string.IsNullOrEmpty(videoPath)
+                NeutralPreparationAttempt preparation;
+                if (preparationCache is not null)
+                {
+                    preparation = await preparationCache.GetOrPrepareAsync(
+                        imagePath,
+                        string.IsNullOrEmpty(videoPath) ? null : videoPath,
+                        requirement,
+                        options.StructuredOptions.PreservationPolicy,
+                        selectionIntent,
+                        token).ConfigureAwait(false);
+                }
+                else
+                {
+                    preparation = selectionIntent == SelectionIntent.UserComposition && !string.IsNullOrEmpty(videoPath)
 
-                    ? await new NeutralMediaService().TryCreateCompositionBundleAsync(imagePath, videoPath, workspace, requirement,
+                        ? await new NeutralMediaService().TryCreateCompositionBundleAsync(imagePath, videoPath, workspace, requirement,
 
-                        options.StructuredOptions.PreservationPolicy, token).ConfigureAwait(false)
+                            options.StructuredOptions.PreservationPolicy, token).ConfigureAwait(false)
 
-                    : await new NeutralMediaService().TryCreateNeutralBundleAsync(
+                        : await new NeutralMediaService().TryCreateNeutralBundleAsync(
 
-                    imagePath,
+                        imagePath,
 
-                    string.IsNullOrEmpty(videoPath) ? null : videoPath,
+                        string.IsNullOrEmpty(videoPath) ? null : videoPath,
 
-                    workspace,
+                        workspace,
 
-                    requirement,
+                        requirement,
 
-                    options.StructuredOptions.PreservationPolicy,
+                        options.StructuredOptions.PreservationPolicy,
 
-                    token).ConfigureAwait(false);
+                        token).ConfigureAwait(false);
+                }
 
                 if (!preparation.Succeeded)
 
@@ -1619,7 +1637,9 @@ namespace LivePhotoBox.Services
 
             string imagePath, string videoPath, string baseName, int taskIndex,
 
-            LivePhotoMergeRunOptions options, CancellationToken token)
+            LivePhotoMergeRunOptions options, CancellationToken token,
+
+            NeutralPreparationSessionCache? preparationCache = null)
 
         {
 
@@ -1627,7 +1647,7 @@ namespace LivePhotoBox.Services
 
             return ProcessingPipelineRouter.RunRebuiltAsync("merge", () => ProcessSinglePairRebuiltAsync(
 
-                imagePath, videoPath, baseName, taskIndex, options, SelectionIntent.UserComposition, true, token));
+                imagePath, videoPath, baseName, taskIndex, options, SelectionIntent.UserComposition, true, token, preparationCache));
 
         }
 
@@ -1637,13 +1657,15 @@ namespace LivePhotoBox.Services
 
             string imagePath, string videoPath, string baseName, int taskIndex,
 
-            LivePhotoMergeRunOptions options, string tempDir, CancellationToken token)
+            LivePhotoMergeRunOptions options, string tempDir, CancellationToken token,
+
+            NeutralPreparationSessionCache? preparationCache = null)
 
         {
 
             _ = tempDir;
 
-            return ProcessSinglePairWithOutcomeAsync(imagePath, videoPath, baseName, taskIndex, options, token);
+            return ProcessSinglePairWithOutcomeAsync(imagePath, videoPath, baseName, taskIndex, options, token, preparationCache);
 
         }
 

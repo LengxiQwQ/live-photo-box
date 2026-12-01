@@ -488,6 +488,56 @@ LPB_API lpb_result LPB_CALL lpb_inspect_hdr_gainmap_stage_v1(
     lpb_gainmap_metadata_v1* out_metadata,
     lpb_preservation_observation* out_preservation);
 
+typedef struct lpb_extract_video_frame_request_v1 {
+    uint32_t struct_size;
+    uint32_t api_version;
+    lpb_image_container target_container;
+    int32_t quality;
+    int64_t target_pts_us;
+    int32_t target_frame_index;
+    uint32_t max_dimension;
+    uint32_t reserved;
+    uint32_t reserved2;
+} lpb_extract_video_frame_request_v1;
+
+typedef struct lpb_extracted_frame_info_v1 {
+    uint32_t struct_size;
+    uint32_t api_version;
+    uint32_t width;
+    uint32_t height;
+    int64_t selected_pts_us;
+    int32_t selected_frame_index;
+    uint32_t total_frames;
+    uint64_t duration_us;
+    uint32_t metadata_copied;
+    uint32_t reserved;
+} lpb_extracted_frame_info_v1;
+
+typedef struct lpb_timeline_frame_entry_v1 {
+    uint32_t frame_index;
+    uint32_t reserved;
+    int64_t pts_us;
+} lpb_timeline_frame_entry_v1;
+
+LPB_API lpb_result LPB_CALL lpb_extract_video_frame_v1(
+    lpb_context* context,
+    const char* input_video_path,
+    const char* output_image_path,
+    const char* metadata_source_image_path,
+    const lpb_extract_video_frame_request_v1* request,
+    lpb_extracted_frame_info_v1* out_info);
+
+LPB_API lpb_result LPB_CALL lpb_extract_video_timeline_frames_v1(
+    lpb_context* context,
+    const char* input_video_path,
+    const char* output_directory_utf8,
+    uint32_t max_dimension,
+    uint32_t max_frames,
+    int32_t quality,
+    lpb_timeline_frame_entry_v1* out_entries,
+    uint32_t entries_capacity,
+    uint32_t* out_count);
+
 #ifdef __cplusplus
 }
 
@@ -522,4 +572,7 @@ static_assert(offsetof(lpb_hdr_gainmap_conversion_result_v1, offset_sdr) == 208,
 static_assert(offsetof(lpb_hdr_gainmap_conversion_result_v1, offset_hdr) == 232, "lpb_hdr_gainmap_conversion_result_v1.offset_hdr offset mismatch");
 static_assert(offsetof(lpb_hdr_gainmap_conversion_result_v1, transaction_token) == 256, "lpb_hdr_gainmap_conversion_result_v1.transaction_token offset mismatch");
 static_assert(offsetof(lpb_hdr_gainmap_conversion_result_v1, staging_path) == 264, "lpb_hdr_gainmap_conversion_result_v1.staging_path offset mismatch");
+static_assert(sizeof(lpb_extract_video_frame_request_v1) == 40, "lpb_extract_video_frame_request_v1 size mismatch");
+static_assert(sizeof(lpb_extracted_frame_info_v1) == 48, "lpb_extracted_frame_info_v1 size mismatch");
+static_assert(sizeof(lpb_timeline_frame_entry_v1) == 16, "lpb_timeline_frame_entry_v1 size mismatch");
 #endif

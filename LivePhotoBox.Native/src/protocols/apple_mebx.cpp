@@ -793,7 +793,7 @@ namespace { static bool is_box_type(const uint8_t* p, const char* type) { return
 
 
 
-    std::vector<uint8_t> build_apple_content_identifier_meta(const char* contentId, bool target_metadata=false) {
+    std::vector<uint8_t> build_apple_content_identifier_meta(const char* contentId, bool target_metadata=false, uint64_t mvhd_creation_time=0) {
 
         if (contentId == nullptr || *contentId == '\0') return {};
 
@@ -801,7 +801,13 @@ namespace { static bool is_box_type(const uint8_t* p, const char* type) { return
 
         if(target_metadata) {
 
-            const std::time_t now=std::time(nullptr);std::tm utc{};
+            constexpr uint64_t kQuickTimeEpochOffset = 2082844800ULL;
+            constexpr uint64_t kMaxSupportedOffset = 4102444800ULL; // 2100-01-01T00:00:00Z
+            const std::time_t now = (mvhd_creation_time >= kQuickTimeEpochOffset &&
+                mvhd_creation_time <= kQuickTimeEpochOffset + kMaxSupportedOffset)
+                ? static_cast<std::time_t>(mvhd_creation_time - kQuickTimeEpochOffset)
+                : std::time(nullptr);
+            std::tm utc{};
 
 #if defined(_WIN32)
 
@@ -861,23 +867,73 @@ namespace { static bool is_box_type(const uint8_t* p, const char* type) { return
 
 
 
+    bool is_ordinary_itunes_mdir_meta(const std::vector<uint8_t>& old) {
+        if (old.size() < 16) return false;
+        const size_t offset = (old.size() >= 20 && read_be32u(old.data() + 8) == 0) ? 12 : 8;
+        auto children = parse_children(old.data(), offset, old.size());
+        if (children.empty()) return false;
+        size_t hi = SIZE_MAX, li = SIZE_MAX;
+        for (size_t i = 0; i < children.size(); ++i) {
+            const auto& c = children[i];
+            if (c.type == "hdlr") {
+                if (hi != SIZE_MAX) return false;
+                hi = i;
+            } else if (c.type == "ilst") {
+                if (li != SIZE_MAX) return false;
+                li = i;
+            } else if (c.type == "free") {
+                for (size_t j = 8; j < c.data.size(); ++j)
+                    if (c.data[j] != 0) return false;
+            } else {
+                return false;
+            }
+        }
+        if (hi == SIZE_MAX || li == SIZE_MAX) return false;
+        const auto& h = children[hi].data;
+        if (h.size() < 32 || read_be32u(h.data() + 8) != 0 || read_be32u(h.data() + 12) != 0 ||
+            std::memcmp(h.data() + 16, "mdir", 4) != 0 ||
+            read_be32u(h.data() + 24) != 0 || read_be32u(h.data() + 28) != 0)
+            return false;
+        const auto* mfr = h.data() + 20;
+        if (std::memcmp(mfr, "appl", 4) != 0 && std::memcmp(mfr, "ohav", 4) != 0 &&
+            std::memcmp(mfr, "\0\0\0\0", 4) != 0 && std::memcmp(mfr, "    ", 4) != 0)
+            return false;
+        const auto& ilst = children[li].data;
+        if (ilst.size() == 8) return true;
+        const auto items = parse_children(ilst.data(), 8, ilst.size());
+        if (items.empty()) return false;
+        std::vector<std::string> seen_types;
+        for (const auto& item : items) {
+            if (item.type == "----" || item.type == "keys" || item.type == "ilst" ||
+                item.type == "meta" || item.type == "hdlr")
+                return false;
+            for (const auto& existing_type : seen_types)
+                if (existing_type == item.type) return false;
+            seen_types.push_back(item.type);
+            const auto vals = parse_children(item.data.data(), 8, item.data.size());
+            if (vals.size() != 1 || vals[0].type != "data" ||
+                vals[0].data.size() < 16 || vals[0].data[8] != 0)
+                return false;
+        }
+        return true;
+    }
+
     // Merge a new mdta key into a structurally bounded existing QuickTime meta.
 
     // Unknown child boxes and key values are retained byte-for-byte.
 
-    bool merge_apple_meta(const std::vector<uint8_t>& old, const char* id, std::vector<uint8_t>& result) {
+    bool merge_apple_meta(const std::vector<uint8_t>& old, const char* id, std::vector<uint8_t>& result, uint64_t mvhd_creation_time=0) {
+
+        if (is_ordinary_itunes_mdir_meta(old)) {
+            result = build_apple_content_identifier_meta(id, true, mvhd_creation_time);
+            return !result.empty();
+        }
 
         if(old.size()<16) return false;
 
-        size_t offset=8;
+        const size_t offset = (old.size()>=20 && read_be32u(old.data()+8)==0) ? 12 : 8;
 
         auto children=parse_children(old.data(),offset,old.size());
-
-        if(children.empty() && old.size()>=20 && read_be32u(old.data()+8)==0) {
-
-            offset=12; children=parse_children(old.data(),offset,old.size());
-
-        }
 
         if(children.empty()) return false;
 
@@ -925,7 +981,7 @@ namespace { static bool is_box_type(const uint8_t* p, const char* type) { return
 
         }
 
-        auto added=build_apple_content_identifier_meta(id,true);
+        auto added=build_apple_content_identifier_meta(id,true,mvhd_creation_time);
 
         auto parts=parse_children(added.data(),8,added.size());
 
@@ -1405,6 +1461,7 @@ static lpb_result append_mebx_tracks_impl(
     bool found_mvhd = false;
 
     uint32_t appleTime = 0;
+    uint64_t appleTime64 = 0;
 
     for (const auto& c : moov_children) {
 
@@ -1424,7 +1481,8 @@ static lpb_result append_mebx_tracks_impl(
                     return LPB_RESULT_INVALID_ARGUMENT;
                 }
                 found_mvhd = true;
-                appleTime = read_be32u(c.data.data() + 12);
+                appleTime64 = read_be32u(c.data.data() + 12);
+                appleTime = static_cast<uint32_t>(appleTime64);
                 timescale = read_be32u(c.data.data() + 20);
                 movieDuration = read_be32u(c.data.data() + 24);
             } else if (version == 1) {
@@ -1433,7 +1491,8 @@ static lpb_result append_mebx_tracks_impl(
                     return LPB_RESULT_INVALID_ARGUMENT;
                 }
                 found_mvhd = true;
-                appleTime = read_be32u(c.data.data() + 16);
+                appleTime64 = static_cast<uint64_t>(read_be64(c.data.data() + 12));
+                appleTime = appleTime64 > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(appleTime64);
                 timescale = read_be32u(c.data.data() + 28);
                 const uint64_t dur64 = static_cast<uint64_t>(read_be64(c.data.data() + 32));
                 movieDuration = dur64 > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(dur64);
@@ -1611,7 +1670,7 @@ static lpb_result append_mebx_tracks_impl(
 
     if (content_id != nullptr) {
 
-        contentMeta = build_apple_content_identifier_meta(content_id,preserve_meta);
+        contentMeta = build_apple_content_identifier_meta(content_id, preserve_meta, appleTime64);
 
         bool found_meta=false;
 
@@ -1619,7 +1678,7 @@ static lpb_result append_mebx_tracks_impl(
 
             if (c.type != "meta") continue;
 
-            if(preserve_meta && (found_meta || !merge_apple_meta(c.data,content_id,contentMeta))) {
+            if(preserve_meta && (found_meta || !merge_apple_meta(c.data, content_id, contentMeta, appleTime64))) {
 
                 set_error(context,"QuickTime metadata has conflicting or unsupported key ownership."); return LPB_RESULT_UNSUPPORTED;
 
@@ -1762,8 +1821,8 @@ static lpb_result append_mebx_tracks_impl(
                 write_be32(m.data() + 16, appleTime);
                 write_be32(m.data() + 104, coverTrackId + 1);
             } else if (mvhd_ver == 1) {
-                write_be64(m.data() + 12, static_cast<uint64_t>(appleTime));
-                write_be64(m.data() + 20, static_cast<uint64_t>(appleTime));
+                write_be64(m.data() + 12, static_cast<int64_t>(appleTime64));
+                write_be64(m.data() + 20, static_cast<int64_t>(appleTime64));
                 write_be32(m.data() + 116, coverTrackId + 1);
             } else {
                 set_error(context, "MOV mvhd box has unsupported version.");

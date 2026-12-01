@@ -2211,6 +2211,501 @@ uint32_t supported_capabilities() noexcept
     return flags;
 }
 
+void extract_stream_orientation(const AVStream* stream, int& rot_cw, uint32_t& reflection) noexcept
+{
+    rot_cw = 0;
+    reflection = 0U;
+    if (stream == nullptr) return;
+    if (const AVDictionaryEntry* rot_entry = av_dict_get(stream->metadata, "rotate", nullptr, 0))
+    {
+        rot_cw = (std::atoi(rot_entry->value) % 360 + 360) % 360;
+        if (rot_cw != 0 && rot_cw != 90 && rot_cw != 180 && rot_cw != 270) rot_cw = 0;
+    }
+    if (stream->codecpar == nullptr) return;
+    for (int i = 0; i < stream->codecpar->nb_coded_side_data; ++i)
+    {
+        const auto& side = stream->codecpar->coded_side_data[i];
+        if (side.type != AV_PKT_DATA_DISPLAYMATRIX || side.size < sizeof(int32_t) * 9) continue;
+        const auto* m = reinterpret_cast<const int32_t*>(side.data);
+        const int64_t det = static_cast<int64_t>(m[0]) * m[4] - static_cast<int64_t>(m[1]) * m[3];
+        if (det < 0)
+        {
+            if (m[0] == 0 && m[4] == 0 && m[1] == 65536 && m[3] == 65536) { rot_cw = 90; reflection = 1U; }
+            else if (m[0] == 0 && m[4] == 0 && m[1] == -65536 && m[3] == -65536) { rot_cw = 270; reflection = 1U; }
+            else if (m[0] < 0 && m[4] > 0) { rot_cw = 0; reflection = 1U; }
+            else if (m[0] > 0 && m[4] < 0) { rot_cw = 0; reflection = 2U; }
+            else { rot_cw = 0; reflection = 1U; }
+        }
+        else
+        {
+            const double angle = av_display_rotation_get(m);
+            if (!std::isnan(angle))
+            {
+                const int ccw = static_cast<int>(std::round(angle));
+                rot_cw = ((-ccw) % 360 + 360) % 360;
+                if (rot_cw != 0 && rot_cw != 90 && rot_cw != 180 && rot_cw != 270) rot_cw = 0;
+                reflection = 0U;
+            }
+        }
+    }
+}
+
+void compute_target_dimensions(int src_w, int src_h, uint32_t max_dimension, int& out_w, int& out_h) noexcept
+{
+    if (max_dimension == 0U || src_w <= 0 || src_h <= 0 ||
+        static_cast<uint32_t>(std::max(src_w, src_h)) <= max_dimension)
+    {
+        out_w = src_w;
+        out_h = src_h;
+        return;
+    }
+    if (src_w >= src_h)
+    {
+        out_w = static_cast<int>(max_dimension);
+        out_h = static_cast<int>(std::llround(static_cast<double>(src_h) * max_dimension / src_w));
+    }
+    else
+    {
+        out_h = static_cast<int>(max_dimension);
+        out_w = static_cast<int>(std::llround(static_cast<double>(src_w) * max_dimension / src_h));
+    }
+    out_w = std::max(2, out_w & ~1);
+    out_h = std::max(2, out_h & ~1);
+}
+
+int32_t emit_rgb24_frame(
+    const AVFrame* src,
+    int rot_cw,
+    uint32_t reflection,
+    uint32_t max_dimension,
+    uint32_t emit_index,
+    int64_t pts_us,
+    lpb_video_sidecar_frame_callback_v1 frame_callback,
+    void* frame_callback_context,
+    uint32_t& out_w_u,
+    uint32_t& out_h_u,
+    int32_t& library_error) noexcept
+{
+    if (src == nullptr || src->width <= 0 || src->height <= 0 || frame_callback == nullptr)
+        return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+
+    const AVPixelFormat src_fmt = static_cast<AVPixelFormat>(src->format);
+    const unsigned int src_depth = pixel_depth(src_fmt);
+    if (src_depth == 0U) return LPB_VIDEO_SIDECAR_UNSUPPORTED;
+
+    Frame planar_src(nullptr, free_frame);
+    Frame rotated(nullptr, free_frame);
+    const AVFrame* upright = src;
+
+    if (rot_cw != 0 || reflection != 0U)
+    {
+        const AVPixFmtDescriptor* desc = av_pix_fmt_desc_get(src_fmt);
+        const bool is_3plane_yuv = desc != nullptr &&
+            (desc->flags & AV_PIX_FMT_FLAG_PLANAR) != 0U &&
+            (desc->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL | AV_PIX_FMT_FLAG_HWACCEL)) == 0U &&
+            desc->nb_components == 3 &&
+            desc->comp[0].plane == 0 && desc->comp[1].plane == 1 && desc->comp[2].plane == 2 &&
+            (src_depth == 8U || src_depth == 10U || src_depth == 12U || src_depth == 16U);
+
+        const AVFrame* rotate_input = src;
+        unsigned int rotate_depth = src_depth;
+        if (!is_3plane_yuv)
+        {
+            const AVPixelFormat target_planar = src_depth > 8U ? AV_PIX_FMT_YUV420P10LE : AV_PIX_FMT_YUV420P;
+            rotate_depth = src_depth > 8U ? 10U : 8U;
+            planar_src.reset(av_frame_alloc());
+            if (!planar_src) return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+            planar_src->format = target_planar;
+            planar_src->width = src->width;
+            planar_src->height = src->height;
+            planar_src->color_range = src->color_range;
+            planar_src->color_primaries = src->color_primaries;
+            planar_src->color_trc = src->color_trc;
+            planar_src->colorspace = src->colorspace;
+            const int alloc_res = av_frame_get_buffer(planar_src.get(), 32);
+            if (alloc_res < 0) { library_error = alloc_res; return LPB_VIDEO_SIDECAR_INTERNAL_ERROR; }
+            ScaleContext prep(sws_getContext(
+                src->width, src->height, src_fmt,
+                src->width, src->height, target_planar,
+                SWS_BICUBIC, nullptr, nullptr, nullptr), free_scale);
+            if (!prep) return LPB_VIDEO_SIDECAR_UNSUPPORTED;
+            sws_scale(prep.get(), src->data, src->linesize, 0, src->height, planar_src->data, planar_src->linesize);
+            rotate_input = planar_src.get();
+        }
+
+        const bool swap = (rot_cw == 90 || rot_cw == 270);
+        rotated.reset(av_frame_alloc());
+        if (!rotated) return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+        rotated->format = rotate_input->format;
+        rotated->width = swap ? rotate_input->height : rotate_input->width;
+        rotated->height = swap ? rotate_input->width : rotate_input->height;
+        rotated->color_range = rotate_input->color_range;
+        rotated->color_primaries = rotate_input->color_primaries;
+        rotated->color_trc = rotate_input->color_trc;
+        rotated->colorspace = rotate_input->colorspace;
+        rotated->chroma_location = rotate_input->chroma_location;
+        const int alloc_res = av_frame_get_buffer(rotated.get(), 32);
+        if (alloc_res < 0) { library_error = alloc_res; return LPB_VIDEO_SIDECAR_INTERNAL_ERROR; }
+        if (!rotate_frame(rotate_input, rotated.get(), rot_cw, rotate_depth, reflection))
+            return LPB_VIDEO_SIDECAR_UNSUPPORTED;
+        upright = rotated.get();
+    }
+
+    int out_w = 0;
+    int out_h = 0;
+    compute_target_dimensions(upright->width, upright->height, max_dimension, out_w, out_h);
+
+    Frame sdr_yuv(nullptr, free_frame);
+    const AVFrame* rgb_input = upright;
+    const bool is_hdr = upright->color_trc == AVCOL_TRC_ARIB_STD_B67 ||
+        upright->color_trc == AVCOL_TRC_SMPTE2084 ||
+        upright->color_primaries == AVCOL_PRI_BT2020 ||
+        pixel_depth(static_cast<AVPixelFormat>(upright->format)) > 8U;
+
+    if (is_hdr)
+    {
+        Frame hdr_src(av_frame_clone(upright), free_frame);
+        sdr_yuv.reset(av_frame_alloc());
+        if (!hdr_src || !sdr_yuv) return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+        if (hdr_src->color_primaries == AVCOL_PRI_UNSPECIFIED && upright->color_trc == AVCOL_TRC_ARIB_STD_B67)
+            hdr_src->color_primaries = AVCOL_PRI_BT2020;
+        if (hdr_src->colorspace == AVCOL_SPC_UNSPECIFIED && hdr_src->color_primaries == AVCOL_PRI_BT2020)
+            hdr_src->colorspace = AVCOL_SPC_BT2020_NCL;
+        if (hdr_src->color_range == AVCOL_RANGE_UNSPECIFIED)
+            hdr_src->color_range = AVCOL_RANGE_MPEG;
+
+        sdr_yuv->format = AV_PIX_FMT_YUV420P;
+        sdr_yuv->width = out_w;
+        sdr_yuv->height = out_h;
+        sdr_yuv->color_range = AVCOL_RANGE_MPEG;
+        sdr_yuv->color_primaries = AVCOL_PRI_BT709;
+        sdr_yuv->color_trc = AVCOL_TRC_BT709;
+        sdr_yuv->colorspace = AVCOL_SPC_BT709;
+        const int alloc_res = av_frame_get_buffer(sdr_yuv.get(), 32);
+        if (alloc_res < 0) { library_error = alloc_res; return LPB_VIDEO_SIDECAR_INTERNAL_ERROR; }
+
+        ScaleContext dynamic_scaler(sws_alloc_context(), free_scale);
+        if (dynamic_scaler)
+        {
+            dynamic_scaler->intent = SWS_INTENT_PERCEPTUAL;
+            dynamic_scaler->threads = 4;
+            if (sws_scale_frame(dynamic_scaler.get(), sdr_yuv.get(), hdr_src.get()) >= 0)
+            {
+                rgb_input = sdr_yuv.get();
+            }
+            else
+            {
+                sdr_yuv.reset();
+            }
+        }
+    }
+
+    Frame rgb(av_frame_alloc(), free_frame);
+    if (!rgb) return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+    rgb->format = AV_PIX_FMT_RGB24;
+    rgb->width = out_w;
+    rgb->height = out_h;
+    const int rgb_alloc = av_frame_get_buffer(rgb.get(), 32);
+    if (rgb_alloc < 0) { library_error = rgb_alloc; return LPB_VIDEO_SIDECAR_INTERNAL_ERROR; }
+
+    ScaleContext to_rgb(sws_getContext(
+        rgb_input->width, rgb_input->height, static_cast<AVPixelFormat>(rgb_input->format),
+        out_w, out_h, AV_PIX_FMT_RGB24,
+        SWS_BICUBIC, nullptr, nullptr, nullptr), free_scale);
+    if (!to_rgb) return LPB_VIDEO_SIDECAR_UNSUPPORTED;
+
+    int cs = SWS_CS_ITU709;
+    if (rgb_input->colorspace == AVCOL_SPC_BT470BG || rgb_input->colorspace == AVCOL_SPC_SMPTE170M)
+        cs = SWS_CS_ITU601;
+    else if (rgb_input->colorspace == AVCOL_SPC_BT2020_NCL || rgb_input->colorspace == AVCOL_SPC_BT2020_CL)
+        cs = SWS_CS_BT2020;
+    else if (rgb_input->colorspace == AVCOL_SPC_UNSPECIFIED && std::max(rgb_input->width, rgb_input->height) < 720)
+        cs = SWS_CS_ITU601;
+    const int src_range = rgb_input->color_range == AVCOL_RANGE_JPEG ? 1 : 0;
+    sws_setColorspaceDetails(to_rgb.get(),
+        sws_getCoefficients(cs), src_range,
+        sws_getCoefficients(SWS_CS_DEFAULT), 1,
+        0, 1 << 16, 1 << 16);
+
+    const int scaled_h = sws_scale(to_rgb.get(), rgb_input->data, rgb_input->linesize, 0,
+        rgb_input->height, rgb->data, rgb->linesize);
+    if (scaled_h != out_h) return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+
+    out_w_u = static_cast<uint32_t>(out_w);
+    out_h_u = static_cast<uint32_t>(out_h);
+    int32_t cb_status = LPB_VIDEO_SIDECAR_IO_ERROR;
+    try
+    {
+        cb_status = frame_callback(
+            frame_callback_context,
+            emit_index,
+            pts_us,
+            out_w_u,
+            out_h_u,
+            rgb->data[0],
+            static_cast<uint32_t>(rgb->linesize[0]));
+    }
+    catch (...)
+    {
+        return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+    }
+    if (cb_status == LPB_VIDEO_SIDECAR_IO_CANCELLED) return LPB_VIDEO_SIDECAR_CANCELLED;
+    if (cb_status != LPB_VIDEO_SIDECAR_IO_OK) return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+    return LPB_VIDEO_SIDECAR_OK;
+}
+
+int32_t extract_frames_impl(
+    const lpb_video_sidecar_extract_frames_request_v1* request,
+    const lpb_video_sidecar_io_v1* io,
+    lpb_video_sidecar_frame_callback_v1 frame_callback,
+    void* frame_callback_context,
+    lpb_video_sidecar_extract_frames_result_v1* result_info)
+{
+    if (request == nullptr || request->struct_size < sizeof(lpb_video_sidecar_extract_frames_request_v1) ||
+        io == nullptr || io->struct_size < sizeof(lpb_video_sidecar_io_v1) ||
+        io->input_read == nullptr || io->input_seek == nullptr || io->input_size == nullptr ||
+        io->is_cancelled == nullptr || frame_callback == nullptr ||
+        (request->mode != 0U && request->mode != 1U))
+    {
+        return LPB_VIDEO_SIDECAR_INVALID_ARGUMENT;
+    }
+    for (uint32_t v : request->reserved)
+        if (v != 0U) return LPB_VIDEO_SIDECAR_INVALID_ARGUMENT;
+
+    IoState input_io_state{io};
+    AvioContext input_io = create_input_io(&input_io_state);
+    if (!input_io) return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+
+    InputFormat input(nullptr, close_input);
+    AVFormatContext* input_raw = avformat_alloc_context();
+    if (input_raw == nullptr) return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+    input_raw->pb = input_io.get();
+    input_raw->flags |= AVFMT_FLAG_CUSTOM_IO;
+    int op = avformat_open_input(&input_raw, nullptr, nullptr, nullptr);
+    if (op < 0 || input_raw == nullptr)
+    {
+        result_info->library_error = op;
+        return LPB_VIDEO_SIDECAR_DECODE_FAILURE;
+    }
+    input.reset(input_raw);
+    op = avformat_find_stream_info(input.get(), nullptr);
+    if (op < 0)
+    {
+        result_info->library_error = op;
+        return op == AVERROR_EXIT ? LPB_VIDEO_SIDECAR_CANCELLED : LPB_VIDEO_SIDECAR_DECODE_FAILURE;
+    }
+
+    const int video_index = av_find_best_stream(input.get(), AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+    if (video_index < 0)
+    {
+        result_info->library_error = video_index;
+        return LPB_VIDEO_SIDECAR_UNSUPPORTED;
+    }
+    AVStream* input_video = input->streams[video_index];
+    if (input_video == nullptr || input_video->codecpar == nullptr ||
+        input_video->time_base.num <= 0 || input_video->time_base.den <= 0 ||
+        input_video->codecpar->width <= 0 || input_video->codecpar->height <= 0)
+    {
+        return LPB_VIDEO_SIDECAR_UNSUPPORTED;
+    }
+
+    const AVCodec* decoder = avcodec_find_decoder(input_video->codecpar->codec_id);
+    if (decoder == nullptr) return LPB_VIDEO_SIDECAR_UNSUPPORTED;
+    CodecContext decoder_context(avcodec_alloc_context3(decoder), free_codec);
+    if (!decoder_context) return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+    if ((op = avcodec_parameters_to_context(decoder_context.get(), input_video->codecpar)) < 0 ||
+        (op = avcodec_open2(decoder_context.get(), decoder, nullptr)) < 0)
+    {
+        result_info->library_error = op;
+        return LPB_VIDEO_SIDECAR_DECODE_FAILURE;
+    }
+
+    int rot_cw = 0;
+    uint32_t reflection = 0U;
+    extract_stream_orientation(input_video, rot_cw, reflection);
+
+    Frame decoded(av_frame_alloc(), free_frame);
+    Packet pkt(av_packet_alloc(), free_packet);
+    if (!decoded || !pkt) return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+
+    bool has_base_pts = false;
+    int64_t base_pts = 0;
+    int64_t last_pts_us = 0;
+    uint32_t frame_index = 0U;
+    const uint32_t effective_max_frames = request->max_frames == 0U ? 300U : request->max_frames;
+
+    Frame best_frame(nullptr, free_frame);
+    int64_t best_pts_us = 0;
+    uint32_t best_frame_index = 0U;
+    int64_t best_diff = (std::numeric_limits<int64_t>::max)();
+
+    const AVRational us_tb{1, 1000000};
+    int64_t fallback_step_us = 33333;
+    if (input_video->avg_frame_rate.num > 0 && input_video->avg_frame_rate.den > 0)
+    {
+        fallback_step_us = std::max<int64_t>(1,
+            av_rescale_q(1, AVRational{input_video->avg_frame_rate.den, input_video->avg_frame_rate.num}, us_tb));
+    }
+
+    const auto check_cancel_extract = [&]() noexcept -> bool {
+        bool cancelled = false;
+        if (!query_cancelled(io, cancelled))
+        {
+            result_info->library_error = AVERROR(EIO);
+            return true;
+        }
+        if (cancelled)
+        {
+            result_info->library_error = AVERROR_EXIT;
+            return true;
+        }
+        return false;
+    };
+
+    const auto process_decoded_frame = [&]() -> int32_t {
+        const int64_t raw_pts = decoded->best_effort_timestamp != AV_NOPTS_VALUE
+            ? decoded->best_effort_timestamp
+            : decoded->pts;
+        int64_t pts_us = 0;
+        if (raw_pts != AV_NOPTS_VALUE)
+        {
+            if (!has_base_pts) { has_base_pts = true; base_pts = raw_pts; }
+            pts_us = std::max<int64_t>(0, av_rescale_q(raw_pts - base_pts, input_video->time_base, us_tb));
+        }
+        else
+        {
+            pts_us = static_cast<int64_t>(frame_index) * fallback_step_us;
+        }
+        const int64_t frame_dur_us = decoded->duration > 0
+            ? av_rescale_q(decoded->duration, input_video->time_base, us_tb)
+            : fallback_step_us;
+        last_pts_us = std::max(last_pts_us, pts_us + std::max<int64_t>(0, frame_dur_us));
+
+        if (request->mode == 0U)
+        {
+            if (request->target_frame_index >= 0)
+            {
+                if (frame_index == static_cast<uint32_t>(request->target_frame_index))
+                {
+                    best_frame.reset(av_frame_clone(decoded.get()));
+                    if (!best_frame) return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+                    best_pts_us = pts_us;
+                    best_frame_index = frame_index;
+                }
+            }
+            else
+            {
+                const int64_t target = std::max<int64_t>(0, request->target_pts_us);
+                const int64_t diff = pts_us >= target ? (pts_us - target) : (target - pts_us);
+                if (!best_frame || diff < best_diff)
+                {
+                    best_frame.reset(av_frame_clone(decoded.get()));
+                    if (!best_frame) return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+                    best_diff = diff;
+                    best_pts_us = pts_us;
+                    best_frame_index = frame_index;
+                }
+            }
+        }
+        else if (result_info->emitted_frames < effective_max_frames)
+        {
+            int32_t err = 0;
+            uint32_t out_w = 0U, out_h = 0U;
+            const int32_t emit_res = emit_rgb24_frame(
+                decoded.get(), rot_cw, reflection, request->max_dimension,
+                frame_index, pts_us, frame_callback, frame_callback_context,
+                out_w, out_h, err);
+            if (emit_res != LPB_VIDEO_SIDECAR_OK)
+            {
+                result_info->library_error = err;
+                return emit_res;
+            }
+            result_info->output_width = out_w;
+            result_info->output_height = out_h;
+            result_info->emitted_frames++;
+        }
+
+        ++frame_index;
+        return LPB_VIDEO_SIDECAR_OK;
+    };
+
+    const auto receive_loop = [&]() -> int32_t {
+        for (;;)
+        {
+            const int recv = avcodec_receive_frame(decoder_context.get(), decoded.get());
+            if (recv == AVERROR(EAGAIN) || recv == AVERROR_EOF) return LPB_VIDEO_SIDECAR_OK;
+            if (recv < 0) { result_info->library_error = recv; return LPB_VIDEO_SIDECAR_DECODE_FAILURE; }
+            const int32_t st = process_decoded_frame();
+            av_frame_unref(decoded.get());
+            if (st != LPB_VIDEO_SIDECAR_OK) return st;
+        }
+    };
+
+    for (;;)
+    {
+        if (check_cancel_extract())
+            return result_info->library_error == AVERROR_EXIT ? LPB_VIDEO_SIDECAR_CANCELLED : LPB_VIDEO_SIDECAR_IO_FAILURE;
+        const int read_res = av_read_frame(input.get(), pkt.get());
+        if (read_res == AVERROR_EOF) break;
+        if (read_res < 0)
+        {
+            result_info->library_error = read_res;
+            return read_res == AVERROR_EXIT ? LPB_VIDEO_SIDECAR_CANCELLED : LPB_VIDEO_SIDECAR_DECODE_FAILURE;
+        }
+        if (pkt->stream_index != video_index)
+        {
+            av_packet_unref(pkt.get());
+            continue;
+        }
+        const int send_res = avcodec_send_packet(decoder_context.get(), pkt.get());
+        av_packet_unref(pkt.get());
+        if (send_res < 0)
+        {
+            result_info->library_error = send_res;
+            return LPB_VIDEO_SIDECAR_DECODE_FAILURE;
+        }
+        const int32_t st = receive_loop();
+        if (st != LPB_VIDEO_SIDECAR_OK) return st;
+    }
+
+    const int flush_res = avcodec_send_packet(decoder_context.get(), nullptr);
+    if (flush_res < 0 && flush_res != AVERROR_EOF)
+    {
+        result_info->library_error = flush_res;
+        return LPB_VIDEO_SIDECAR_DECODE_FAILURE;
+    }
+    const int32_t flush_st = receive_loop();
+    if (flush_st != LPB_VIDEO_SIDECAR_OK) return flush_st;
+
+    if (frame_index == 0U) return LPB_VIDEO_SIDECAR_DECODE_FAILURE;
+    result_info->total_frames = frame_index;
+    result_info->duration_us = static_cast<uint64_t>(std::max<int64_t>(0, last_pts_us));
+
+    if (request->mode == 0U)
+    {
+        if (!best_frame)
+            return LPB_VIDEO_SIDECAR_INVALID_ARGUMENT;
+        int32_t err = 0;
+        uint32_t out_w = 0U, out_h = 0U;
+        const int32_t emit_res = emit_rgb24_frame(
+            best_frame.get(), rot_cw, reflection, request->max_dimension,
+            best_frame_index, best_pts_us, frame_callback, frame_callback_context,
+            out_w, out_h, err);
+        if (emit_res != LPB_VIDEO_SIDECAR_OK)
+        {
+            result_info->library_error = err;
+            return emit_res;
+        }
+        result_info->output_width = out_w;
+        result_info->output_height = out_h;
+        result_info->selected_frame_index = best_frame_index;
+        result_info->selected_pts_us = best_pts_us;
+        result_info->emitted_frames = 1U;
+    }
+
+    return LPB_VIDEO_SIDECAR_OK;
+}
+
 } // namespace
 
 extern "C" __declspec(dllexport) int32_t LPB_VIDEO_SIDECAR_CALL lpb_video_sidecar_probe_hardware_v1(
@@ -2271,6 +2766,36 @@ extern "C" __declspec(dllexport) int32_t LPB_VIDEO_SIDECAR_CALL lpb_video_sideca
     try
     {
         const int32_t status = transcode_impl(request, io, result);
+        result->status = status;
+        return status;
+    }
+    catch (...)
+    {
+        result->status = LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+        result->library_error = AVERROR(ENOMEM);
+        return result->status;
+    }
+}
+
+extern "C" __declspec(dllexport) int32_t LPB_VIDEO_SIDECAR_CALL lpb_video_sidecar_extract_frames_v1(
+    const lpb_video_sidecar_extract_frames_request_v1* request,
+    const lpb_video_sidecar_io_v1* io,
+    lpb_video_sidecar_frame_callback_v1 frame_callback,
+    void* frame_callback_context,
+    lpb_video_sidecar_extract_frames_result_v1* result) noexcept
+{
+    if (result == nullptr || result->struct_size < sizeof(lpb_video_sidecar_extract_frames_result_v1))
+    {
+        return LPB_VIDEO_SIDECAR_INVALID_ARGUMENT;
+    }
+    const uint32_t capacity = result->struct_size;
+    *result = {};
+    result->struct_size = capacity;
+    result->status = LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+    try
+    {
+        const int32_t status = extract_frames_impl(
+            request, io, frame_callback, frame_callback_context, result);
         result->status = status;
         return status;
     }

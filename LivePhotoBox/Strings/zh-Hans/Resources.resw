@@ -74,9 +74,6 @@
   <data name="Nav_KeyPhoto.Content" xml:space="preserve">
     <value>实况照片编辑</value>
   </data>
-  <data name="Nav_PhotoClassify.Content" xml:space="preserve">
-    <value>照片自动分类</value>
-  </data>
   <data name="Nav_Home.Content" xml:space="preserve">
     <value>主页 &amp; 教程</value>
   </data>
@@ -211,12 +208,6 @@
   </data>
   <data name="EditPage_PlaceholderDescription.Text" xml:space="preserve">
     <value>自由更换实况照片的封面主图。通过解析实况照片的底层数据结构，从动态视频帧中选取你最满意的一刻，无损替换为新的静态封面，让每一张实况照片都能定格在最完美的瞬间。</value>
-  </data>
-  <data name="PhotoClassifyPage_PlaceholderTitle.Text" xml:space="preserve">
-    <value>照片自动分类暂未开放</value>
-  </data>
-  <data name="PhotoClassifyPage_PlaceholderDescription.Text" xml:space="preserve">
-    <value>通过读取照片中的元数据信息，智能识别实况照片、人像模式、连拍等拍摄类型，自动归类整理相册文件夹。首批适配 Apple 设备拍摄的照片，后续将逐步覆盖主流安卓厂商的私有格式，打造真正跨平台的一站式照片管理方案。</value>
   </data>
   <data name="RepairPage_PlaceholderDescription.Text" xml:space="preserve">
     <value>此页面当前保留为扩展入口，后续需要时再接入实际内容。</value>
@@ -2327,12 +2318,6 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
   </data>
   <data name="SettingsPage_Debug_PhotoHistoryDesc.Text" xml:space="preserve">
     <value>在导航栏显示「照片历史」页面，用于查看 LivePhotoBox 处理过的照片操作记录</value>
-  </data>
-  <data name="SettingsPage_Debug_PhotoClassifyHeader.Text" xml:space="preserve">
-    <value>照片自动分类页面</value>
-  </data>
-  <data name="SettingsPage_Debug_PhotoClassifyDesc.Text" xml:space="preserve">
-    <value>在导航栏显示「照片自动分类」页面，用于按规则自动分类实况照片</value>
   </data>
   <data name="SettingsPage_Debug_OpenHistoryBtn.Text" xml:space="preserve">
     <value>打开</value>

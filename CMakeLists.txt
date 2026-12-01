@@ -117,6 +117,7 @@ set(LPB_MEDIA_SOURCES
   LivePhotoBox.Native/src/media/video/video_mf_probe.cpp
   LivePhotoBox.Native/src/media/video/video_mf_mft.cpp
   LivePhotoBox.Native/src/media/video/video_mf_mux.cpp
+  LivePhotoBox.Native/src/media/video/video_frame_extract.cpp
   LivePhotoBox.Native/src/media/video/video_transcode_dispatch.cpp)
 source_group("Portable core" FILES ${LPB_PORTABLE_SOURCES})
 source_group("Windows transaction and hash adapters" FILES ${LPB_PROTOCOL_METADATA_SOURCES})
@@ -500,5 +501,18 @@ if(BUILD_TESTING)
     target_link_libraries(lpb_video_sidecar_conversion_smoke PRIVATE LivePhotoBoxNative livephotobox_portable_core)
     set_target_properties(lpb_video_sidecar_conversion_smoke PROPERTIES
       RUNTIME_OUTPUT_DIRECTORY "${LPB_NATIVE_OUTPUT_ROOT}/$<CONFIG>/win-x64")
+
+    add_executable(lpb_video_frame_extract_tests tests/native/video_frame_extract_tests.cpp)
+    target_include_directories(lpb_video_frame_extract_tests PRIVATE
+      LivePhotoBox.Native/include LivePhotoBox.Native/src)
+    target_compile_options(lpb_video_frame_extract_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
+    target_link_libraries(lpb_video_frame_extract_tests PRIVATE LivePhotoBoxNative livephotobox_portable_core)
+    set_target_properties(lpb_video_frame_extract_tests PROPERTIES
+      RUNTIME_OUTPUT_DIRECTORY "${LPB_NATIVE_OUTPUT_ROOT}/$<CONFIG>/win-x64")
+    add_test(NAME FRZ03_VideoFrameExtract COMMAND lpb_video_frame_extract_tests
+      "${LPB_CTEST_FIXTURE_DIR}/p9-neutral")
+    set_tests_properties(FRZ03_VideoFrameExtract PROPERTIES TIMEOUT 120
+      FIXTURES_REQUIRED lpb_ctest_fixtures
+      ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:LivePhotoBoxNative>")
   endif()
 endif()

@@ -26,6 +26,10 @@ public sealed partial class NeutralMediaService : INeutralMediaService
     private readonly ISourceProtocolCleaner _cleaner;
     private readonly IImageConverter _imageConverter;
     private readonly IVideoConverter _videoConverter;
+    private readonly LivePhotoBox.Services.NeutralPreparationSessionCache? _sessionCache;
+
+    internal NeutralMediaService(LivePhotoBox.Services.NeutralPreparationSessionCache sessionCache) : this()
+        => _sessionCache = sessionCache;
 
     public NeutralMediaService(
         ISourceInspector? inspector = null,
@@ -877,9 +881,17 @@ public sealed partial class NeutralMediaService : INeutralMediaService
             ? await NativeMediaService.TryProbeVideoAsync(path, token).ConfigureAwait(false)
             : new(NativeResult.Ok, await _videoConverter.ProbeAsync(path, token).ConfigureAwait(false), null);
 
-    private Task<VideoConversionResult> ConvertProductVideoAsync(VideoConversionRequest request,CancellationToken token)
-        => _videoConverter is VideoConverter converter ? converter.TryConvertAsync(request,token) : _videoConverter.ConvertAsync(request,token);
+    private Task<VideoConversionResult> ConvertProductVideoAsync(VideoConversionRequest request, CancellationToken token) =>
+        _sessionCache is not null && _videoConverter is VideoConverter cachedConverter
+            ? _sessionCache.ConvertVideoAsync(cachedConverter, request, token)
+            : _videoConverter is VideoConverter converter
+                ? converter.TryConvertAsync(request, token)
+                : _videoConverter.ConvertAsync(request, token);
 
-    private Task<ImageConversionResult> ConvertImageForProductAsync(ImageConversionRequest request, CancellationToken token)
-        => _imageConverter is ImageConverter converter ? converter.TryConvertAsync(request, token) : _imageConverter.ConvertAsync(request, token);
+    private Task<ImageConversionResult> ConvertImageForProductAsync(ImageConversionRequest request, CancellationToken token) =>
+        _sessionCache is not null && _imageConverter is ImageConverter cachedConverter
+            ? _sessionCache.ConvertImageAsync(cachedConverter, request, token)
+            : _imageConverter is ImageConverter converter
+                ? converter.TryConvertAsync(request, token)
+                : _imageConverter.ConvertAsync(request, token);
 }

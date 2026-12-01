@@ -693,4 +693,171 @@ public static partial class NativeMediaService
         public VideoCompleteRemuxEvidence? CompleteRemuxProof { get; init; }
         public bool Succeeded => ResultCode == NativeResult.Ok;
     }
+
+    public sealed record ExtractedVideoFrameInfo(
+        uint Width,
+        uint Height,
+        long SelectedPtsUs,
+        int SelectedFrameIndex,
+        uint TotalFrames,
+        ulong DurationUs,
+        bool MetadataCopied);
+
+    internal sealed record ExtractVideoFrameAttempt(
+        NativeResult Result,
+        ExtractedVideoFrameInfo? Info,
+        string? Diagnostic,
+        Exception? Failure)
+    {
+        internal bool Succeeded => Result == NativeResult.Ok && Info is not null;
+    }
+
+    public sealed record TimelineFrameMetadata(int FrameIndex, long PtsUs, string FilePath);
+
+    internal sealed record ExtractTimelineFramesAttempt(
+        NativeResult Result,
+        IReadOnlyList<TimelineFrameMetadata> Frames,
+        string? Diagnostic,
+        Exception? Failure)
+    {
+        internal bool Succeeded => Result == NativeResult.Ok;
+    }
+
+    internal static Task<ExtractVideoFrameAttempt> TryExtractVideoFrameAsync(
+        string inputVideoPath,
+        string outputImagePath,
+        ImageContainer targetContainer,
+        long targetPtsUs,
+        int targetFrameIndex = -1,
+        string? metadataSourceImagePath = null,
+        uint maxDimension = 0,
+        int quality = 95,
+        CancellationToken token = default)
+    {
+        if (string.IsNullOrWhiteSpace(inputVideoPath))
+            throw new ArgumentException("Input video path is required.", nameof(inputVideoPath));
+        if (string.IsNullOrWhiteSpace(outputImagePath))
+            throw new ArgumentException("Output image path is required.", nameof(outputImagePath));
+        if (token.IsCancellationRequested)
+            return Task.FromResult(new ExtractVideoFrameAttempt(
+                NativeResult.Cancelled, null, "Video frame extraction cancelled.", new OperationCanceledException(token)));
+
+        return Task.Run(() =>
+        {
+            if (token.IsCancellationRequested)
+                return new ExtractVideoFrameAttempt(
+                    NativeResult.Cancelled, null, "Video frame extraction cancelled.", new OperationCanceledException(token));
+
+            using var context = NativeContext.Create(token);
+            unsafe
+            {
+                if (sizeof(NativeExtractVideoFrameRequestV1) != 40 || sizeof(NativeExtractedFrameInfoV1) != 48)
+                    throw new InvalidDataException("ExtractVideoFrame ABI layout mismatch.");
+
+                var request = new NativeExtractVideoFrameRequestV1
+                {
+                    StructSize = 40,
+                    ApiVersion = 1,
+                    TargetContainer = (int)targetContainer,
+                    Quality = quality,
+                    TargetPtsUs = targetPtsUs,
+                    TargetFrameIndex = targetFrameIndex,
+                    MaxDimension = maxDimension,
+                    Reserved = 0,
+                    Reserved2 = 0
+                };
+                var info = new NativeExtractedFrameInfoV1
+                {
+                    StructSize = 48,
+                    ApiVersion = 1
+                };
+                NativeResult res = NativeMethods.ExtractVideoFrameV1(
+                    context.Handle,
+                    inputVideoPath,
+                    outputImagePath,
+                    metadataSourceImagePath,
+                    in request,
+                    ref info);
+                if (res != NativeResult.Ok)
+                    return new ExtractVideoFrameAttempt(res, null, context.GetLastError(), context.CreateFailure(res));
+
+                return new ExtractVideoFrameAttempt(
+                    res,
+                    new ExtractedVideoFrameInfo(
+                        info.Width,
+                        info.Height,
+                        info.SelectedPtsUs,
+                        info.SelectedFrameIndex,
+                        info.TotalFrames,
+                        info.DurationUs,
+                        info.MetadataCopied != 0),
+                    null,
+                    null);
+            }
+        }, CancellationToken.None);
+    }
+
+    internal static Task<ExtractTimelineFramesAttempt> TryExtractVideoTimelineFramesAsync(
+        string inputVideoPath,
+        string outputDirectory,
+        uint maxDimension = 1280,
+        uint maxFrames = 300,
+        int quality = 85,
+        CancellationToken token = default)
+    {
+        if (string.IsNullOrWhiteSpace(inputVideoPath))
+            throw new ArgumentException("Input video path is required.", nameof(inputVideoPath));
+        if (string.IsNullOrWhiteSpace(outputDirectory))
+            throw new ArgumentException("Output directory is required.", nameof(outputDirectory));
+        if (token.IsCancellationRequested)
+            return Task.FromResult(new ExtractTimelineFramesAttempt(
+                NativeResult.Cancelled, Array.Empty<TimelineFrameMetadata>(), "Timeline extraction cancelled.", new OperationCanceledException(token)));
+
+        return Task.Run(() =>
+        {
+            if (token.IsCancellationRequested)
+                return new ExtractTimelineFramesAttempt(
+                    NativeResult.Cancelled, Array.Empty<TimelineFrameMetadata>(), "Timeline extraction cancelled.", new OperationCanceledException(token));
+
+            using var context = NativeContext.Create(token);
+            unsafe
+            {
+                if (sizeof(NativeTimelineFrameEntryV1) != 16)
+                    throw new InvalidDataException("TimelineFrameEntry ABI layout mismatch.");
+
+                uint capacity = Math.Max(1u, maxFrames);
+                var buffer = new NativeTimelineFrameEntryV1[capacity];
+                NativeResult res;
+                uint count = 0;
+                fixed (NativeTimelineFrameEntryV1* ptr = buffer)
+                {
+                    res = NativeMethods.ExtractVideoTimelineFramesV1(
+                        context.Handle,
+                        inputVideoPath,
+                        outputDirectory,
+                        maxDimension,
+                        capacity,
+                        quality,
+                        ptr,
+                        capacity,
+                        out count);
+                }
+
+                if (res != NativeResult.Ok)
+                    return new ExtractTimelineFramesAttempt(
+                        res, Array.Empty<TimelineFrameMetadata>(), context.GetLastError(), context.CreateFailure(res));
+
+                int actualCount = checked((int)Math.Min(count, capacity));
+                var frames = new List<TimelineFrameMetadata>(actualCount);
+                for (int i = 0; i < actualCount; i++)
+                {
+                    var entry = buffer[i];
+                    string framePath = Path.Combine(outputDirectory, $"frame_{i + 1:D6}.jpg");
+                    frames.Add(new TimelineFrameMetadata(checked((int)entry.FrameIndex), entry.PtsUs, framePath));
+                }
+
+                return new ExtractTimelineFramesAttempt(res, frames, null, null);
+            }
+        }, CancellationToken.None);
+    }
 }

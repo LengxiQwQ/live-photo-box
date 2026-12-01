@@ -37,9 +37,11 @@ bool record_static_preservation(std::span<const uint8_t> source,
     std::span<const uint8_t> output, lpb_video_preservation_result_v1* result,
     std::span<const isobmff_media_data_range> source_mdats,
     std::span<const isobmff_media_data_range> output_mdats, bool auxiliary_copy,
-    bool aperture_retired) noexcept {
+    bool aperture_retired, bool hdr_degraded_to_sdr,
+    bool compatible_source_extras) noexcept {
     isobmff_static_metadata_evidence evidence{};
-    if (!capture_isobmff_static_metadata_evidence(source, output, evidence, source_mdats, output_mdats, nullptr, auxiliary_copy, false, aperture_retired)) return false;
+    if (!capture_isobmff_static_metadata_evidence(source, output, evidence, source_mdats, output_mdats, nullptr,
+            auxiliary_copy, false, aperture_retired, hdr_degraded_to_sdr, compatible_source_extras)) return false;
     if (result != nullptr) {
         result->source_box_count = evidence.box_count;
         result->verified_box_count = evidence.box_count;

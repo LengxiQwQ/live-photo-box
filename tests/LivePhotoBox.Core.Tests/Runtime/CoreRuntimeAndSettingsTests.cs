@@ -592,7 +592,7 @@ public sealed class ProcessingBackendSettingsTests
                 });
 
                 Assert.NotNull(exception);
-                if (operation == "merge")
+                if (operation is "merge" or "cover")
                 {
                     Assert.IsType<FileNotFoundException>(exception);
                 }

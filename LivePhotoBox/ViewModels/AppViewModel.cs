@@ -46,9 +46,6 @@ namespace LivePhotoBox.ViewModels
         // 实况照片编辑页面 ViewModel（EditPage）。
         public EditViewModel Edit { get; }
 
-        // 照片分类页面 ViewModel（PhotoClassifyPage）。
-        public PhotoClassifyViewModel PhotoClassify { get; }
-
         // 历史记录页面 ViewModel（HistoryPage）。
         public HistoryViewModel History { get; }
 
@@ -431,7 +428,6 @@ namespace LivePhotoBox.ViewModels
             Settings = new SettingsViewModel();
             About = new AboutViewModel();
             Edit = new EditViewModel();
-            PhotoClassify = new PhotoClassifyViewModel();
             History = new HistoryViewModel();
 
             SubscribeToChildStatusChanges();

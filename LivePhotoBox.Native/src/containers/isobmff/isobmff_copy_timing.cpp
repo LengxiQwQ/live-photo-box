@@ -248,6 +248,8 @@ bool classified_media_tree(std::span<const uint8_t> data, const track_record& tr
         static_boxes extensions;
         if (!children_of(data, body + prefix, end, extensions)) return false;
         bool pcm_configuration = false;
+        bool has_direct_esds = false;
+        bool has_wave = false;
         for (const auto& extension : extensions) {
             if (box_type(data, extension.start, "pcmC")) {
                 if (!box_type(data, entry, "ipcm") || extension.size != extension.header_size + 6U) return false;
@@ -264,14 +266,45 @@ bool classified_media_tree(std::span<const uint8_t> data, const track_record& tr
                 // bitmaps and richer/private layouts need explicit mapping.
                 if (read_u32(channel_layout) != 0U || read_u32(channel_layout + 8U) != 0U || read_u32(channel_layout + 12U) != 0U ||
                     !((channels == 1U && tag == 0x00640001U) || (channels == 2U && tag == 0x00650002U))) return false;
-            } else if (box_type(data, extension.start, "esds") && !box_type(data, entry, "mp4a")) return false;
+            } else if (box_type(data, extension.start, "esds")) {
+                if (!box_type(data, entry, "mp4a")) return false;
+                has_direct_esds = true;
+            } else if (box_type(data, extension.start, "wave")) {
+                if (!box_type(data, entry, "mp4a") || has_wave) return false;
+                has_wave = true;
+                static_boxes wave_children;
+                if (!children_of(data, extension.start + extension.header_size, extension.start + extension.size, wave_children)) return false;
+                bool has_frma = false, has_mp4a_stub = false, has_wave_esds = false, has_term = false;
+                for (const auto& wc : wave_children) {
+                    if (has_term) return false;
+                    if (box_type(data, wc.start, "frma")) {
+                        if (has_frma || wc.size != wc.header_size + 4U ||
+                            std::memcmp(data.data() + wc.start + wc.header_size, "mp4a", 4U) != 0) return false;
+                        has_frma = true;
+                    } else if (box_type(data, wc.start, "mp4a")) {
+                        if (has_mp4a_stub || !(wc.size == wc.header_size ||
+                            (wc.size == wc.header_size + 4U && read_u32(data.data() + wc.start + wc.header_size) == 0U))) return false;
+                        has_mp4a_stub = true;
+                    } else if (box_type(data, wc.start, "esds")) {
+                        if (has_wave_esds || wc.size < wc.header_size + 8U ||
+                            read_u32(data.data() + wc.start + wc.header_size) != 0U) return false;
+                        has_wave_esds = true;
+                    } else if (wc.size == 8U && wc.header_size == 8U && read_u32(data.data() + wc.start + 4U) == 0U) {
+                        has_term = true;
+                    } else {
+                        return false;
+                    }
+                }
+                if (!has_wave_esds) return false;
+            }
         }
+        if (has_direct_esds && has_wave) return false;
         if (box_type(data, entry, "ipcm") != pcm_configuration) return false;
     }
     const bool codec_children=classified_children(data, body + prefix, end, video ? (copy?
         std::initializer_list<std::string_view>{"avcC", "hvcC", "colr", "clap", "pasp", "btrt", "fiel", "mdcv", "clli", "cuvv", "logs"}:
         std::initializer_list<std::string_view>{"avcC", "hvcC", "colr", "clap", "pasp", "btrt", "fiel", "mdcv", "clli", "cuvv"}) :
-        std::initializer_list<std::string_view>{"esds", "btrt", "pcmC", "chan"}, video);
+        std::initializer_list<std::string_view>{"esds", "wave", "btrt", "pcmC", "chan"}, video);
     return codec_children?true:fail("codec extension children");
 }
 
@@ -506,27 +539,28 @@ bool copy_opaque_timed_track(std::span<const uint8_t> data,track_record& track,
 
 bool scoped_inventory(std::span<const uint8_t> data, const file_record& file,
     std::array<static_boxes, 4>& scopes, bool auxiliary_copy, const char** reason,
-    bool inspect_copy_only_movie_metadata) {
+    bool inspect_copy_only_movie_metadata, bool compatible_source_extras) {
     const auto* video = unique_video(file);
     bool valid = false;
     const auto* audio = unique_audio(file, valid);
     if (!valid || video == nullptr) return false;
+    const bool allow_extra_tracks = auxiliary_copy || compatible_source_extras;
     for (const auto& track : file.tracks) {
-        if(auxiliary_copy&&!track.is_mebx&&std::memcmp(track.handler,"meta",4U)==0) {
+        if(allow_extra_tracks&&!track.is_mebx&&std::memcmp(track.handler,"meta",4U)==0) {
             if(read_u32(data.data()+file.moov_start)==0U)return false;
             auto observed=track;if(!copy_opaque_timed_track(data,observed,file.mdats))return false;
             continue;
         }
         if (std::memcmp(track.handler, "vide", 4U) != 0 && std::memcmp(track.handler, "soun", 4U) != 0 &&
             !(track.is_mebx && std::memcmp(track.handler, "meta", 4U) == 0) &&
-            !(auxiliary_copy && std::memcmp(track.handler,"auxv",4U)==0)) return false;
+            !(allow_extra_tracks && std::memcmp(track.handler,"auxv",4U)==0)) return false;
     }
-    if (!classified_media_tree(data, *video, true, file.mdats,auxiliary_copy,reason) ||
-        (audio != nullptr && !classified_media_tree(data, *audio, false, file.mdats,auxiliary_copy,reason))) return false;
+    if (!classified_media_tree(data, *video, true, file.mdats, allow_extra_tracks, reason) ||
+        (audio != nullptr && !classified_media_tree(data, *audio, false, file.mdats, allow_extra_tracks, reason))) return false;
     const auto check=[&](bool ok,const char* value){if(!ok&&reason)*reason=value;return ok;};
     return check(static_inventory(data, 0U, data.size(), false, scopes[0], true),"top static metadata") &&
         check(static_inventory(data, file.moov_start + file.moov_header_size, file.moov_end, false, scopes[1], false, true,
-            auxiliary_copy || inspect_copy_only_movie_metadata),"movie static metadata") &&
+            allow_extra_tracks || inspect_copy_only_movie_metadata),"movie static metadata") &&
         check(static_inventory(data, video->start + 8U, video->end, true, scopes[2]),"primary track static metadata") &&
         (audio == nullptr || check(static_inventory(data, audio->start + 8U, audio->end, false, scopes[3]),"audio static metadata"));
 }

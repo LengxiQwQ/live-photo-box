@@ -96,11 +96,11 @@ namespace LivePhotoBox.Services
             string sourcePath, string outputDirectory, SplitMediaFormat format, CancellationToken token,
 
             string? inputDirectory = null, string? outputBaseName = null, bool overwriteExisting = false, string? secondaryPath = null, long? keyTimestampUs = null,
-            bool keepVideoStabilizationEdges = false)
+            bool keepVideoStabilizationEdges = false, NeutralPreparationSessionCache? preparationCache = null)
 
             => (await ExecuteSplitWithOutcomeAsync(sourcePath, outputDirectory, format, token,
 
-                inputDirectory, outputBaseName, overwriteExisting, secondaryPath, keyTimestampUs, keepVideoStabilizationEdges).ConfigureAwait(false)).Outcome;
+                inputDirectory, outputBaseName, overwriteExisting, secondaryPath, keyTimestampUs, keepVideoStabilizationEdges, preparationCache).ConfigureAwait(false)).Outcome;
 
 
 
@@ -113,11 +113,11 @@ namespace LivePhotoBox.Services
         private static async Task<SplitAttempt> ExecuteSplitWithOutcomeAsync(
             string sourcePath, string outputDirectory, SplitMediaFormat format, CancellationToken token,
             string? inputDirectory, string? outputBaseName, bool overwriteExisting, string? secondaryPath,
-            long? keyTimestampUs, bool keepVideoStabilizationEdges = false)
+            long? keyTimestampUs, bool keepVideoStabilizationEdges = false, NeutralPreparationSessionCache? preparationCache = null)
         {
             using var cleanupScope = WorkspaceCleanupScope.Begin();
             var attempt = await ExecuteSplitCoreAsync(sourcePath, outputDirectory, format, token, inputDirectory,
-                outputBaseName, overwriteExisting, secondaryPath, keyTimestampUs, keepVideoStabilizationEdges).ConfigureAwait(false);
+                outputBaseName, overwriteExisting, secondaryPath, keyTimestampUs, keepVideoStabilizationEdges, preparationCache).ConfigureAwait(false);
             var outcome = await CleanupCompletion.ApplyAsync(attempt.Outcome, cleanupScope.Failures, outputDirectory, token).ConfigureAwait(false);
             if (outcome.Status == ProductOperationStatus.Success && outcome.IsolationDirectory == null)
                 outcome = outcome with { SourceActionGuard = LivePhotoMergeRunnerService.CaptureSourceActionGuard(outcome.Inputs, outcome.CommittedOutputs) };
@@ -135,7 +135,7 @@ namespace LivePhotoBox.Services
             string sourcePath, string outputDirectory, SplitMediaFormat format, CancellationToken token,
 
             string? inputDirectory, string? outputBaseName, bool overwriteExisting, string? secondaryPath, long? keyTimestampUs,
-            bool keepVideoStabilizationEdges = false)
+            bool keepVideoStabilizationEdges = false, NeutralPreparationSessionCache? preparationCache = null)
 
         {
 
@@ -232,7 +232,7 @@ namespace LivePhotoBox.Services
                     inputDirectory, outputBaseName, overwriteExisting,
 
                     secondaryPath, bundle => prepared = bundle, boundary => stage = boundary, targetProfile, keyTimestampUs, notes => targetNotes = notes,
-                    baseline.OperationId, (items, directory) => { warnings = items; isolationDirectory = directory; }, baseline)).ConfigureAwait(false);
+                    baseline.OperationId, (items, directory) => { warnings = items; isolationDirectory = directory; }, baseline, preparationCache)).ConfigureAwait(false);
                 if (split.Recovery is { } recovery)
                     return new SplitAttempt(Unrecorded(recovery with { CompletedUtc = DateTimeOffset.UtcNow }), null, split.Failure);
                 if (split.Result is null && split.Failure is { } splitFailure)
@@ -349,7 +349,7 @@ namespace LivePhotoBox.Services
 
             Action<ProductOperationStage>? onStage = null, OutputProfile? targetProfile = null, long? keyTimestampUs = null, Action<IReadOnlyList<NotCarriedItem>>? onTargetNotes = null,
             Guid operationId = default, Action<IReadOnlyList<string>, string?>? onAssessment = null,
-            ProductOperationOutcome? baseline = null)
+            ProductOperationOutcome? baseline = null, NeutralPreparationSessionCache? preparationCache = null)
 
         {
 
@@ -372,19 +372,27 @@ namespace LivePhotoBox.Services
             if (workspaceAttempt.Failure is { } workspaceFailure) return new(null, null, workspaceFailure);
             using var workspace = workspaceAttempt.Workspace!;
 
-            var preparation = await new NeutralMediaService().TryCreateNeutralBundleAsync(
+            var preparation = preparationCache is not null
+                ? await preparationCache.GetOrPrepareAsync(
+                    sourcePath,
+                    secondaryPath,
+                    requirement,
+                    PreservationPolicy.BestEffort,
+                    SelectionIntent.SourceRelationship,
+                    token).ConfigureAwait(false)
+                : await new NeutralMediaService().TryCreateNeutralBundleAsync(
 
-                sourcePath,
+                    sourcePath,
 
-                secondaryPath,
+                    secondaryPath,
 
-                workspace,
+                    workspace,
 
-                requirement,
+                    requirement,
 
-                PreservationPolicy.BestEffort,
+                    PreservationPolicy.BestEffort,
 
-                token).ConfigureAwait(false);
+                    token).ConfigureAwait(false);
 
             if (!preparation.Succeeded)
             {

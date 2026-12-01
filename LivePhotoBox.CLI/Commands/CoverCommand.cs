@@ -6,11 +6,13 @@
  */
 
 using LivePhotoBox.Cli.Infrastructure;
+using LivePhotoBox.Interop;
+using LivePhotoBox.Media.Inspection;
+using LivePhotoBox.Media.Models;
+using LivePhotoBox.Media.Workspace;
 using LivePhotoBox.Models;
 using LivePhotoBox.Services;
-using LivePhotoBox.Services.Protocols;
 using System;
-using System.Collections.Generic;
 using System.CommandLine;
 using System.IO;
 using System.Linq;
@@ -22,16 +24,6 @@ namespace LivePhotoBox.Cli.Commands
 {
     internal static class CoverCommand
     {
-        private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
-        {
-            ".jpg", ".jpeg", ".heic", ".heif"
-        };
-
-        private static readonly HashSet<string> VideoExtensions = new(StringComparer.OrdinalIgnoreCase)
-        {
-            ".mp4", ".mov"
-        };
-
         public static Command Create()
         {
             var filesArg = new Argument<string[]>("files") { Description = "Live photo file path. Single file: auto-detected as single-file live photo or dual-file image (auto-pair). Two files: image + video pair." };
@@ -41,7 +33,7 @@ namespace LivePhotoBox.Cli.Commands
             var frameOpt = new Option<int?>("--frame") { Description = "New cover frame number (1-based). 1 = first frame. Mutually exclusive with --at." };
 
             var outputOpt = new Option<DirectoryInfo?>("--output", "-o") { Description = "Output directory. Default: source file's own directory." };
-            var namingOpt = new Option<string>("--naming", "-n") { DefaultValueFactory = _ => "suffix", Description = "Output filename rule. keep (keep original name)|suffix (append protocol suffix)|custom:TEMPLATE.\n" +
+            var namingOpt = new Option<string>("--naming", "-n") { DefaultValueFactory = _ => "suffix", Description = "Output filename rule. keep (keep original name)|suffix (append _cover)|custom:TEMPLATE.\n" +
                 "Template tokens: {name} {protocol} {date} {time} {exif_date} {exif_time} {frame} {counter} {counter:D3}" };
             var overwriteOpt = new Option<bool>("--overwrite", "-w") { Description = "Replace existing files. Without this, name conflicts get auto-renamed." };
             var yesOpt = new Option<bool>("--yes", "-y") { Description = "Skip confirmation prompts. Useful for scripts / automation." };
@@ -88,14 +80,32 @@ namespace LivePhotoBox.Cli.Commands
                 string? wildcard = files!.FirstOrDefault(CliInputValidator.HasWildcard);
                 if (wildcard != null)
                 {
-                    CliInputValidator.WriteWildcardNotSupported();
+                    if (json)
+                        WriteJsonError("invalid_argument", "Wildcards are not supported.");
+                    else
+                        CliInputValidator.WriteWildcardNotSupported();
                     Environment.ExitCode = 1;
                     return;
                 }
 
                 if (at != null && frame.HasValue)
                 {
-                    CliConsole.WriteErrorLine("Error: --at and --frame are mutually exclusive. Specify only one.");
+                    string msg = "--at and --frame are mutually exclusive. Specify only one.";
+                    if (json)
+                        WriteJsonError("invalid_argument", msg);
+                    else
+                        CliConsole.WriteErrorLine($"Error: {msg}");
+                    Environment.ExitCode = 1;
+                    return;
+                }
+
+                if (frame.HasValue && frame.Value <= 0)
+                {
+                    string msg = $"--frame must be >= 1 (1-based frame index). Received: {frame.Value}.";
+                    if (json)
+                        WriteJsonError("invalid_argument", msg);
+                    else
+                        CliConsole.WriteErrorLine($"Error: {msg}");
                     Environment.ExitCode = 1;
                     return;
                 }
@@ -106,9 +116,13 @@ namespace LivePhotoBox.Cli.Commands
                 {
                     if (!CliInputValidator.TryParseKeyTimestamp(at, out long parsedUs))
                     {
-                        CliConsole.WriteErrorWithHint(
-                            $"Error: Invalid --at '{at}'.",
-                            "Use seconds (e.g. 2.500), mm:ss (e.g. 1:30.500) or hh:mm:ss (e.g. 0:01:30.500).");
+                        string msg = $"Invalid --at '{at}'. Use seconds (e.g. 2.500), mm:ss (e.g. 1:30.500) or hh:mm:ss (e.g. 0:01:30.500).";
+                        if (json)
+                            WriteJsonError("invalid_argument", msg);
+                        else
+                            CliConsole.WriteErrorWithHint(
+                                $"Error: Invalid --at '{at}'.",
+                                "Use seconds (e.g. 2.500), mm:ss (e.g. 1:30.500) or hh:mm:ss (e.g. 0:01:30.500).");
                         Environment.ExitCode = 1;
                         return;
                     }
@@ -151,19 +165,333 @@ namespace LivePhotoBox.Cli.Commands
             bool viewOnly,
             CancellationToken ct)
         {
-            try
-            {
-                return await ProcessingPipelineRouter.RunAsync<int>("cover", () =>
-                    throw new RebuiltPipelineNotReadyException("cover"));
-            }
-            catch (RebuiltPipelineNotReadyException exception)
+            if (output != null && !CliInputValidator.ValidateOutputDirectory(output))
             {
                 if (json)
-                    Console.WriteLine(JsonSerializer.Serialize(new { status = "failed", errorCode = "rebuilt_not_ready", operation = exception.Operation, error = exception.Message }));
-                else
-                    CliConsole.WriteErrorLine($"Error: {exception.Message}");
+                    WriteJsonError("invalid_argument", $"Invalid output directory '{output.FullName}'.");
                 return 1;
             }
+
+            if (!TryParseNamingRule(naming, out int namingRuleIndex, out string? customPattern, out string? namingError))
+            {
+                if (json)
+                    WriteJsonError("invalid_argument", namingError!);
+                else
+                    CliConsole.WriteErrorLine($"Error: {namingError}");
+                return 1;
+            }
+
+            try
+            {
+                var resolution = await CoverInputResolver.ResolveAsync(files, ct).ConfigureAwait(false);
+                if (resolution == null)
+                {
+                    string msg = $"Input is missing or not a recognized live photo: {string.Join(", ", files)}";
+                    if (json)
+                        WriteJsonError("invalid_input", msg);
+                    else
+                        CliConsole.WriteErrorLine($"Error: {msg}");
+                    return 1;
+                }
+
+                var facts = await new SourceInspector()
+                    .InspectAsync(resolution.ImagePath, resolution.VideoPath, ct)
+                    .ConfigureAwait(false);
+
+                if (viewOnly && !dryRun)
+                {
+                    double durationSeconds = facts.MotionVideo?.DurationSeconds ?? 0;
+                    double fps = facts.MotionVideo?.Fps ?? 0;
+                    int totalFrames = facts.Timing.TotalFrames;
+
+                    if (durationSeconds <= 0 || fps <= 0)
+                    {
+                        var wsAttempt = MediaWorkspace.TryCreate(ct);
+                        if (wsAttempt.Workspace is { } inspectWs)
+                        {
+                            using (inspectWs)
+                            {
+                                string? probeVideo = resolution.VideoPath != null
+                                    ? resolution.VideoPath
+                                    : await CoverChangeService.ExtractEmbeddedVideoForPreviewAsync(
+                                        resolution.ImagePath, resolution.Protocol, inspectWs.RootDirectory, ct).ConfigureAwait(false);
+                                if (!string.IsNullOrEmpty(probeVideo) && File.Exists(probeVideo))
+                                {
+                                    var probed = await NativeMediaService.TryProbeVideoAsync(probeVideo, ct).ConfigureAwait(false);
+                                    if (probed.Succeeded && probed.Facts is { } vf)
+                                    {
+                                        if (vf.DurationSeconds > 0) durationSeconds = vf.DurationSeconds;
+                                        if (vf.Fps > 0) fps = vf.Fps;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (totalFrames <= 0 && durationSeconds > 0 && fps > 0)
+                        totalFrames = (int)Math.Max(1, Math.Round(durationSeconds * fps));
+
+                    if (json)
+                    {
+                        Console.WriteLine(JsonSerializer.Serialize(new
+                        {
+                            status = "ok",
+                            mode = "inspect",
+                            imagePath = Path.GetFullPath(resolution.ImagePath),
+                            videoPath = resolution.VideoPath != null ? Path.GetFullPath(resolution.VideoPath) : null,
+                            livePhotoType = resolution.LivePhotoType.ToString(),
+                            protocol = facts.Protocol.ToString(),
+                            coverTimestampUs = facts.Timing.CoverTimestampUs,
+                            coverTimestampSeconds = facts.Timing.CoverTimestampUs / 1_000_000.0,
+                            coverFrameIndex = facts.Timing.CoverFrameIndex,
+                            totalFrames,
+                            durationSeconds,
+                            fps
+                        }));
+                    }
+                    else
+                    {
+                        CliConsole.WriteFieldRgb("File", Path.GetFileName(resolution.ImagePath), width: 14, valueColor: CliConsole.PathGreen);
+                        if (resolution.VideoPath != null)
+                            CliConsole.WriteFieldRgb("Video", Path.GetFileName(resolution.VideoPath), width: 14, valueColor: CliConsole.PathGreen);
+                        CliConsole.WriteField("Protocol", facts.Protocol.ToString(), width: 14, valueColor: CliConsole.Highlight);
+                        CliConsole.WriteField("Type", resolution.LivePhotoType.ToString(), width: 14);
+                        CliConsole.WriteField("Cover time", $"{facts.Timing.CoverTimestampUs / 1_000_000.0:F3}s ({facts.Timing.CoverTimestampUs} us)", width: 14, valueColor: CliConsole.Highlight);
+                        CliConsole.WriteField("Cover frame", facts.Timing.CoverFrameIndex >= 0 ? $"{facts.Timing.CoverFrameIndex + 1} (0-based: {facts.Timing.CoverFrameIndex})" : "unspecified", width: 14);
+                        if (durationSeconds > 0)
+                            CliConsole.WriteField("Duration", $"{durationSeconds:F3}s ({fps:F2} fps, {totalFrames} frames)", width: 14);
+                    }
+                    return 0;
+                }
+
+                string fullSourceImage = Path.GetFullPath(resolution.ImagePath);
+                string? fullSourceVideo = resolution.VideoPath != null ? Path.GetFullPath(resolution.VideoPath) : null;
+                string outputDir = Path.GetFullPath(output?.FullName ?? Path.GetDirectoryName(fullSourceImage)!);
+                string plannedOutput = BuildPlannedOutputPath(
+                    fullSourceImage, outputDir, facts.Protocol, namingRuleIndex, customPattern, frameNumber, overwrite);
+
+                if (string.Equals(Path.GetFullPath(plannedOutput), fullSourceImage, StringComparison.OrdinalIgnoreCase) ||
+                    (fullSourceVideo != null && string.Equals(Path.GetFullPath(plannedOutput), fullSourceVideo, StringComparison.OrdinalIgnoreCase)))
+                {
+                    string msg = $"Planned output path '{plannedOutput}' would overwrite the source file in-place. Use --naming suffix, --naming custom:..., or -o <dir>.";
+                    if (json)
+                        WriteJsonError("in_place_overwrite_forbidden", msg);
+                    else
+                        CliConsole.WriteErrorLine($"Error: {msg}");
+                    return 1;
+                }
+
+                if (dryRun)
+                {
+                    if (json)
+                    {
+                        Console.WriteLine(JsonSerializer.Serialize(new
+                        {
+                            status = "dry_run",
+                            imagePath = fullSourceImage,
+                            videoPath = fullSourceVideo,
+                            livePhotoType = resolution.LivePhotoType.ToString(),
+                            protocol = facts.Protocol.ToString(),
+                            currentCoverTimestampUs = facts.Timing.CoverTimestampUs,
+                            requestedTimestampUs = timestampUs,
+                            requestedFrameIndex = frameNumber.HasValue ? frameNumber.Value - 1 : (int?)null,
+                            plannedOutputPath = plannedOutput
+                        }));
+                    }
+                    else
+                    {
+                        CliConsole.WriteFieldRgb("Source", fullSourceImage, width: 14, valueColor: CliConsole.PathGreen);
+                        CliConsole.WriteField("Protocol", facts.Protocol.ToString(), width: 14, valueColor: CliConsole.Highlight);
+                        CliConsole.WriteField("Current cover", $"{facts.Timing.CoverTimestampUs / 1_000_000.0:F3}s", width: 14);
+                        CliConsole.WriteField("Requested", frameNumber.HasValue ? $"frame #{frameNumber.Value}" : $"{(timestampUs ?? 0) / 1_000_000.0:F3}s", width: 14, valueColor: CliConsole.Highlight);
+                        CliConsole.WriteFieldRgb("Planned", plannedOutput, width: 14, valueColor: CliConsole.PathGreen);
+                        Console.WriteLine("[DRY RUN] Would change cover frame for 1 live photo.");
+                    }
+                    return 0;
+                }
+
+                if (!yes && !json)
+                {
+                    CliConsole.WriteFieldRgb("Source", Path.GetFileName(fullSourceImage), width: 12, valueColor: CliConsole.PathGreen);
+                    CliConsole.WriteField("Protocol", facts.Protocol.ToString(), width: 12, valueColor: CliConsole.Highlight);
+                    CliConsole.WriteField("Target", frameNumber.HasValue ? $"frame #{frameNumber.Value}" : $"{(timestampUs ?? 0) / 1_000_000.0:F3}s", width: 12, valueColor: CliConsole.Highlight);
+                    CliConsole.WriteFieldRgb("Output", plannedOutput, width: 12, valueColor: CliConsole.PathGreen);
+                    Console.Write("Proceed? [Y/n] ");
+                    var key = Console.ReadLine();
+                    if (key is null ||
+                        string.Equals(key.Trim(), "n", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(key.Trim(), "no", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Console.WriteLine("Cancelled.");
+                        return 1;
+                    }
+                }
+
+                if (verbose && !json)
+                    LogService.Info($"[Cover] Extracting frame and rewriting '{fullSourceImage}' -> '{plannedOutput}'", LogSource.System);
+
+                var result = await CoverChangeService.ChangeCoverWithOutcomeAsync(new CoverChangeRequest
+                {
+                    ImagePath = fullSourceImage,
+                    VideoPath = fullSourceVideo,
+                    LivePhotoType = resolution.LivePhotoType,
+                    Protocol = resolution.Protocol,
+                    TimestampUs = timestampUs ?? 0,
+                    FrameIndex = frameNumber.HasValue ? frameNumber.Value - 1 : null,
+                    OutputImagePath = plannedOutput,
+                    OverwriteExisting = overwrite
+                }, ct).ConfigureAwait(false);
+
+                if (json)
+                {
+                    Console.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        status = "ok",
+                        imagePath = fullSourceImage,
+                        videoPath = fullSourceVideo,
+                        protocol = facts.Protocol.ToString(),
+                        outputImagePath = result.OutputImagePath,
+                        outputVideoPath = result.OutputVideoPath,
+                        actualTimestampUs = result.ActualTimestampUs,
+                        actualTimestampSeconds = result.ActualTimestampUs / 1_000_000.0,
+                        actualFrameIndex = result.ActualFrameIndex
+                    }));
+                }
+                else
+                {
+                    CliConsole.Write("Done: ", CliConsole.Success);
+                    Console.WriteLine(result.OutputImagePath);
+                    if (!string.IsNullOrEmpty(result.OutputVideoPath))
+                    {
+                        CliConsole.Write("Video: ", CliConsole.Success);
+                        Console.WriteLine(result.OutputVideoPath);
+                    }
+                    CliConsole.WriteField("New cover", $"{result.ActualTimestampUs / 1_000_000.0:F3}s (frame #{result.ActualFrameIndex + 1})", width: 12, valueColor: CliConsole.Highlight);
+                }
+                return 0;
+            }
+            catch (OperationCanceledException)
+            {
+                if (json)
+                    WriteJsonError("cancelled", "Operation cancelled.");
+                else
+                    CliConsole.WriteErrorLine("Cancelled.");
+                return 130;
+            }
+            catch (Exception ex)
+            {
+                LogService.Error($"Cover command failed: {ex.Message}", ex, LogSource.System);
+                if (json)
+                    WriteJsonError("cover_failed", ex.Message);
+                else
+                    CliConsole.WriteErrorLine($"Error: {ex.Message}");
+                return 1;
+            }
+        }
+
+        private static bool TryParseNamingRule(
+            string naming,
+            out int namingRuleIndex,
+            out string? customPattern,
+            out string? error)
+        {
+            namingRuleIndex = 1;
+            customPattern = null;
+            error = null;
+
+            if (naming.Equals("keep", StringComparison.OrdinalIgnoreCase))
+            {
+                namingRuleIndex = 0;
+                return true;
+            }
+            if (naming.Equals("suffix", StringComparison.OrdinalIgnoreCase))
+            {
+                namingRuleIndex = 1;
+                return true;
+            }
+            if (naming.StartsWith("custom:", StringComparison.OrdinalIgnoreCase))
+            {
+                namingRuleIndex = 2;
+                customPattern = naming.Substring(7);
+                if (string.IsNullOrWhiteSpace(customPattern))
+                {
+                    error = "custom: naming template cannot be empty. Example: -n \"custom:{name}_cover{frame}\"";
+                    return false;
+                }
+                return true;
+            }
+
+            error = $"Unknown naming rule '{naming}'. Valid: keep, suffix, custom:<pattern>.";
+            return false;
+        }
+
+        private static string BuildPlannedOutputPath(
+            string fullSourceImage,
+            string outputDir,
+            SourceProtocol sourceProtocol,
+            int namingRuleIndex,
+            string? customPattern,
+            int? frameNumber,
+            bool overwrite)
+        {
+            string baseName = Path.GetFileNameWithoutExtension(fullSourceImage);
+            string ext = Path.GetExtension(fullSourceImage);
+            if (string.Equals(ext, ".heif", StringComparison.OrdinalIgnoreCase))
+                ext = ".heic";
+
+            string candidateBase = namingRuleIndex switch
+            {
+                0 => baseName,
+                2 => LivePhotoMergeService.RenderNamingTemplate(
+                    customPattern!,
+                    baseName,
+                    MapProtocolIndex(sourceProtocol),
+                    taskIndex: 1,
+                    sourceImagePath: fullSourceImage,
+                    frameNumber: frameNumber ?? 0),
+                _ => $"{baseName}_cover"
+            };
+
+            candidateBase = candidateBase.Trim('_', '-', ' ', '+');
+            foreach (char c in Path.GetInvalidFileNameChars())
+                candidateBase = candidateBase.Replace(c, '_');
+            if (string.IsNullOrWhiteSpace(candidateBase))
+                candidateBase = $"{baseName}_cover";
+
+            string fileName = candidateBase + ext;
+            string planned = Path.Combine(outputDir, fileName);
+
+            if (!overwrite &&
+                File.Exists(planned) &&
+                !string.Equals(Path.GetFullPath(planned), fullSourceImage, StringComparison.OrdinalIgnoreCase))
+            {
+                planned = PathHelper.GetUniqueFilePath(outputDir, fileName);
+            }
+
+            return Path.GetFullPath(planned);
+        }
+
+        private static int MapProtocolIndex(SourceProtocol protocol) => protocol switch
+        {
+            SourceProtocol.GoogleMicroVideoV1 => 1,
+            SourceProtocol.GoogleMotionPhotoV2 => 2,
+            SourceProtocol.OppoLivePhoto => 3,
+            SourceProtocol.VivoLivePhoto => 4,
+            SourceProtocol.VivoLegacyDualFile => 8,
+            SourceProtocol.SamsungMotionPhotoJpeg or SourceProtocol.SamsungMotionPhotoHeic => 5,
+            SourceProtocol.HuaweiMovingPhoto or SourceProtocol.HonorMovingPhoto => 6,
+            SourceProtocol.AppleLivePhoto => 7,
+            _ => 2
+        };
+
+        private static void WriteJsonError(string errorCode, string error)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                status = "failed",
+                errorCode,
+                error
+            }));
         }
     }
 }

@@ -703,6 +703,63 @@ public sealed class VideoConverterTests
         Assert.Empty(Directory.GetFiles(workspace.RootDirectory, "vid-conv-*"));
     }
 
+    [Theory]
+    [Trait("Category", "RealSamples")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FRZ04_HuaweiMate80DynamicHdrToH264_BestEffortDegradesToSdrAndPreservesTimestampsWithoutCuvv(bool preferHardware)
+    {
+        string sample = ResolveHuaweiDerivedVideo();
+        byte[] sourceBytes = await File.ReadAllBytesAsync(sample);
+        ulong sourceMvhdCreated = ReadMvhdCreationTime(sourceBytes);
+        Assert.NotEqual(0ul, sourceMvhdCreated);
+
+        using var workspace = new TestFixtureWorkspace();
+        var result = await new VideoConverter().ConvertAsync(new VideoConversionRequest
+        {
+            SourceArtifact = new MediaArtifact
+            {
+                Path = sample,
+                Kind = MediaArtifactKind.MotionVideo,
+                MimeType = "video/mp4",
+                VideoContainer = VideoContainer.Mp4,
+                VideoCodec = VideoCodec.Hevc,
+                ByteLength = sourceBytes.Length
+            },
+            TargetContainer = VideoContainer.Mp4,
+            TargetCodec = VideoCodec.H264,
+            TargetDirectory = workspace.RootDirectory,
+            PreservationPolicy = PreservationPolicy.BestEffort,
+            PreferHardwareAcceleration = preferHardware
+        });
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.NotNull(result.OutputArtifact);
+        string outputPath = result.OutputArtifact.Path;
+        Assert.True(File.Exists(outputPath));
+        Assert.Equal(PreservationOutcome.DegradedToSdr, result.ExecutionRecord.Truth.PreservationOutcome);
+        Assert.Equal(ConversionComponentOutcome.Degraded, result.ExecutionRecord.Truth.HdrGainMap);
+
+        VideoFacts outputFacts = await new VideoConverter().ProbeAsync(outputPath);
+        Assert.Equal(VideoContainer.Mp4, outputFacts.Container);
+        Assert.Equal(VideoCodec.H264, outputFacts.Codec);
+
+        byte[] outputBytes = await File.ReadAllBytesAsync(outputPath);
+        Assert.Equal(sourceMvhdCreated, ReadMvhdCreationTime(outputBytes));
+        Assert.Equal(-1, outputBytes.AsSpan().IndexOf("cuvv"u8));
+        Assert.Equal(-1, outputBytes.AsSpan().IndexOf("mdcv"u8));
+        Assert.Equal(-1, outputBytes.AsSpan().IndexOf("clli"u8));
+    }
+
+    private static ulong ReadMvhdCreationTime(byte[] mp4)
+    {
+        int mvhd = mp4.AsSpan().IndexOf("mvhd"u8);
+        Assert.True(mvhd >= 4 && mvhd + 16 <= mp4.Length);
+        return mp4[mvhd + 4] == 1
+            ? System.Buffers.Binary.BinaryPrimitives.ReadUInt64BigEndian(mp4.AsSpan(mvhd + 8, 8))
+            : System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(mp4.AsSpan(mvhd + 8, 4));
+    }
+
     private static readonly Lazy<string> s_huaweiDerivedVideoPath = new(MaterializeHuaweiDerivedVideo, System.Threading.LazyThreadSafetyMode.ExecutionAndPublication);
 
     private static string ResolveHuaweiDerivedVideo() => s_huaweiDerivedVideoPath.Value;

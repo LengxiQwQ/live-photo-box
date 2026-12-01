@@ -618,19 +618,22 @@ namespace LivePhotoBox.Core.Tests
                 byte[] sourceTail = ReadVivoTail(await File.ReadAllBytesAsync(sourceImage));
                 Assert.NotEmpty(sourceTail);
 
-                var exception = await Assert.ThrowsAsync<RebuiltPipelineNotReadyException>(() =>
-                    CoverChangeService.ChangeCoverAsync(new CoverChangeRequest
-                    {
-                        ImagePath = sourceImage,
-                        VideoPath = sourceVideo,
-                        LivePhotoType = LivePhotoType.DualFile,
-                        Protocol = LivePhotoProtocolType.Vivo,
-                        TimestampUs = 0,
-                        OutputImagePath = outputImage,
-                        OutputVideoPath = outputVideo
-                    }, CancellationToken.None));
+                var result = await CoverChangeService.ChangeCoverAsync(new CoverChangeRequest
+                {
+                    ImagePath = sourceImage,
+                    VideoPath = sourceVideo,
+                    LivePhotoType = LivePhotoType.DualFile,
+                    Protocol = LivePhotoProtocolType.Vivo,
+                    TimestampUs = 200_000,
+                    OutputImagePath = outputImage,
+                    OutputVideoPath = outputVideo
+                }, CancellationToken.None);
 
-                Assert.Equal("cover", exception.Operation);
+                Assert.True(File.Exists(result.OutputImagePath));
+                var reinspected = await new LivePhotoBox.Media.Inspection.SourceInspector()
+                    .InspectAsync(result.OutputImagePath, result.OutputVideoPath, CancellationToken.None);
+                Assert.Equal(LivePhotoBox.Media.Models.SourceProtocol.VivoLegacyDualFile, reinspected.Protocol);
+                Assert.NotEmpty(ReadVivoTail(await File.ReadAllBytesAsync(result.OutputImagePath)));
             }
             finally
             {

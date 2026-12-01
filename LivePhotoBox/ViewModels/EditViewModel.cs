@@ -686,7 +686,7 @@ namespace LivePhotoBox.ViewModels
         private TimelineState _timelineState = TimelineState.NotLoaded;
 
         /// <summary>时间轴数据提供器</summary>
-        private ITimelineProvider _timelineProvider = new NullTimelineProvider();
+        private ITimelineProvider _timelineProvider = new NativeTimelineProvider();
 
         public ITimelineProvider TimelineProvider
         {
@@ -695,7 +695,9 @@ namespace LivePhotoBox.ViewModels
             {
                 if (!ReferenceEquals(_timelineProvider, value))
                 {
-                    _timelineProvider = value ?? new NullTimelineProvider();
+                    if (_timelineProvider is IDisposable oldDisposable)
+                        oldDisposable.Dispose();
+                    _timelineProvider = value ?? new NativeTimelineProvider();
                     OnPropertyChanged();
                 }
             }
@@ -1384,13 +1386,69 @@ namespace LivePhotoBox.ViewModels
         [RelayCommand] private void Restore() { }
         /// <summary>
         /// "设为封面并保存为副本"：将时间轴当前选中的帧设为新的封面，
-        /// 保留原视频段 + EXIF 信息 + 实况照片协议信息，输出到用户指定位置。
-        /// 支持 Google MicroVideo V1、Google Motion Photo V2、OPPO O-Live Photo。
+        /// 保留原视频段 + EXIF 信息 + 实况照片协议信息，输出到源目录副本路径。
         /// </summary>
         [RelayCommand]
         private async Task Save()
         {
-            await ProcessingNotReadyDialogService.ShowAsync("cover");
+            var doc = CurrentDocument;
+            var selectedFrame = SelectedTimelineFrame;
+            if (doc is not { MediaKind: EditMediaKind.LivePhoto } || selectedFrame == null)
+            {
+                LogService.FileOp("Save cover skipped: no live photo document or timeline frame selected", LogLevel.Warning);
+                return;
+            }
+
+            if (string.IsNullOrEmpty(doc.PrimaryPath) || !File.Exists(doc.PrimaryPath))
+            {
+                LogService.FileOp("Save cover skipped: source file not found", LogLevel.Warning);
+                return;
+            }
+
+            string sourceDir = Path.GetDirectoryName(doc.PrimaryPath)!;
+            string stem = Path.GetFileNameWithoutExtension(doc.PrimaryPath);
+            string ext = Path.GetExtension(doc.PrimaryPath);
+            if (string.Equals(ext, ".heif", StringComparison.OrdinalIgnoreCase))
+                ext = ".heic";
+            string outputPath = PathHelper.GetUniqueFilePath(sourceDir, $"{stem}_cover{ext}");
+
+            BeginExportProgress(ResourceService.GetString("EditPage_SaveKeyPhotoInProgress"));
+
+            try
+            {
+                var result = await CoverChangeService.ChangeCoverWithOutcomeAsync(new CoverChangeRequest
+                {
+                    ImagePath = doc.PrimaryPath,
+                    VideoPath = doc.MotionPath,
+                    LivePhotoType = doc.LivePhotoType,
+                    Protocol = doc.Protocol,
+                    FrameIndex = selectedFrame.FrameIndex >= 0 ? selectedFrame.FrameIndex : null,
+                    TimestampUs = selectedFrame.Timestamp.Ticks / 10L,
+                    OutputImagePath = outputPath,
+                    OverwriteExisting = false
+                }, CancellationToken.None);
+
+                NotifyShellFileCreated(result.OutputImagePath);
+                if (!string.IsNullOrEmpty(result.OutputVideoPath))
+                    NotifyShellFileCreated(result.OutputVideoPath);
+
+                LogService.FileOp($"Save cover completed: '{doc.PrimaryPath}' -> '{result.OutputImagePath}'", LogLevel.Info);
+
+                CompleteExportProgress(
+                    ResourceService.GetString("EditPage_SaveKeyPhotoComplete"),
+                    Path.GetDirectoryName(result.OutputImagePath));
+            }
+            catch (Exception ex)
+            {
+                LogService.FileOp($"Save cover FAILED: {ex.GetType().Name}: {ex.Message}", LogLevel.Error, ex);
+                FailExportProgress(
+                    ResourceService.GetString("EditPage_SaveKeyPhotoFailed"),
+                    ex.Message, sourceDir);
+            }
+            finally
+            {
+                FinalizeExportProgress();
+            }
         }
 
         /// <summary>
@@ -2059,6 +2117,20 @@ namespace LivePhotoBox.ViewModels
             {
                 foreach (var f in frames)
                 {
+                    if (f.Thumbnail == null && !string.IsNullOrEmpty(f.FullFramePath) && File.Exists(f.FullFramePath))
+                    {
+                        try
+                        {
+                            f.Thumbnail = new BitmapImage(new Uri(f.FullFramePath))
+                            {
+                                DecodePixelWidth = 160
+                            };
+                        }
+                        catch
+                        {
+                            // Keep placeholder when running without XAML runtime or transient decode failure.
+                        }
+                    }
                     TimelineFrames.Add(f);
                 }
                 HasTimelineFrames = true;

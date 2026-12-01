@@ -134,7 +134,7 @@ bool replace_child_bytes(std::span<const uint8_t> data, const isobmff_box_header
     const isobmff_box_header& child, std::span<const uint8_t> replacement, std::vector<uint8_t>& result);
 bool preserve_visual_geometry(std::span<const uint8_t> source, const track_record& input,
     std::span<const uint8_t> stage, const track_record& target, std::vector<uint8_t>& result,
-    bool remove_aperture = false);
+    bool remove_aperture = false, bool hdr_degraded_to_sdr = false);
 bool rewrite_static_parent(std::span<const uint8_t> source, const static_boxes& original,
     std::span<const uint8_t> target, size_t start, size_t end,
     const track_record* video, const std::vector<uint8_t>* rewritten_video,
@@ -164,7 +164,7 @@ bool copy_opaque_timed_track(std::span<const uint8_t> data,track_record& track,
     std::span<const isobmff_media_data_range> mdats);
 bool scoped_inventory(std::span<const uint8_t> data, const file_record& file,
     std::array<static_boxes, 4>& scopes, bool auxiliary_copy=false,const char** reason=nullptr,
-    bool inspect_copy_only_movie_metadata=false);
+    bool inspect_copy_only_movie_metadata=false, bool compatible_source_extras=false);
 bool copy_additional_tracks(std::span<const uint8_t> data,file_record& file,
     std::vector<track_record*>& tracks);
 

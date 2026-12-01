@@ -1605,3 +1605,28 @@ extern "C" LPB_API lpb_result LPB_CALL lpb_normalize_jpeg_compatible(
     lpb_context* context, const char* input, const char* output, int32_t* reencoded) {
     return lpb::media::normalize_jpeg_compatible(context,input,output,reencoded);
 }
+
+extern "C" LPB_API lpb_result LPB_CALL lpb_extract_video_frame_v1(
+    lpb_context* context,
+    const char* input_video_path,
+    const char* output_image_path,
+    const char* metadata_source_image_path,
+    const lpb_extract_video_frame_request_v1* request,
+    lpb_extracted_frame_info_v1* out_info) {
+    return lpb::media::extract_video_frame(
+        context, input_video_path, output_image_path, metadata_source_image_path, request, out_info);
+}
+
+extern "C" LPB_API lpb_result LPB_CALL lpb_extract_video_timeline_frames_v1(
+    lpb_context* context,
+    const char* input_video_path,
+    const char* output_directory_utf8,
+    uint32_t max_dimension,
+    uint32_t max_frames,
+    int32_t quality,
+    lpb_timeline_frame_entry_v1* out_entries,
+    uint32_t entries_capacity,
+    uint32_t* out_count) {
+    return lpb::media::extract_video_timeline_frames(
+        context, input_video_path, output_directory_utf8, max_dimension, max_frames, quality, out_entries, entries_capacity, out_count);
+}

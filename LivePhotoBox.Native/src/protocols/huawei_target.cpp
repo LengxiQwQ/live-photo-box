@@ -50,7 +50,7 @@ bool extend_meta(const bytes& in,const box& meta,int64_t us,bytes& out) {
     std::vector<box> items;if(!children(in,first,meta.end,items))return false;
     const box *keys=nullptr,*ilst=nullptr,*handler=nullptr;
     for(const auto& c:items) {
-        if(c.type=="keys")keys=&c;else if(c.type=="ilst")ilst=&c;else if(c.type=="hdlr")handler=&c;else return false;
+        if(c.type=="keys")keys=&c;else if(c.type=="ilst")ilst=&c;else if(c.type=="hdlr")handler=&c;else if(c.type=="free"||c.type=="skip"){}else return false;
     }
     // Input eligibility has already independently checked cardinality/ownership.
     // An empty meta or empty iTunes owner contains no ordinary property to lose.

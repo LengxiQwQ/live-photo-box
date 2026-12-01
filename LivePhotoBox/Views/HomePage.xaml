@@ -748,8 +748,8 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 主图切换（首版隐藏未完工功能卡片） -->
-                <Border x:Name="KeyPhotoInfoCard" Visibility="Collapsed"
+                <!-- 主图切换 -->
+                <Border x:Name="KeyPhotoInfoCard"
                     CornerRadius="12" Background="{ThemeResource CustomPanelAcrylicBrush}" 
                     Padding="24" BorderThickness="1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
                     <Grid>
@@ -761,9 +761,6 @@
                         <StackPanel Grid.Column="1" Spacing="12">
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="0,0,0,4">
                                 <TextBlock x:Uid="HomePage_KeyPhotoTitle" FontSize="18" FontWeight="SemiBold" FontFamily="Microsoft YaHei UI"/>
-                                <Border Background="{ThemeResource SystemAccentColor}" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
-                                    <TextBlock x:Uid="HomePage_WIPLabel" FontSize="12" Foreground="White" FontWeight="Bold"/>
-                                </Border>
                             </StackPanel>
 
                             <Grid>

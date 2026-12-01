@@ -42,4 +42,18 @@ video_sidecar_bridge_result run_video_sidecar_transcode(
     bool display_area_policy = false, bool keep_stabilization_edges = false,
     bool prefer_hardware = false) noexcept;
 
+struct video_sidecar_extract_frames_bridge_result
+{
+    lpb_result native_result{LPB_RESULT_INTERNAL_ERROR};
+    lpb_video_sidecar_extract_frames_result_v1 sidecar_result{};
+    std::array<char, 256> reason{};
+};
+
+video_sidecar_extract_frames_bridge_result run_video_sidecar_extract_frames(
+    lpb_context* context,
+    const lpb::random_access_reader& input,
+    const lpb_video_sidecar_extract_frames_request_v1& request,
+    lpb_video_sidecar_frame_callback_v1 frame_callback,
+    void* frame_callback_context) noexcept;
+
 } // namespace lpb::media

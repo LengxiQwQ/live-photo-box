@@ -634,7 +634,7 @@ lpb_result transcode_video_file(
         }
 
         const bool retire_aperture = display_area_policy && !bridge.stream_copied;
-        if (!hlg_to_sdr && !repair_orientation)
+        if (!repair_orientation)
         {
             std::vector<uint8_t> staged_for_meta;
             if (!read_all_bytes(final_staged_reader, staged_for_meta)) {
@@ -659,7 +659,8 @@ lpb_result transcode_video_file(
             const bool meta_seed_valid = (has_mebx && mebx_ok && !metadata_seed.empty());
             const bool meta_preserved = preserve_isobmff_static_metadata(source_bytes,
                     meta_seed_valid ? std::span<const uint8_t>(metadata_seed) : std::span<const uint8_t>(staged_for_meta),
-                    stage_meta_bytes, static_metadata_changed, &meta_diag_err, retire_aperture);
+                    stage_meta_bytes, static_metadata_changed, &meta_diag_err, retire_aperture,
+                    hlg_to_sdr, compatible_profile);
             if (!meta_preserved && !compatible_profile) {
                 char meta_msg[256]{};
                 std::snprintf(meta_msg, sizeof(meta_msg),
@@ -676,7 +677,7 @@ lpb_result transcode_video_file(
                 }
                 std::vector<uint8_t> stage_readback;
                 if (!read_all_bytes(meta_stage->reader(), stage_readback) ||
-                    !validate_isobmff_static_metadata(source_bytes, stage_readback, retire_aperture) ||
+                    !validate_isobmff_static_metadata(source_bytes, stage_readback, retire_aperture, hlg_to_sdr, compatible_profile) ||
                     (meta_seed_valid && !validate_isobmff_mebx_transplants(source_bytes, stage_readback, transplanted_facts))) {
                     if (!compatible_profile) {
                         return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
@@ -878,7 +879,8 @@ lpb_result transcode_video_file(
             return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
                 "Native could not read back staged video bytes for validation.");
         }
-        if (!record_static_preservation(source_bytes, metadata_readback, out_preservation, {}, {}, target_codec == LPB_VIDEO_CODEC_COPY, retire_aperture)) {
+        if (!record_static_preservation(source_bytes, metadata_readback, out_preservation, {}, {},
+                target_codec == LPB_VIDEO_CODEC_COPY, retire_aperture, hlg_to_sdr, compatible_profile)) {
             if (!compatible_profile) {
                 return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
                     "OutputValidation: protected sidecar metadata inventory differs from the source.");

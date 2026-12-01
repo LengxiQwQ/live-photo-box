@@ -290,6 +290,31 @@ internal static partial class NativeMethods
     internal static partial NativeResult NormalizeJpegCompatible(nint context, string input,
         string output, out int reencoded);
 
+    [LibraryImport(LibraryName, EntryPoint = "lpb_extract_video_frame_v1", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeResult ExtractVideoFrameV1(
+        nint context,
+        string inputVideoPath,
+        string outputImagePath,
+        string? metadataSourceImagePath,
+        in NativeExtractVideoFrameRequestV1 request,
+        ref NativeExtractedFrameInfoV1 outInfo);
+
+    [LibraryImport(LibraryName, EntryPoint = "lpb_extract_video_timeline_frames_v1", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static unsafe partial NativeResult ExtractVideoTimelineFramesV1(
+        nint context,
+        string inputVideoPath,
+        string outputDirectory,
+        uint maxDimension,
+        uint maxFrames,
+        int quality,
+        NativeTimelineFrameEntryV1* outEntries,
+        uint entriesCapacity,
+        out uint outCount);
+
     [Obsolete("Preserved for P5 legacy transcode verification")]
     [LibraryImport(LibraryName, EntryPoint = "lpb_transcode_video_v2", StringMarshalling = StringMarshalling.Utf8)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
@@ -807,4 +832,41 @@ internal unsafe struct NativeHuaweiRepairResult
     public uint StructSize, ApiVersion, Changed, Pending;
     public uint ImageOrientation, MainRotation, Reflection, MetadataChanges;
     public fixed byte Details[2048];
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeExtractVideoFrameRequestV1
+{
+    public uint StructSize;
+    public uint ApiVersion;
+    public int TargetContainer;
+    public int Quality;
+    public long TargetPtsUs;
+    public int TargetFrameIndex;
+    public uint MaxDimension;
+    public uint Reserved;
+    public uint Reserved2;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeExtractedFrameInfoV1
+{
+    public uint StructSize;
+    public uint ApiVersion;
+    public uint Width;
+    public uint Height;
+    public long SelectedPtsUs;
+    public int SelectedFrameIndex;
+    public uint TotalFrames;
+    public ulong DurationUs;
+    public uint MetadataCopied;
+    public uint Reserved;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeTimelineFrameEntryV1
+{
+    public uint FrameIndex;
+    public uint Reserved;
+    public long PtsUs;
 }

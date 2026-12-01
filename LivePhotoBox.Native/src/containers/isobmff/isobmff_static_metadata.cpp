@@ -290,6 +290,16 @@ bool geometry_box(std::span<const uint8_t> data, size_t start) {
         box_type(data, start, "cuvv");
 }
 
+bool hdr_only_box(std::span<const uint8_t> data, size_t start) {
+    return box_type(data, start, "mdcv") || box_type(data, start, "clli") || box_type(data, start, "cuvv");
+}
+
+void filter_compatible_transcode_movie_boxes(std::span<const uint8_t> source, static_boxes& movie_boxes) {
+    movie_boxes.erase(std::remove_if(movie_boxes.begin(), movie_boxes.end(), [&](const isobmff_box_header& box) {
+        return !box_type(source, box.start, "uuid") && !offset_free_static(source, box, false);
+    }), movie_boxes.end());
+}
+
 bool replace_child_bytes(std::span<const uint8_t> data, const isobmff_box_header& parent,
     const isobmff_box_header& child, std::span<const uint8_t> replacement, std::vector<uint8_t>& result) {
     if (child.start < parent.start + parent.header_size || child.start + child.size > parent.start + parent.size) return false;
@@ -340,7 +350,7 @@ bool extract_validated_clap_dimensions(std::span<const uint8_t> source, const tr
 
 bool preserve_visual_geometry(std::span<const uint8_t> source, const track_record& input,
     std::span<const uint8_t> stage, const track_record& target, std::vector<uint8_t>& result,
-    bool remove_aperture) {
+    bool remove_aperture, bool hdr_degraded_to_sdr) {
     static_boxes metadata;
     if (!hdr_static_inventory(source, input, metadata)) return false;
     const auto visual_entry = [](std::span<const uint8_t> data, const track_record& track,
@@ -375,12 +385,16 @@ bool preserve_visual_geometry(std::span<const uint8_t> source, const track_recor
         if (end - p == 4U && read_u32(stage.data() + p) == 0U) break;
         isobmff_box_header child{};
         if (!try_read_box_header(stage.data(), p, end, child)) return false;
-        if (!geometry_box(stage, p)) entry.insert(entry.end(), stage.begin() + p, stage.begin() + p + child.size);
+        const bool strip_box = geometry_box(stage, p) || (hdr_degraded_to_sdr && hdr_only_box(stage, p));
+        if (!strip_box) entry.insert(entry.end(), stage.begin() + p, stage.begin() + p + child.size);
         p += child.size;
     }
-    for (const auto& box : metadata) if (geometry_box(source, box.start) &&
-        !(remove_aperture && box_type(source,box.start,"clap")))
+    for (const auto& box : metadata) {
+        if (!geometry_box(source, box.start)) continue;
+        if (remove_aperture && box_type(source, box.start, "clap")) continue;
+        if (hdr_degraded_to_sdr && hdr_only_box(source, box.start)) continue;
         entry.insert(entry.end(), source.begin() + box.start, source.begin() + box.start + box.size);
+    }
     if (te.header_size == 16U) write_u64(entry.data() + 8U, entry.size());
     else { if (entry.size() > UINT32_MAX) return false; write_u32(entry.data(), static_cast<uint32_t>(entry.size())); }
     std::vector<uint8_t> child, parent;
@@ -455,7 +469,8 @@ bool capture_isobmff_static_metadata_evidence(std::span<const uint8_t> source,
     std::span<const uint8_t> output, isobmff_static_metadata_evidence& evidence,
     std::span<const isobmff_media_data_range> source_mdats,
     std::span<const isobmff_media_data_range> output_mdats, const char** rejection_reason,
-    bool auxiliary_copy, bool inspect_copy_only_movie_metadata, bool aperture_retired) noexcept {
+    bool auxiliary_copy, bool inspect_copy_only_movie_metadata, bool aperture_retired,
+    bool hdr_degraded_to_sdr, bool compatible_source_extras) noexcept {
     evidence = {};
     const auto reason = [&](const char* value) { if (rejection_reason != nullptr) *rejection_reason = value; };
     reason("container hierarchy/sample tables");
@@ -475,8 +490,11 @@ bool capture_isobmff_static_metadata_evidence(std::span<const uint8_t> source,
         std::array<static_boxes, 4> s{}, t{};
         static_boxes sh, th;
         reason("scoped static metadata/media-tree classification");
-        if (!scoped_inventory(source, input, s,auxiliary_copy,rejection_reason,inspect_copy_only_movie_metadata) ||
-            !scoped_inventory(output, target, t,auxiliary_copy,rejection_reason,inspect_copy_only_movie_metadata)) return false;
+        if (!scoped_inventory(source, input, s, auxiliary_copy, rejection_reason, inspect_copy_only_movie_metadata, compatible_source_extras) ||
+            !scoped_inventory(output, target, t, auxiliary_copy, rejection_reason, inspect_copy_only_movie_metadata, false)) return false;
+        if (compatible_source_extras && !auxiliary_copy) {
+            filter_compatible_transcode_movie_boxes(source, s[1]);
+        }
         if(auxiliary_copy) {
             std::vector<track_record*> sa,ta;
             if(!copy_additional_tracks(source,input,sa)||!copy_additional_tracks(output,target,ta)||sa.size()!=ta.size()||
@@ -501,6 +519,11 @@ bool capture_isobmff_static_metadata_evidence(std::span<const uint8_t> source,
             if (std::any_of(th.begin(), th.end(), [&](const auto& box) { return box_type(output, box.start, "clap"); }))
                 return false;
             sh.erase(std::remove_if(sh.begin(), sh.end(), [&](const auto& box) { return box_type(source, box.start, "clap"); }), sh.end());
+        }
+        if (hdr_degraded_to_sdr) {
+            if (std::any_of(th.begin(), th.end(), [&](const auto& box) { return hdr_only_box(output, box.start); }))
+                return false;
+            sh.erase(std::remove_if(sh.begin(), sh.end(), [&](const auto& box) { return hdr_only_box(source, box.start); }), sh.end());
         }
         if (sh.size() != th.size() || !same_static(source, sh, output, th)) return false;
         reason("scoped metadata byte comparison");
@@ -573,9 +596,11 @@ bool capture_isobmff_static_metadata_evidence(std::span<const uint8_t> source,
 }
 
 bool validate_isobmff_static_metadata(std::span<const uint8_t> source,
-    std::span<const uint8_t> output, bool aperture_retired) noexcept {
+    std::span<const uint8_t> output, bool aperture_retired,
+    bool hdr_degraded_to_sdr, bool compatible_source_extras) noexcept {
     isobmff_static_metadata_evidence evidence{};
-    return capture_isobmff_static_metadata_evidence(source, output, evidence, {}, {}, nullptr, false, false, aperture_retired);
+    return capture_isobmff_static_metadata_evidence(source, output, evidence, {}, {}, nullptr, false, false,
+        aperture_retired, hdr_degraded_to_sdr, compatible_source_extras);
 }
 
 bool map_isobmff_handler_names(std::span<const uint8_t> source, std::span<const uint8_t> target,
@@ -666,7 +691,8 @@ bool preserve_isobmff_copy_display_geometry(std::span<const uint8_t> source,
 
 bool preserve_isobmff_static_metadata(std::span<const uint8_t> source,
     std::span<const uint8_t> stage, std::vector<uint8_t>& output, bool& changed,
-    const char** reason, bool remove_aperture) noexcept {
+    const char** reason, bool remove_aperture,
+    bool hdr_degraded_to_sdr, bool compatible_source_extras) noexcept {
     output.clear(); changed = false;
     const auto fail = [&](const char* msg) { if (reason) *reason = msg; return false; };
     try {
@@ -683,12 +709,15 @@ bool preserve_isobmff_static_metadata(std::span<const uint8_t> source,
         if (b == nullptr) return fail("video stage null");
         if ((aa == nullptr) != (ba == nullptr)) return fail("audio track presence mismatch");
         std::array<static_boxes, 4> s{}, t{};
-        if (!scoped_inventory(source, input, s, false, reason)) return fail("scoped_inventory source");
-        if (!scoped_inventory(stage, target, t, false, reason)) return fail("scoped_inventory stage");
+        if (!scoped_inventory(source, input, s, false, reason, false, compatible_source_extras)) return fail("scoped_inventory source");
+        if (!scoped_inventory(stage, target, t, false, reason, false, false)) return fail("scoped_inventory stage");
+        if (compatible_source_extras) {
+            filter_compatible_transcode_movie_boxes(source, s[1]);
+        }
         // Rebuild tracks first, then substitute both into one movie rewrite.
         std::vector<uint8_t> video, audio, movie, geometry_track, mapped;
         isobmff_box_header original{}, actual{};
-        if (!preserve_visual_geometry(source, *a, stage, *b, geometry_track, remove_aperture)) return fail("preserve_visual_geometry");
+        if (!preserve_visual_geometry(source, *a, stage, *b, geometry_track, remove_aperture, hdr_degraded_to_sdr)) return fail("preserve_visual_geometry");
         if (!try_read_box_header(source.data(), a->start, a->end, original)) return fail("try_read_box_header a");
         if (!try_read_box_header(geometry_track.data(), 0U, geometry_track.size(), actual)) return fail("try_read_box_header geometry_track");
         if (!map_header_parent(source, original, geometry_track, actual, mapped, nullptr, remove_aperture)) return fail("map_header_parent video");
@@ -725,7 +754,8 @@ bool preserve_isobmff_static_metadata(std::span<const uint8_t> source,
         if (!patch_handler_names(source, input, result, named_target, false)) return fail("patch_handler_names");
         const char* val_err = nullptr;
         isobmff_static_metadata_evidence ev{};
-        if (!capture_isobmff_static_metadata_evidence(source, result, ev, {}, {}, &val_err, false, false, remove_aperture)) {
+        if (!capture_isobmff_static_metadata_evidence(source, result, ev, {}, {}, &val_err, false, false,
+                remove_aperture, hdr_degraded_to_sdr, compatible_source_extras)) {
             if (reason) *reason = val_err ? val_err : "validate_static_metadata";
             return false;
         }
