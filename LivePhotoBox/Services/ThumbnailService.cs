@@ -727,7 +727,7 @@ namespace LivePhotoBox.Services
                         try
                         {
                             if (HeicConverterService.IsHeicFile(path))
-                                (imageData, width, height) = await LoadHeicMagickThumbnailAsync(path, decodeSize);
+                                (imageData, width, height) = await LoadHeicLibheifThumbnailAsync(path, decodeSize);
                             else
                                 (imageData, width, height) = await LoadSystemThumbnailDataAsync(path, decodeSize);
                         }
@@ -797,10 +797,9 @@ namespace LivePhotoBox.Services
         }
 
         /// <summary>
-        /// HEIC 缩略图解码。委托给 ThumbnailProviderFactory 当前选中的提供者，
-        /// 支持在 Magick.NET / MagicScaler 之间切换对比。
+        /// HEIC 缩略图解码。委托给 ThumbnailProviderFactory 当前提供的 MagicScaler + Libheif 解码器。
         /// </summary>
-        private static Task<(byte[] data, int width, int height)> LoadHeicMagickThumbnailAsync(
+        private static Task<(byte[] data, int width, int height)> LoadHeicLibheifThumbnailAsync(
             string imagePath, uint targetSize)
             => ThumbnailProviderFactory.Current.LoadHeicThumbnailAsync(imagePath, targetSize);
 

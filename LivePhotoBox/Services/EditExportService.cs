@@ -964,7 +964,7 @@ public sealed class EditExportService : IDisposable
     /// <summary>
     /// 解析 ⭐ 静止封面帧的干净图片源。
     /// 单文件实况（图+视频拼在同一个容器里）的 photoPath 是整个容器：
-    ///   - HEIC 容器 → Magick 解码到内嵌视频时抛 "Unexpected end of file"（导出 0 字节）
+    ///   - HEIC 容器 → 解码到附加内嵌视频尾部时可能解析异常
     ///   - JPEG 容器 → 直接复制会把视频/尾标一起带出来
     /// 这里把容器开头的图片部分切片成干净临时文件返回。
     /// 双文件实况（Apple/vivo ≤X200 图、视频分离）photoPath 本身就是干净图片，原样返回。

@@ -38,7 +38,8 @@
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem x:Uid="Nav_KeyPhoto" Tag="Edit"
-                                    AutomationProperties.AutomationId="NavEdit">
+                                    AutomationProperties.AutomationId="NavEdit"
+                                    Visibility="Collapsed">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE932;"/>
                     </NavigationViewItem.Icon>
@@ -66,7 +67,8 @@
                         <FontIcon Glyph="&#xE81C;"/>
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavPhotoClassify" x:Uid="Nav_PhotoClassify" Tag="PhotoClassify">
+                <NavigationViewItem x:Name="NavPhotoClassify" x:Uid="Nav_PhotoClassify" Tag="PhotoClassify"
+                                    Visibility="Collapsed">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xED43;" />
                     </NavigationViewItem.Icon>

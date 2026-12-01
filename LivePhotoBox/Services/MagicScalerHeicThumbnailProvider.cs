@@ -1,71 +1,74 @@
-using ImageMagick;
+using LivePhotoBox.Media.Extraction;
+using LivePhotoBox.Media.Inspection;
+using LivePhotoBox.Media.Workspace;
 using PhotoSauce.MagicScaler;
+using PhotoSauce.NativeCodecs.Libheif;
 using System;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace LivePhotoBox.Services
 {
     /// <summary>
-    /// 基于 PhotoSauce MagicScaler 的 HEIC 缩略图解码器（实验性方案）。
-    /// 快路径：先用 Magick.NET Ping() 提取内嵌 EXIF 缩略图（~1ms）。
-    /// 慢路径：MagicScaler WIC 管线解码 → 缩放到目标尺寸 → JPEG 输出。
-    /// HEIC 通过 PhotoSauce.NativeCodecs.Libheif 插件注册为 WIC 编解码器。
+    /// 基于 PhotoSauce MagicScaler + Libheif 的 HEIC 缩略图解码器。
+    /// 直接通过 MagicScaler WIC 管线解码缩放到目标尺寸并编码为 JPEG；
+    /// 若遇复合容器或直解异常，经 SourceInspector + SourceExtractor 提取受验证主图后再解码。
     /// </summary>
     public sealed class MagicScalerHeicThumbnailProvider : IThumbnailProvider
     {
-        public string Name => "MagicScaler (PhotoSauce)";
+        static MagicScalerHeicThumbnailProvider()
+        {
+            CodecManager.Configure(codecs => codecs.UseLibheif());
+        }
 
-        /// <summary>内嵌缩略图低于此尺寸时走完整解码</summary>
-        private const uint MinEmbeddedThumbSize = 80;
+        public string Name => "MagicScaler (PhotoSauce)";
 
         public async Task<(byte[] data, int width, int height)> LoadHeicThumbnailAsync(
             string imagePath, uint targetSize)
         {
-            // ── 快路径：提取 HEIC 内嵌 EXIF 缩略图 ──
-            // 绝大多数 iPhone 拍摄的 HEIC 都内嵌 JPEG 预览图（通常 ≥320px）
-            // Ping() 只读元数据不解码像素，耗时 ~0.1ms
-            try
+            var data = await Task.Run(async () =>
             {
-                using var pingImage = new MagickImage();
-                pingImage.Ping(imagePath);
-                var exif = pingImage.GetExifProfile();
-                using var embeddedThumb = exif?.CreateThumbnail();
-                if (embeddedThumb != null && embeddedThumb.Width >= MinEmbeddedThumbSize)
+                try
                 {
-                    // 内嵌缩略图可能比目标大，缩放到目标尺寸
-                    embeddedThumb.Format = MagickFormat.Jpeg;
-                    embeddedThumb.AutoOrient();
-                    embeddedThumb.Strip();
-
-                    if (embeddedThumb.Width > targetSize || embeddedThumb.Height > targetSize)
-                        embeddedThumb.Sample(targetSize, targetSize);
-
-                    var fastData = embeddedThumb.ToByteArray();
-                    return (fastData, (int)targetSize, (int)targetSize);
+                    return ProcessToJpegBytes(imagePath, targetSize);
                 }
-            }
-            catch
-            {
-                // Ping 失败（文件损坏等）→ 回退到完整解码
-            }
-
-            // ── 慢路径：MagicScaler 完整解码 ──
-            var data = await Task.Run(() =>
-            {
-                var settings = new ProcessImageSettings
+                catch (Exception)
                 {
-                    Width = (int)targetSize,
-                    Height = (int)targetSize,
-                    ResizeMode = CropScaleMode.Max,
-                };
-
-                using var outputStream = new MemoryStream();
-                MagicImageProcessor.ProcessImage(imagePath, outputStream, settings);
-                return outputStream.ToArray();
-            });
+                    return await LoadInspectedPrimaryThumbnailAsync(imagePath, targetSize).ConfigureAwait(false)
+                        ?? Array.Empty<byte>();
+                }
+            }).ConfigureAwait(false);
 
             return (data, (int)targetSize, (int)targetSize);
+        }
+
+        public static async Task<byte[]?> LoadInspectedPrimaryThumbnailAsync(
+            string imagePath, uint targetSize, CancellationToken token = default)
+        {
+            // Decode a transaction-owned primary image extracted under
+            // Inspector authority. Never guess/truncate a HEIF box range.
+            using var inspected = await new SourceInspector().InspectWithPlanAsync(imagePath, null, token).ConfigureAwait(false);
+            using var workspace = new MediaWorkspace();
+            var extracted = await new SourceExtractor().ExtractAsync(
+                inspected.ExtractionPlan, imagePath, null, workspace, token).ConfigureAwait(false);
+            using var cleanupPlan = extracted.CleanupPlan;
+            return await Task.Run(() => ProcessToJpegBytes(extracted.PrimaryImage.Path, targetSize), token).ConfigureAwait(false);
+        }
+
+        private static byte[] ProcessToJpegBytes(string imagePath, uint targetSize)
+        {
+            var settings = new ProcessImageSettings
+            {
+                Width = (int)targetSize,
+                Height = (int)targetSize,
+                ResizeMode = CropScaleMode.Max,
+                EncoderOptions = JpegEncoderOptions.Default,
+            };
+
+            using var outputStream = new MemoryStream();
+            MagicImageProcessor.ProcessImage(imagePath, outputStream, settings);
+            return outputStream.ToArray();
         }
     }
 }

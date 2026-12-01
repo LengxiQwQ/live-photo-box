@@ -748,8 +748,9 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 主图切换 -->
-                <Border CornerRadius="12" Background="{ThemeResource CustomPanelAcrylicBrush}" 
+                <!-- 主图切换（首版隐藏未完工功能卡片） -->
+                <Border x:Name="KeyPhotoInfoCard" Visibility="Collapsed"
+                    CornerRadius="12" Background="{ThemeResource CustomPanelAcrylicBrush}" 
                     Padding="24" BorderThickness="1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
                     <Grid>
                         <Grid.ColumnDefinitions>

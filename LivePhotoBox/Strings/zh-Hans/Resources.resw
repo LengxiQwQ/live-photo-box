@@ -1259,9 +1259,6 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
   <data name="AboutPage_FFmpegSuffix.Text" xml:space="preserve">
     <value>(by FFmpeg 团队) — 视频转码与流封装引擎</value>
   </data>
-  <data name="AboutPage_ImageMagickSuffix.Text" xml:space="preserve">
-    <value>(by ImageMagick Studio / dlemstra) — 通过 libheif 解码 HEIC/HEIF 图像</value>
-  </data>
   <data name="AboutPage_PrivacyTitle.Text" xml:space="preserve">
     <value>隐私政策</value>
   </data>
@@ -1802,9 +1799,6 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
   </data>
   <data name="SettingsPage_Merge_HeicDecoder.Text" xml:space="preserve">
     <value>HEIC/HEIF 解码器</value>
-  </data>
-  <data name="SettingsPage_Merge_HeicDecoder_MagickNET.Content" xml:space="preserve">
-    <value>Magick.NET（ImageMagick + libheif）</value>
   </data>
   <data name="SettingsPage_Merge_HeicDecoder_HeifDec.Content" xml:space="preserve">
     <value>heif-dec（外部工具）</value>
@@ -2404,16 +2398,13 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
     <value>开启后，输出的文件将保留原始子文件夹的层级结构，不会全部平铺到输出目录根下</value>
   </data>
   <data name="SettingsPage_General_ThumbnailProvider.Text" xml:space="preserve">
-    <value>HEIC 缩略图解码方案（对比测试）</value>
+    <value>HEIC 缩略图解码方案</value>
   </data>
   <data name="SettingsPage_General_ThumbnailProvider_Desc.Text" xml:space="preserve">
-    <value>Magick.NET 为当前方案；MagicScaler 为实验性方案，解码速度更快但 API 为预览版</value>
-  </data>
-  <data name="SettingsPage_General_ThumbnailProvider_MagickNET.Content" xml:space="preserve">
-    <value>Magick.NET（当前方案）</value>
+    <value>使用 MagicScaler + libheif 解码 HEIC/HEIF 缩略图</value>
   </data>
   <data name="SettingsPage_General_ThumbnailProvider_MagicScaler.Content" xml:space="preserve">
-    <value>MagicScaler（实验性，高性能）</value>
+    <value>MagicScaler（高性能）</value>
   </data>
   <data name="SettingsPage_LivePhotoEdit_Header.Text" xml:space="preserve">
     <value>实况照片编辑</value>
@@ -3449,12 +3440,6 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
   </data>
   <data name="AboutPage_OpenSourceTitle.Text" xml:space="preserve">
     <value>开源致谢</value>
-  </data>
-  <data name="AboutPage_CreditMagickNETName.Text" xml:space="preserve">
-    <value>Magick.NET</value>
-  </data>
-  <data name="AboutPage_CreditMagickNETDesc.Text" xml:space="preserve">
-    <value>通过 libheif 解码 HEIC/HEIF 图像</value>
   </data>
   <data name="AboutPage_CreditLibheifLabel.Text" xml:space="preserve">
     <value>HEIF</value>

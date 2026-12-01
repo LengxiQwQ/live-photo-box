@@ -4,7 +4,6 @@ namespace LivePhotoBox.Services
 {
     /// <summary>
     /// HEIC 缩略图解码提供者接口。
-    /// 允许在 Magick.NET 和 MagicScaler 等不同方案间切换对比。
     /// </summary>
     public interface IThumbnailProvider
     {

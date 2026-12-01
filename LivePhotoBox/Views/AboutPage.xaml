@@ -587,39 +587,8 @@
                         </Grid>
                     </Button>
 
-                    <!-- 4. Magick.NET (Row 0 Col 3) — HEIC 图像解码与高级处理 -->
+                    <!-- 4. MagicScaler (Row 0 Col 3) — 高性能图片缩放 -->
                     <Button Grid.Row="0" Grid.Column="3" HorizontalAlignment="Stretch"
-                            HorizontalContentAlignment="Stretch"
-                            CornerRadius="12" MinHeight="84"
-                            Background="{ThemeResource CustomPanelAcrylicBrush}"
-                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
-                            BorderThickness="1" Padding="16"
-                            Command="{x:Bind ViewModel.OpenLinkCommand}"
-                            CommandParameter="https://github.com/dlemstra/Magick.NET">
-                        <Grid ColumnDefinitions="Auto,*,Auto">
-                            <Rectangle Width="40" Height="40" RadiusX="8" RadiusY="8" Margin="0,0,16,0" VerticalAlignment="Center">
-                                <Rectangle.Fill>
-                                    <ImageBrush ImageSource="/Assets/Credits/magicknet.png"/>
-                                </Rectangle.Fill>
-                            </Rectangle>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
-                                <TextBlock x:Uid="AboutPage_CreditMagickNETName" FontWeight="SemiBold"
-                                           TextTrimming="CharacterEllipsis" MaxLines="1"
-                                           FontFamily="Microsoft YaHei UI"/>
-                                <TextBlock x:Uid="AboutPage_CreditMagickNETDesc"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                           FontSize="12" TextWrapping="Wrap" MaxLines="2"
-                                           TextTrimming="CharacterEllipsis"
-                                           FontFamily="Microsoft YaHei UI"/>
-                            </StackPanel>
-                            <FontIcon Grid.Column="2" Glyph="&#xE8A7;" FontSize="12"
-                                      Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                      VerticalAlignment="Center"/>
-                        </Grid>
-                    </Button>
-
-                    <!-- 5. MagicScaler (Row 1 Col 0) — 高性能图片缩放 -->
-                    <Button Grid.Row="1" Grid.Column="0" HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Stretch"
                             CornerRadius="12" MinHeight="84"
                             Background="{ThemeResource CustomPanelAcrylicBrush}"
@@ -649,8 +618,8 @@
                         </Grid>
                     </Button>
 
-                    <!-- 6. CommunityToolkit (Row 1 Col 1) — MVVM 框架 + UI 控件 -->
-                    <Button Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch"
+                    <!-- 5. CommunityToolkit (Row 1 Col 0) — MVVM 框架 + UI 控件 -->
+                    <Button Grid.Row="1" Grid.Column="0" HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Stretch"
                             CornerRadius="12" MinHeight="84"
                             Background="{ThemeResource CustomPanelAcrylicBrush}"
@@ -680,8 +649,8 @@
                         </Grid>
                     </Button>
 
-                    <!-- 7. FluentIcons (Row 1 Col 2) — Fluent Design 图标库 -->
-                    <Button Grid.Row="1" Grid.Column="2" HorizontalAlignment="Stretch"
+                    <!-- 6. FluentIcons (Row 1 Col 1) — Fluent Design 图标库 -->
+                    <Button Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Stretch"
                             CornerRadius="12" MinHeight="84"
                             Background="{ThemeResource CustomPanelAcrylicBrush}"
@@ -711,8 +680,8 @@
                         </Grid>
                     </Button>
 
-                    <!-- 8. Markdig (Row 1 Col 3) — Markdown 渲染 -->
-                    <Button Grid.Row="1" Grid.Column="3" HorizontalAlignment="Stretch"
+                    <!-- 7. Markdig (Row 1 Col 2) — Markdown 渲染 -->
+                    <Button Grid.Row="1" Grid.Column="2" HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Stretch"
                             CornerRadius="12" MinHeight="84"
                             Background="{ThemeResource CustomPanelAcrylicBrush}"

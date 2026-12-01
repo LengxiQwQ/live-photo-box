@@ -309,7 +309,6 @@ namespace LivePhotoBox.ViewModels
         {
             if (_isInitializing) return;
             AppSettingsService.SetValue(nameof(HeicDecoderIndex), value);
-            LogService.Info($"HEIC decoder changed to: {(value == 0 ? "Magick.NET" : "heif-dec")}", LogSource.Settings);
         }
 
         // 合成并行线程数。
@@ -554,8 +553,7 @@ namespace LivePhotoBox.ViewModels
             IsRecursiveScanEnabled ? Visibility.Visible : Visibility.Collapsed;
 
         /// <summary>
-        /// HEIC 缩略图解码方案：0 = Magick.NET（当前方案），1 = MagicScaler（实验性，高性能）。
-        /// 切换后自动清空缩略图缓存，强制重新加载以对比效果。
+        /// 兼容历史配置键（GUI 缩略图已统一收敛为 MagicScaler + Libheif）。
         /// </summary>
         [ObservableProperty]
         private int _thumbnailProviderIndex;
@@ -564,8 +562,6 @@ namespace LivePhotoBox.ViewModels
         {
             if (_isInitializing) return;
             AppSettingsService.SetValue(nameof(ThumbnailProviderIndex), value);
-            ThumbnailService.ClearCache();
-            LogService.Info($"Thumbnail provider: {(value == 0 ? "Magick.NET" : "MagicScaler")}", LogSource.Settings);
         }
 
         #endregion

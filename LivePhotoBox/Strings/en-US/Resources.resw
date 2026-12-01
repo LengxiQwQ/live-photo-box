@@ -1260,9 +1260,6 @@ Open the output folder when done — your photos are back to normal ~</value>
   <data name="AboutPage_FFmpegSuffix.Text" xml:space="preserve">
     <value>(by FFmpeg team) — Video transcoding and stream remuxing engine</value>
   </data>
-  <data name="AboutPage_ImageMagickSuffix.Text" xml:space="preserve">
-    <value>(by ImageMagick Studio / dlemstra) — HEIC/HEIF image decoding via libheif</value>
-  </data>
   <data name="AboutPage_PrivacyTitle.Text" xml:space="preserve">
     <value>Privacy Policy</value>
   </data>
@@ -1802,9 +1799,6 @@ Open the output folder when done — your photos are back to normal ~</value>
   </data>
   <data name="SettingsPage_Merge_HeicDecoder.Text" xml:space="preserve">
     <value>HEIC/HEIF Decoder</value>
-  </data>
-  <data name="SettingsPage_Merge_HeicDecoder_MagickNET.Content" xml:space="preserve">
-    <value>Magick.NET (ImageMagick + libheif)</value>
   </data>
   <data name="SettingsPage_Merge_HeicDecoder_HeifDec.Content" xml:space="preserve">
     <value>heif-dec (bundled tool)</value>
@@ -2404,16 +2398,13 @@ Then click "Start Split".</value>
     <value>When enabled, output files retain the original subfolder hierarchy instead of being flattened into the output root directory</value>
   </data>
   <data name="SettingsPage_General_ThumbnailProvider.Text" xml:space="preserve">
-    <value>HEIC Thumbnail Provider (A/B Test)</value>
+    <value>HEIC Thumbnail Provider</value>
   </data>
   <data name="SettingsPage_General_ThumbnailProvider_Desc.Text" xml:space="preserve">
-    <value>Magick.NET is the current solution; MagicScaler is experimental with faster decode but preview API</value>
-  </data>
-  <data name="SettingsPage_General_ThumbnailProvider_MagickNET.Content" xml:space="preserve">
-    <value>Magick.NET (Current)</value>
+    <value>Decode HEIC/HEIF thumbnails with MagicScaler + libheif</value>
   </data>
   <data name="SettingsPage_General_ThumbnailProvider_MagicScaler.Content" xml:space="preserve">
-    <value>MagicScaler (Experimental, High Performance)</value>
+    <value>MagicScaler (High Performance)</value>
   </data>
   <data name="SettingsPage_LivePhotoEdit_Header.Text" xml:space="preserve">
     <value>Edit Live Photo</value>
@@ -3449,12 +3440,6 @@ Then click "Start Split".</value>
   </data>
   <data name="AboutPage_OpenSourceTitle.Text" xml:space="preserve">
     <value>Open Source Credits</value>
-  </data>
-  <data name="AboutPage_CreditMagickNETName.Text" xml:space="preserve">
-    <value>Magick.NET</value>
-  </data>
-  <data name="AboutPage_CreditMagickNETDesc.Text" xml:space="preserve">
-    <value>HEIC/HEIF image decoding via libheif</value>
   </data>
   <data name="AboutPage_CreditLibheifLabel.Text" xml:space="preserve">
     <value>HEIF</value>

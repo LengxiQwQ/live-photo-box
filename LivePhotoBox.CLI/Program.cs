@@ -65,6 +65,11 @@ namespace LivePhotoBox.Cli
                 else
                 {
                     // Build command tree
+                    var scanMeasureCommand = ScanMeasureCommand.Create();
+                    scanMeasureCommand.Hidden = true;
+                    var coverCommand = CoverCommand.Create();
+                    coverCommand.Hidden = true;
+
                     var root = new RootCommand(
                         "Convert images and videos into phone-compatible live photos.\n\n" +
                         "Quick start:\n" +
@@ -73,14 +78,12 @@ namespace LivePhotoBox.Cli
                         "  lpb merge -d ./Photos -p huawei -y  Batch convert a folder\n" +
                         "  lpb split photo.jpg                 Split a live photo\n" +
                         "  lpb split ./Photos -y               Batch split a folder\n" +
-                         "  lpb repair photo.jpg                Fix live photo metadata\n" +
-                         "  lpb repair -d ./Photos -y           Batch fix a folder\n" +
-                         "  lpb convert input.mov -o output.mp4 Convert media through Rebuilt Native\n" +
-                         "  lpb cover photo.jpg --at 2.5        Change cover frame\n" +
-                        "  lpb cover photo.jpg                  View current cover info\n" +
+                        "  lpb repair photo.jpg                Fix live photo metadata\n" +
+                        "  lpb repair -d ./Photos -y           Batch fix a folder\n" +
+                        "  lpb convert input.mov -o output.mp4 Convert media through Rebuilt Native\n" +
                         "  lpb --info                          Show detailed environment info")
                     {
-                        ScanMeasureCommand.Create(),
+                        scanMeasureCommand,
                         MergeCommand.Create(),
                         SplitCommand.Create(),
                         RepairCommand.Create(),
@@ -88,7 +91,7 @@ namespace LivePhotoBox.Cli
                         ProtocolsCommand.Create(),
                         UpdateCommand.Create(),
                         UpdateCommand.CreateUpdate(),
-                        CoverCommand.Create()
+                        coverCommand
                     };
 
                     // Declare --info so `lpb --help` lists it (the fast path above handles actual invocation).
@@ -168,14 +171,14 @@ namespace LivePhotoBox.Cli
                 {
                     string message = raw.Replace(" as expected type 'System.Int32'", " as a whole number");
                     if (message == "Required command was not provided.")
-                        message = "No command specified. Try: convert, merge, split, repair, cover, protocols, update";
+                        message = "No command specified. Try: convert, merge, split, repair, protocols, update";
                     string? token = ExtractQuotedToken(message);
                     string suggestion = "";
                     if (token != null && !aliasSet.Contains(token))
                     {
                         suggestion = token.StartsWith('-')
                             ? CliConsole.DidYouMean(token, allOptionAliases)
-                            : CliConsole.DidYouMean(token, root.Subcommands.Select(s => s.Name));
+                            : CliConsole.DidYouMean(token, root.Subcommands.Where(s => !s.Hidden).Select(s => s.Name));
                     }
                     CliConsole.WriteErrorLine($"Error: {message}{suggestion}");
                 }
