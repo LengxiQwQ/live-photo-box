@@ -14,13 +14,13 @@ const sef_tag* sef_inventory::find(uint16_t marker) const noexcept {
  return nullptr;
 }
 bool ordinary_sef(const sef_inventory& inventory) noexcept {
- return !inventory.find(0x0a30)&&!inventory.find(0x0a31);
+ return !inventory.find(0x0a30)&&!inventory.find(0x0a31)&&!inventory.find(0x0a33);
 }
 bool retain_ordinary_sef(std::span<const uint8_t> input,const sef_inventory& inventory,std::vector<uint8_t>& output) noexcept {
  output.clear();
  try {
   std::vector<const sef_tag*> tags;
-  for(const auto& tag:inventory.tags)if(tag.marker!=0x0a30&&tag.marker!=0x0a31)tags.push_back(&tag);
+  for(const auto& tag:inventory.tags)if(tag.marker!=0x0a30&&tag.marker!=0x0a31&&tag.marker!=0x0a33)tags.push_back(&tag);
   if(tags.empty())return true;
   std::sort(tags.begin(),tags.end(),[](const auto* a,const auto* b){return a->offset<b->offset;});
   std::vector<uint32_t> offsets;
@@ -74,7 +74,7 @@ bool observe_sef(const random_access_reader& reader,uint64_t lower,uint64_t end,
    if(!reader.read_exact(at+8,std::span<uint8_t>(reinterpret_cast<uint8_t*>(name.data()),name.size())))return reject("SEF name read failed");
    if(name.back()=='\0')name.pop_back();
    if(name.empty()||name.find('\0')!=std::string::npos||!names.insert(name).second)return reject("SEF duplicate/shadow name");
-   if((marker==0x0a30)!=(name=="MotionPhoto_Data")||(marker==0x0a31)!=(name=="MotionPhoto_Version"))return reject("SEF live marker/name identity mismatch");
+   if((marker==0x0a30)!=(name=="MotionPhoto_Data")||(marker==0x0a31)!=(name=="MotionPhoto_Version")||(marker==0x0a33)!=(name=="MotionPhoto_AutoPlay"))return reject("SEF live marker/name identity mismatch");
    found.tags.push_back({marker,at,size,at+8+name_length,size-8-name_length,std::move(name)});
    found.begin=std::min(found.begin,at);
   }

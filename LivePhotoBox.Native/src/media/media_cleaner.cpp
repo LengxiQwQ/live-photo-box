@@ -10,6 +10,7 @@
 #include "binary/binary_io.h"
 #include "metadata/jpeg.h"
 #include "containers/isobmff.h"
+#include "containers/heif_internal.h"
 #include "containers/mp4_strip.h"
 #include "media/vivo_modern_inventory.h"
 #include "media/empty_audio_placeholder.h"
@@ -397,6 +398,69 @@ static lpb_result clean_jpeg_xmp(
         return LPB_RESULT_INTERNAL_ERROR;
     }
 
+    return LPB_RESULT_OK;
+}
+
+static lpb_result clean_heif_xmp(
+    lpb_context* context,
+    const std::vector<uint8_t>& in_bytes,
+    const std::string& out_path,
+    lpb_source_protocol protocol,
+    const lpb_cleanup_action* actions,
+    size_t action_count,
+    bool require_protocol_xmp,
+    std::vector<lpb_removed_protocol_fact>& out_facts)
+{
+    uint32_t primary_item_id = 0;
+    std::string xmp;
+    std::string xmp_error;
+    if (!lpb::containers::read_primary_xmp(in_bytes, primary_item_id, xmp, xmp_error)) {
+        set_error(context, xmp_error.empty() ? "Failed to read primary HEIF XMP item." : xmp_error.c_str());
+        return LPB_RESULT_INVALID_ARGUMENT;
+    }
+    if (xmp.empty()) {
+        if (require_protocol_xmp) {
+            set_error(context, "Expected protocol XMP was not found in the image artifact.");
+            return LPB_RESULT_INVALID_ARGUMENT;
+        }
+        return write_file_binary(context, LPB_ARTIFACT_PRIMARY_IMAGE, out_path, in_bytes) ? LPB_RESULT_OK : LPB_RESULT_INTERNAL_ERROR;
+    }
+
+    std::string cleaned_xmp;
+    std::vector<lpb_removed_protocol_fact> operation_facts;
+    if (!protocols::clean::clean_xmp_metadata_with_plan(xmp, protocol, actions, action_count, cleaned_xmp, operation_facts)) {
+        if (require_protocol_xmp) {
+            set_error(context, "Protocol XMP was malformed or contained no validated removable fields.");
+            return LPB_RESULT_INVALID_ARGUMENT;
+        }
+        return write_file_binary(context, LPB_ARTIFACT_PRIMARY_IMAGE, out_path, in_bytes) ? LPB_RESULT_OK : LPB_RESULT_INTERNAL_ERROR;
+    }
+
+    std::vector<uint8_t> out_buf;
+    std::string rewrite_error;
+    if (!lpb::containers::rewrite_primary_xmp(in_bytes, cleaned_xmp, out_buf, rewrite_error)) {
+        set_error(context, rewrite_error.empty() ? "Failed to structurally rewrite cleaned HEIF XMP." : rewrite_error.c_str());
+        return LPB_RESULT_INTERNAL_ERROR;
+    }
+
+    uint32_t verify_item_id = 0;
+    std::string verify_xmp;
+    std::string verify_error;
+    if (!lpb::containers::read_primary_xmp(out_buf, verify_item_id, verify_xmp, verify_error)) {
+        set_error(context, verify_error.empty() ? "Failed to verify cleaned HEIF XMP." : verify_error.c_str());
+        return LPB_RESULT_INTERNAL_ERROR;
+    }
+    std::string residual;
+    std::vector<lpb_removed_protocol_fact> residual_facts;
+    if (protocols::clean::clean_xmp_metadata_with_plan(verify_xmp, protocol, actions, action_count, residual, residual_facts)) {
+        set_error(context, "Cleaned HEIF still contains validated Live/Motion Photo XMP fields.");
+        return LPB_RESULT_INTERNAL_ERROR;
+    }
+
+    out_facts.insert(out_facts.end(), operation_facts.begin(), operation_facts.end());
+    if (!write_file_binary(context, LPB_ARTIFACT_PRIMARY_IMAGE, out_path, out_buf)) {
+        return LPB_RESULT_INTERNAL_ERROR;
+    }
     return LPB_RESULT_OK;
 }
 
@@ -931,13 +995,13 @@ lpb_result clean_source_protocol_with_plan(
     }
     if (input_image_bytes.size() != primary_target->expected_length) {
         set_error(context, "TOCTOU check failed: input image artifact length mismatch.");
-        return LPB_RESULT_INVALID_ARGUMENT;
+        return LPB_RESULT_SOURCE_CHANGED;
     }
     uint8_t actual_image_sha[32]{};
     lpb::crypto::sha256_buffer(input_image_bytes.data(), input_image_bytes.size(), actual_image_sha);
     if (std::memcmp(actual_image_sha, primary_target->expected_sha256, 32) != 0) {
         set_error(context, "TOCTOU check failed: input image artifact SHA-256 mismatch.");
-        return LPB_RESULT_INVALID_ARGUMENT;
+        return LPB_RESULT_SOURCE_CHANGED;
     }
 
     std::vector<uint8_t> cleanup_source_bytes;
@@ -951,14 +1015,14 @@ lpb_result clean_source_protocol_with_plan(
         }
         if (cleanup_source_bytes.size() != cleanup_source_target->expected_length) {
             set_error(context, "TOCTOU check failed: cleanup source container length mismatch.");
-            return LPB_RESULT_INVALID_ARGUMENT;
+            return LPB_RESULT_SOURCE_CHANGED;
         }
         uint8_t actual_cleanup_source_sha[32]{};
         lpb::crypto::sha256_buffer(
             cleanup_source_bytes.data(), cleanup_source_bytes.size(), actual_cleanup_source_sha);
         if (std::memcmp(actual_cleanup_source_sha, cleanup_source_target->expected_sha256, 32) != 0) {
             set_error(context, "TOCTOU check failed: cleanup source container SHA-256 mismatch.");
-            return LPB_RESULT_INVALID_ARGUMENT;
+            return LPB_RESULT_SOURCE_CHANGED;
         }
     }
 
@@ -977,13 +1041,13 @@ lpb_result clean_source_protocol_with_plan(
         }
         if (input_video_bytes.size() != video_target->expected_length) {
             set_error(context, "TOCTOU check failed: input video artifact length mismatch.");
-            return LPB_RESULT_INVALID_ARGUMENT;
+            return LPB_RESULT_SOURCE_CHANGED;
         }
         uint8_t actual_video_sha[32]{};
         lpb::crypto::sha256_buffer(input_video_bytes.data(), input_video_bytes.size(), actual_video_sha);
         if (std::memcmp(actual_video_sha, video_target->expected_sha256, 32) != 0) {
             set_error(context, "TOCTOU check failed: input video artifact SHA-256 mismatch.");
-            return LPB_RESULT_INVALID_ARGUMENT;
+            return LPB_RESULT_SOURCE_CHANGED;
         }
     }
 
@@ -1054,8 +1118,14 @@ lpb_result clean_source_protocol_with_plan(
         case LPB_SOURCE_PROTOCOL_GOOGLE_MICRO_VIDEO_V1:
         case LPB_SOURCE_PROTOCOL_GOOGLE_MOTION_PHOTO_V2:
         case LPB_SOURCE_PROTOCOL_OPPO_LIVE_PHOTO:
-            res = clean_jpeg_xmp(context, input_image_bytes, output_image_path,
-                static_cast<lpb_source_protocol>(facts->protocol), actions, action_count, true, removed_facts, facts);
+            if (facts->protocol == LPB_SOURCE_PROTOCOL_GOOGLE_MOTION_PHOTO_V2 &&
+                facts->primary_image.container == LPB_IMAGE_CONTAINER_HEIC) {
+                res = clean_heif_xmp(context, input_image_bytes, output_image_path,
+                    static_cast<lpb_source_protocol>(facts->protocol), actions, action_count, true, removed_facts);
+            } else {
+                res = clean_jpeg_xmp(context, input_image_bytes, output_image_path,
+                    static_cast<lpb_source_protocol>(facts->protocol), actions, action_count, true, removed_facts, facts);
+            }
             if (res == LPB_RESULT_OK && input_video_path && output_video_path) {
                 res = write_file_binary(context, LPB_ARTIFACT_MOTION_VIDEO, output_video_path, input_video_bytes) ? LPB_RESULT_OK : LPB_RESULT_INTERNAL_ERROR;
             }

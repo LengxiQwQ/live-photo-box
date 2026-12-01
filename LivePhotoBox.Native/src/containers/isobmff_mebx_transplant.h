@@ -91,9 +91,9 @@ bool preserve_isobmff_additional_tracks(std::span<const uint8_t> source,
     std::span<const uint8_t> stage, std::vector<uint8_t>& output, uint32_t rotation = 0U) noexcept;
 bool preserve_isobmff_static_metadata(std::span<const uint8_t> source,
     std::span<const uint8_t> stage, std::vector<uint8_t>& output,
-    bool& changed, const char** reason = nullptr) noexcept;
+    bool& changed, const char** reason = nullptr, bool remove_aperture = false) noexcept;
 bool validate_isobmff_static_metadata(std::span<const uint8_t> source,
-    std::span<const uint8_t> output) noexcept;
+    std::span<const uint8_t> output, bool aperture_retired = false) noexcept;
 // Same-size, ftyp-directed QuickTime Pascal <-> ISO NUL handler-name mapping.
 // Only owned metadata bytes are returned; no mdat is materialized or rewritten.
 bool map_isobmff_handler_names(std::span<const uint8_t> source, std::span<const uint8_t> target,
@@ -117,7 +117,7 @@ bool capture_isobmff_static_metadata_evidence(std::span<const uint8_t> source,
     std::span<const isobmff_media_data_range> source_mdats = {},
     std::span<const isobmff_media_data_range> output_mdats = {},
     const char** rejection_reason = nullptr, bool auxiliary_copy = false,
-    bool inspect_copy_only_movie_metadata = false) noexcept;
+    bool inspect_copy_only_movie_metadata = false, bool aperture_retired = false) noexcept;
 
 // Streaming Copy proof: validate actual MEBX/auxv/opaque mett tables/references against original
 // file mdat ranges, normalize only relocated chunk offsets, compare complete

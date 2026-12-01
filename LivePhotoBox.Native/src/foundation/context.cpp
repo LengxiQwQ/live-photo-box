@@ -9,22 +9,6 @@
 
 #pragma comment(lib, "bcrypt.lib")
 
-#if defined(LPB_NATIVE_TEST_HARNESS)
-namespace
-{
-std::atomic<uint64_t> g_next_test_context_id{1};
-std::mutex g_destroyed_context_archive_mutex;
-std::vector<lpb_test_destroyed_context_archive> g_destroyed_context_archives;
-
-bool is_live_plan_state(lpb_plan_state state) noexcept
-{
-    return state == lpb_plan_state::Issued ||
-        state == lpb_plan_state::Claimed ||
-        state == lpb_plan_state::ReleaseRequested;
-}
-}
-#endif
-
 namespace {
 thread_local lpb_writer_frame* writer_frames{};
 thread_local lpb_writer_callback_frame* writer_callbacks{};
@@ -205,9 +189,7 @@ lpb_result begin_plan_native_call(
         if (record->state == lpb_plan_state::Issued)
         {
             record->state = lpb_plan_state::Claimed;
-#if defined(LPB_NATIVE_TEST_HARNESS)
-            ++context->test_claimed;
-#endif
+            LPB_TEST_INC(context, test_claimed);
         }
         else if (record->state != lpb_plan_state::Claimed)
         {
@@ -285,18 +267,14 @@ void finish_plan_attempt(lpb_context* context, uint64_t token) noexcept
         if (record->state == lpb_plan_state::Claimed && !record->managed_claim_active)
         {
             record->state = lpb_plan_state::Consumed;
-#if defined(LPB_NATIVE_TEST_HARNESS)
-            ++context->test_consumed;
-#endif
+            LPB_TEST_INC(context, test_consumed);
         }
         else if (record->state == lpb_plan_state::ReleaseRequested)
         {
             close_published_artifact_handles(*record);
             record->managed_claim_active = false;
             record->state = lpb_plan_state::Released;
-#if defined(LPB_NATIVE_TEST_HARNESS)
-            ++context->test_released;
-#endif
+            LPB_TEST_INC(context, test_released);
         }
     }
     catch (...)
@@ -457,13 +435,7 @@ lpb_result LPB_CALL lpb_create_context(
         created->user_data = options->user_data;
     }
 
-#if defined(LPB_NATIVE_TEST_HARNESS)
-    created->test_context_id = g_next_test_context_id.fetch_add(1, std::memory_order_relaxed);
-    if (created->test_context_id == 0)
-    {
-        created->test_context_id = g_next_test_context_id.fetch_add(1, std::memory_order_relaxed);
-    }
-#endif
+    LPB_TEST_INIT_CONTEXT_ID(created);
 
     *context = created;
     log_message(created, LPB_LOG_DEBUG, "LivePhotoBox.Native context created.");
@@ -486,16 +458,12 @@ void finalize_context_no_callbacks(lpb_context* context) noexcept
                 record.state == lpb_plan_state::ReleaseRequested)
             {
                 record.state = lpb_plan_state::Released;
-#if defined(LPB_NATIVE_TEST_HARNESS)
-                ++context->test_cleanup_released;
-#endif
+                LPB_TEST_INC(context, test_cleanup_released);
             }
         }
     }
 
-#if defined(LPB_NATIVE_TEST_HARNESS)
-    test_archive_destroyed_context(context);
-#endif
+    LPB_TEST_ARCHIVE_CONTEXT(context);
 
     if(!lpb_abort_target_writer_stages(context))
         set_error(context,"[CleanupFailed] Context finalization could not confirm exact-owned Writer stage cleanup.");
@@ -532,197 +500,6 @@ void LPB_CALL lpb_destroy_context(lpb_context* context)
     }
     finalize_context_no_callbacks(context);
 }
-#if defined(LPB_NATIVE_TEST_HARNESS)
-uint64_t test_context_id(const lpb_context* context) noexcept
-{
-    return context == nullptr ? 0 : context->test_context_id;
-}
-
-bool test_get_plan_accounting(
-    lpb_context* context,
-    lpb_test_plan_accounting& accounting) noexcept
-{
-    accounting = {};
-    if (context == nullptr)
-    {
-        return false;
-    }
-
-    try
-    {
-        std::scoped_lock lock(context->plan_mutex);
-        accounting.context_id = context->test_context_id;
-        accounting.issued = context->test_issued;
-        accounting.claimed = context->test_claimed;
-        accounting.consumed = context->test_consumed;
-        accounting.released = context->test_released;
-        accounting.registry_record_count = context->extraction_plans.size();
-        accounting.live_plan_count = 0;
-        for (const auto& record : context->extraction_plans)
-        {
-            if (is_live_plan_state(record.state))
-            {
-                ++accounting.live_plan_count;
-            }
-        }
-        accounting.context_destroyed = 0;
-        return true;
-    }
-    catch (...)
-    {
-        accounting = {};
-        return false;
-    }
-}
-
-bool test_get_cleanup_plan_accounting(
-    lpb_context* context,
-    lpb_test_plan_accounting& accounting) noexcept
-{
-    accounting = {};
-    if (context == nullptr)
-    {
-        return false;
-    }
-
-    try
-    {
-        std::scoped_lock lock(context->plan_mutex);
-        accounting.context_id = context->test_context_id;
-        accounting.issued = context->test_cleanup_issued;
-        accounting.claimed = context->test_cleanup_claimed;
-        accounting.consumed = context->test_cleanup_consumed;
-        accounting.released = context->test_cleanup_released;
-        accounting.registry_record_count = context->cleanup_plans.size();
-        accounting.live_plan_count = 0;
-        for (const auto& record : context->cleanup_plans)
-        {
-            if (is_live_plan_state(record.state))
-            {
-                ++accounting.live_plan_count;
-            }
-        }
-        accounting.context_destroyed = 0;
-        return true;
-    }
-    catch (...)
-    {
-        accounting = {};
-        return false;
-    }
-}
-
-bool test_get_destroyed_plan_accounting(
-    uint64_t context_id,
-    lpb_test_plan_accounting& accounting) noexcept
-{
-    accounting = {};
-    if (context_id == 0)
-    {
-        return false;
-    }
-
-    try
-    {
-        std::scoped_lock lock(g_destroyed_context_archive_mutex);
-        for (const auto& archive : g_destroyed_context_archives)
-        {
-            if (archive.accounting.context_id == context_id)
-            {
-                accounting = archive.accounting;
-                return true;
-            }
-        }
-    }
-    catch (...)
-    {
-        accounting = {};
-    }
-    return false;
-}
-
-lpb_result test_probe_destroyed_plan(
-    uint64_t context_id,
-    uint64_t plan_token) noexcept
-{
-    if (context_id == 0 || plan_token == 0)
-    {
-        return LPB_RESULT_INVALID_ARGUMENT;
-    }
-
-    try
-    {
-        std::scoped_lock lock(g_destroyed_context_archive_mutex);
-        for (const auto& archive : g_destroyed_context_archives)
-        {
-            if (archive.accounting.context_id != context_id)
-            {
-                continue;
-            }
-            for (uint64_t token : archive.plan_tokens)
-            {
-                if (token == plan_token)
-                {
-                    return LPB_RESULT_PLAN_REPLAYED;
-                }
-            }
-            return LPB_RESULT_AUTHORITY_VIOLATION;
-        }
-    }
-    catch (...)
-    {
-        return LPB_RESULT_INTERNAL_ERROR;
-    }
-    return LPB_RESULT_AUTHORITY_VIOLATION;
-}
-
-void test_archive_destroyed_context(lpb_context* context) noexcept
-{
-    if (context == nullptr)
-    {
-        return;
-    }
-
-    try
-    {
-        lpb_test_destroyed_context_archive archive{};
-        {
-            std::scoped_lock lock(context->plan_mutex);
-            archive.accounting.context_id = context->test_context_id;
-            archive.accounting.issued = context->test_issued;
-            archive.accounting.claimed = context->test_claimed;
-            archive.accounting.consumed = context->test_consumed;
-            archive.accounting.registry_record_count = context->extraction_plans.size();
-            archive.accounting.live_plan_count = 0;
-            for (auto& record : context->extraction_plans)
-            {
-                archive.plan_tokens.push_back(record.token);
-                if (is_live_plan_state(record.state))
-                {
-                    ++archive.accounting.live_plan_count;
-                }
-                if (record.state != lpb_plan_state::Released)
-                {
-                    record.state = lpb_plan_state::Released;
-                    ++context->test_released;
-                    ++archive.accounting.released_on_context_destroy;
-                }
-            }
-            archive.accounting.released = context->test_released;
-            archive.accounting.live_plan_count = 0;
-            archive.accounting.registry_record_count = 0;
-            archive.accounting.context_destroyed = 1;
-        }
-
-        std::scoped_lock archive_lock(g_destroyed_context_archive_mutex);
-        g_destroyed_context_archives.push_back(std::move(archive));
-    }
-    catch (...)
-    {
-        // Test accounting must never change production destruction semantics.
-    }
-}
-#endif
 
 lpb_result LPB_CALL lpb_get_runtime_info(
     lpb_context* context,

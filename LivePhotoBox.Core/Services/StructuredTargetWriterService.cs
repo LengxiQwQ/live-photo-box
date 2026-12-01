@@ -188,16 +188,19 @@ internal static class StructuredTargetWriterService
             if(SourceAliasFailure(videoPath,bundle.PrimaryImage) is { } imageAliasFailure2) return new(null,imageAliasFailure2);
             if(SourceAliasFailure(videoPath,video) is { } videoAliasFailure2) return new(null,videoAliasFailure2);
             WindowsSplitOutputPublisher.PublicationAttempt pairPublication;
+            string candidateIsolationDirectory = ResolveCandidateIsolationDirectory(finalPath);
             if (session.CandidateProof is { } candidate)
                 pairPublication = await WindowsSplitOutputPublisher.TryPublishPairCandidateAsync(finalPath, videoPath,
                     (stream, ct) => session.CopyMemberToAttemptAsync(0, stream, ct),
                     (stream, ct) => session.CopyMemberToAttemptAsync(1, stream, ct),
-                    candidate, session.CompleteTransportAttempt, token).ConfigureAwait(false);
+                    candidate, session.CompleteTransportAttempt, token,
+                    isolationDirectory: candidateIsolationDirectory).ConfigureAwait(false);
             else if (session.PairProof is { } pairProof)
                 pairPublication = await WindowsSplitOutputPublisher.TryPublishPairTargetAsync(finalPath, videoPath, overwriteExisting,
                     (stream, ct) => session.CopyMemberToAttemptAsync(0, stream, ct),
                     (stream, ct) => session.CopyMemberToAttemptAsync(1, stream, ct),
-                    pairProof, session.CompleteTransportAttempt, token).ConfigureAwait(false);
+                    pairProof, session.CompleteTransportAttempt, token,
+                    isolationDirectory: candidateIsolationDirectory).ConfigureAwait(false);
             else return new(null, new InvalidDataException("Native did not validate the target pair."));
             if (pairPublication.IsIsolatedCandidate && pairPublication.Failure is TargetValidationException pairValEx)
             {
@@ -216,7 +219,8 @@ internal static class StructuredTargetWriterService
                 new FileInfo(finalPath).Length, session.MemberHash(0), notCarried) { VideoPath = videoPath, VideoSha256 = session.MemberHash(1), VideoByteLength = session.MemberLength(1) };
         }
         var publication = await WindowsSplitOutputPublisher.TryPublishTargetAsync(finalPath, overwriteExisting,
-            session.CopyToAttemptAsync, expected, token).ConfigureAwait(false);
+            session.CopyToAttemptAsync, expected, token,
+            isolationDirectory: ResolveCandidateIsolationDirectory(finalPath)).ConfigureAwait(false);
         if (publication.IsIsolatedCandidate && publication.Failure is TargetValidationException targetValEx)
         {
             var isolated = publication.Receipt!;
@@ -584,7 +588,7 @@ internal static class StructuredTargetWriterService
 
                 bool targetCannotCarry = (target is 7 or 8 && representation == 2 && row.Semantic is "Original" or "MiCameraSubimage" or "MiCameraLensWatermark") || (target == 4 && row.Semantic is not ("GainMap" or "MpfAuxiliaryImage")) ||
                     (target == 6 && row.Semantic is "MiCameraSubimage" or "MiCameraLensWatermark") ||
-                    (target is 5 or 6 && representation == 2 && row.Semantic == "Original");
+                    (target is 1 or 5 or 6 && representation == 2 && row.Semantic == "Original");
                 if (targetCannotCarry || result.Count >= 2 || result.Any(item => item.Row.Semantic == row.Semantic))
                 {
                     // This is a transport limit, not a reason to extend the
@@ -645,6 +649,17 @@ internal static class StructuredTargetWriterService
             !string.Equals(matches[0].Sha256, artifact.Sha256, StringComparison.OrdinalIgnoreCase))
             return new InvalidDataException("Prepared artifact does not match its unique Neutral manifest member.");
         return null;
+    }
+
+    private static string ResolveCandidateIsolationDirectory(string finalPath)
+    {
+        string parentDir = Path.GetDirectoryName(Path.GetFullPath(finalPath))!;
+        string folderName = ResourceService.GetString("OutputDir_Quarantined");
+        if (string.IsNullOrWhiteSpace(folderName)) folderName = "Quarantine";
+        string leafName = Path.GetFileName(parentDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        return string.Equals(leafName, folderName, StringComparison.OrdinalIgnoreCase)
+            ? parentDir
+            : ProductExportAssessment.IsolationDirectory(parentDir, Guid.NewGuid());
     }
 
     private static Exception? SourceAliasFailure(string finalPath, MediaArtifact artifact)

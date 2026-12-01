@@ -28,7 +28,7 @@ public sealed class CleanupPlan : IDisposable
     private readonly NativeContext? _context;
     private readonly nint _contextHandle;
     private readonly bool _ownsContextLease;
-    private readonly bool _useHarnessLibrary;
+    private readonly ICleanupNativeBackend _backend;
     private NativeContextLease? _retainedContextLease;
     private nint _nativeHandle;
     private ulong _generation;
@@ -40,9 +40,10 @@ public sealed class CleanupPlan : IDisposable
         nint nativeHandle,
         ulong generation,
         bool ownsContextLease,
-        bool useHarnessLibrary,
+        ICleanupNativeBackend backend,
         NativeContextLease? retainedContextLease = null)
     {
+        ArgumentNullException.ThrowIfNull(backend);
         _context = context;
         _contextHandle = retainedContextLease?.Handle ?? contextHandle;
         if (nativeHandle != nint.Zero)
@@ -55,7 +56,7 @@ public sealed class CleanupPlan : IDisposable
         _nativeHandle = nativeHandle;
         _generation = generation;
         _ownsContextLease = ownsContextLease;
-        _useHarnessLibrary = useHarnessLibrary;
+        _backend = backend;
         _retainedContextLease = retainedContextLease;
     }
 
@@ -73,8 +74,7 @@ public sealed class CleanupPlan : IDisposable
 
     internal ulong Generation => _generation;
 
-    /// <summary>True when the plan is bound to the test-harness Native build.</summary>
-    internal bool UseHarnessLibrary => _useHarnessLibrary;
+    internal ICleanupNativeBackend Backend => _backend;
 
     internal bool IsFake => _nativeHandle == nint.Zero;
 
@@ -108,12 +108,10 @@ public sealed class CleanupPlan : IDisposable
 
         try
         {
-            NativeResult result = _useHarnessLibrary
-                ? TestHarnessNativeMethods.ClaimCleanupPlan(contextLease.Handle, handle, _generation)
-                : NativeMethods.ClaimCleanupPlan(contextLease.Handle, handle, _generation);
+            NativeResult result = _backend.ClaimCleanupPlan(contextLease.Handle, handle, _generation);
             if (result != NativeResult.Ok)
             {
-                string? message = ReadLastError(contextLease.Handle, _useHarnessLibrary);
+                string? message = ReadLastError(contextLease.Handle, _backend);
                 throw new CleanerException(
                     result == NativeResult.PlanReplayed
                         ? CleanerFailureCategory.CleanupAuthorizationMissing
@@ -183,7 +181,7 @@ public sealed class CleanupPlan : IDisposable
             // Allocate the managed owner before Native transfers authority.
             // It is private to this scope until its token is initialized.
             var owner = new CleanupPlan(context, retainedLease.Handle, nint.Zero, 0,
-                ownsContextLease: true, useHarnessLibrary: false, retainedContextLease: retainedLease);
+                ownsContextLease: true, backend: ProductionCleanupNativeBackend.Instance, retainedContextLease: retainedLease);
             prepareBeforeIssue?.Invoke(owner);
             NativeResult result = NativeMethods.IssueCleanupPlan(
                 retainedLease.Handle,
@@ -193,7 +191,7 @@ public sealed class CleanupPlan : IDisposable
                 out ulong planGeneration);
             if (result != NativeResult.Ok)
             {
-                string? message = ReadLastError(retainedLease.Handle);
+                string? message = ReadLastError(retainedLease.Handle, ProductionCleanupNativeBackend.Instance);
                 throw new CleanerException(
                     result == NativeResult.PlanReplayed
                         ? CleanerFailureCategory.CleanupAuthorizationMissing
@@ -216,14 +214,16 @@ public sealed class CleanupPlan : IDisposable
     }
 
     /// <summary>
-    /// Wraps a test-harness-issued cleanup plan bound to a harness context.
-    /// Test-only: the harness build of Native is the only issuer that accepts
-    /// caller-supplied facts, and the corresponding clean call is dispatched to
-    /// the harness library by <see cref="UseHarnessLibrary"/>.
+    /// Wraps a test-issued cleanup plan bound to a supplied <see cref="ICleanupNativeBackend"/>.
+    /// Production code never calls this factory.
     /// </summary>
-    internal static CleanupPlan CreateForTests(nint contextHandle, nint nativeHandle, ulong generation)
+    internal static CleanupPlan CreateForTests(
+        nint contextHandle,
+        nint nativeHandle,
+        ulong generation,
+        ICleanupNativeBackend backend)
         => new(null, contextHandle, nativeHandle, generation,
-            ownsContextLease: false, useHarnessLibrary: true);
+            ownsContextLease: false, backend: backend);
 
     /// <summary>
     /// Test-only authority placeholder for orchestration fakes.  It carries no
@@ -232,9 +232,9 @@ public sealed class CleanupPlan : IDisposable
     /// </summary>
     internal static CleanupPlan CreateFake()
         => new(null, nint.Zero, nint.Zero, 0,
-            ownsContextLease: false, useHarnessLibrary: false);
+            ownsContextLease: false, backend: ProductionCleanupNativeBackend.Instance);
 
-    private static string? ReadLastError(nint contextHandle, bool useHarnessLibrary = false)
+    private static string? ReadLastError(nint contextHandle, ICleanupNativeBackend backend)
     {
         try
         {
@@ -244,9 +244,7 @@ public sealed class CleanupPlan : IDisposable
                 fixed (byte* pBuf = buf)
                 {
                     nuint required = 0;
-                    NativeResult res = useHarnessLibrary
-                        ? TestHarnessNativeMethods.GetLastError(contextHandle, (nint)pBuf, (nuint)buf.Length, out required)
-                        : NativeMethods.GetLastError(contextHandle, (nint)pBuf, (nuint)buf.Length, out required);
+                    NativeResult res = backend.GetLastError(contextHandle, (nint)pBuf, (nuint)buf.Length, out required);
                     if (res == NativeResult.Ok && required > 0)
                     {
                         int len = 0;
@@ -296,9 +294,7 @@ public sealed class CleanupPlan : IDisposable
                 : new NativeContextLease(null!, _contextHandle));
             using (lease)
             {
-                NativeResult result = _useHarnessLibrary
-                    ? TestHarnessNativeMethods.ReleaseCleanupPlan(lease.Handle, handle)
-                    : NativeMethods.ReleaseCleanupPlan(lease.Handle, handle);
+                NativeResult result = _backend.ReleaseCleanupPlan(lease.Handle, handle);
                 _ = result;
             }
         }
@@ -337,7 +333,7 @@ internal sealed class CleanupPlanAttempt : IDisposable
     internal NativeContextLease ContextLease => _contextLease;
     internal nint NativeHandle => _nativeHandle;
     internal ulong Generation => _generation;
-    internal bool UseHarnessLibrary => _plan.UseHarnessLibrary;
+    internal ICleanupNativeBackend Backend => _plan.Backend;
 
     public void Dispose()
     {
@@ -348,9 +344,7 @@ internal sealed class CleanupPlanAttempt : IDisposable
 
         try
         {
-            NativeResult result = UseHarnessLibrary
-                ? TestHarnessNativeMethods.FinishCleanupPlan(_contextLease.Handle, _nativeHandle, _generation)
-                : NativeMethods.FinishCleanupPlan(_contextLease.Handle, _nativeHandle, _generation);
+            NativeResult result = Backend.FinishCleanupPlan(_contextLease.Handle, _nativeHandle, _generation);
             _ = result;
         }
         catch

@@ -472,10 +472,15 @@ public sealed class ImageConverter : IImageConverter
                 {
                     var category = nativeAttempt.ResultCode == NativeResult.Cancelled ? ConversionFailureCategory.Cancelled : nativeAttempt.ResultCode == NativeResult.Unsupported
                         ? ConversionFailureCategory.Unsupported : ConversionFailureCategory.BackendFailure;
+                    var stage = category switch
+                    {
+                        ConversionFailureCategory.Cancelled => ConversionFailureStage.Cancelled,
+                        ConversionFailureCategory.Unsupported => ConversionFailureStage.PolicyRejection,
+                        _ => ConversionFailureStage.BackendExecution
+                    };
                     return new ImageConversionResult { Success = false,
                         ErrorMessage = nativeAttempt.Diagnostic ?? $"Native image operation returned {nativeAttempt.ResultCode}.",
-                        ExecutionRecord = FailureRecord(request, requestedOperation, factsOrigin,
-                            category == ConversionFailureCategory.Cancelled ? ConversionFailureStage.Cancelled : ConversionFailureStage.BackendExecution, category, sw.Elapsed) };
+                        ExecutionRecord = FailureRecord(request, requestedOperation, factsOrigin, stage, category, sw.Elapsed) };
                 }
                 registeredOutputEvidence = nativeAttempt.OutputEvidence;
                 backendCompleted = true;
@@ -503,10 +508,15 @@ public sealed class ImageConverter : IImageConverter
                 {
                     var category = nativeAttempt.ResultCode == NativeResult.Cancelled ? ConversionFailureCategory.Cancelled : nativeAttempt.ResultCode == NativeResult.Unsupported
                         ? ConversionFailureCategory.Unsupported : ConversionFailureCategory.BackendFailure;
+                    var stage = category switch
+                    {
+                        ConversionFailureCategory.Cancelled => ConversionFailureStage.Cancelled,
+                        ConversionFailureCategory.Unsupported => ConversionFailureStage.PolicyRejection,
+                        _ => ConversionFailureStage.BackendExecution
+                    };
                     return new ImageConversionResult { Success = false,
                         ErrorMessage = nativeAttempt.Diagnostic ?? $"Native image operation returned {nativeAttempt.ResultCode}.",
-                        ExecutionRecord = FailureRecord(request, requestedOperation, factsOrigin,
-                            category == ConversionFailureCategory.Cancelled ? ConversionFailureStage.Cancelled : ConversionFailureStage.BackendExecution, category, sw.Elapsed) };
+                        ExecutionRecord = FailureRecord(request, requestedOperation, factsOrigin, stage, category, sw.Elapsed) };
                 }
                 registeredOutputEvidence = nativeAttempt.OutputEvidence;
                 backendCompleted = true;

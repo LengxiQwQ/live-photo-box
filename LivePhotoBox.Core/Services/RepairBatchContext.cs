@@ -13,8 +13,18 @@ namespace LivePhotoBox.Services;
 // retains leases for its own published outputs; execution inspects the actual pair.
 internal sealed class RepairBatchContext : IDisposable
 {
+    private sealed record DirectoryCacheKey(string Directory, DiscoveryCapability Capability);
+    private sealed record DirectoryScopeIndex(
+        DateTime StampUtc,
+        int PublishedCount,
+        HashSet<string> Names,
+        Dictionary<string, DiscoveryPairingCandidate?> Hints,
+        Dictionary<string, List<(string Path, string Identifier)>> Pairs,
+        HashSet<string> IsolatedBrokenPaths);
+
     private readonly List<IDisposable> leases = [];
     private readonly HashSet<string> published = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<DirectoryCacheKey, DirectoryScopeIndex> directoryCache = new();
     // GUI shares discovery facts; execution inspection remains fresh.
     internal LivePhotoBox.Models.RepairOptions DiagnosticOptions { get; init; } = new();
     internal DiscoveryInspectionSession? DiscoverySession { get; init; }
@@ -46,6 +56,16 @@ internal sealed class RepairBatchContext : IDisposable
                 }
                 leases.Add(source);
                 published.Add(fullPath);
+                string? dir = Path.GetDirectoryName(fullPath);
+                if (!string.IsNullOrEmpty(dir))
+                {
+                    foreach (var key in directoryCache.Keys
+                        .Where(k => string.Equals(k.Directory, dir, StringComparison.OrdinalIgnoreCase))
+                        .ToArray())
+                    {
+                        directoryCache.Remove(key);
+                    }
+                }
             }
             return null;
         }
@@ -84,38 +104,90 @@ internal sealed class RepairBatchContext : IDisposable
     {
         if (token.IsCancellationRequested) return new([], new OperationCanceledException(token));
         if (PublicationTrackingFailure is { } trackingFailure) return new([], trackingFailure);
+        string fullSource = Path.GetFullPath(source);
+        string directory = Path.GetDirectoryName(fullSource)!;
         var capability = protocol == LivePhotoBox.Media.Models.SourceProtocol.VivoLegacyDualFile ? DiscoveryCapability.VivoId : DiscoveryCapability.AppleId;
-        if (protocol != null)
-        {
-            identifier ??= (await ReadHintAsync(source, token, capability).ConfigureAwait(false))?.Identifier;
-            if (token.IsCancellationRequested) return new([], new OperationCanceledException(token));
-            if (identifier == null) return new([], null);
-        }
-        string directory = Path.GetDirectoryName(Path.GetFullPath(source))!;
+
         if (!await ResultCancellation.EnterAsync(gate, token).ConfigureAwait(false)) return new([], new OperationCanceledException(token));
         try
         {
-            DirectoryScans++;
-            var before = TrySourceNames(directory, token);
-            if (before.Failure is { } enumerationFailure) return new([], enumerationFailure);
-            var names = before.Names!;
-            var results = new List<(string Path, string Identifier)>();
-            foreach (var path in names)
+            if (protocol == null)
             {
-                if (token.IsCancellationRequested) return new([], new OperationCanceledException(token));
-                if (!LivePhotoScanSupport.IsImage(path) && !LivePhotoScanSupport.IsVideo(path)) continue;
-                if (protocol == null) { results.Add((path, string.Empty)); continue; }
-                var fact = await FileIndexService.Shared.GetAsync(path, capability, token).ConfigureAwait(false);
-                if (token.IsCancellationRequested) return new([], new OperationCanceledException(token));
-                if (fact == null || fact.State is FactState.Incomplete or FactState.ReadFailed)
-                    return new([], new IOException("Repair identity scope is incomplete; no companion can be confirmed safely."));
-                if (fact.Pairing is { } hint && Key(hint.Protocol, hint.Identifier) == Key(protocol.Value, identifier!))
-                    results.Add((path, hint.Identifier));
+                DirectoryScans++;
+                var listed = TrySourceNames(directory, token);
+                if (listed.Failure is { } enumFailure) return new([], enumFailure);
+                var results = listed.Names!
+                    .Where(path => LivePhotoScanSupport.IsImage(path) || LivePhotoScanSupport.IsVideo(path))
+                    .Select(path => (path, string.Empty))
+                    .ToArray();
+                return new(results, null);
             }
-            var after = TrySourceNames(directory, token);
-            if (after.Failure is { } recheckFailure) return new([], recheckFailure);
-            if (!names.SetEquals(after.Names!)) return new([], new IOException("Repair candidate scope changed during discovery."));
-            return new(results, null);
+
+            var cacheKey = new DirectoryCacheKey(directory.ToUpperInvariant(), capability);
+            DateTime currentStampUtc = Directory.GetLastWriteTimeUtc(directory);
+            if (!directoryCache.TryGetValue(cacheKey, out var index) ||
+                index.StampUtc != currentStampUtc ||
+                index.PublishedCount != published.Count)
+            {
+                DirectoryScans++;
+                var before = TrySourceNames(directory, token);
+                if (before.Failure is { } enumerationFailure) return new([], enumerationFailure);
+                var names = before.Names!;
+                var hints = new Dictionary<string, DiscoveryPairingCandidate?>(StringComparer.OrdinalIgnoreCase);
+                var pairs = new Dictionary<string, List<(string Path, string Identifier)>>(StringComparer.Ordinal);
+                var isolatedBrokenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var path in names)
+                {
+                    if (token.IsCancellationRequested) return new([], new OperationCanceledException(token));
+                    if (!LivePhotoScanSupport.IsImage(path) && !LivePhotoScanSupport.IsVideo(path)) continue;
+
+                    DiscoveryInspections++;
+                    PairingHintInspections++;
+                    var fact = await FileIndexService.Shared.GetAsync(path, capability, token).ConfigureAwait(false);
+                    if (token.IsCancellationRequested) return new([], new OperationCanceledException(token));
+                    if (fact == null || fact.State == FactState.ReadFailed)
+                        return new([], new IOException(fact?.Diagnostic ?? "Repair identity scope is incomplete; no companion can be confirmed safely."));
+                    if (fact.State == FactState.Incomplete)
+                    {
+                        // Content was opened and read, but is malformed/unrecognized; isolate it instead of blocking healthy siblings.
+                        isolatedBrokenPaths.Add(path);
+                        continue;
+                    }
+                    hints[path] = fact.Pairing;
+                    if (fact.Pairing is { } hint)
+                    {
+                        string pairKey = Key(hint.Protocol, hint.Identifier);
+                        if (!pairs.TryGetValue(pairKey, out var group))
+                            pairs[pairKey] = group = [];
+                        group.Add((path, hint.Identifier));
+                    }
+                }
+
+                var after = TrySourceNames(directory, token);
+                if (after.Failure is { } recheckFailure) return new([], recheckFailure);
+                if (!names.SetEquals(after.Names!)) return new([], new IOException("Repair candidate scope changed during discovery."));
+
+                DateTime completedStampUtc = Directory.GetLastWriteTimeUtc(directory);
+                index = new DirectoryScopeIndex(completedStampUtc, published.Count, names, hints, pairs, isolatedBrokenPaths);
+                directoryCache[cacheKey] = index;
+            }
+
+            if (identifier == null)
+            {
+                if (index.IsolatedBrokenPaths.Contains(fullSource))
+                    return new([], null);
+                if (index.Hints.TryGetValue(fullSource, out var cachedHint))
+                    identifier = cachedHint?.Identifier;
+                else if (!index.Names.Contains(fullSource))
+                    identifier = (await ReadHintAsync(fullSource, token, capability).ConfigureAwait(false))?.Identifier;
+                if (token.IsCancellationRequested) return new([], new OperationCanceledException(token));
+                if (identifier == null) return new([], null);
+            }
+
+            if (!index.Pairs.TryGetValue(Key(protocol.Value, identifier), out var matches))
+                return new([], null);
+            return new(matches.ToArray(), null);
         }
         finally { gate.Release(); }
     }
@@ -139,6 +211,6 @@ internal sealed class RepairBatchContext : IDisposable
     public void Dispose()
     {
         for (int i = leases.Count - 1; i >= 0; i--) leases[i].Dispose();
-        leases.Clear(); gate.Dispose();
+        leases.Clear(); directoryCache.Clear(); gate.Dispose();
     }
 }

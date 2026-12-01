@@ -68,8 +68,7 @@ bool observe_exif(std::span<const uint8_t> bytes,uint32_t& orientation,exif_obse
       if(!allow_unknown_orientation)return false;
       if(offset==out.ifd0_offset)orientation=0;
      }else{
-      const uint32_t raw=entry.type==4?u32(entry.absolute_pos+8):u16(entry.absolute_pos+8);
-      const uint32_t value=raw==0?1:raw;
+      const uint32_t value=entry.type==4?u32(entry.absolute_pos+8):u16(entry.absolute_pos+8);
       if(value<1||value>8){
        if(!allow_unknown_orientation)return false;
        if(offset==out.ifd0_offset)orientation=0;

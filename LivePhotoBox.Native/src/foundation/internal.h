@@ -6,6 +6,7 @@
 #include <windows.h>
 #include "livephotobox_native.h"
 #include "livephotobox_native_version.h"
+#include "foundation/test_accounting.h"
 #include "binary/endian.h"
 
 #include <random>
@@ -138,14 +139,6 @@ struct lpb_cleanup_plan_record
     bool compound_proof_issued{};
     bool native_clean_succeeded{};
 };
-
-#if defined(LPB_NATIVE_TEST_HARNESS)
-struct lpb_test_destroyed_context_archive
-{
-    lpb_test_plan_accounting accounting{};
-    std::vector<uint64_t> plan_tokens;
-};
-#endif
 
 // Test-only publish race seam configuration.  The FIELD exists in every build
 // so the lpb_context layout is identical across the production and harness
@@ -357,23 +350,6 @@ void finish_plan_attempt(
  * was not reached. */
 void close_published_artifact_handles(
     lpb_extraction_plan_record& record) noexcept;
-
-#if defined(LPB_NATIVE_TEST_HARNESS)
-uint64_t test_context_id(const lpb_context* context) noexcept;
-bool test_get_plan_accounting(
-    lpb_context* context,
-    lpb_test_plan_accounting& accounting) noexcept;
-bool test_get_destroyed_plan_accounting(
-    uint64_t context_id,
-    lpb_test_plan_accounting& accounting) noexcept;
-lpb_result test_probe_destroyed_plan(
-    uint64_t context_id,
-    uint64_t plan_token) noexcept;
-void test_archive_destroyed_context(lpb_context* context) noexcept;
-bool test_get_cleanup_plan_accounting(
-    lpb_context* context,
-    lpb_test_plan_accounting& accounting) noexcept;
-#endif
 
 constexpr size_t context_options_v1_size =
     offsetof(lpb_context_options, user_data) + sizeof(lpb_context_options::user_data);

@@ -1,4 +1,5 @@
 #include "media/target_validator_v2.h"
+#include "media/target_validator_common.h"
 #include "media/target_primary_observation.h"
 #include "media/jpeg_mpf_vendor.h"
 #include "media/target_video_observation.h"
@@ -16,45 +17,11 @@
 #include <set>
 
 namespace {
-lpb_result cancellation(lpb_context* c) {
- const auto r=lpb_context_check_cancelled(c);if(r!=LPB_RESULT_OK)return r;
- std::scoped_lock lock(c->lifetime_mutex);return c->destroy_requested?LPB_RESULT_CANCELLED:LPB_RESULT_OK;
-}
-struct adapter {
- lpb_context* context;const lpb_target_reader_v1& input;lpb_result error{LPB_RESULT_OK};
- static bool read(void* user,uint64_t offset,std::span<uint8_t> bytes) noexcept {
-  auto& s=*static_cast<adapter*>(user);
-  if(s.error!=LPB_RESULT_OK)return false;
-  if(offset>s.input.byte_length||bytes.size()>s.input.byte_length-offset){s.error=LPB_RESULT_INVALID_ARGUMENT;return false;}
-  try {
-   while(!bytes.empty()) {
-    s.error=cancellation(s.context);if(s.error!=LPB_RESULT_OK)return false;
-    const uint32_t n=static_cast<uint32_t>(std::min<size_t>(bytes.size(),1024*1024));uint32_t got=0;
-    {lpb_writer_callback_frame frame(s.context);s.error=s.input.read_at(s.input.user,offset,bytes.data(),n,&got);}
-    if(s.error!=LPB_RESULT_OK)return false;
-    if(got!=n){s.error=LPB_RESULT_INTERNAL_ERROR;return false;}
-    s.error=cancellation(s.context);if(s.error!=LPB_RESULT_OK)return false;
-    offset+=n;bytes=bytes.subspan(n);
-   }
-   return true;
-  }catch(...){s.error=LPB_RESULT_INTERNAL_ERROR;return false;}
- }
- lpb::random_access_reader view(){return {input.byte_length,this,read};}
-};
-struct slice {
- lpb::random_access_reader parent;uint64_t at,length;
- static bool read(void* user,uint64_t offset,std::span<uint8_t> bytes) noexcept {
-  const auto& s=*static_cast<slice*>(user);return offset<=s.length&&bytes.size()<=s.length-offset&&s.parent.read_exact(s.at+offset,bytes);
- }
- lpb::random_access_reader view(){return {length,this,read};}
-};
-bool hash_range(const lpb::random_access_reader& r,uint64_t at,uint64_t count,uint8_t out[32]) {
- if(at>r.length||count>r.length-at)return false;
- lpb::crypto::sha256_ctx hash;std::array<uint8_t,65536> bytes{};
- while(count){const size_t n=static_cast<size_t>(std::min<uint64_t>(bytes.size(),count));
-  if(!r.read_exact(at,std::span<uint8_t>(bytes.data(),n)))return false;
-  hash.update(bytes.data(),n);at+=n;count-=n;
- }hash.finalize(out);return true;
+using adapter = lpb::media::target_reader_adapter;
+using slice = lpb::media::target_slice_reader;
+inline lpb_result cancellation(lpb_context* c) { return lpb::media::target_validator_check_cancelled(c); }
+inline bool hash_range(const lpb::random_access_reader& r, uint64_t at, uint64_t count, uint8_t out[32]) {
+    return lpb::media::target_hash_range(r, at, count, out);
 }
 bool selects(const isobmff_video_presentation_timeline& timeline,int64_t us) {
  if(us<0||us>INT64_MAX/10)return false;const int64_t stamp=us*10;

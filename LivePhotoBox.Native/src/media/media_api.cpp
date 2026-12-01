@@ -60,64 +60,6 @@ bool sha256_matches_hex(const uint8_t hash[32], const char* expected) noexcept {
     }
     return expected[64] == '\0';
 }
-
-bool validate_gainmap_binding(lpb_context* context,
-    const lpb_source_media_facts* facts) noexcept {
-    if (!context || !facts || facts->struct_size < sizeof(lpb_source_media_facts)) {
-        if (context) set_error(context, "GainMap binding validation received an incompatible source-facts struct.");
-        return false;
-    }
-    if (facts->auxiliary_count > 8) {
-        set_error(context, "Source facts contain more auxiliary items than the ABI capacity.");
-        return false;
-    }
-    for (uint32_t i = 0; i < facts->auxiliary_count; ++i) {
-        if (facts->auxiliary_items[i].struct_size < sizeof(lpb_auxiliary_item_facts)) {
-            set_error(context, "Source facts contain an auxiliary item with an incompatible struct_size.");
-            return false;
-        }
-    }
-    if (!facts->gain_map.is_present) return true;
-    if (facts->gain_map.struct_size < sizeof(lpb_gainmap_item_facts) ||
-        facts->gain_map.file_range.length == 0 ||
-        facts->gain_map.container == LPB_IMAGE_CONTAINER_UNKNOWN ||
-        facts->gain_map.representation < LPB_AUX_REPRESENTATION_EMBEDDED ||
-        facts->gain_map.representation > LPB_AUX_REPRESENTATION_MATERIALIZED ||
-        facts->gain_map.ownership < LPB_AUX_OWNER_PRIMARY ||
-        facts->gain_map.ownership > LPB_AUX_OWNER_AUXILIARY ||
-        facts->gain_map.auxiliary_index >= facts->auxiliary_count ||
-        facts->gain_map.relationship[0] == '\0') {
-        set_error(context, "GainMap facts are missing a complete auxiliary identity.");
-        return false;
-    }
-    const int32_t expected_owner_role = facts->gain_map.ownership == LPB_AUX_OWNER_PRIMARY
-        ? LPB_ARTIFACT_PRIMARY_IMAGE : LPB_ARTIFACT_AUXILIARY_ITEM;
-    if (facts->gain_map.owner_artifact_role != expected_owner_role) {
-        set_error(context, "GainMap owner artifact role is inconsistent with ownership.");
-        return false;
-    }
-    const auto& auxiliary = facts->auxiliary_items[facts->gain_map.auxiliary_index];
-    const auto same_relationship = [](const char* left, const char* right) noexcept {
-        const void* left_end = std::memchr(left, '\0', 64);
-        const void* right_end = std::memchr(right, '\0', 64);
-        if (!left_end || !right_end) return false;
-        const size_t left_length = static_cast<const char*>(left_end) - left;
-        const size_t right_length = static_cast<const char*>(right_end) - right;
-        return left_length == right_length && std::memcmp(left, right, left_length) == 0;
-    };
-    if (!auxiliary.is_present ||
-        auxiliary.container != facts->gain_map.container ||
-        auxiliary.representation != facts->gain_map.representation ||
-        auxiliary.ownership != facts->gain_map.ownership ||
-        auxiliary.item_id != facts->gain_map.item_id ||
-        auxiliary.file_range.offset != facts->gain_map.file_range.offset ||
-        auxiliary.file_range.length != facts->gain_map.file_range.length ||
-        !same_relationship(auxiliary.relationship, facts->gain_map.relationship)) {
-        set_error(context, "GainMap facts are not bound to their referenced auxiliary entry.");
-        return false;
-    }
-    return true;
-}
 }
 
 extern "C" {
@@ -525,9 +467,7 @@ LPB_API lpb_result LPB_CALL lpb_claim_extraction_plan(
         }
         record->state = lpb_plan_state::Claimed;
         record->managed_claim_active = true;
-#if defined(LPB_NATIVE_TEST_HARNESS)
-        ++context->test_claimed;
-#endif
+        LPB_TEST_INC(context, test_claimed);
         return LPB_RESULT_OK;
     }
     catch (...)
@@ -574,16 +514,14 @@ LPB_API lpb_result LPB_CALL lpb_finish_extraction_plan(
         {
             const bool release_requested = record->state == lpb_plan_state::ReleaseRequested;
             record->state = release_requested ? lpb_plan_state::Released : lpb_plan_state::Consumed;
-#if defined(LPB_NATIVE_TEST_HARNESS)
             if (release_requested)
             {
-                ++context->test_released;
+                LPB_TEST_INC(context, test_released);
             }
             else
             {
-                ++context->test_consumed;
+                LPB_TEST_INC(context, test_consumed);
             }
-#endif
         }
         return LPB_RESULT_OK;
     }
@@ -625,9 +563,7 @@ LPB_API lpb_result LPB_CALL lpb_release_extraction_plan(
         {
             close_published_artifact_handles(*record);
             record->state = lpb_plan_state::Released;
-#if defined(LPB_NATIVE_TEST_HARNESS)
-            ++context->test_released;
-#endif
+            LPB_TEST_INC(context, test_released);
         }
         else if (record->state == lpb_plan_state::Claimed)
         {
@@ -639,9 +575,7 @@ LPB_API lpb_result LPB_CALL lpb_release_extraction_plan(
         {
             close_published_artifact_handles(*record);
             record->state = lpb_plan_state::Released;
-#if defined(LPB_NATIVE_TEST_HARNESS)
-            ++context->test_released;
-#endif
+            LPB_TEST_INC(context, test_released);
         }
         // ReleaseRequested and Released are idempotent.  A native call that
         // is still active retains the record until its operation lease exits.
@@ -707,119 +641,6 @@ LPB_API lpb_result LPB_CALL lpb_extract_media(
     set_error(context, "[AuthorityViolation] Raw facts-based extraction is disabled; use an Inspector-issued extraction plan.");
     return LPB_RESULT_AUTHORITY_VIOLATION;
 }
-
-#if defined(LPB_NATIVE_TEST_HARNESS)
-LPB_API lpb_result LPB_CALL lpb_test_extract_media_from_facts(
-    lpb_context* context,
-    const char* primary_path,
-    const char* secondary_path,
-    const lpb_source_media_facts* facts,
-    const char* output_image_path,
-    const char* output_video_path,
-    const char* output_gainmap_path)
-{
-    lpb_context_operation context_operation(context);
-    if (!context_operation.acquired())
-    {
-        set_error(context, "[AuthorityViolation] Native context is unavailable for the test harness extraction.");
-        return LPB_RESULT_AUTHORITY_VIOLATION;
-    }
-    if (!validate_gainmap_binding(context, facts)) return LPB_RESULT_INVALID_ARGUMENT;
-    return extract_source_internal(
-        context, primary_path, secondary_path, facts,
-        output_image_path, output_video_path, output_gainmap_path, nullptr, 0);
-}
-
-LPB_API lpb_result LPB_CALL lpb_test_extract_media_from_facts_outputs(
-    lpb_context* context,
-    const char* primary_path,
-    const char* secondary_path,
-    const lpb_source_media_facts* facts,
-    const char* output_image_path,
-    const char* output_video_path,
-    const char* output_gainmap_path,
-    const lpb_extraction_output* auxiliary_outputs,
-    size_t auxiliary_output_count)
-{
-    lpb_context_operation context_operation(context);
-    if (!context_operation.acquired())
-    {
-        set_error(context, "[AuthorityViolation] Native context is unavailable for the test harness extraction.");
-        return LPB_RESULT_AUTHORITY_VIOLATION;
-    }
-    if (!validate_gainmap_binding(context, facts)) return LPB_RESULT_INVALID_ARGUMENT;
-    return extract_source_internal(
-        context, primary_path, secondary_path, facts,
-        output_image_path, output_video_path, output_gainmap_path,
-        nullptr, nullptr, auxiliary_outputs, auxiliary_output_count);
-}
-
-/* Test-harness-only introspection used to prove that the public token is not
-   the address of the authoritative registry record.  This symbol is absent
-   from every production configuration. */
-LPB_API uintptr_t LPB_CALL lpb_test_get_extraction_plan_record_address(
-    lpb_context* context,
-    lpb_extraction_plan* plan)
-{
-    lpb_context_operation context_operation(context);
-    if (!context_operation.acquired() || plan == nullptr)
-    {
-        return 0;
-    }
-    std::scoped_lock lock(context->plan_mutex);
-    lpb_extraction_plan_record* record = find_plan_locked(context, plan_token_from_handle(plan));
-    return record == nullptr || record->owner_context != context
-        ? 0
-        : reinterpret_cast<uintptr_t>(record);
-}
-
-LPB_API uint64_t LPB_CALL lpb_test_get_context_id(lpb_context* context)
-{
-    lpb_context_operation context_operation(context);
-    return context_operation.acquired() ? test_context_id(context) : 0;
-}
-
-LPB_API lpb_result LPB_CALL lpb_test_get_plan_accounting(
-    lpb_context* context,
-    lpb_test_plan_accounting* out_accounting)
-{
-    if (out_accounting == nullptr)
-    {
-        return LPB_RESULT_INVALID_ARGUMENT;
-    }
-    *out_accounting = {};
-
-    lpb_context_operation context_operation(context);
-    if (!context_operation.acquired())
-    {
-        return LPB_RESULT_AUTHORITY_VIOLATION;
-    }
-    return test_get_plan_accounting(context, *out_accounting)
-        ? LPB_RESULT_OK
-        : LPB_RESULT_INTERNAL_ERROR;
-}
-
-LPB_API lpb_result LPB_CALL lpb_test_get_destroyed_plan_accounting(
-    uint64_t context_id,
-    lpb_test_plan_accounting* out_accounting)
-{
-    if (out_accounting == nullptr)
-    {
-        return LPB_RESULT_INVALID_ARGUMENT;
-    }
-    *out_accounting = {};
-    return test_get_destroyed_plan_accounting(context_id, *out_accounting)
-        ? LPB_RESULT_OK
-        : LPB_RESULT_AUTHORITY_VIOLATION;
-}
-
-LPB_API lpb_result LPB_CALL lpb_test_probe_destroyed_plan(
-    uint64_t context_id,
-    uint64_t plan_token)
-{
-    return test_probe_destroyed_plan(context_id, plan_token);
-}
-#endif
 
 LPB_API lpb_result LPB_CALL lpb_extract_media_with_plan(
     lpb_context* context,
@@ -906,254 +727,6 @@ LPB_API lpb_result LPB_CALL lpb_commit_extraction_outputs(
 {
     return commit_extraction_outputs_with_plan(context, plan, generation);
 }
-
-#if defined(LPB_NATIVE_TEST_HARNESS)
-LPB_API lpb_result LPB_CALL lpb_test_set_cleaner_publish_fault(
-    lpb_context* context,
-    int32_t swap_temp_source_before_publish,
-    int32_t target_artifact_role)
-{
-    if (!context) return LPB_RESULT_INVALID_ARGUMENT;
-    context->cleaner_hook.swap_temp_source_before_publish = swap_temp_source_before_publish;
-    context->cleaner_hook.target_artifact_role = target_artifact_role;
-    context->cleaner_hook.last_triggered_artifact_role = LPB_CLEANER_TEST_HOOK_TARGET_ANY;
-    context->cleaner_hook.trigger_count = 0;
-    return LPB_RESULT_OK;
-}
-
-/* Harness-only proof of where the one-shot publish race seam actually fired:
- * returns the artifact role that consumed it and how many times it fired
- * (-1 / LPB_CLEANER_TEST_HOOK_TARGET_ANY when it never fired).  Tests assert
- * these values so a test whose name claims one sink cannot silently exercise
- * another. */
-LPB_API lpb_result LPB_CALL lpb_test_get_cleaner_publish_fault(
-    lpb_context* context,
-    int32_t* out_last_triggered_artifact_role,
-    int32_t* out_trigger_count)
-{
-    if (!context) return LPB_RESULT_INVALID_ARGUMENT;
-    if (out_last_triggered_artifact_role)
-        *out_last_triggered_artifact_role = context->cleaner_hook.last_triggered_artifact_role;
-    if (out_trigger_count)
-        *out_trigger_count = context->cleaner_hook.trigger_count;
-    return LPB_RESULT_OK;
-}
-
-LPB_API lpb_result LPB_CALL lpb_test_set_extractor_fault(
-    lpb_context* context,
-    lpb_extractor_fault fault,
-    int32_t target_artifact,
-    uint64_t trigger_after_bytes,
-    lpb_extractor_step_callback callback,
-    void* user_data)
-{
-    if (!context) return LPB_RESULT_INVALID_ARGUMENT;
-    context->extractor_hook.fault = fault;
-
-    context->extractor_hook.target_artifact = target_artifact;
-    context->extractor_hook.trigger_after_bytes = trigger_after_bytes;
-    context->extractor_hook.step_callback = callback;
-    context->extractor_hook.callback_user_data = user_data;
-    return LPB_RESULT_OK;
-}
-
-LPB_API lpb_result LPB_CALL lpb_test_set_cancel_callback(
-    lpb_context* context,
-    lpb_cancel_callback callback,
-    void* user_data)
-{
-    if (!context) return LPB_RESULT_INVALID_ARGUMENT;
-    context->cancel_callback = callback;
-    context->user_data = user_data;
-    return LPB_RESULT_OK;
-}
-
-LPB_API lpb_result LPB_CALL lpb_test_set_cleaner_snapshot_hook(
-    lpb_context* context,
-    lpb_cleaner_snapshot_callback callback,
-    void* user_data)
-{
-    if (!context) return LPB_RESULT_INVALID_ARGUMENT;
-    context->cleaner_post_snapshot_callback = callback;
-    context->cleaner_callback_user_data = user_data;
-    return LPB_RESULT_OK;
-}
-
-LPB_API lpb_result LPB_CALL lpb_test_sha256_buffer(
-    const uint8_t* data,
-    size_t length,
-    uint8_t out_hash[32])
-{
-    if (!out_hash || (!data && length > 0)) return LPB_RESULT_INVALID_ARGUMENT;
-    lpb::crypto::sha256_buffer(data, length, out_hash);
-    return LPB_RESULT_OK;
-}
-
-LPB_API lpb_result LPB_CALL lpb_test_sha256_file(
-    void* file_handle,
-    uint8_t out_hash[32])
-{
-    if (!file_handle || file_handle == INVALID_HANDLE_VALUE || !out_hash) return LPB_RESULT_INVALID_ARGUMENT;
-    if (!lpb::crypto::sha256_file(static_cast<HANDLE>(file_handle), out_hash)) {
-        return LPB_RESULT_INTERNAL_ERROR;
-    }
-    return LPB_RESULT_OK;
-}
-
-LPB_API lpb_result LPB_CALL lpb_test_issue_cleanup_plan_from_facts(
-    lpb_context* context,
-    const lpb_source_media_facts* facts,
-    const lpb_confirmed_residue* residues,
-    size_t residue_count,
-    const lpb_test_cleanup_artifact_spec* artifacts,
-    size_t artifact_count,
-    lpb_cleanup_plan** out_plan,
-    uint64_t* out_generation)
-{
-    if (out_plan) *out_plan = nullptr;
-    if (out_generation) *out_generation = 0;
-    if (context == nullptr || facts == nullptr ||
-        facts->struct_size < sizeof(lpb_source_media_facts) ||
-        out_plan == nullptr || out_generation == nullptr)
-    {
-        set_error(context, "[AuthorityViolation] Test cleanup-plan issuance requires a context, facts, and output pointers.");
-        return LPB_RESULT_AUTHORITY_VIOLATION;
-    }
-    if (artifact_count > 0 && artifacts == nullptr)
-    {
-        set_error(context, "[AuthorityViolation] Test cleanup-plan artifact specs are required when artifact_count > 0.");
-        return LPB_RESULT_AUTHORITY_VIOLATION;
-    }
-    if (residue_count > 0 && residues == nullptr)
-    {
-        set_error(context, "[AuthorityViolation] Test cleanup-plan residues are required when residue_count > 0.");
-        return LPB_RESULT_AUTHORITY_VIOLATION;
-    }
-
-    lpb_context_operation context_operation(context);
-    if (!context_operation.acquired())
-    {
-        set_error(context, "[AuthorityViolation] Native context is being destroyed.");
-        return LPB_RESULT_AUTHORITY_VIOLATION;
-    }
-
-    try
-    {
-        uint64_t token = 0;
-        if (!generate_cleanup_plan_token(context, token))
-        {
-            set_error(context, "[InternalError] Failed to allocate a cleanup-plan token.");
-            return LPB_RESULT_INTERNAL_ERROR;
-        }
-
-        lpb_cleanup_plan_record record{};
-        record.owner_context = context;
-        record.abi_version = LPB_NATIVE_ABI_VERSION;
-        record.plan_version = 1;
-        record.token = token;
-        record.generation = context->next_cleanup_generation++;
-        if (record.generation == 0)
-        {
-            record.generation = context->next_cleanup_generation++;
-        }
-        record.facts = *facts;
-        if (residue_count > 0)
-        {
-            record.confirmed_residues.assign(residues, residues + residue_count);
-        }
-        for (size_t i = 0; i < artifact_count; ++i)
-        {
-            const lpb_test_cleanup_artifact_spec& spec = artifacts[i];
-            if (spec.path == nullptr || spec.path[0] == '\0')
-            {
-                set_error(context, "[AuthorityViolation] Test cleanup-plan artifact spec has an empty path.");
-                return LPB_RESULT_AUTHORITY_VIOLATION;
-            }
-            lpb_published_artifact_record artifact{};
-            artifact.artifact_role = spec.artifact_role;
-            artifact.auxiliary_index = spec.auxiliary_index;
-            lpb_file_identity identity{};
-            std::wstring final_path;
-            if (!capture_file_identity(spec.path, identity, final_path))
-            {
-                set_error(context, "[AuthorityViolation] Test cleanup-plan artifact path could not be captured into a filesystem identity.");
-                return LPB_RESULT_AUTHORITY_VIOLATION;
-            }
-            artifact.identity = identity;
-            artifact.final_path = final_path;
-            artifact.byte_length = identity.file_size;
-            // Content evidence captured from the exact object; read the same
-            // way the plan-authorized cleaner will read it back.
-            HANDLE handle = CreateFileW(
-                final_path.c_str(),
-                GENERIC_READ,
-                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                nullptr,
-                OPEN_EXISTING,
-                FILE_ATTRIBUTE_NORMAL,
-                nullptr);
-            if (handle == INVALID_HANDLE_VALUE)
-            {
-                set_error(context, "[AuthorityViolation] Test cleanup-plan artifact could not be opened for hashing.");
-                return LPB_RESULT_AUTHORITY_VIOLATION;
-            }
-            uint8_t hash[32]{};
-            const bool ok = lpb::crypto::sha256_file(handle, hash);
-            CloseHandle(handle);
-            if (!ok)
-            {
-                set_error(context, "[AuthorityViolation] Test cleanup-plan artifact could not be hashed.");
-                return LPB_RESULT_AUTHORITY_VIOLATION;
-            }
-            std::copy(std::begin(hash), std::end(hash), artifact.sha256.begin());
-            record.artifacts.push_back(std::move(artifact));
-        }
-
-        std::scoped_lock lock(context->plan_mutex);
-        context->cleanup_plans.push_back(std::move(record));
-        ++context->test_cleanup_issued;
-        *out_plan = cleanup_plan_handle_from_token(token);
-        *out_generation = context->cleanup_plans.back().generation;
-        return LPB_RESULT_OK;
-    }
-    catch (...)
-    {
-        set_error(context, "[InternalError] Failed to issue the test cleanup authority plan.");
-        return LPB_RESULT_INTERNAL_ERROR;
-    }
-}
-
-LPB_API uintptr_t LPB_CALL lpb_test_get_cleanup_plan_record_address(
-    lpb_context* context,
-    lpb_cleanup_plan* plan)
-{
-    if (context == nullptr || plan == nullptr) return 0;
-    try
-    {
-        const uint64_t token = cleanup_plan_token_from_handle(plan);
-        std::scoped_lock lock(context->plan_mutex);
-        lpb_cleanup_plan_record* record = find_cleanup_plan_locked(context, token);
-        if (record == nullptr || record->owner_context != context) return 0;
-        return reinterpret_cast<uintptr_t>(record);
-    }
-    catch (...)
-    {
-        return 0;
-    }
-}
-
-LPB_API lpb_result LPB_CALL lpb_test_get_cleanup_plan_accounting(
-    lpb_context* context,
-    lpb_test_plan_accounting* out_accounting)
-{
-    if (out_accounting == nullptr) return LPB_RESULT_INVALID_ARGUMENT;
-    if (context == nullptr || !test_get_cleanup_plan_accounting(context, *out_accounting))
-    {
-        return LPB_RESULT_INTERNAL_ERROR;
-    }
-    return LPB_RESULT_OK;
-}
-#endif
 
 LPB_API size_t LPB_CALL lpb_clean_get_staged_outputs(
     lpb_context* context,
@@ -1307,9 +880,7 @@ LPB_API lpb_result LPB_CALL lpb_issue_cleanup_plan(
         // Transfer authority only after the potentially throwing insertion.
         // On allocation failure the extraction record must retain rollback.
         extraction->cleanup_authority_issued = true;
-#if defined(LPB_NATIVE_TEST_HARNESS)
-        ++context->test_cleanup_issued;
-#endif
+        LPB_TEST_INC(context, test_cleanup_issued);
         *out_plan = cleanup_plan_handle_from_token(record.token);
         *out_generation = record.generation;
         return LPB_RESULT_OK;
@@ -1357,9 +928,7 @@ LPB_API lpb_result LPB_CALL lpb_claim_cleanup_plan(
         }
         record->state = lpb_plan_state::Claimed;
         record->managed_claim_active = true;
-#if defined(LPB_NATIVE_TEST_HARNESS)
-        ++context->test_cleanup_claimed;
-#endif
+        LPB_TEST_INC(context, test_cleanup_claimed);
         return LPB_RESULT_OK;
     }
     catch (...)
@@ -1407,16 +976,12 @@ LPB_API lpb_result LPB_CALL lpb_finish_cleanup_plan(
         if (record->state == lpb_plan_state::Claimed)
         {
             record->state = lpb_plan_state::Consumed;
-#if defined(LPB_NATIVE_TEST_HARNESS)
-            ++context->test_cleanup_consumed;
-#endif
+            LPB_TEST_INC(context, test_cleanup_consumed);
         }
         else if (record->state == lpb_plan_state::ReleaseRequested)
         {
             record->state = lpb_plan_state::Released;
-#if defined(LPB_NATIVE_TEST_HARNESS)
-            ++context->test_cleanup_released;
-#endif
+            LPB_TEST_INC(context, test_cleanup_released);
         }
         else if (record->state != lpb_plan_state::Consumed &&
                  record->state != lpb_plan_state::Released)
@@ -1463,9 +1028,7 @@ LPB_API lpb_result LPB_CALL lpb_release_cleanup_plan(
         if (record->state == lpb_plan_state::Issued)
         {
             record->state = lpb_plan_state::Released;
-#if defined(LPB_NATIVE_TEST_HARNESS)
-            ++context->test_cleanup_released;
-#endif
+            LPB_TEST_INC(context, test_cleanup_released);
         }
         else if (record->state == lpb_plan_state::Claimed)
         {
@@ -1477,17 +1040,13 @@ LPB_API lpb_result LPB_CALL lpb_release_cleanup_plan(
             {
                 record->managed_claim_active = false;
                 record->state = lpb_plan_state::Released;
-#if defined(LPB_NATIVE_TEST_HARNESS)
-                ++context->test_cleanup_released;
-#endif
+                LPB_TEST_INC(context, test_cleanup_released);
             }
         }
         else if (record->state == lpb_plan_state::Consumed)
         {
             record->state = lpb_plan_state::Released;
-#if defined(LPB_NATIVE_TEST_HARNESS)
-            ++context->test_cleanup_released;
-#endif
+            LPB_TEST_INC(context, test_cleanup_released);
         }
         // Released or ReleaseRequested: idempotent.
         return LPB_RESULT_OK;
@@ -1555,9 +1114,7 @@ LPB_API lpb_result LPB_CALL lpb_clean_source_protocol_with_cleanup_plan(
             if (record->state == lpb_plan_state::Issued)
             {
                 record->state = lpb_plan_state::Claimed;
-#if defined(LPB_NATIVE_TEST_HARNESS)
-                ++context->test_cleanup_claimed;
-#endif
+                LPB_TEST_INC(context, test_cleanup_claimed);
             }
             else if (record->state != lpb_plan_state::Claimed)
             {
@@ -1580,9 +1137,7 @@ LPB_API lpb_result LPB_CALL lpb_clean_source_protocol_with_cleanup_plan(
             {
                 record->native_call_active = false;
                 record->state = lpb_plan_state::Consumed;
-#if defined(LPB_NATIVE_TEST_HARNESS)
-                ++context->test_cleanup_consumed;
-#endif
+                LPB_TEST_INC(context, test_cleanup_consumed);
                 set_error(context, "[InternalError] Failed to copy the cleanup authority record.");
                 return LPB_RESULT_INTERNAL_ERROR;
             }
@@ -1604,17 +1159,13 @@ LPB_API lpb_result LPB_CALL lpb_clean_source_protocol_with_cleanup_plan(
                 if (record->state == lpb_plan_state::Claimed && !record->managed_claim_active)
                 {
                     record->state = lpb_plan_state::Consumed;
-#if defined(LPB_NATIVE_TEST_HARNESS)
-                    ++context->test_cleanup_consumed;
-#endif
+                    LPB_TEST_INC(context, test_cleanup_consumed);
                 }
                 else if (record->state == lpb_plan_state::ReleaseRequested)
                 {
                     record->managed_claim_active = false;
                     record->state = lpb_plan_state::Released;
-#if defined(LPB_NATIVE_TEST_HARNESS)
-                    ++context->test_cleanup_released;
-#endif
+                    LPB_TEST_INC(context, test_cleanup_released);
                 }
             }
         }
@@ -1725,9 +1276,11 @@ LPB_API lpb_result LPB_CALL lpb_transcode_video_v4(
         return LPB_RESULT_INVALID_ARGUMENT;
     }
     proof->metadata.struct_size=sizeof(proof->metadata);proof->metadata.api_version=1;proof->metadata.policy=request->policy;
+    const bool display_area_policy = request->api_version == 3 && request->policy != 0 &&
+        (codec != LPB_VIDEO_CODEC_COPY || (request->reserved & 1u) != 0);
     const auto result=transcode_video_file(context,input,output,container,codec,crf,nullptr,0,diagnostics,
         &proof->metadata,codec==LPB_VIDEO_CODEC_COPY?proof:nullptr,request->api_version==2,
-        request->api_version==3,(request->api_version==3 && (request->reserved & 1u) != 0),(request->api_version==3 && (request->reserved & 2u) != 0));
+        display_area_policy,(display_area_policy && (request->reserved & 1u) != 0),(request->api_version==3 && (request->reserved & 2u) != 0));
     if(result!=LPB_RESULT_OK) {
         *proof={};proof->struct_size=sizeof(*proof);proof->api_version=2;
     }
@@ -2009,47 +1562,6 @@ LPB_API lpb_result LPB_CALL lpb_reassemble_jpeg_gainmap(
     }
 }
 
-}
-
-
-// Additive read-only v1 evidence endpoint; existing conversion ABI is unchanged.
-LPB_API lpb_result LPB_CALL lpb_inspect_video_inventory_v1(lpb_context* context,
-    const char* path, uint8_t* buffer, size_t capacity, size_t* required) {
-    if (!context || !path || !required || (!buffer && capacity)) return LPB_RESULT_INVALID_ARGUMENT;
-    *required=0;
-    if(lpb_writer_callback_active(context))return LPB_RESULT_AUTHORITY_VIOLATION;
-    lpb_context_operation operation(context);if(!operation.acquired())return LPB_RESULT_AUTHORITY_VIOLATION;
-    try {
-        if(lpb_context_check_cancelled(context)!=LPB_RESULT_OK)return LPB_RESULT_CANCELLED;
-        windows_readonly_source source;
-        if(!source.open(utf8_to_path(path)))return LPB_RESULT_INVALID_ARGUMENT;
-        std::string json;
-        auto reader=source.reader();
-        std::array<uint8_t,32> header{};
-        const size_t prefix=static_cast<size_t>(std::min<uint64_t>(header.size(),reader.length));
-        if(!reader.read_exact(0,std::span<uint8_t>(header).first(prefix)))return LPB_RESULT_INVALID_ARGUMENT;
-        struct range_reader { lpb::random_access_reader file; uint64_t offset;lpb_context* context;
-            static bool read(void* user,uint64_t at,std::span<uint8_t> bytes) noexcept {
-                auto& r=*static_cast<range_reader*>(user);
-                return lpb_context_check_cancelled(r.context)==LPB_RESULT_OK&&at<=UINT64_MAX-r.offset&&r.file.read_exact(r.offset+at,bytes);
-            }
-        } range{reader,0,context};
-        reader={reader.length,&range,range_reader::read};
-        if(detect_image_container(std::span<const uint8_t>(header).first(prefix))!=LPB_IMAGE_CONTAINER_UNKNOWN) {
-            lpb_source_media_facts facts{};facts.struct_size=sizeof(facts);
-            const auto status=inspect_source(context,path,nullptr,&facts);
-            if(status!=LPB_RESULT_OK || !facts.motion_video.is_present || facts.motion_video.source_index!=0 ||
-                facts.motion_video.file_range.offset>reader.length ||
-                facts.motion_video.file_range.length>reader.length-facts.motion_video.file_range.offset)return LPB_RESULT_UNSUPPORTED;
-            range.offset=facts.motion_video.file_range.offset;
-            reader={facts.motion_video.file_range.length,&range,range_reader::read};
-        }
-        if(!inspect_isobmff_asset_inventory(reader,json))return lpb_context_check_cancelled(context)==LPB_RESULT_CANCELLED?LPB_RESULT_CANCELLED:LPB_RESULT_UNSUPPORTED;
-        *required=json.size();
-        if(capacity<json.size())return LPB_RESULT_BUFFER_TOO_SMALL;
-        if(!json.empty())std::memcpy(buffer,json.data(),json.size());
-        return LPB_RESULT_OK;
-    }catch(...){return LPB_RESULT_INTERNAL_ERROR;}
 }
 
 LPB_API lpb_result LPB_CALL lpb_discover_pairing_hint_v1(lpb_context* context,const char* source,lpb_pairing_hint_v1* hint) {

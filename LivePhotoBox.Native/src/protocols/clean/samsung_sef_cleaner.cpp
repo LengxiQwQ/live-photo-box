@@ -264,6 +264,34 @@ lpb_result clean_samsung_sef_jpeg(
                             retained.payload.assign(data.data() + payload_pos, data.data() + payload_pos + size);
                             retained_entries.push_back(std::move(retained));
                         }
+                    } else if (marker == 0x0A33) {
+                        const bool valid_name = (name_size == 20 && std::memcmp(data.data() + payload_pos + 8, "MotionPhoto_AutoPlay", 20) == 0) ||
+                            (name_size == 21 && std::memcmp(data.data() + payload_pos + 8, "MotionPhoto_AutoPlay\0", 21) == 0);
+                        if (prefix != 0 || !valid_name || size <= 8 + name_size ||
+                            !is_valid_isobmff_media_range(data.data(), data.size(), payload_pos + 8 + name_size, size - 8 - name_size)) {
+                            parsed_sef = false;
+                            break;
+                        }
+                        const auto* act_0a33 = lpb::media::find_authorized_action(actions, action_count, LPB_SOURCE_PROTOCOL_SAMSUNG_JPEG, "samsung-jpeg-sef-0a33",
+                            LPB_ARTIFACT_PRIMARY_IMAGE, LPB_RESIDUE_SEF_ENTRY, "0x0A33:MotionPhoto_AutoPlay", "MotionPhoto_AutoPlay", LPB_REMOVAL_REBUILD_CONTAINER);
+                        if (act_0a33) {
+                            std::string_view entry_name(reinterpret_cast<const char*>(data.data() + payload_pos + 8), name_size);
+                            std::string fp = lpb::crypto::compute_samsung_sef_entry_fingerprint(
+                                0x0A33, entry_name, size - 8 - name_size,
+                                data.data() + payload_pos + 8 + name_size, size - 8 - name_size);
+                            if (act_0a33->expected_fingerprint[0] == '\0' || fp != act_0a33->expected_fingerprint) {
+                                set_error(context, "Residue fingerprint missing or mismatch for samsung-jpeg-sef-0a33.");
+                                return LPB_RESULT_INVALID_ARGUMENT;
+                            }
+                            add_fact(out_facts, "Samsung", "SEF Trailer", "Removed 0x0A33 MotionPhoto_AutoPlay from SEF",
+                                "samsung-jpeg-sef-0a33", LPB_ARTIFACT_PRIMARY_IMAGE, LPB_RESIDUE_SEF_ENTRY, "Removed", "Removed", fp.c_str());
+                        } else {
+                            SefEntry retained{};
+                            retained.prefix = prefix;
+                            retained.marker = marker;
+                            retained.payload.assign(data.data() + payload_pos, data.data() + payload_pos + size);
+                            retained_entries.push_back(std::move(retained));
+                        }
                     } else {
                         SefEntry retained{};
                         retained.prefix = prefix;

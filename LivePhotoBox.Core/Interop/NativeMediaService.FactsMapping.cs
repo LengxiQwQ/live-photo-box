@@ -1,0 +1,801 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Globalization;
+using System.Linq;
+using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
+using LivePhotoBox.Media.Extraction;
+using LivePhotoBox.Media.Models;
+using LivePhotoBox.Media.Inspection;
+using LivePhotoBox.Protocols.Cleaning;
+using LivePhotoBox.Media.Workspace;
+namespace LivePhotoBox.Interop;
+
+public static partial class NativeMediaService
+{
+    internal static unsafe SourceMediaFacts MapFromNativeFacts(
+        in NativeSourceMediaFacts native,
+        IReadOnlyList<ConfirmedProtocolResidue>? confirmedResidues = null)
+    {
+        string? pairingId = null;
+        fixed (byte* p = native.PairingIdentifier)
+        {
+            int len = 0;
+            while (len < 128 && p[len] != 0) len++;
+            if (len > 0)
+            {
+                pairingId = Encoding.UTF8.GetString(p, len);
+            }
+        }
+
+        byte[] primarySha = new byte[32];
+        fixed (byte* pSha = native.PrimarySha256)
+        {
+            fixed (byte* pDst = primarySha)
+            {
+                Buffer.MemoryCopy(pSha, pDst, 32, 32);
+            }
+        }
+        string primaryShaHex = Convert.ToHexString(primarySha);
+
+        string? secondaryShaHex = null;
+        if (native.HasSecondarySource != 0)
+        {
+            byte[] secondarySha = new byte[32];
+            fixed (byte* pSha = native.SecondarySha256)
+            {
+                fixed (byte* pDst = secondarySha)
+                {
+                    Buffer.MemoryCopy(pSha, pDst, 32, 32);
+                }
+            }
+            secondaryShaHex = Convert.ToHexString(secondarySha);
+        }
+
+        if (native.AuxiliaryCount > NativeRuntime.MaxAuxiliaryItems)
+        {
+            throw new SourceInspectionException(
+                SourceInspectionFailureCategory.Unsupported,
+                SourceInspectionStage.Container,
+                NativeRuntime.FoundationCapability,
+                $"Native source facts contain {native.AuxiliaryCount} auxiliary items, exceeding the ABI capacity of {NativeRuntime.MaxAuxiliaryItems}.");
+        }
+
+        var auxiliaryItems = new List<AuxiliaryMediaFacts>();
+        int auxiliaryCount = checked((int)native.AuxiliaryCount);
+        if (auxiliaryCount > 0) auxiliaryItems.Add(MapAuxiliary(native.Auxiliary0));
+        if (auxiliaryCount > 1) auxiliaryItems.Add(MapAuxiliary(native.Auxiliary1));
+        if (auxiliaryCount > 2) auxiliaryItems.Add(MapAuxiliary(native.Auxiliary2));
+        if (auxiliaryCount > 3) auxiliaryItems.Add(MapAuxiliary(native.Auxiliary3));
+        if (auxiliaryCount > 4) auxiliaryItems.Add(MapAuxiliary(native.Auxiliary4));
+        if (auxiliaryCount > 5) auxiliaryItems.Add(MapAuxiliary(native.Auxiliary5));
+        if (auxiliaryCount > 6) auxiliaryItems.Add(MapAuxiliary(native.Auxiliary6));
+        if (auxiliaryCount > 7) auxiliaryItems.Add(MapAuxiliary(native.Auxiliary7));
+
+        if (native.PreservationCarrierCount > NativeRuntime.MaxAuxiliaryItems)
+        {
+            throw new SourceInspectionException(
+                SourceInspectionFailureCategory.Unsupported,
+                SourceInspectionStage.Container,
+                NativeRuntime.FoundationCapability,
+                $"Native source facts contain {native.PreservationCarrierCount} preservation carriers, exceeding the ABI capacity of {NativeRuntime.MaxAuxiliaryItems}.");
+        }
+
+        var preservationCarriers = new List<PreservationCarrier>();
+        int carrierCount = checked((int)native.PreservationCarrierCount);
+        if (carrierCount > 0) preservationCarriers.Add(MapCarrier(native.Carrier0));
+        if (carrierCount > 1) preservationCarriers.Add(MapCarrier(native.Carrier1));
+        if (carrierCount > 2) preservationCarriers.Add(MapCarrier(native.Carrier2));
+        if (carrierCount > 3) preservationCarriers.Add(MapCarrier(native.Carrier3));
+        if (carrierCount > 4) preservationCarriers.Add(MapCarrier(native.Carrier4));
+        if (carrierCount > 5) preservationCarriers.Add(MapCarrier(native.Carrier5));
+        if (carrierCount > 6) preservationCarriers.Add(MapCarrier(native.Carrier6));
+        if (carrierCount > 7) preservationCarriers.Add(MapCarrier(native.Carrier7));
+
+        return new SourceMediaFacts
+        {
+            Protocol = (SourceProtocol)native.Protocol,
+            PrimarySha256 = primaryShaHex,
+            SecondarySha256 = secondaryShaHex,
+            PrimaryImage = new ImageFacts
+            {
+                IsPresent = native.PrimaryImage.IsPresent != 0,
+                Container = (ImageContainer)native.PrimaryImage.Container,
+                Width = native.PrimaryImage.Width,
+                Height = native.PrimaryImage.Height,
+                ByteOffset = (long)native.PrimaryImage.FileRange.Offset,
+                ByteLength = (long)native.PrimaryImage.FileRange.Length
+            },
+            MotionVideo = native.MotionVideo.IsPresent != 0 ? MapFromNativeVideoFacts(native.MotionVideo) : null,
+            GainMap = native.GainMap.IsPresent != 0
+                ? MapGainMap(native.GainMap, auxiliaryItems)
+                : null,
+            AuxiliaryItems = auxiliaryItems,
+            Timing = new TimingFacts
+            {
+                CoverTimestampUs = native.Timing.CoverTimestampUs,
+                PrimaryTimestampUs = native.Timing.PrimaryTimestampUs,
+                CoverFrameIndex = native.Timing.CoverFrameIndex,
+                TotalFrames = native.Timing.TotalFrames
+            },
+            ProtocolTailOffset = checked((long)native.ProtocolTailRange.Offset),
+            ProtocolTailLength = checked((long)native.ProtocolTailRange.Length),
+            PairingIdentifier = pairingId,
+            ConfirmedResidues = confirmedResidues ?? Array.Empty<ConfirmedProtocolResidue>(),
+            PreservationCarriers = preservationCarriers
+        };
+    }
+
+    private static unsafe AuxiliaryMediaFacts MapAuxiliary(NativeAuxiliaryItemFacts native)
+    {
+        if (native.StructSize < (uint)sizeof(NativeAuxiliaryItemFacts))
+        {
+            throw new SourceInspectionException(
+                SourceInspectionFailureCategory.Ambiguous,
+                SourceInspectionStage.Container,
+                NativeRuntime.FoundationCapability,
+                "Native auxiliary item facts have an incompatible struct_size.");
+        }
+        string relationship = ReadFixedUtf8String(native.Relationship, 64);
+        string stableIdentity = ReadFixedUtf8String(native.StableIdentity, 96);
+        string ownerIdentity = ReadFixedUtf8String(native.OwnerIdentity, 96);
+        string semantic = ReadFixedUtf8String(native.Semantic, 64);
+        string itemType = ReadFixedUtf8String(native.ItemType, 8);
+        string sha256 = ReadFixedSha256(native.Sha256);
+        if (native.DependencyCount > NativeRuntime.MaxHeifDependencies)
+        {
+            throw new SourceInspectionException(
+                SourceInspectionFailureCategory.Unsupported,
+                SourceInspectionStage.Container,
+                NativeRuntime.FoundationCapability,
+                "Native HEIF auxiliary dependency count exceeds the supported graph capacity.");
+        }
+
+        var dependencies = new List<HeifDependencyFacts>((int)native.DependencyCount);
+        for (int i = 0; i < native.DependencyCount; i++)
+        {
+            string dependencyType = ReadFixedUtf8String(native.DependencyItemTypes + (i * 8), 8);
+            dependencies.Add(new HeifDependencyFacts
+            {
+                ItemId = native.DependencyItemIds[i],
+                ItemType = dependencyType,
+                ByteOffset = checked((long)native.DependencyOffsets[i]),
+                ByteLength = checked((long)native.DependencyLengths[i])
+            });
+        }
+        return new AuxiliaryMediaFacts
+        {
+            IsPresent = native.IsPresent != 0,
+            Container = (ImageContainer)native.Container,
+            Representation = (AuxiliaryRepresentation)native.Representation,
+            Ownership = (AuxiliaryOwnership)native.Ownership,
+            ItemId = native.ItemId,
+            ByteOffset = checked((long)native.FileRange.Offset),
+            ByteLength = checked((long)native.FileRange.Length),
+            Relationship = relationship,
+            StableIdentity = stableIdentity,
+            Semantic = semantic,
+            OwnerIdentity = ownerIdentity,
+            Sha256 = sha256,
+            Codec = (AuxiliaryCodec)native.Codec,
+            SourceIndex = native.SourceIndex,
+            ItemType = itemType,
+            GraphComplete = (native.GraphFlags & 0x1u) != 0,
+            Dependencies = dependencies
+        };
+    }
+
+    private static unsafe PreservationCarrier MapCarrier(NativePreservationCarrierFacts native)
+    {
+        if (native.StructSize < (uint)sizeof(NativePreservationCarrierFacts))
+        {
+            throw new SourceInspectionException(
+                SourceInspectionFailureCategory.Ambiguous,
+                SourceInspectionStage.Container,
+                NativeRuntime.FoundationCapability,
+                "Native preservation carrier facts have an incompatible struct_size.");
+        }
+
+        string stableIdentity = ReadFixedUtf8String(native.StableIdentity, 96);
+        string semantic = ReadFixedUtf8String(native.Semantic, 96);
+        string ownerIdentity = ReadFixedUtf8String(native.OwnerIdentity, 96);
+        string relationship = ReadFixedUtf8String(native.Relationship, 96);
+        string sourceSha256 = ReadFixedSha256(native.Sha256);
+        if (native.IsPresent == 0 || native.Kind == (int)PreservationCarrierKind.Unknown ||
+            native.ArtifactRole < (int)MediaArtifactKind.PrimaryImage ||
+            native.ArtifactRole > (int)MediaArtifactKind.SourceContainer ||
+            native.SourceIndex is < 0 or > 1 || native.FileRange.Length == 0 ||
+            string.IsNullOrWhiteSpace(stableIdentity) || string.IsNullOrWhiteSpace(semantic) ||
+            string.IsNullOrWhiteSpace(ownerIdentity) || string.IsNullOrWhiteSpace(relationship) ||
+            string.IsNullOrWhiteSpace(sourceSha256))
+        {
+            throw new SourceInspectionException(
+                SourceInspectionFailureCategory.Ambiguous,
+                SourceInspectionStage.Container,
+                NativeRuntime.FoundationCapability,
+                "Native preservation carrier facts are incomplete or inconsistent.");
+        }
+
+        return new PreservationCarrier
+        {
+            ArtifactRole = (MediaArtifactKind)native.ArtifactRole,
+            StableIdentity = stableIdentity,
+            Semantic = semantic,
+            OwnerIdentity = ownerIdentity,
+            Relationship = relationship,
+            SourceSha256 = sourceSha256,
+            Kind = (PreservationCarrierKind)native.Kind,
+            SourceIndex = native.SourceIndex,
+            SourceOffset = checked((long)native.FileRange.Offset),
+            SourceLength = checked((long)native.FileRange.Length),
+            ImageContainer = (ImageContainer)native.Container,
+            Codec = (AuxiliaryCodec)native.Codec,
+            Representation = AuxiliaryRepresentation.Embedded,
+            Ownership = AuxiliaryOwnership.Primary,
+            Outcome = PreservationOutcome.Preserved
+        };
+    }
+
+    private static unsafe string ReadFixedSha256(byte* ptr)
+    {
+        bool allZero = true;
+        for (int i = 0; i < 32; i++)
+        {
+            if (ptr[i] != 0) { allZero = false; break; }
+        }
+        return allZero ? string.Empty : Convert.ToHexString(new ReadOnlySpan<byte>(ptr, 32));
+    }
+
+    private static unsafe GainMapFacts MapGainMap(
+        NativeGainMapItemFacts native,
+        IReadOnlyList<AuxiliaryMediaFacts> auxiliaryItems)
+    {
+        if (native.StructSize < (uint)sizeof(NativeGainMapItemFacts) ||
+            native.AuxiliaryIndex >= (uint)auxiliaryItems.Count)
+        {
+            throw new SourceInspectionException(
+                SourceInspectionFailureCategory.Ambiguous,
+                SourceInspectionStage.Container,
+                NativeRuntime.FoundationCapability,
+                "Native GainMap facts do not identify a unique auxiliary entry.");
+        }
+
+        var auxiliary = auxiliaryItems[(int)native.AuxiliaryIndex];
+        string relationship;
+        byte* pRelationship = native.Relationship;
+        relationship = ReadFixedUtf8String(pRelationship, 64);
+
+        if (!auxiliary.IsPresent ||
+            auxiliary.Container != (ImageContainer)native.Container ||
+            auxiliary.Representation != (AuxiliaryRepresentation)native.Representation ||
+            auxiliary.Ownership != (AuxiliaryOwnership)native.Ownership ||
+            native.OwnerArtifactRole != (native.Ownership == (int)AuxiliaryOwnership.Primary
+                ? (int)MediaArtifactKind.PrimaryImage
+                : (int)MediaArtifactKind.AuxiliaryItem) ||
+            auxiliary.ItemId != native.ItemId ||
+            auxiliary.ByteOffset != checked((long)native.FileRange.Offset) ||
+            auxiliary.ByteLength != checked((long)native.FileRange.Length) ||
+            !string.Equals(auxiliary.Relationship, relationship, StringComparison.Ordinal))
+        {
+            throw new SourceInspectionException(
+                SourceInspectionFailureCategory.Ambiguous,
+                SourceInspectionStage.Container,
+                NativeRuntime.FoundationCapability,
+                "Native GainMap facts are not bound to the referenced auxiliary entry.");
+        }
+
+        return new GainMapFacts
+        {
+            IsPresent = true,
+            Container = (ImageContainer)native.Container,
+            Representation = (AuxiliaryRepresentation)native.Representation,
+            Ownership = (AuxiliaryOwnership)native.Ownership,
+            OwnerArtifactRole = (MediaArtifactKind)native.OwnerArtifactRole,
+            AuxiliaryIndex = native.AuxiliaryIndex,
+            ItemId = native.ItemId,
+            ByteOffset = checked((long)native.FileRange.Offset),
+            ByteLength = checked((long)native.FileRange.Length),
+            Relationship = relationship
+        };
+    }
+
+    internal static unsafe string ReadFixedUtf8String(byte* ptr, int maxLen)
+    {
+        int len = 0;
+        while (len < maxLen && ptr[len] != 0) len++;
+        return len > 0 ? Encoding.UTF8.GetString(ptr, len) : string.Empty;
+    }
+
+    private static VideoFacts MapFromNativeVideoFacts(in NativeVideoItemFacts native)
+    {
+        return new VideoFacts
+        {
+            IsPresent = native.IsPresent != 0,
+            Container = (VideoContainer)native.Container,
+            Codec = (VideoCodec)native.Codec,
+            Width = native.Width,
+            Height = native.Height,
+            RotationDegrees = native.RotationDegrees,
+            DurationSeconds = native.DurationSeconds,
+            Fps = native.Fps,
+            HasAudio = native.HasAudio != 0,
+            ByteOffset = (long)native.FileRange.Offset,
+            ByteLength = (long)native.FileRange.Length,
+            SourceIndex = native.SourceIndex
+        };
+    }
+
+    internal static unsafe NativeSourceMediaFacts MapToNativeFacts(SourceMediaFacts facts)
+    {
+        AuxiliaryFactsValidator.Validate(facts);
+
+        var native = new NativeSourceMediaFacts
+        {
+            StructSize = checked((uint)sizeof(NativeSourceMediaFacts)),
+            Protocol = (int)facts.Protocol,
+            PrimaryImage = new NativeImageItemFacts
+            {
+                StructSize = checked((uint)sizeof(NativeImageItemFacts)),
+                IsPresent = facts.PrimaryImage.IsPresent ? 1 : 0,
+                Container = (int)facts.PrimaryImage.Container,
+                Width = facts.PrimaryImage.Width,
+                Height = facts.PrimaryImage.Height,
+                FileRange = new NativeMediaRange
+                {
+                    Offset = (ulong)facts.PrimaryImage.ByteOffset,
+                    Length = (ulong)facts.PrimaryImage.ByteLength
+                }
+            }
+        };
+
+        if (string.IsNullOrWhiteSpace(facts.PrimarySha256))
+        {
+            throw new LivePhotoBox.Media.Extraction.ExtractionException(
+                LivePhotoBox.Media.Extraction.ExtractionFailureCategory.InvalidFacts,
+                "Primary source snapshot SHA-256 is required and cannot be empty.");
+        }
+
+        byte[] primSha;
+        try
+        {
+            primSha = Convert.FromHexString(facts.PrimarySha256.Trim());
+        }
+        catch (FormatException ex)
+        {
+            throw new LivePhotoBox.Media.Extraction.ExtractionException(
+                LivePhotoBox.Media.Extraction.ExtractionFailureCategory.InvalidFacts,
+                $"Primary source snapshot SHA-256 is malformed: '{facts.PrimarySha256}'.",
+                innerException: ex);
+        }
+
+        if (primSha.Length != 32)
+        {
+            throw new LivePhotoBox.Media.Extraction.ExtractionException(
+                LivePhotoBox.Media.Extraction.ExtractionFailureCategory.InvalidFacts,
+                $"Primary source snapshot SHA-256 must be 32 bytes (64 hex characters), got {primSha.Length} bytes.");
+        }
+
+        bool primIsAllZero = true;
+        for (int i = 0; i < 32; i++)
+        {
+            if (primSha[i] != 0) { primIsAllZero = false; break; }
+        }
+        if (primIsAllZero)
+        {
+            throw new LivePhotoBox.Media.Extraction.ExtractionException(
+                LivePhotoBox.Media.Extraction.ExtractionFailureCategory.InvalidFacts,
+                "Primary source snapshot SHA-256 cannot be all zeroes.");
+        }
+
+        for (int i = 0; i < 32; i++)
+        {
+            native.PrimarySha256[i] = primSha[i];
+        }
+
+        bool requiresSecondary =
+            facts.MotionVideo is { IsPresent: true, SourceIndex: 1 } ||
+            facts.AuxiliaryItems.Any(item => item.IsPresent && item.SourceIndex == 1);
+        if (requiresSecondary && string.IsNullOrWhiteSpace(facts.SecondarySha256))
+        {
+            throw new LivePhotoBox.Media.Extraction.ExtractionException(
+                LivePhotoBox.Media.Extraction.ExtractionFailureCategory.InvalidFacts,
+                "Secondary source snapshot SHA-256 is required when an inspected relationship resides in secondary source.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(facts.SecondarySha256))
+        {
+            byte[] secSha;
+            try
+            {
+                secSha = Convert.FromHexString(facts.SecondarySha256.Trim());
+            }
+            catch (FormatException ex)
+            {
+                throw new LivePhotoBox.Media.Extraction.ExtractionException(
+                    LivePhotoBox.Media.Extraction.ExtractionFailureCategory.InvalidFacts,
+                    $"Secondary source snapshot SHA-256 is malformed: '{facts.SecondarySha256}'.",
+                    innerException: ex);
+            }
+
+            if (secSha.Length != 32)
+            {
+                throw new LivePhotoBox.Media.Extraction.ExtractionException(
+                    LivePhotoBox.Media.Extraction.ExtractionFailureCategory.InvalidFacts,
+                    $"Secondary source snapshot SHA-256 must be 32 bytes (64 hex characters), got {secSha.Length} bytes.");
+            }
+
+            bool secIsAllZero = true;
+            for (int i = 0; i < 32; i++)
+            {
+                if (secSha[i] != 0) { secIsAllZero = false; break; }
+            }
+            if (secIsAllZero)
+            {
+                throw new LivePhotoBox.Media.Extraction.ExtractionException(
+                    LivePhotoBox.Media.Extraction.ExtractionFailureCategory.InvalidFacts,
+                    "Secondary source snapshot SHA-256 cannot be all zeroes.");
+            }
+
+            native.HasSecondarySource = 1;
+            for (int i = 0; i < 32; i++)
+            {
+                native.SecondarySha256[i] = secSha[i];
+            }
+        }
+
+        if (!string.IsNullOrEmpty(facts.PairingIdentifier))
+        {
+            byte[] idBytes = Encoding.UTF8.GetBytes(facts.PairingIdentifier);
+            int copyLen = Math.Min(idBytes.Length, 127);
+            for (int i = 0; i < copyLen; i++)
+            {
+                native.PairingIdentifier[i] = idBytes[i];
+            }
+            native.PairingIdentifier[copyLen] = 0;
+        }
+
+        native.MotionVideo.StructSize = checked((uint)sizeof(NativeVideoItemFacts));
+        if (facts.MotionVideo != null)
+        {
+            native.MotionVideo = new NativeVideoItemFacts
+            {
+                StructSize = checked((uint)sizeof(NativeVideoItemFacts)),
+                IsPresent = facts.MotionVideo.IsPresent ? 1 : 0,
+                Container = (int)facts.MotionVideo.Container,
+                Codec = (int)facts.MotionVideo.Codec,
+                Width = facts.MotionVideo.Width,
+                Height = facts.MotionVideo.Height,
+                RotationDegrees = facts.MotionVideo.RotationDegrees,
+                DurationSeconds = facts.MotionVideo.DurationSeconds,
+                Fps = facts.MotionVideo.Fps,
+                HasAudio = facts.MotionVideo.HasAudio ? 1 : 0,
+                FileRange = new NativeMediaRange
+                {
+                    Offset = (ulong)facts.MotionVideo.ByteOffset,
+                    Length = (ulong)facts.MotionVideo.ByteLength
+                },
+                SourceIndex = facts.MotionVideo.SourceIndex
+            };
+        }
+
+        native.GainMap.StructSize = checked((uint)sizeof(NativeGainMapItemFacts));
+        if (facts.AuxiliaryItems.Count > NativeRuntime.MaxAuxiliaryItems)
+        {
+            throw new LivePhotoBox.Media.Extraction.ExtractionException(
+                LivePhotoBox.Media.Extraction.ExtractionFailureCategory.InvalidFacts,
+                $"Auxiliary item count exceeds the native ABI capacity of {NativeRuntime.MaxAuxiliaryItems}.");
+        }
+
+        native.AuxiliaryCount = (uint)facts.AuxiliaryItems.Count;
+        for (int i = 0; i < facts.AuxiliaryItems.Count; i++)
+        {
+            NativeAuxiliaryItemFacts auxiliary = MapToNativeAuxiliary(facts.AuxiliaryItems[i], i);
+            switch (i)
+            {
+                case 0: native.Auxiliary0 = auxiliary; break;
+                case 1: native.Auxiliary1 = auxiliary; break;
+                case 2: native.Auxiliary2 = auxiliary; break;
+                case 3: native.Auxiliary3 = auxiliary; break;
+                case 4: native.Auxiliary4 = auxiliary; break;
+                case 5: native.Auxiliary5 = auxiliary; break;
+                case 6: native.Auxiliary6 = auxiliary; break;
+                case 7: native.Auxiliary7 = auxiliary; break;
+            }
+        }
+
+        if (facts.PreservationCarriers.Count > NativeRuntime.MaxAuxiliaryItems)
+        {
+            throw new LivePhotoBox.Media.Extraction.ExtractionException(
+                LivePhotoBox.Media.Extraction.ExtractionFailureCategory.InvalidFacts,
+                $"Preservation carrier count exceeds the native ABI capacity of {NativeRuntime.MaxAuxiliaryItems}.");
+        }
+
+        native.PreservationCarrierCount = (uint)facts.PreservationCarriers.Count;
+        for (int i = 0; i < facts.PreservationCarriers.Count; i++)
+        {
+            NativePreservationCarrierFacts carrier = MapToNativeCarrier(facts.PreservationCarriers[i]);
+            switch (i)
+            {
+                case 0: native.Carrier0 = carrier; break;
+                case 1: native.Carrier1 = carrier; break;
+                case 2: native.Carrier2 = carrier; break;
+                case 3: native.Carrier3 = carrier; break;
+                case 4: native.Carrier4 = carrier; break;
+                case 5: native.Carrier5 = carrier; break;
+                case 6: native.Carrier6 = carrier; break;
+                case 7: native.Carrier7 = carrier; break;
+            }
+        }
+
+        if (facts.GainMap != null)
+        {
+            if (!facts.GainMap.IsPresent ||
+                facts.GainMap.AuxiliaryIndex >= (uint)facts.AuxiliaryItems.Count)
+            {
+                throw new LivePhotoBox.Media.Extraction.ExtractionException(
+                    LivePhotoBox.Media.Extraction.ExtractionFailureCategory.InvalidFacts,
+                    "GainMap facts must reference one unique auxiliary item.");
+            }
+
+            var auxiliary = facts.AuxiliaryItems[(int)facts.GainMap.AuxiliaryIndex];
+            if (!IsGainMapBindingConsistent(facts.GainMap, auxiliary))
+            {
+                throw new LivePhotoBox.Media.Extraction.ExtractionException(
+                    LivePhotoBox.Media.Extraction.ExtractionFailureCategory.InvalidFacts,
+                    "GainMap facts do not match their referenced auxiliary item.");
+            }
+
+            native.GainMap = new NativeGainMapItemFacts
+            {
+                StructSize = checked((uint)sizeof(NativeGainMapItemFacts)),
+                IsPresent = 1,
+                Container = (int)facts.GainMap.Container,
+                Representation = (int)facts.GainMap.Representation,
+                Ownership = (int)facts.GainMap.Ownership,
+                OwnerArtifactRole = (int)facts.GainMap.OwnerArtifactRole,
+                AuxiliaryIndex = facts.GainMap.AuxiliaryIndex,
+                ItemId = facts.GainMap.ItemId,
+                FileRange = new NativeMediaRange
+                {
+                    Offset = (ulong)facts.GainMap.ByteOffset,
+                    Length = (ulong)facts.GainMap.ByteLength
+                }
+            };
+            byte* pRelationship = native.GainMap.Relationship;
+            byte[] relationship = Encoding.UTF8.GetBytes(facts.GainMap.Relationship ?? string.Empty);
+            int copyLength = Math.Min(relationship.Length, 63);
+            for (int i = 0; i < copyLength; i++) pRelationship[i] = relationship[i];
+            pRelationship[copyLength] = 0;
+        }
+
+        native.Timing = new NativeTimingFacts
+        {
+            StructSize = checked((uint)sizeof(NativeTimingFacts)),
+            CoverTimestampUs = facts.Timing.CoverTimestampUs,
+            PrimaryTimestampUs = facts.Timing.PrimaryTimestampUs,
+            CoverFrameIndex = facts.Timing.CoverFrameIndex,
+            TotalFrames = facts.Timing.TotalFrames
+        };
+
+        native.ProtocolTailRange = new NativeMediaRange
+        {
+            Offset = facts.ProtocolTailOffset < 0 ? 0UL : (ulong)facts.ProtocolTailOffset,
+            Length = facts.ProtocolTailLength < 0 ? 0UL : (ulong)facts.ProtocolTailLength
+        };
+
+        return native;
+    }
+
+    private static unsafe NativeAuxiliaryItemFacts MapToNativeAuxiliary(AuxiliaryMediaFacts facts, int sourceIndex)
+    {
+        var native = new NativeAuxiliaryItemFacts
+        {
+            StructSize = checked((uint)sizeof(NativeAuxiliaryItemFacts)),
+            IsPresent = facts.IsPresent ? 1 : 0,
+            Container = (int)facts.Container,
+            Representation = (int)facts.Representation,
+            Ownership = (int)facts.Ownership,
+            ItemId = facts.ItemId,
+            FileRange = new NativeMediaRange
+            {
+                Offset = (ulong)facts.ByteOffset,
+                Length = (ulong)facts.ByteLength
+            },
+            Codec = (int)facts.Codec,
+            SourceIndex = facts.SourceIndex
+        };
+        byte* pRelationship = native.Relationship;
+        byte[] relationship = Encoding.UTF8.GetBytes(facts.Relationship ?? string.Empty);
+        int copyLength = Math.Min(relationship.Length, 63);
+        for (int i = 0; i < copyLength; i++) pRelationship[i] = relationship[i];
+        pRelationship[copyLength] = 0;
+
+        byte[] stableIdentity = Encoding.UTF8.GetBytes(facts.StableIdentity);
+        byte* pStable = native.StableIdentity;
+        copyLength = Math.Min(stableIdentity.Length, 95);
+        for (int i = 0; i < copyLength; i++) pStable[i] = stableIdentity[i];
+        pStable[copyLength] = 0;
+
+        byte[] ownerIdentity = Encoding.UTF8.GetBytes(facts.OwnerIdentity);
+        byte* pOwner = native.OwnerIdentity;
+        copyLength = Math.Min(ownerIdentity.Length, 95);
+        for (int i = 0; i < copyLength; i++) pOwner[i] = ownerIdentity[i];
+        pOwner[copyLength] = 0;
+
+        byte[] semantic = Encoding.UTF8.GetBytes(facts.Semantic);
+        byte* pSemantic = native.Semantic;
+        copyLength = Math.Min(semantic.Length, 63);
+        for (int i = 0; i < copyLength; i++) pSemantic[i] = semantic[i];
+        pSemantic[copyLength] = 0;
+
+        byte[] sha = Convert.FromHexString(facts.Sha256);
+        if (sha.Length != 32) throw new ArgumentException("Auxiliary SHA-256 must be 32 bytes.", nameof(facts));
+        for (int i = 0; i < 32; i++) native.Sha256[i] = sha[i];
+        CopyUtf8(native.ItemType, facts.ItemType ?? string.Empty, 8);
+        if (facts.Dependencies.Count > NativeRuntime.MaxHeifDependencies)
+        {
+            throw new ArgumentException(
+                $"HEIF dependency count exceeds the native ABI capacity of {NativeRuntime.MaxHeifDependencies}.",
+                nameof(facts));
+        }
+        native.GraphFlags = facts.GraphComplete ? 0x1u : 0u;
+        native.DependencyCount = (uint)facts.Dependencies.Count;
+        for (int i = 0; i < facts.Dependencies.Count; i++)
+        {
+            HeifDependencyFacts dependency = facts.Dependencies[i];
+            if (dependency.ItemId == 0 || dependency.ByteOffset < 0 || dependency.ByteLength <= 0)
+            {
+                throw new ArgumentException("HEIF dependencies must have positive item ids and ranges.", nameof(facts));
+            }
+            native.DependencyItemIds[i] = dependency.ItemId;
+            native.DependencyOffsets[i] = (ulong)dependency.ByteOffset;
+            native.DependencyLengths[i] = (ulong)dependency.ByteLength;
+            CopyUtf8(native.DependencyItemTypes + (i * 8), dependency.ItemType ?? string.Empty, 8);
+        }
+        return native;
+    }
+
+    private static unsafe NativePreservationCarrierFacts MapToNativeCarrier(PreservationCarrier carrier)
+    {
+        var native = new NativePreservationCarrierFacts
+        {
+            StructSize = checked((uint)sizeof(NativePreservationCarrierFacts)),
+            IsPresent = 1,
+            Kind = (int)carrier.Kind,
+            SourceIndex = carrier.SourceIndex,
+            ArtifactRole = (int)carrier.ArtifactRole,
+            Container = (int)carrier.ImageContainer,
+            Codec = (int)carrier.Codec,
+            FileRange = new NativeMediaRange
+            {
+                Offset = (ulong)carrier.SourceOffset,
+                Length = (ulong)carrier.SourceLength
+            }
+        };
+
+        CopyUtf8(native.StableIdentity, carrier.StableIdentity, 96);
+        CopyUtf8(native.OwnerIdentity, carrier.OwnerIdentity, 96);
+        CopyUtf8(native.Relationship, carrier.Relationship, 96);
+        CopyUtf8(native.Semantic, carrier.Semantic, 96);
+        if (!string.IsNullOrWhiteSpace(carrier.SourceSha256))
+        {
+            byte[] sha = Convert.FromHexString(carrier.SourceSha256);
+            if (sha.Length != 32) throw new ArgumentException("Preservation carrier SHA-256 must be 32 bytes.", nameof(carrier));
+            for (int i = 0; i < 32; i++) native.Sha256[i] = sha[i];
+        }
+        return native;
+    }
+
+    private static unsafe void CopyUtf8(byte* destination, string value, int capacity)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(value ?? string.Empty);
+        int copyLength = Math.Min(bytes.Length, capacity - 1);
+        for (int i = 0; i < copyLength; i++) destination[i] = bytes[i];
+        destination[copyLength] = 0;
+    }
+
+    private static bool IsGainMapBindingConsistent(GainMapFacts gainMap, AuxiliaryMediaFacts auxiliary)
+        => auxiliary.IsPresent &&
+           gainMap.OwnerArtifactRole == (gainMap.Ownership == AuxiliaryOwnership.Primary
+               ? MediaArtifactKind.PrimaryImage
+               : MediaArtifactKind.AuxiliaryItem) &&
+           auxiliary.Container == gainMap.Container &&
+           auxiliary.Representation == gainMap.Representation &&
+           auxiliary.Ownership == gainMap.Ownership &&
+           auxiliary.ItemId == gainMap.ItemId &&
+           auxiliary.ByteOffset == gainMap.ByteOffset &&
+           auxiliary.ByteLength == gainMap.ByteLength &&
+           string.Equals(auxiliary.Relationship, gainMap.Relationship, StringComparison.Ordinal);
+
+    internal sealed record PreservationObservationAttempt(PreservationObservation? Observation,Exception? Failure);
+
+    public static async Task<PreservationObservation> CapturePreservationObservationAsync(string mediaPath,
+        SourceProtocol protocol,ImageContainer container,CancellationToken cancellationToken=default)
+    {
+        var attempt=await TryCapturePreservationObservationAsync(mediaPath,protocol,container,cancellationToken).ConfigureAwait(false);
+        if(attempt.Failure is { } failure)System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        return attempt.Observation!;
+    }
+
+    internal static Task<PreservationObservationAttempt> TryCapturePreservationObservationAsync(string mediaPath,
+        SourceProtocol protocol,ImageContainer container,CancellationToken cancellationToken=default)
+        => Task.Run(() =>
+        {
+            if(cancellationToken.IsCancellationRequested)return new PreservationObservationAttempt(null,new OperationCanceledException(cancellationToken));
+            if(!File.Exists(mediaPath))return new PreservationObservationAttempt(null,new FileNotFoundException("Preservation target media file not found.",mediaPath));
+            using var ctx=NativeContext.Create(cancellationToken);
+            var native=new NativePreservationObservation { StructSize=checked((uint)Marshal.SizeOf<NativePreservationObservation>()) };
+            NativeResult result=NativeMethods.lpb_capture_preservation_observation(ctx.Handle,mediaPath,(int)protocol,(int)container,ref native);
+            return result==NativeResult.Ok ? new PreservationObservationAttempt(PreservationObservation.FromNative(in native),null)
+                : new PreservationObservationAttempt(null,ctx.CreateFailure(result));
+        },CancellationToken.None);
+
+    internal static IReadOnlyList<NativePreservationVerdict> VerifyPreservation(
+        PreservationObservation preImage,
+        PreservationObservation postImage,
+        PreservationObservation? preVideo,
+        PreservationObservation? postVideo,
+        SourceProtocol protocol,
+        DetachedGainMapVerificationState detachedGainMapState,
+        out bool allPassed,
+        CancellationToken cancellationToken = default, bool strict = true)
+    {
+        ArgumentNullException.ThrowIfNull(preImage);
+        ArgumentNullException.ThrowIfNull(postImage);
+        if(cancellationToken.IsCancellationRequested)
+        {
+            allPassed=false;
+            if(strict)throw new OperationCanceledException(cancellationToken);
+            return Array.Empty<NativePreservationVerdict>();
+        }
+
+        using var ctx = NativeContext.Create(cancellationToken);
+        var preNative = new NativePreservationObservation();
+        preImage.ToNative(ref preNative);
+
+        var postNative = new NativePreservationObservation();
+        postImage.ToNative(ref postNative);
+
+        if (preVideo != null)
+        {
+            preNative.Flags |= 0x00000080u; // LPB_POBS_HAS_VIDEO_MDAT
+            preNative.VideoMdatSha256 = preVideo.VideoMdatSha256 ?? "";
+        }
+
+        if (postVideo != null)
+        {
+            postNative.Flags |= 0x00000080u; // LPB_POBS_HAS_VIDEO_MDAT
+            postNative.VideoMdatSha256 = postVideo.VideoMdatSha256 ?? "";
+        }
+
+        var verdicts = new NativePreservationVerdict[16];
+        NativeResult res = NativeMethods.lpb_verify_preservation(
+            ctx.Handle,
+            ref preNative,
+            ref postNative,
+            (int)protocol,
+            (uint)detachedGainMapState,
+            verdicts,
+            (nuint)verdicts.Length,
+            out nuint outCount,
+            out byte outOverallPassed);
+
+        if(res!=NativeResult.Ok)
+        {
+            allPassed=false;
+            if(strict)ctx.ThrowIfFailed(res);
+            return Array.Empty<NativePreservationVerdict>();
+        }
+        allPassed = outOverallPassed != 0;
+
+        int count = Math.Min((int)outCount, verdicts.Length);
+        var result = new NativePreservationVerdict[count];
+        Array.Copy(verdicts, result, count);
+        return result;
+    }
+}

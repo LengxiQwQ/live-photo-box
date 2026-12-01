@@ -1,4 +1,5 @@
 #include "media/target_validator.h"
+#include "media/target_validator_common.h"
 #include "media/jpeg_observation.h"
 #include "media/xmp_observation.h"
 #include "media/target_writer.h"
@@ -16,39 +17,9 @@ static_assert(sizeof(lpb_target_validation_request_v1)==64);
 static_assert(sizeof(lpb_target_validation_result_v1)==176);
 static_assert(offsetof(lpb_target_validation_result_v1,observed_sha256)==144);
 namespace {
-lpb_result cancelled(lpb_context* context) {
- const auto result=lpb_context_check_cancelled(context);if(result!=LPB_RESULT_OK)return result;
- std::scoped_lock lock(context->lifetime_mutex);return context->destroy_requested?LPB_RESULT_CANCELLED:LPB_RESULT_OK;
-}
-struct reader_adapter {
- lpb_context* context;const lpb_target_reader_v1& source;lpb_result error{LPB_RESULT_OK};
- static bool read(void* user,uint64_t offset,std::span<uint8_t> bytes) noexcept {
-  auto& self=*static_cast<reader_adapter*>(user);
-  if(self.error!=LPB_RESULT_OK)return false;
-  if(offset>self.source.byte_length||bytes.size()>self.source.byte_length-offset){self.error=LPB_RESULT_INVALID_ARGUMENT;return false;}
-  try {
-   while(!bytes.empty()) {
-    self.error=cancelled(self.context);if(self.error!=LPB_RESULT_OK)return false;
-    const uint32_t count=static_cast<uint32_t>(std::min<size_t>(bytes.size(),1024*1024));uint32_t got=0;
-    {lpb_writer_callback_frame callback(self.context);self.error=self.source.read_at(self.source.user,offset,bytes.data(),count,&got);}
-    if(self.error!=LPB_RESULT_OK)return false;
-    if(got!=count){self.error=LPB_RESULT_INTERNAL_ERROR;return false;}
-    self.error=cancelled(self.context);if(self.error!=LPB_RESULT_OK)return false;
-    bytes=bytes.subspan(count);offset+=count;
-   }
-   return true;
-  }catch(...){self.error=LPB_RESULT_INTERNAL_ERROR;return false;}
- }
- lpb::random_access_reader view(){return {source.byte_length,this,read};}
-};
-struct slice_reader {
- lpb::random_access_reader parent;uint64_t start,length;
- static bool read(void* user,uint64_t at,std::span<uint8_t> out) noexcept {
-  auto& s=*static_cast<slice_reader*>(user);
-  return at<=s.length&&out.size()<=s.length-at&&s.parent.read_exact(s.start+at,out);
- }
- lpb::random_access_reader view(){return {length,this,read};}
-};
+using lpb::media::target_reader_adapter;
+using lpb::media::target_slice_reader;
+using lpb::media::target_validator_check_cancelled;
 }
 lpb_result LPB_CALL lpb_target_validate_v1(lpb_context* context,const lpb_target_validation_request_v1* request,
  const lpb_target_reader_v1* reader,lpb_target_validation_result_v1* output) {
@@ -73,18 +44,14 @@ lpb_result LPB_CALL lpb_target_validate_v1(lpb_context* context,const lpb_target
   if((request->target_profile!=1&&request->target_profile!=2)||request->target_version!=1||request->media_format>1||
    request->member_count!=1||request->member_index||request->artifact_role||request->expected_auxiliary_count)
     return reject(4,1,13,true);
-  reader_adapter adapter{context,*reader};const auto full=adapter.view();
+  target_reader_adapter adapter{context,*reader};const auto full=adapter.view();
   const auto read_failure=[&](){
    if(adapter.error==LPB_RESULT_OK)return false;
    output->structural_status=0;output->generic_media_status=0;output->failure_category=adapter.error==LPB_RESULT_CANCELLED?6U:5U;
    output->failure_stage=2;output->rule_id=2;return true;
   };
-  lpb::crypto::sha256_ctx hash;std::array<uint8_t,65536> bytes{};
-  for(uint64_t at=0;at<full.length;){const size_t n=static_cast<size_t>(std::min<uint64_t>(bytes.size(),full.length-at));
-   if(!full.read_exact(at,std::span<uint8_t>(bytes.data(),n))){read_failure();return adapter.error;}
-   hash.update(bytes.data(),n);at+=n;
-  }
-  hash.finalize(output->observed_sha256);output->observed_byte_length=full.length;
+  if(!lpb::media::target_hash_range(full,0,full.length,output->observed_sha256)){read_failure();return adapter.error;}
+  output->observed_byte_length=full.length;
   lpb::media::jpeg_observation jpeg;lpb::media::jpeg_observation_failure jpeg_failure{};uint64_t bad=0;
   if(!lpb::media::observe_jpeg(full,jpeg,jpeg_failure,bad,{true,true,true})) {
    if(read_failure())return adapter.error;output->failure_byte_offset=bad;
@@ -127,7 +94,7 @@ lpb_result LPB_CALL lpb_target_validate_v1(lpb_context* context,const lpb_target
   video_length=video.length;
   }
   output->video_offset=full.length-video_length;output->video_length=video_length;
-  slice_reader video_slice{full,output->video_offset,video_length};const auto video_reader=video_slice.view();
+  target_slice_reader video_slice{full,output->video_offset,video_length};const auto video_reader=video_slice.view();
   lpb::media::target_video_observation observed_video;
   lpb::media::target_video_diagnostic diagnostic;
   if(!lpb::media::observe_target_video(video_reader,request->media_format==0,observed_video,diagnostic)) {
@@ -156,7 +123,7 @@ lpb_result LPB_CALL lpb_target_validate_v1(lpb_context* context,const lpb_target
     stamp>=sample.normalized_time_100ns&&stamp-sample.normalized_time_100ns<sample.duration_100ns)found=true;
    if(!found)return reject(2,6,12);
   }else if(xmp.cover_us!=-1)return reject(2,6,12);
-  const auto cancellation=cancelled(context);if(cancellation!=LPB_RESULT_OK){output->failure_category=6;output->failure_stage=2;return cancellation;}
+  const auto cancellation=target_validator_check_cancelled(context);if(cancellation!=LPB_RESULT_OK){output->failure_category=6;output->failure_stage=2;return cancellation;}
   output->generic_media_status=1;output->structural_status=1;output->observed_target_profile=request->target_profile;output->observed_target_version=1;output->observed_media_format=request->media_format;
   return LPB_RESULT_OK;
  }catch(...){reject(9,2,2);return LPB_RESULT_INTERNAL_ERROR;}

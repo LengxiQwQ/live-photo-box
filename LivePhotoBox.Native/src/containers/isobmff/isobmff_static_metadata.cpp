@@ -1,0 +1,738 @@
+#include "containers/isobmff/isobmff_transplant_internal.h"
+
+namespace lpb::media {
+
+using namespace isobmff_detail;
+
+namespace isobmff_detail {
+bool children_of(std::span<const uint8_t> data, size_t begin, size_t end, static_boxes& boxes) {
+    boxes.clear();
+    while (begin < end) {
+        isobmff_box_header box{};
+        if (!try_read_box_header(data.data(), begin, end, box)) return false;
+        boxes.push_back(box);
+        begin += box.size;
+    }
+    return begin == end;
+}
+
+bool offset_free_meta(std::span<const uint8_t> data, const isobmff_box_header& meta) {
+    size_t begin = meta.start + meta.header_size;
+    const size_t end = meta.start + meta.size;
+    if (end - begin < 8U) return false;
+    // ISO FullBox versus the documented QuickTime direct-child form.
+    if (read_u32(data.data() + begin) == 0U) begin += 4U;
+    static_boxes children;
+    if (!children_of(data, begin, end, children)) return false;
+    const isobmff_box_header *handler = nullptr, *keys = nullptr, *items = nullptr;
+    for (const auto& box : children) {
+        if (box_type(data, box.start, "hdlr") && handler == nullptr) handler = &box;
+        else if (box_type(data, box.start, "keys") && keys == nullptr) keys = &box;
+        else if (box_type(data, box.start, "ilst") && items == nullptr) items = &box;
+        else if((box_type(data,box.start,"free")||box_type(data,box.start,"skip"))&&
+            read_u32(data.data()+box.start)!=0U&&
+            std::all_of(data.begin()+box.start+box.header_size,data.begin()+box.start+box.size,
+                [](uint8_t value){return value==0U;}))continue;
+        else return false; // Includes iloc/iinf/external references and shadows.
+    }
+    if (handler == nullptr || items == nullptr || handler->size < handler->header_size + 24U) return false;
+    const size_t hb = handler->start + handler->header_size;
+    if (read_u32(data.data() + hb) != 0U) return false;
+    const bool mdta = std::memcmp(data.data() + hb + 8U, "mdta", 4U) == 0;
+    const bool mdir = std::memcmp(data.data() + hb + 8U, "mdir", 4U) == 0;
+    if (!mdta && !mdir) return false;
+    uint32_t key_count = 0U;
+    if (mdta) {
+        if (keys == nullptr || keys->size < keys->header_size + 8U) return false;
+        size_t kb = keys->start + keys->header_size;
+        if (read_u32(data.data() + kb) != 0U) return false;
+        key_count = read_u32(data.data() + kb + 4U);
+        kb += 8U;
+        const size_t ke = keys->start + keys->size;
+        if (key_count > (ke - kb) / 9U) return false;
+        std::vector<std::string_view> names;
+        for (uint32_t i = 0U; i < key_count; ++i) {
+            if (ke - kb < 9U) return false;
+            const size_t length = read_u32(data.data() + kb);
+            if (length < 9U || length > ke - kb || std::memcmp(data.data() + kb + 4U, "mdta", 4U) != 0) return false;
+            const std::string_view name(reinterpret_cast<const char*>(data.data() + kb + 8U), length - 8U);
+            if (std::find(names.begin(), names.end(), name) != names.end()) return false;
+            names.push_back(name);
+            kb += length;
+        }
+        if (kb != ke) return false;
+    } else if (keys != nullptr) return false;
+    static_boxes entries;
+    if (!children_of(data, items->start + items->header_size, items->start + items->size, entries)) return false;
+    std::vector<uint32_t> identifiers;
+    for (const auto& entry : entries) {
+        const uint32_t id = read_u32(data.data() + entry.start + 4U);
+        if (std::find(identifiers.begin(), identifiers.end(), id) != identifiers.end()) return false;
+        identifiers.push_back(id);
+        if (mdta && (id == 0U || id > key_count)) return false;
+        if (mdir && (box_type(data,entry.start,"----")||box_type(data,entry.start,"meta")||
+            box_type(data,entry.start,"keys")||box_type(data,entry.start,"ilst")||box_type(data,entry.start,"hdlr"))) return false;
+        static_boxes values;
+        if (!children_of(data, entry.start + entry.header_size, entry.start + entry.size, values) || values.size()!=1) return false;
+        for (const auto& value : values) {
+            if (!box_type(data, value.start, "data") || value.size < value.header_size + 8U || data[value.start+value.header_size]!=0) return false;
+        }
+    }
+    return true;
+}
+
+bool copy_inline_user_data(std::span<const uint8_t> data,const isobmff_box_header& box) {
+    if(read_u32(data.data()+box.start)==0U)return false;
+    const size_t begin=box.start+box.header_size,end=box.start+box.size;
+    if(box_type(data,box.start,"SDLN"))
+        return end-begin==8U&&std::memcmp(data.data()+begin,"SEQ_PLAY",8U)==0;
+    if(box_type(data,box.start,"smrd"))
+        return end-begin==8U&&std::memcmp(data.data()+begin,"TRUEBLUE",8U)==0;
+    if(!box_type(data,box.start,"smta")||end-begin<12U||read_u32(data.data()+begin)!=0U)return false;
+    static_boxes fields;
+    if(!children_of(data,begin+4U,end,fields)||fields.size()!=1U)return false;
+    const auto& model=fields.front();
+    if(!box_type(data,model.start,"mdln")||read_u32(data.data()+model.start)==0U||
+        model.size<=model.header_size||model.size-model.header_size>256U)return false;
+    return std::all_of(data.begin()+model.start+model.header_size,data.begin()+model.start+model.size,
+        [](uint8_t value){return value>=0x20U&&value<=0x7eU;});
+}
+
+bool offset_free_static(std::span<const uint8_t> data, const isobmff_box_header& box,bool original_copy) {
+    if(box_type(data,box.start,"gnre")) {
+        return original_copy&&read_u32(data.data()+box.start)!=0U&&
+            copy_inline_scene_metadata(data.subspan(box.start+box.header_size,box.size-box.header_size));
+    }
+    if (box_type(data, box.start, "lpex")) {
+        // Observed OPPO inline extension with no matrix/reference payload.
+        // Only this closed grammar is mapped, byte-for-byte; richer versions,
+        // duplicate fields, unknown JSON or transformation matrices fail closed.
+        const std::string_view text(reinterpret_cast<const char*>(data.data() + box.start + box.header_size),
+            box.size - box.header_size);
+        if(original_copy&&read_u32(data.data()+box.start)!=0U&&copy_inline_transform_metadata(text))return true;
+        constexpr std::string_view prefix = "LivePhotoExtension{\"coverFramePts\":";
+        constexpr std::string_view suffix = ",\"desc\":\"OppoMotionVideoExt\",\"matrixCount\":0,\"version\":0,\"videoOrientation\":0}";
+        if (!text.starts_with(prefix) || !text.ends_with(suffix) || text.size() <= prefix.size() + suffix.size()) return false;
+        const auto number = text.substr(prefix.size(), text.size() - prefix.size() - suffix.size());
+        if (number.size() > 18U || (number.size() > 1U && number[0] == '0')) return false;
+        return std::all_of(number.begin(), number.end(), [](char c) { return c >= '0' && c <= '9'; });
+    }
+    if (box_type(data, box.start, "meta")) return offset_free_meta(data, box);
+    static_boxes children;
+    if (!children_of(data, box.start + box.header_size, box.start + box.size, children)) return false;
+    if (box_type(data, box.start, "tapt")) {
+        if (children.size() != 3U) return false;
+        const char* types[] = {"clef", "prof", "enof"};
+        for (size_t i = 0U; i < 3U; ++i) {
+            const auto& child = children[i];
+            if (!box_type(data, child.start, types[i]) || child.size != child.header_size + 12U ||
+                read_u32(data.data() + child.start + child.header_size) != 0U) return false;
+        }
+        return true;
+    }
+    if (!box_type(data, box.start, "udta")) return false;
+    std::vector<uint32_t> types;
+    for (const auto& child : children) {
+        const uint32_t type = read_u32(data.data() + child.start + 4U);
+        if (std::find(types.begin(), types.end(), type) != types.end()) return false;
+        types.push_back(type);
+        if (box_type(data, child.start, "meta")) {
+            if (!offset_free_meta(data, child)) return false;
+        } else if (box_type(data, child.start, "loci")) {
+            // ISO location information: inline strings and fixed-point values,
+            // without item/chunk/external references. MOV muxers can derive it
+            // from a source QuickTime location tag.
+            size_t p = child.start + child.header_size;
+            const size_t end = child.start + child.size;
+            if (end - p < 7U || read_u32(data.data() + p) != 0U) return false;
+            const uint16_t language = static_cast<uint16_t>((data[p + 4U] << 8U) | data[p + 5U]);
+            if ((language & 0x8000U) != 0U) return false;
+            for (const unsigned shift : {10U, 5U, 0U}) {
+                const unsigned letter = (language >> shift) & 31U;
+                if (letter < 1U || letter > 26U) return false;
+            }
+            p += 6U; // FullBox and packed language.
+            const auto string_end = [&]() {
+                while (p < end && data[p] != 0U) ++p;
+                if (p == end) return false;
+                ++p; return true;
+            };
+            if (!string_end() || end - p < 13U || data[p] > 2U) return false;
+            p += 13U; // Role, longitude, latitude, altitude.
+            if (!string_end() || !string_end() || p != end) return false;
+        } else if (box_type(data, child.start, "Xtra")) {
+            // MF emits an empty Windows Media Xtra placeholder in udta.
+            // A populated Xtra graph remains unsupported; do not infer that
+            // arbitrary vendor payloads are offset-free from their box type.
+            if (child.size != child.header_size) return false;
+        } else if ((type >> 24U) != 0xA9U&&!(original_copy&&copy_inline_user_data(data,child))) return false;
+    }
+    return true;
+}
+
+bool same_metadata_key(std::span<const uint8_t> a, const isobmff_box_header& x,
+    std::span<const uint8_t> b, const isobmff_box_header& y) {
+    if (std::memcmp(a.data() + x.start + 4U, b.data() + y.start + 4U, 4U) != 0) return false;
+    if (!box_type(a, x.start, "uuid")) return true;
+    return x.size >= x.header_size + 16U && y.size >= y.header_size + 16U &&
+        std::memcmp(a.data() + x.start + x.header_size, b.data() + y.start + y.header_size, 16U) == 0;
+}
+
+bool static_inventory(std::span<const uint8_t> data, size_t begin, size_t end,
+    bool video, static_boxes& inventory, bool top, bool movie, bool original_copy) {
+    static_boxes children;
+    inventory.clear();
+    if (!children_of(data, begin, end, children)) return false;
+    for (const auto& box : children) {
+        const bool uuid = box_type(data, box.start, "uuid");
+        if (top && !uuid) {
+            // These are regenerated/copied container scaffolding. Reference
+            // indexes such as sidx/mfra cannot be silently omitted/rebased.
+            if (!box_type(data, box.start, "ftyp") && !box_type(data, box.start, "moov") &&
+                !box_type(data, box.start, "mdat") && !box_type(data, box.start, "free") &&
+                !box_type(data, box.start, "skip") && !box_type(data, box.start, "wide")) return false;
+            continue;
+        }
+        if (!uuid && !(movie && (box_type(data, box.start, "lpex")||box_type(data,box.start,"gnre"))) && !box_type(data, box.start, "meta") && !box_type(data, box.start, "udta") &&
+            !(video && box_type(data, box.start, "tapt"))) {
+            const bool scaffold = box_type(data, box.start, "free") || box_type(data, box.start, "skip") ||
+                (movie ? box_type(data, box.start, "mvhd") || box_type(data, box.start, "trak") :
+                    box_type(data, box.start, "tkhd") || box_type(data, box.start, "edts") ||
+                    box_type(data, box.start, "mdia"));
+            // A/V tref and unknown graph-bearing children require an explicit
+            // relocation contract. Do not silently ignore them as scaffolding.
+            if (!scaffold) return false;
+            continue;
+        }
+        if (uuid ? box.size < box.header_size + 16U : !offset_free_static(data, box,original_copy)) return false;
+        // An implicit-to-EOF box cannot be safely relocated/appended.
+        if (read_u32(data.data() + box.start) == 0U) return false;
+        for (const auto& prior : inventory) {
+            if (same_metadata_key(data, prior, data, box)) return false;
+        }
+        inventory.push_back(box);
+    }
+    return true;
+}
+
+const track_record* unique_video(const file_record& file) {
+    const track_record* result = nullptr;
+    for (const auto& track : file.tracks) {
+        if (std::memcmp(track.handler, "vide", 4U) != 0) continue;
+        if (result != nullptr) return nullptr;
+        result = &track;
+    }
+    return result;
+}
+
+bool hdr_static_inventory(std::span<const uint8_t> data, const track_record& video, static_boxes& found) {
+    found.clear();
+    isobmff_box_header stsd{};size_t stsd_start = 0U;
+    if (!unique_child(data, video.stbl_start, video.stbl_end, "stsd", stsd, stsd_start) ||
+        stsd.size < stsd.header_size + 8U) return false;
+    const size_t body = stsd.start + stsd.header_size;
+    if (read_u32(data.data() + body + 4U) != 1U) return false;
+    isobmff_box_header entry{};
+    if (!try_read_box_header(data.data(), body + 8U, stsd.start + stsd.size, entry) ||
+        entry.start + entry.size != stsd.start + stsd.size || entry.size < entry.header_size + 78U) return false;
+    size_t p = entry.start + entry.header_size + 78U;
+    const size_t end = entry.start + entry.size;
+    while (p < end) {
+        if (end - p == 4U && read_u32(data.data() + p) == 0U) break;
+        isobmff_box_header child{};
+        if (!try_read_box_header(data.data(), p, end, child)) return false;
+        const bool mastering = box_type(data, p, "mdcv"), light = box_type(data, p, "clli");
+        const bool vivid = box_type(data, p, "cuvv");
+        const bool aperture = box_type(data, p, "clap"), aspect = box_type(data, p, "pasp"), field = box_type(data, p, "fiel");
+        if (mastering || light || vivid || aperture || aspect || field) {
+            const size_t payload = mastering ? 24U : light ? 4U : vivid ? 22U : aperture ? 32U : aspect ? 8U : 2U;
+            if (child.size != child.header_size + payload) return false;
+            const uint8_t* values = data.data() + child.start + child.header_size;
+            if (vivid) {
+                // Frozen Huawei configuration observed in the actual HEVC
+                // sample. It contains no location references. Unknown Vivid
+                // configurations are not inferred from the box type alone.
+                constexpr std::array<uint8_t, 22> configuration{0, 1, 0, 4, 0, 5};
+                if ((!box_type(data, entry.start, "hvc1") && !box_type(data, entry.start, "hev1")) ||
+                    std::memcmp(values, configuration.data(), configuration.size()) != 0) return false;
+            }
+            if (aperture && (read_u32(values) == 0U || read_u32(values + 4U) == 0U ||
+                read_u32(values + 8U) == 0U || read_u32(values + 12U) == 0U ||
+                read_u32(values + 20U) == 0U || read_u32(values + 28U) == 0U)) return false;
+            if (aspect && (read_u32(values) == 0U || read_u32(values + 4U) == 0U)) return false;
+            // Current codec paths encode progressive frames. Copying an
+            // interlaced declaration onto them would be a semantic lie.
+            if (field && (values[0] != 1U || values[1] != 0U)) return false;
+            for (const auto& prior : found)
+                if (std::memcmp(data.data() + prior.start + 4U, data.data() + p + 4U, 4U) == 0) return false;
+            found.push_back(child);
+        }
+        p += child.size;
+    }
+    return true;
+}
+
+bool same_static(std::span<const uint8_t> source, const static_boxes& a,
+    std::span<const uint8_t> target, const static_boxes& b) {
+    for (const auto& box : a) {
+        const isobmff_box_header* found = nullptr;
+        for (const auto& candidate : b) {
+            if (same_metadata_key(source, box, target, candidate)) found = &candidate;
+        }
+        if (found == nullptr || found->size != box.size ||
+            std::memcmp(source.data() + box.start, target.data() + found->start, box.size) != 0) return false;
+    }
+    return true;
+}
+
+bool geometry_box(std::span<const uint8_t> data, size_t start) {
+    return box_type(data, start, "clap") || box_type(data, start, "pasp") || box_type(data, start, "fiel") ||
+        box_type(data, start, "cuvv");
+}
+
+bool replace_child_bytes(std::span<const uint8_t> data, const isobmff_box_header& parent,
+    const isobmff_box_header& child, std::span<const uint8_t> replacement, std::vector<uint8_t>& result) {
+    if (child.start < parent.start + parent.header_size || child.start + child.size > parent.start + parent.size) return false;
+    result.assign(data.begin() + parent.start, data.begin() + child.start);
+    result.insert(result.end(), replacement.begin(), replacement.end());
+    result.insert(result.end(), data.begin() + child.start + child.size, data.begin() + parent.start + parent.size);
+    if (parent.header_size == 16U) write_u64(result.data() + 8U, result.size());
+    else {
+        if (result.size() > UINT32_MAX) return false;
+        write_u32(result.data(), static_cast<uint32_t>(result.size()));
+    }
+    return true;
+}
+
+bool extract_validated_clap_dimensions(std::span<const uint8_t> source, const track_record& video,
+    const static_boxes& hdr_boxes, uint32_t& aperture_w, uint32_t& aperture_h) {
+    aperture_w = 0U; aperture_h = 0U;
+    isobmff_box_header sd{}, se{};
+    size_t start = 0U;
+    if (!unique_child(source, video.stbl_start, video.stbl_end, "stsd", sd, start) ||
+        sd.size < sd.header_size + 8U ||
+        read_u32(source.data() + sd.start + sd.header_size + 4U) != 1U ||
+        !try_read_box_header(source.data(), sd.start + sd.header_size + 8U, sd.start + sd.size, se) ||
+        se.size < se.header_size + 78U) return false;
+    const uint16_t sw = (static_cast<uint16_t>(source[se.start + se.header_size + 24U]) << 8) | source[se.start + se.header_size + 25U];
+    const uint16_t sh = (static_cast<uint16_t>(source[se.start + se.header_size + 26U]) << 8) | source[se.start + se.header_size + 27U];
+    for (const auto& box : hdr_boxes) {
+        if (!box_type(source, box.start, "clap") || box.size != box.header_size + 32U) continue;
+        const uint8_t* a = source.data() + box.start + box.header_size;
+        const uint32_t wn = read_u32(a), wd = read_u32(a + 4U);
+        const uint32_t hn = read_u32(a + 8U), hd = read_u32(a + 12U);
+        const uint32_t xd = read_u32(a + 20U), yd = read_u32(a + 28U);
+        if (wd == 0U || hd == 0U || xd == 0U || yd == 0U || wn % wd != 0U || hn % hd != 0U) return false;
+        const uint32_t aw = wn / wd, ah = hn / hd;
+        if (aw == 0U || ah == 0U || aw > sw || ah > sh) return false;
+        const int64_t lx = static_cast<int64_t>(sw - aw) * xd +
+            2 * static_cast<int64_t>(static_cast<int32_t>(read_u32(a + 16U)));
+        const int64_t ty = static_cast<int64_t>(sh - ah) * yd +
+            2 * static_cast<int64_t>(static_cast<int32_t>(read_u32(a + 24U)));
+        const int64_t dx = 2 * static_cast<int64_t>(xd), dy = 2 * static_cast<int64_t>(yd);
+        if (lx < 0 || ty < 0 || lx % dx != 0 || ty % dy != 0 ||
+            lx / dx > static_cast<int64_t>(sw - aw) || ty / dy > static_cast<int64_t>(sh - ah)) return false;
+        aperture_w = aw; aperture_h = ah;
+        return true;
+    }
+    return false;
+}
+
+bool preserve_visual_geometry(std::span<const uint8_t> source, const track_record& input,
+    std::span<const uint8_t> stage, const track_record& target, std::vector<uint8_t>& result,
+    bool remove_aperture) {
+    static_boxes metadata;
+    if (!hdr_static_inventory(source, input, metadata)) return false;
+    const auto visual_entry = [](std::span<const uint8_t> data, const track_record& track,
+        isobmff_box_header& description, isobmff_box_header& entry) {
+        size_t start = 0U;
+        return unique_child(data, track.stbl_start, track.stbl_end, "stsd", description, start) &&
+            description.size >= description.header_size + 8U &&
+            read_u32(data.data() + description.start + description.header_size + 4U) == 1U &&
+            try_read_box_header(data.data(), description.start + description.header_size + 8U,
+                description.start + description.size, entry) && entry.size >= entry.header_size + 78U;
+    };
+    isobmff_box_header sd{}, se{}, td{}, te{};
+    if (!visual_entry(source, input, sd, se) || !visual_entry(stage, target, td, te)) return false;
+    // Exact coded dimensions (or transposed when rotated) are a prerequisite for copying source geometry.
+    // When retiring a validated clean aperture after pixel crop, the exact integer aperture dimensions are also accepted.
+    const uint16_t sw = (static_cast<uint16_t>(source[se.start + se.header_size + 24U]) << 8) | source[se.start + se.header_size + 25U];
+    const uint16_t sh = (static_cast<uint16_t>(source[se.start + se.header_size + 26U]) << 8) | source[se.start + se.header_size + 27U];
+    const uint16_t tw = (static_cast<uint16_t>(stage[te.start + te.header_size + 24U]) << 8) | stage[te.start + te.header_size + 25U];
+    const uint16_t th = (static_cast<uint16_t>(stage[te.start + te.header_size + 26U]) << 8) | stage[te.start + te.header_size + 27U];
+    bool dimensions_match = (sw == tw && sh == th) || (sw == th && sh == tw);
+    if (!dimensions_match && remove_aperture) {
+        uint32_t aw = 0U, ah = 0U;
+        if (extract_validated_clap_dimensions(source, input, metadata, aw, ah)) {
+            dimensions_match = (aw == tw && ah == th) || (aw == th && ah == tw);
+        }
+    }
+    if (!dimensions_match) return false;
+    std::vector<uint8_t> entry(stage.begin() + te.start, stage.begin() + te.start + te.header_size + 78U);
+    size_t p = te.start + te.header_size + 78U;
+    const size_t end = te.start + te.size;
+    while (p < end) {
+        if (end - p == 4U && read_u32(stage.data() + p) == 0U) break;
+        isobmff_box_header child{};
+        if (!try_read_box_header(stage.data(), p, end, child)) return false;
+        if (!geometry_box(stage, p)) entry.insert(entry.end(), stage.begin() + p, stage.begin() + p + child.size);
+        p += child.size;
+    }
+    for (const auto& box : metadata) if (geometry_box(source, box.start) &&
+        !(remove_aperture && box_type(source,box.start,"clap")))
+        entry.insert(entry.end(), source.begin() + box.start, source.begin() + box.start + box.size);
+    if (te.header_size == 16U) write_u64(entry.data() + 8U, entry.size());
+    else { if (entry.size() > UINT32_MAX) return false; write_u32(entry.data(), static_cast<uint32_t>(entry.size())); }
+    std::vector<uint8_t> child, parent;
+    if (!replace_child_bytes(stage, td, te, entry, child)) return false;
+    isobmff_box_header stbl{}, minf{}, mdia{}, trak{};
+    size_t start = 0U;
+    if (!try_read_box_header(stage.data(), target.start, target.end, trak) ||
+        !unique_child(stage, target.start + trak.header_size, target.end, "mdia", mdia, start) ||
+        !unique_child(stage, mdia.start + mdia.header_size, mdia.start + mdia.size, "minf", minf, start) ||
+        !unique_child(stage, minf.start + minf.header_size, minf.start + minf.size, "stbl", stbl, start)) return false;
+    if (!replace_child_bytes(stage, stbl, td, child, parent)) return false;
+    child.swap(parent);
+    if (!replace_child_bytes(stage, minf, stbl, child, parent)) return false;
+    child.swap(parent);
+    if (!replace_child_bytes(stage, mdia, minf, child, parent)) return false;
+    child.swap(parent);
+    return replace_child_bytes(stage, trak, mdia, child, result);
+}
+
+bool rewrite_static_parent(std::span<const uint8_t> source, const static_boxes& original,
+    std::span<const uint8_t> target, size_t start, size_t end,
+    const track_record* video, const std::vector<uint8_t>* rewritten_video,
+    std::vector<uint8_t>& result, const track_record* audio,
+    const std::vector<uint8_t>* rewritten_audio) {
+    if (end - start < 8U || read_u32(target.data() + start) != end - start) return false;
+    static_boxes children;
+    if (!children_of(target, start + 8U, end, children)) return false;
+    result.assign(target.begin() + start, target.begin() + start + 8U);
+    std::vector<bool> used(original.size(), false);
+    for (const auto& child : children) {
+        if (audio != nullptr && child.start == audio->start) {
+            result.insert(result.end(), rewritten_audio->begin(), rewritten_audio->end());
+            continue;
+        }
+        if (video != nullptr && child.start == video->start) {
+            result.insert(result.end(), rewritten_video->begin(), rewritten_video->end());
+            continue;
+        }
+        size_t match = original.size();
+        for (size_t i = 0U; i < original.size(); ++i) {
+            if (same_metadata_key(source, original[i], target, child)) match = i;
+        }
+        if (match != original.size()) {
+            if (used[match]) return false;
+            used[match] = true;
+            const auto& box = original[match];
+            result.insert(result.end(), source.begin() + box.start, source.begin() + box.start + box.size);
+        } else {
+            const bool foreign_meta = box_type(target, child.start, "udta") ||
+                box_type(target, child.start, "meta") ||
+                box_type(target, child.start, "uuid") ||
+                box_type(target, child.start, "lpex") ||
+                box_type(target, child.start, "gnre");
+            if (!foreign_meta) {
+                result.insert(result.end(), target.begin() + child.start, target.begin() + child.start + child.size);
+            }
+        }
+    }
+    for (size_t i = 0U; i < original.size(); ++i) {
+        if (!used[i]) {
+            const auto& box = original[i];
+            result.insert(result.end(), source.begin() + box.start, source.begin() + box.start + box.size);
+        }
+    }
+    if (result.size() > UINT32_MAX) return false;
+    write_u32(result.data(), static_cast<uint32_t>(result.size()));
+    return true;
+}
+} // namespace isobmff_detail
+
+bool capture_isobmff_static_metadata_evidence(std::span<const uint8_t> source,
+    std::span<const uint8_t> output, isobmff_static_metadata_evidence& evidence,
+    std::span<const isobmff_media_data_range> source_mdats,
+    std::span<const isobmff_media_data_range> output_mdats, const char** rejection_reason,
+    bool auxiliary_copy, bool inspect_copy_only_movie_metadata, bool aperture_retired) noexcept {
+    evidence = {};
+    const auto reason = [&](const char* value) { if (rejection_reason != nullptr) *rejection_reason = value; };
+    reason("container hierarchy/sample tables");
+    try {
+        file_record input{}, target{};
+        if (!parse_file(source, input, source_mdats) || !parse_file(output, target, output_mdats)) return false;
+        reason("MEBX track hierarchy/references");
+        std::vector<track_record*> source_mebx, output_mebx;
+        track_record *source_video = nullptr, *output_video = nullptr;
+        if (!inspect_mebx_tracks(source, input, source_mebx, source_video) ||
+            !inspect_mebx_tracks(output, target, output_mebx, output_video)) return false;
+        const auto* a = unique_video(input); const auto* b = unique_video(target);
+        if (a == nullptr || b == nullptr) return false;
+        bool av = false, bv = false;
+        const auto* aa = unique_audio(input, av); const auto* ba = unique_audio(target, bv);
+        if (!av || !bv || (aa == nullptr) != (ba == nullptr)) return false;
+        std::array<static_boxes, 4> s{}, t{};
+        static_boxes sh, th;
+        reason("scoped static metadata/media-tree classification");
+        if (!scoped_inventory(source, input, s,auxiliary_copy,rejection_reason,inspect_copy_only_movie_metadata) ||
+            !scoped_inventory(output, target, t,auxiliary_copy,rejection_reason,inspect_copy_only_movie_metadata)) return false;
+        if(auxiliary_copy) {
+            std::vector<track_record*> sa,ta;
+            if(!copy_additional_tracks(source,input,sa)||!copy_additional_tracks(output,target,ta)||sa.size()!=ta.size()||
+                input.tracks.size()!=target.tracks.size()||!same_copy_track_graph(source,input,output,target))return false;
+            for(size_t i=0;i<input.tracks.size();++i)
+                if(input.tracks[i].track_id!=target.tracks[i].track_id||
+                    std::memcmp(input.tracks[i].handler,target.tracks[i].handler,4U)!=0)return false;
+        }
+        reason("visual geometry/HDR descriptor classification");
+        if (!hdr_static_inventory(source, *a, sh) || !hdr_static_inventory(output, *b, th)) return false;
+        uint32_t clap_w = 0U, clap_h = 0U;
+        const bool has_clap_dims = aperture_retired && extract_validated_clap_dimensions(source, *a, sh, clap_w, clap_h);
+        uint32_t pasp_h = 0U, pasp_v = 0U;
+        for (const auto& box : sh) {
+            if (box_type(source, box.start, "pasp") && box.size == box.header_size + 8U) {
+                pasp_h = read_u32(source.data() + box.start + box.header_size);
+                pasp_v = read_u32(source.data() + box.start + box.header_size + 4U);
+                break;
+            }
+        }
+        if (aperture_retired) {
+            if (std::any_of(th.begin(), th.end(), [&](const auto& box) { return box_type(output, box.start, "clap"); }))
+                return false;
+            sh.erase(std::remove_if(sh.begin(), sh.end(), [&](const auto& box) { return box_type(source, box.start, "clap"); }), sh.end());
+        }
+        if (sh.size() != th.size() || !same_static(source, sh, output, th)) return false;
+        reason("scoped metadata byte comparison");
+        lpb::crypto::sha256_ctx source_hash, output_hash;
+        for (uint8_t scope = 0U; scope < 5U; ++scope) {
+            const auto& original = scope == 4U ? sh : s[scope];
+            const auto& actual = scope == 4U ? th : t[scope];
+            if (!same_static(source, original, output, actual)) return false;
+            for (const auto& box : original) {
+                const auto it = std::find_if(actual.begin(), actual.end(), [&](const auto& candidate) {
+                    return same_metadata_key(source, box, output, candidate);
+                });
+                if (it == actual.end()) return false;
+                source_hash.update(&scope, 1U); output_hash.update(&scope, 1U);
+                source_hash.update(source.data() + box.start, box.size);
+                output_hash.update(output.data() + it->start, it->size);
+                ++evidence.box_count;
+                if (box_type(source, box.start, "uuid")) ++evidence.opaque_count;
+                if (scope == 3U) ++evidence.audio_count;
+            }
+        }
+        reason("movie/track/media header metadata comparison");
+        header_projections source_headers{}, output_headers{};
+        if (!capture_header_metadata(source, input, source_headers) || !capture_header_metadata(output, target, output_headers)) return false;
+        for (uint8_t index = 0U; index < source_headers.size(); ++index) {
+            if (source_headers[index].empty()) continue;
+            if (has_clap_dims && index == 1U &&
+                source_headers[1].size() == 104U && output_headers[1].size() == 104U) {
+                const uint32_t out_w = read_u32(output_headers[1].data() + 96U);
+                const uint32_t out_h = read_u32(output_headers[1].data() + 100U);
+                const uint32_t src_w = read_u32(source_headers[1].data() + 96U);
+                const uint32_t src_h = read_u32(source_headers[1].data() + 100U);
+                const uint32_t aw_fp = clap_w << 16U;
+                const uint32_t ah_fp = clap_h << 16U;
+                const bool matches_source = (out_w == src_w && out_h == src_h);
+                bool matches_clap = (out_w == aw_fp && out_h == ah_fp) || (out_w == ah_fp && out_h == aw_fp);
+                if (!matches_clap && pasp_h != 0U && pasp_v != 0U) {
+                    const auto pasp_match = [&](uint32_t w, uint32_t h) {
+                        const uint64_t exact_fp = (static_cast<uint64_t>(w) << 16U) * pasp_h / pasp_v;
+                        const uint64_t int_fp = ((static_cast<uint64_t>(w) * pasp_h) / pasp_v) << 16U;
+                        return out_h == (h << 16U) && (static_cast<uint64_t>(out_w) == exact_fp || static_cast<uint64_t>(out_w) == int_fp);
+                    };
+                    matches_clap = pasp_match(clap_w, clap_h) || pasp_match(clap_h, clap_w);
+                }
+                if (!matches_source && !matches_clap) {
+                    reason("video tkhd display dimensions do not match source or validated clap aperture");
+                    return false;
+                }
+                if (matches_clap) {
+                    write_u32(source_headers[1].data() + 96U, out_w);
+                    write_u32(source_headers[1].data() + 100U, out_h);
+                }
+            }
+            if (source_headers[index] != output_headers[index]) {
+                reason("movie/track/media header metadata differs");
+                return false;
+            }
+            const uint8_t scope = static_cast<uint8_t>(5U + index);
+            source_hash.update(&scope, 1U); output_hash.update(&scope, 1U);
+            source_hash.update(source_headers[index].data(), source_headers[index].size());
+            output_hash.update(output_headers[index].data(), output_headers[index].size());
+            ++evidence.box_count;
+            if (index >= 5U) ++evidence.audio_count;
+        }
+        source_hash.finalize(evidence.source_sha256);
+        output_hash.finalize(evidence.output_sha256);
+        reason(nullptr);
+        return std::memcmp(evidence.source_sha256, evidence.output_sha256, 32U) == 0;
+    } catch (...) { evidence = {}; return false; }
+}
+
+bool validate_isobmff_static_metadata(std::span<const uint8_t> source,
+    std::span<const uint8_t> output, bool aperture_retired) noexcept {
+    isobmff_static_metadata_evidence evidence{};
+    return capture_isobmff_static_metadata_evidence(source, output, evidence, {}, {}, nullptr, false, false, aperture_retired);
+}
+
+bool map_isobmff_handler_names(std::span<const uint8_t> source, std::span<const uint8_t> target,
+    std::vector<uint8_t>& output, std::span<const isobmff_media_data_range> source_mdats,
+    std::span<const isobmff_media_data_range> target_mdats) noexcept {
+    output.clear();
+    try {
+        file_record before{}, after{};
+        if (!parse_file(source, before, source_mdats) || !parse_file(target, after, target_mdats)) return false;
+        output.assign(target.begin(), target.end());
+        if (!patch_handler_names(source, before, output, after, false,true)) { output.clear(); return false; }
+        return true;
+    } catch (...) { output.clear(); return false; }
+}
+
+bool supports_isobmff_color_conversion_geometry(std::span<const uint8_t> source) noexcept {
+    try {
+        file_record input{};
+        if (!parse_file(source, input)) return false;
+        const auto* video = unique_video(input);
+        if (!video) return false;
+        isobmff_box_header track{};
+        static_boxes children;
+        if (!try_read_box_header(source.data(), video->start, video->end, track) ||
+            !children_of(source, video->start + track.header_size, video->end, children)) return false;
+        return std::none_of(children.begin(), children.end(), [&](const auto& child) {
+            return box_type(source, child.start, "tapt");
+        });
+    } catch (...) { return false; }
+}
+
+bool remove_isobmff_clean_aperture(std::span<const uint8_t> stage, std::vector<uint8_t>& output) noexcept {
+    output.clear();
+    try {
+        file_record target{};
+        if(!parse_file(stage,target)||target.moov_header_size!=8) return false;
+        const auto* video=unique_video(target);
+        if(!video) return false;
+        std::vector<uint8_t> track,movie;
+        isobmff_box_header moov{}, video_trak{};
+        if(!try_read_box_header(stage.data(),target.moov_start,target.moov_end,moov)||
+            !try_read_box_header(stage.data(),video->start,video->end,video_trak)||
+            !preserve_visual_geometry(stage,*video,stage,*video,track,true)||
+            !replace_child_bytes(stage,moov,video_trak,track,movie)) return false;
+        const int64_t delta=int64_t(movie.size())-int64_t(target.moov_end-target.moov_start);
+        if(delta&&!shift_chunk_offsets(movie,0,target.moov_end,delta)) return false;
+        output.insert(output.end(),stage.begin(),stage.begin()+target.moov_start);
+        output.insert(output.end(),movie.begin(),movie.end());
+        output.insert(output.end(),stage.begin()+target.moov_end,stage.end());
+        file_record final{};static_boxes before,after;
+        if(!parse_file(output,final)) return false;
+        const auto* actual=unique_video(final);
+        if(!actual||!hdr_static_inventory(stage,*video,before)||!hdr_static_inventory(output,*actual,after)) return false;
+        before.erase(std::remove_if(before.begin(),before.end(),[&](const auto& b){return box_type(stage,b.start,"clap");}),before.end());
+        return before.size()==after.size() && same_static(stage,before,output,after);
+    }catch(...){output.clear();return false;}
+}
+
+bool preserve_isobmff_copy_display_geometry(std::span<const uint8_t> source,
+    std::span<const uint8_t> stage, std::vector<uint8_t>& output, bool& changed) noexcept {
+    output.clear();changed=false;
+    try {
+        file_record input{},target{};
+        if(!parse_file(source,input)||!parse_file(stage,target)||target.moov_header_size!=8U)return false;
+        const auto* original=unique_video(input);const auto* actual=unique_video(target);
+        if(!original||!actual)return false;
+        std::vector<uint8_t> track,movie;
+        isobmff_box_header moov{}, video_trak{};
+        if(!try_read_box_header(stage.data(),target.moov_start,target.moov_end,moov)||
+            !try_read_box_header(stage.data(),actual->start,actual->end,video_trak)||
+            !preserve_visual_geometry(source,*original,stage,*actual,track)||
+            !replace_child_bytes(stage,moov,video_trak,track,movie))return false;
+        const int64_t delta=int64_t(movie.size())-int64_t(target.moov_end-target.moov_start);
+        if(delta&&!shift_chunk_offsets(movie,0U,target.moov_end,delta))return false;
+        output.insert(output.end(),stage.begin(),stage.begin()+target.moov_start);
+        output.insert(output.end(),movie.begin(),movie.end());
+        output.insert(output.end(),stage.begin()+target.moov_end,stage.end());
+        file_record final{};static_boxes before,after;
+        if(!parse_file(output,final))return false;
+        const auto* video=unique_video(final);
+        if(!video||!hdr_static_inventory(source,*original,before)||!hdr_static_inventory(output,*video,after))return false;
+        before.erase(std::remove_if(before.begin(),before.end(),[&](const auto& b){return !geometry_box(source,b.start);}),before.end());
+        after.erase(std::remove_if(after.begin(),after.end(),[&](const auto& b){return !geometry_box(output,b.start);}),after.end());
+        if(before.size()!=after.size()||!same_static(source,before,output,after))return false;
+        changed=output.size()!=stage.size()||!std::equal(output.begin(),output.end(),stage.begin());return true;
+    } catch(...){output.clear();changed=false;return false;}
+}
+
+bool preserve_isobmff_static_metadata(std::span<const uint8_t> source,
+    std::span<const uint8_t> stage, std::vector<uint8_t>& output, bool& changed,
+    const char** reason, bool remove_aperture) noexcept {
+    output.clear(); changed = false;
+    const auto fail = [&](const char* msg) { if (reason) *reason = msg; return false; };
+    try {
+        file_record input{}, target{};
+        if (!parse_file(source, input)) return fail("parse_file source");
+        if (!parse_file(stage, target)) return fail("parse_file stage");
+        if (target.moov_header_size != 8U) return fail("stage moov_header_size != 8");
+        const auto* a = unique_video(input); const auto* b = unique_video(target);
+        bool av = false, bv = false;
+        const auto* aa = unique_audio(input, av); const auto* ba = unique_audio(target, bv);
+        if (!av) return fail("audio input invalid");
+        if (!bv) return fail("audio stage invalid");
+        if (a == nullptr) return fail("video input null");
+        if (b == nullptr) return fail("video stage null");
+        if ((aa == nullptr) != (ba == nullptr)) return fail("audio track presence mismatch");
+        std::array<static_boxes, 4> s{}, t{};
+        if (!scoped_inventory(source, input, s, false, reason)) return fail("scoped_inventory source");
+        if (!scoped_inventory(stage, target, t, false, reason)) return fail("scoped_inventory stage");
+        // Rebuild tracks first, then substitute both into one movie rewrite.
+        std::vector<uint8_t> video, audio, movie, geometry_track, mapped;
+        isobmff_box_header original{}, actual{};
+        if (!preserve_visual_geometry(source, *a, stage, *b, geometry_track, remove_aperture)) return fail("preserve_visual_geometry");
+        if (!try_read_box_header(source.data(), a->start, a->end, original)) return fail("try_read_box_header a");
+        if (!try_read_box_header(geometry_track.data(), 0U, geometry_track.size(), actual)) return fail("try_read_box_header geometry_track");
+        if (!map_header_parent(source, original, geometry_track, actual, mapped, nullptr, remove_aperture)) return fail("map_header_parent video");
+        if (!rewrite_static_parent(source, s[2], mapped, 0U, mapped.size(), nullptr, nullptr, video)) return fail("rewrite_static_parent video");
+        if (aa != nullptr) {
+            if (!try_read_box_header(source.data(), aa->start, aa->end, original)) return fail("try_read_box_header aa");
+            if (!try_read_box_header(stage.data(), ba->start, ba->end, actual)) return fail("try_read_box_header ba");
+            if (!map_header_parent(source, original, stage, actual, mapped)) return fail("map_header_parent audio");
+            if (!rewrite_static_parent(source, s[3], mapped, 0U, mapped.size(), nullptr, nullptr, audio)) return fail("rewrite_static_parent audio");
+        }
+        if (!rewrite_static_parent(source, s[1], stage, target.moov_start, target.moov_end,
+                b, &video, movie, ba, ba == nullptr ? nullptr : &audio)) return fail("rewrite_static_parent moov");
+        if (!try_read_box_header(source.data(), input.moov_start, input.moov_end, original)) return fail("try_read_box_header input moov");
+        if (!try_read_box_header(movie.data(), 0U, movie.size(), actual)) return fail("try_read_box_header actual moov");
+        const char* mhp_err = nullptr; if (!map_header_parent(source, original, movie, actual, mapped, &mhp_err)) { if (reason) *reason = mhp_err ? mhp_err : "map_header_parent movie"; return false; }
+        movie.swap(mapped);
+        const int64_t delta = static_cast<int64_t>(movie.size()) - static_cast<int64_t>(target.moov_end - target.moov_start);
+        if (delta != 0 && !shift_chunk_offsets(movie, 0U, target.moov_end, delta)) return fail("shift_chunk_offsets");
+        std::vector<uint8_t> result;
+        result.insert(result.end(), stage.begin(), stage.begin() + target.moov_start);
+        result.insert(result.end(), movie.begin(), movie.end());
+        result.insert(result.end(), stage.begin() + target.moov_end, stage.end());
+        // Top UUIDs are appended after the existing file; never before mdat.
+        for (const auto& box : s[0]) {
+            const auto it = std::find_if(t[0].begin(), t[0].end(), [&](const auto& candidate) {
+                return same_metadata_key(source, box, stage, candidate);
+            });
+            if (it != t[0].end()) {
+                if (it->size != box.size || std::memcmp(stage.data() + it->start, source.data() + box.start, box.size) != 0) return fail("top uuid mismatch");
+            } else result.insert(result.end(), source.begin() + box.start, source.begin() + box.start + box.size);
+        }
+        file_record named_target{};
+        if (!parse_file(result, named_target)) return fail("parse_file result");
+        if (!patch_handler_names(source, input, result, named_target, false)) return fail("patch_handler_names");
+        const char* val_err = nullptr;
+        isobmff_static_metadata_evidence ev{};
+        if (!capture_isobmff_static_metadata_evidence(source, result, ev, {}, {}, &val_err, false, false, remove_aperture)) {
+            if (reason) *reason = val_err ? val_err : "validate_static_metadata";
+            return false;
+        }
+        changed = result.size() != stage.size() || !std::equal(result.begin(), result.end(), stage.begin());
+        output.swap(result);
+        return true;
+    } catch (...) { output.clear(); changed = false; return fail("exception"); }
+}
+
+} // namespace lpb::media

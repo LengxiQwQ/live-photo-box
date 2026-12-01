@@ -207,7 +207,8 @@ public sealed class VideoConverter : IVideoConverter
             bool dimensionsCorrect = (sourceFacts.RotationDegrees is 90 or 270)
                 ? (probed.Width == frameHeight && probed.Height == frameWidth)
                 : (probed.Width == frameWidth && probed.Height == frameHeight);
-            bool rotationPreserved = isRemux
+            bool videoStreamCopied = isRemux || backendDiagnostics.StreamCopied;
+            bool rotationPreserved = videoStreamCopied
                 ? (sourceFacts.RotationDegrees == probed.RotationDegrees && sourceFacts.Reflection == probed.Reflection && probed.Width == sourceFacts.Width && probed.Height == sourceFacts.Height)
                 : (probed.RotationDegrees == 0 && probed.Reflection == 0 && dimensionsCorrect);
             if (!audioPreserved)
@@ -288,7 +289,7 @@ public sealed class VideoConverter : IVideoConverter
                     CompleteRemuxProof = completeProof,
                     AudioPreserved = audioPreserved && !backendDiagnostics.AudioTranscodedToAac,
                     RotationPreserved = rotationPreserved,
-                    DisplayArea = sourceFacts.HasDisplayAperture && request.PreservationPolicy != PreservationPolicy.Strict
+                    DisplayArea = !videoStreamCopied && sourceFacts.HasDisplayAperture && request.PreservationPolicy != PreservationPolicy.Strict
                         ? new VideoDisplayAreaExecution {
                             SourceWidth=sourceFacts.Width,SourceHeight=sourceFacts.Height,
                             OutputWidth=probed.Width,OutputHeight=probed.Height,
@@ -540,12 +541,27 @@ public sealed class VideoConverter : IVideoConverter
         if (attempt.FailureException is LivePhotoBox.Media.Extraction.ExtractionException
             { Category: LivePhotoBox.Media.Extraction.ExtractionFailureCategory.CleanupFailed })
             return ConversionFailureCategory.CleanupFailure;
+        if (attempt.ResultCode == NativeResult.Cancelled)
+            return ConversionFailureCategory.Cancelled;
+        if (attempt.ResultCode == NativeResult.Unsupported)
+            return ConversionFailureCategory.Unsupported;
+        if (attempt.ResultCode == NativeResult.AbiMismatch)
+            return ConversionFailureCategory.BackendUnavailable;
+
+        string error = attempt.LastError ?? attempt.FailureException?.Message ?? string.Empty;
+        if (error.StartsWith("Unsupported:", StringComparison.Ordinal))
+            return ConversionFailureCategory.Unsupported;
+        if (error.StartsWith("BackendUnavailable:", StringComparison.Ordinal))
+            return ConversionFailureCategory.BackendUnavailable;
+        if (error.StartsWith("OutputValidation:", StringComparison.Ordinal))
+            return ConversionFailureCategory.OutputValidation;
+        if (error.StartsWith("CleanupFailure:", StringComparison.Ordinal) ||
+            error.StartsWith("[CleanupFailed]", StringComparison.Ordinal))
+            return ConversionFailureCategory.CleanupFailure;
+
         return attempt.ResultCode switch
         {
-            NativeResult.Cancelled => ConversionFailureCategory.Cancelled,
-            NativeResult.Unsupported => ConversionFailureCategory.Unsupported,
             NativeResult.InvalidArgument or NativeResult.SourceChanged => ConversionFailureCategory.SourceInspection,
-            NativeResult.AbiMismatch => ConversionFailureCategory.BackendUnavailable,
             _ => ConversionFailureCategory.BackendFailure
         };
     }

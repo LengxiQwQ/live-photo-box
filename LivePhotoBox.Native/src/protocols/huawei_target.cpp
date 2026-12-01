@@ -183,7 +183,8 @@ bool make_huawei_footer(uint32_t variant,uint32_t frame,uint32_t count,uint64_t 
     out.fill(' ');error.clear();
     try {
         if((variant!=1&&variant!=2)||!count||frame>=count||length>UINT64_MAX-20){error="Invalid Huawei footer semantics";return false;}
-        const std::array<std::string,3> fields{std::string(variant==1?"v6_f":"v2_f")+std::to_string(frame),
+        const std::string frame_text = (frame < 10 ? "0" : "") + std::to_string(frame);
+        const std::array<std::string,3> fields{std::string(variant==1?"v6_f":"v2_f")+frame_text,
             std::to_string(frame)+":"+std::to_string(count),"LIVE_"+std::to_string(length+20)};
         // The documented fixed field positions are 0,20,40; each available
         // field ends at the next boundary, never by snprintf minimum width.

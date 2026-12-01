@@ -762,13 +762,15 @@ namespace LivePhotoBox.Services
 
                 stage = ProductOperationStage.Selection;
 
-                string outputName = ExistingTargetWriterAdapter.CreateOutputFileName(
+                string outputName = LivePhotoMergeService.CreateOutputFileName(
 
                     baseName,
 
-                    options.OutputProfile,
+                    ProductSelectionAdapter.WriterProtocol(options.OutputProfile.TargetProtocol),
 
                     bundle.PrimaryImage.Path,
+
+                    ProductSelectionAdapter.WriterFormat(options.OutputProfile.Format),
 
                     options.NamingRuleIndex,
 
@@ -776,7 +778,38 @@ namespace LivePhotoBox.Services
 
                     taskIndex: options.NamingRuleIndex == 2 ? taskIndex : null);
 
+                string requestedOutputDirectory = options.OutputDirectory;
+                if (options.OutputFilePath is null && options.PreserveSubfolders && !string.IsNullOrEmpty(options.InputDirectory))
+                {
+                    string? subDir = PathHelper.GetRelativeSubDirectory(options.InputDirectory, imagePath);
+                    if (!string.IsNullOrEmpty(subDir))
+                        requestedOutputDirectory = Path.Combine(requestedOutputDirectory, subDir);
+                }
 
+                string requestedOutputPath = options.OutputFilePath is { } requestedExplicitPath
+                    ? Path.GetFullPath(requestedExplicitPath)
+                    : Path.GetFullPath(Path.Combine(requestedOutputDirectory, outputName));
+
+                // Protect original sources (including NTFS hard links / symlinks) BEFORE any quarantine redirection.
+                if (MatchesOriginalSourceInput(requestedOutputPath, imagePath, imageLease, videoPath, videoLease))
+                    return Unrecorded(baseline with { CompletedUtc = DateTimeOffset.UtcNow,
+                        Status = ProductOperationStatus.Failed, CompletionKind = ProductCompletionKind.NoOutput,
+                        CommittedOutputs = [],
+                        Diagnostic = new() { Stage = ProductOperationStage.Publication, Category = ProductFailureCategory.Io,
+                            Message = "Target publication cannot overwrite an original input." } });
+
+                // An explicit destination that is actively share-locked cannot be bypassed by quarantine redirection.
+                if (options.OutputFilePath is not null && isolationDirectory is not null &&
+                    options.OverwriteExisting && File.Exists(requestedOutputPath))
+                {
+                    using var destinationLockProbe = SourceReadAttempt.Open(requestedOutputPath, share: 0, access: 0x40000000u | 0x00010000u);
+                    if (!destinationLockProbe.Succeeded)
+                        return Unrecorded(baseline with { CompletedUtc = DateTimeOffset.UtcNow,
+                            Status = ProductOperationStatus.Failed, CompletionKind = ProductCompletionKind.NoOutput,
+                            CommittedOutputs = [],
+                            Diagnostic = new() { Stage = ProductOperationStage.Publication, Category = ProductFailureCategory.Io,
+                                Message = $"Target destination is locked or unwritable (system error {destinationLockProbe.Error})." } });
+                }
 
                 if (isolationDirectory is not null)
 
@@ -824,21 +857,7 @@ namespace LivePhotoBox.Services
 
                 {
 
-                    string outputDirectory = options.OutputDirectory;
-
-                    if (options.PreserveSubfolders && !string.IsNullOrEmpty(options.InputDirectory))
-
-                    {
-
-                        string? subDir = PathHelper.GetRelativeSubDirectory(options.InputDirectory, imagePath);
-
-                        if (!string.IsNullOrEmpty(subDir))
-
-                            outputDirectory = Path.Combine(outputDirectory, subDir);
-
-                    }
-
-
+                    string outputDirectory = requestedOutputDirectory;
 
                     if (OutputDirectoryAttempt.Ensure(outputDirectory) is { } directoryFailure)
 
@@ -868,13 +887,13 @@ namespace LivePhotoBox.Services
 
 
 
-                if (string.Equals(Path.GetFullPath(finalOutputPath), Path.GetFullPath(imagePath), StringComparison.OrdinalIgnoreCase) ||
-
-                    (!string.IsNullOrEmpty(videoPath) && string.Equals(Path.GetFullPath(finalOutputPath), Path.GetFullPath(videoPath), StringComparison.OrdinalIgnoreCase)))
+                if (MatchesOriginalSourceInput(finalOutputPath, imagePath, imageLease, videoPath, videoLease))
 
                     return Unrecorded(baseline with { CompletedUtc = DateTimeOffset.UtcNow,
 
                         Status = ProductOperationStatus.Failed, CompletionKind = ProductCompletionKind.NoOutput,
+
+                        CommittedOutputs = [],
 
                         Diagnostic = new() { Stage = ProductOperationStage.Publication, Category = ProductFailureCategory.Io,
 
@@ -1138,6 +1157,49 @@ namespace LivePhotoBox.Services
         }
 
 
+
+        private static bool MatchesOriginalSourceInput(
+            string candidatePath,
+            string imagePath,
+            SourceReadAttempt imageLease,
+            string? videoPath,
+            SourceReadAttempt? videoLease)
+        {
+            string fullCandidate = Path.GetFullPath(candidatePath);
+            if (string.Equals(fullCandidate, Path.GetFullPath(imagePath), StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrEmpty(videoPath) && string.Equals(fullCandidate, Path.GetFullPath(videoPath), StringComparison.OrdinalIgnoreCase)))
+                return true;
+
+            if (!File.Exists(fullCandidate))
+                return false;
+
+            WindowsFileIdentity? imageId = null;
+            WindowsFileIdentity? videoId = null;
+            bool hasImageId = WindowsFileIdentity.TryCapture(imageLease.Handle, out imageId, out _);
+            bool hasVideoId = videoLease is { Succeeded: true } && WindowsFileIdentity.TryCapture(videoLease.Handle, out videoId, out _);
+            if (!hasImageId && !hasVideoId)
+                return false;
+
+            static bool SameObject(WindowsFileIdentity? candidate, WindowsFileIdentity? source) =>
+                candidate is not null && source is not null &&
+                candidate.VolumeSerialNumber == source.VolumeSerialNumber &&
+                candidate.FileIndex == source.FileIndex;
+
+            if (WindowsFileIdentity.TryCapture(fullCandidate, out WindowsFileIdentity? directId, out _))
+            {
+                if (SameObject(directId, imageId) || SameObject(directId, videoId))
+                    return true;
+                if (directId!.IsReparsePoint)
+                {
+                    using var resolved = SourceReadAttempt.Open(fullCandidate, share: 7);
+                    if (resolved.Succeeded && WindowsFileIdentity.TryCapture(resolved.Handle, out WindowsFileIdentity? resolvedId, out _) &&
+                        (SameObject(resolvedId, imageId) || SameObject(resolvedId, videoId)))
+                        return true;
+                }
+            }
+
+            return false;
+        }
 
         internal static ProductSourceActionGuard? CaptureSourceActionGuard(IEnumerable<string> inputs, IEnumerable<ProductCommittedArtifact> outputs)
 

@@ -196,3 +196,8 @@ public static class AppleMakerNoteWriter
         return false;
     }
 }
+
+/// <summary>
+/// 32 位有符号有理数（TIFF SRATIONAL，type 10）。
+/// </summary>
+internal readonly record struct HdrSignedRational(long Numerator, long Denominator);

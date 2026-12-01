@@ -275,6 +275,8 @@ internal sealed class NativeContext : IDisposable
                 NativeResult.PlanReplayed => LivePhotoBox.Media.Extraction.ExtractionFailureCategory.PlanReplay,
                 _ => LivePhotoBox.Media.Extraction.ExtractionFailureCategory.SourceChanged
             }, message);
+        if (res == NativeResult.InvalidArgument && ReadInspectionFailure() is { } inspectionFailure)
+            return inspectionFailure.ToException();
         if (res == NativeResult.Unsupported) return new NotSupportedException(message);
         return new InvalidOperationException(message);
     }

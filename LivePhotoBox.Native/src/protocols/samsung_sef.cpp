@@ -126,10 +126,12 @@ extern "C" LPB_API lpb_result LPB_CALL lpb_samsung_sef_parse(
     return LPB_RESULT_INVALID_ARGUMENT;
 }
 
-extern "C" LPB_API int32_t LPB_CALL lpb_samsung_sef_has_tag(
+namespace lpb::protocols {
+
+int32_t samsung_sef_has_tag(
     const uint8_t* input,
     size_t input_size,
-    uint16_t target_marker)
+    uint16_t target_marker) noexcept
 {
     if (!input || input_size < 16) return 0;
     const size_t footer_pos = input_size - 8;
@@ -166,8 +168,6 @@ extern "C" LPB_API int32_t LPB_CALL lpb_samsung_sef_has_tag(
     }
     return 0;
 }
-
-namespace lpb::protocols {
 
 bool samsung_sef_get_entry_fingerprint(
     const uint8_t* input,

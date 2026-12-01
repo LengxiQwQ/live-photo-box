@@ -1070,6 +1070,10 @@ lpb_result LPB_CALL lpb_target_writer_stage_v1(lpb_context* context,lpb_target_w
                 std::vector<uint8_t> primary,serialized;
                 const bool huawei=session->request.target_profile==LPB_TARGET_HUAWEI;
                 const bool samsung=session->request.target_profile==LPB_TARGET_SAMSUNG;
+                const bool huawei_stream_jpeg=huawei && session->primary_facts.container == LPB_IMAGE_CONTAINER_JPEG;
+                bool patch_streamed_mpf=false;
+                size_t streamed_mpf_size_offset=0;
+                std::array<uint8_t,4> streamed_mpf_size_bytes{};
                 if(samsung) {
                     std::string error;
                     windows_readonly_mapping mapped;
@@ -1079,7 +1083,7 @@ lpb_result LPB_CALL lpb_target_writer_stage_v1(lpb_context* context,lpb_target_w
                         set_error(context,error.c_str());result=LPB_RESULT_INVALID_ARGUMENT;
                     }
                 }else if(huawei) {
-                    if(session->primary_facts.container != LPB_IMAGE_CONTAINER_JPEG &&
+                    if(!huawei_stream_jpeg &&
                         !session->inputs[0].read_all_bounded(4,32ULL*1024*1024,serialized))result=LPB_RESULT_INTERNAL_ERROR;
                 }
                 else if(session->extended)result=serialize_extended_primary(context,*session,serialized);
@@ -1090,22 +1094,42 @@ lpb_result LPB_CALL lpb_target_writer_stage_v1(lpb_context* context,lpb_target_w
                     // Reconcile the redundant self-size on every newly written
                     // JPEG target. Source bytes stay pinned and unchanged; only
                     // this derived field in the staged primary is normalized.
-                    lpb::media::jpeg_gainmap_mpf::jpeg_info observed;
-                    const bool parsed = lpb::media::jpeg_gainmap_mpf::parse_jpeg(serialized, observed);
-                    const bool singleton = parsed && lpb::media::jpeg_gainmap_mpf::singleton_primary(observed);
-                    if(!parsed || !singleton || observed.eoi_end > UINT32_MAX) {
-                        const std::string diag = "[Stage] Singleton MPF normalization failed: parsed=" + std::to_string(parsed) +
-                            " singleton=" + std::to_string(singleton) +
-                            " mpf_status=" + std::to_string(static_cast<int>(observed.mpf_status)) +
-                            " count=" + (parsed ? std::to_string(observed.mpf.image_count) : "na") +
-                            " attr=" + (parsed && observed.mpf.image_count > 0 ? std::to_string(observed.mpf.entries[0].attributes) : "na") +
-                            " eoi=" + (parsed ? std::to_string(observed.eoi_end) : "na") +
-                            " ser_sz=" + std::to_string(serialized.size());
-                        set_error(context, diag.c_str());
-                        result=LPB_RESULT_INVALID_ARGUMENT;
+                    windows_readonly_mapping mapped;
+                    std::span<const uint8_t> jpeg_bytes = serialized;
+                    if(huawei_stream_jpeg) {
+                        if(!mapped.open(session->inputs[0])) {
+                            set_error(context, "[IO] Writer cannot map pinned primary for singleton MPF normalization.");
+                            result=LPB_RESULT_INTERNAL_ERROR;
+                        } else {
+                            jpeg_bytes = mapped.bytes();
+                        }
                     }
-                    else lpb::media::jpeg_gainmap_mpf::write_u32(serialized,observed.mpf.entries[0].size_field_offset,
-                        static_cast<uint32_t>(observed.eoi_end),observed.mpf.little_endian);
+                    if(result==LPB_RESULT_OK) {
+                        lpb::media::jpeg_gainmap_mpf::jpeg_info observed;
+                        const bool parsed = lpb::media::jpeg_gainmap_mpf::parse_jpeg(jpeg_bytes, observed);
+                        const bool singleton = parsed && lpb::media::jpeg_gainmap_mpf::singleton_primary(observed);
+                        const bool in_bounds = singleton && observed.mpf.entries[0].size_field_offset <= jpeg_bytes.size() &&
+                            jpeg_bytes.size() - observed.mpf.entries[0].size_field_offset >= 4;
+                        if(!parsed || !singleton || !in_bounds || observed.eoi_end > UINT32_MAX) {
+                            const std::string diag = "[Stage] Singleton MPF normalization failed: parsed=" + std::to_string(parsed) +
+                                " singleton=" + std::to_string(singleton) +
+                                " mpf_status=" + std::to_string(static_cast<int>(observed.mpf_status)) +
+                                " count=" + (parsed ? std::to_string(observed.mpf.image_count) : "na") +
+                                " attr=" + (parsed && observed.mpf.image_count > 0 ? std::to_string(observed.mpf.entries[0].attributes) : "na") +
+                                " eoi=" + (parsed ? std::to_string(observed.eoi_end) : "na") +
+                                " ser_sz=" + std::to_string(jpeg_bytes.size());
+                            set_error(context, diag.c_str());
+                            result=LPB_RESULT_INVALID_ARGUMENT;
+                        } else if(huawei_stream_jpeg) {
+                            patch_streamed_mpf = true;
+                            streamed_mpf_size_offset = observed.mpf.entries[0].size_field_offset;
+                            lpb::media::jpeg_gainmap_mpf::write_u32(streamed_mpf_size_bytes, 0,
+                                static_cast<uint32_t>(observed.eoi_end), observed.mpf.little_endian);
+                        } else {
+                            lpb::media::jpeg_gainmap_mpf::write_u32(serialized, observed.mpf.entries[0].size_field_offset,
+                                static_cast<uint32_t>(observed.eoi_end), observed.mpf.little_endian);
+                        }
+                    }
                 }
                 if(result==LPB_RESULT_OK) {
                     const uint64_t movie_length=huawei?session->huawei_movie.output_length:session->inputs[1].size();
@@ -1129,12 +1153,23 @@ lpb_result LPB_CALL lpb_target_writer_stage_v1(lpb_context* context,lpb_target_w
                     const auto destination=utf8_to_path(session->request.staging_directory_utf8)/L"target-stage.bin";
                     if(!session->stage->create(destination,L"lpb-target-",L".stage",true)||!session->stage->write_all(serialized))result=LPB_RESULT_INTERNAL_ERROR;
                     std::array<uint8_t,65536> buffer{};
-                    if(huawei && session->primary_facts.container == LPB_IMAGE_CONTAINER_JPEG) {
+                    if(huawei_stream_jpeg) {
                         for(uint64_t at=0;result==LPB_RESULT_OK&&at<session->inputs[0].size();) {
                             result=check_cancel(context);if(result!=LPB_RESULT_OK)break;
                             const size_t count=static_cast<size_t>(std::min<uint64_t>(buffer.size(),session->inputs[0].size()-at));
-                            if(!session->inputs[0].reader().read_exact(at,{buffer.data(),count})||
-                                !session->stage->write_all({buffer.data(),count}))result=LPB_RESULT_INTERNAL_ERROR;
+                            if(!session->inputs[0].reader().read_exact(at,{buffer.data(),count})) {
+                                result=LPB_RESULT_INTERNAL_ERROR;
+                                break;
+                            }
+                            if(patch_streamed_mpf) {
+                                for(size_t k=0;k<streamed_mpf_size_bytes.size();++k) {
+                                    const uint64_t patch_at=static_cast<uint64_t>(streamed_mpf_size_offset)+k;
+                                    if(patch_at>=at&&patch_at<at+count) {
+                                        buffer[static_cast<size_t>(patch_at-at)]=streamed_mpf_size_bytes[k];
+                                    }
+                                }
+                            }
+                            if(!session->stage->write_all({buffer.data(),count}))result=LPB_RESULT_INTERNAL_ERROR;
                             at+=count;
                         }
                     }

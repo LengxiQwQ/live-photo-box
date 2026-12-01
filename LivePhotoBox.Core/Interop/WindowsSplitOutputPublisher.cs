@@ -193,10 +193,10 @@ internal static partial class WindowsSplitOutputPublisher
             if(await transaction.PreparePairTargetAsync(writeImage,writeVideo,validate,token).ConfigureAwait(false) is { } preparationFailure)
             {
                 if (preparationFailure is TargetValidationException targetValidationEx &&
-                    targetValidationEx is not TargetTransportMismatchException)
+                    targetValidationEx is not TargetTransportMismatchException &&
+                    !string.IsNullOrWhiteSpace(isolationDirectory))
                 {
-                    string isoDir = isolationDirectory ?? ProductExportAssessment.IsolationDirectory(
-                        Path.GetDirectoryName(imagePath)!, Guid.NewGuid());
+                    string isoDir = isolationDirectory;
                     string candidateImg = AllocateCandidatePath(isoDir, Path.GetFileName(imagePath));
                     string candidateVid = AllocateCandidatePath(isoDir, Path.GetFileName(videoPath));
                     if (completeTransport() is { } isolationReleaseFailure) return await Failed(isolationReleaseFailure).ConfigureAwait(false);
@@ -294,10 +294,10 @@ internal static partial class WindowsSplitOutputPublisher
             if(await transaction.PrepareSingleAsync(writeStageAsync, validateStageAsync, token).ConfigureAwait(false) is { } refusal)
             {
                 if (refusal is TargetValidationException targetValidationEx &&
-                    targetValidationEx is not TargetTransportMismatchException)
+                    targetValidationEx is not TargetTransportMismatchException &&
+                    !string.IsNullOrWhiteSpace(isolationDirectory))
                 {
-                    string isoDir = isolationDirectory ?? ProductExportAssessment.IsolationDirectory(
-                        Path.GetDirectoryName(finalPath)!, Guid.NewGuid());
+                    string isoDir = isolationDirectory;
                     string candidatePath = AllocateCandidatePath(isoDir, Path.GetFileName(finalPath));
                     var isoFailure = await transaction.CommitIsolatedAsync(candidatePath, token).ConfigureAwait(false);
                     if (isoFailure is null && transaction.SingleReceipt is { } isolatedReceipt)

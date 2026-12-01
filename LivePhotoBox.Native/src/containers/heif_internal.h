@@ -41,6 +41,14 @@ bool enumerate_xmp_ranges_describing_item(std::span<const uint8_t> input,
     uint32_t described_item_id, std::vector<lpb_media_range>& ranges,
     std::string& error) noexcept;
 
+lpb_result enumerate_xmp_items(
+    lpb_context* context,
+    const uint8_t* input,
+    size_t input_size,
+    lpb_media_range* output_items,
+    size_t output_capacity,
+    size_t* output_count) noexcept;
+
 // Project-owned item-graph XMP transport. XML semantics and ordinary-field merge
 // belong to the caller; the replacement is the complete merged primary packet.
 // Success preserves every non-selected item payload and its item identity.

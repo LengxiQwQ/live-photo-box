@@ -241,6 +241,12 @@ lpb_result convert_image_file_v2(lpb_context* context,const char* source_path,co
             set_error(context,"[Unsupported] Ordinary image source Exif retains a live pairing binding or ambiguous owner; Source-to-Neutral preparation is required.");
             return LPB_RESULT_UNSUPPORTED;
         }
+        if(!facts.auxiliaries.empty()||facts.encoding_boundary!=bytes.size()||facts.has_video||
+            !facts.extended_xml.empty()||facts.jpeg.extended||facts.jpeg.metadata_after_scan||
+            target_primary_has_live_binding(facts)||facts.xmp.hdr_claim) {
+            set_error(context,"[Unsupported] Ordinary image source retains live bindings, trailing data, or auxiliary/HDR claims; Source-to-Neutral preparation is required.");
+            return LPB_RESULT_UNSUPPORTED;
+        }
         lpb_preservation_observation eligibility{};eligibility.struct_size=sizeof(eligibility);
         const auto inspected=lpb_media_capture_preservation_observation_bytes(context,bytes,LPB_SOURCE_PROTOCOL_UNKNOWN,LPB_IMAGE_CONTAINER_JPEG,&eligibility);
         if(inspected!=LPB_RESULT_OK)return inspected;

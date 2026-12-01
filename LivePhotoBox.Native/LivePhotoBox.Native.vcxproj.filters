@@ -4,6 +4,9 @@
     <Filter Include="include">
       <UniqueIdentifier>{0FEB36D4-DED9-B510-4A82-8CE6435F7E81}</UniqueIdentifier>
     </Filter>
+    <Filter Include="include\lpb">
+      <UniqueIdentifier>{80C8166D-987D-2CC5-B098-A00D8A6CED89}</UniqueIdentifier>
+    </Filter>
     <Filter Include="src">
       <UniqueIdentifier>{C202D925-8342-8CAB-FBAC-54DFA101AD31}</UniqueIdentifier>
     </Filter>
@@ -13,11 +16,26 @@
     <Filter Include="src\containers">
       <UniqueIdentifier>{81F9DE9D-6DC6-9A5B-2B3D-2408481FA06A}</UniqueIdentifier>
     </Filter>
+    <Filter Include="src\containers\heif">
+      <UniqueIdentifier>{AAA5E08D-1C71-8789-E4DB-88369788A98C}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\containers\isobmff">
+      <UniqueIdentifier>{AC06278A-3955-0580-BA6F-4941CB30CB3E}</UniqueIdentifier>
+    </Filter>
     <Filter Include="src\foundation">
       <UniqueIdentifier>{9571FC9D-967B-0180-A04D-85B6C84C1027}</UniqueIdentifier>
     </Filter>
     <Filter Include="src\media">
       <UniqueIdentifier>{C1137034-E411-A8F5-A344-4ACB3752F344}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\media\inspector">
+      <UniqueIdentifier>{4F6995EB-EC28-9794-3EB5-A1B8C7D44D19}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\media\preservation">
+      <UniqueIdentifier>{7219147C-8117-34F6-2E1E-958E75AD3019}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\media\video">
+      <UniqueIdentifier>{2AACB0AB-1284-ED00-9B66-A847B71F64F3}</UniqueIdentifier>
     </Filter>
     <Filter Include="src\metadata">
       <UniqueIdentifier>{9E46C3DC-3A10-4C53-3CAA-5B096147A700}</UniqueIdentifier>
@@ -36,6 +54,30 @@
     <ClInclude Include="include\livephotobox_native.h">
       <Filter>include</Filter>
     </ClInclude>
+    <ClInclude Include="include\lpb\lpb_clean.h">
+      <Filter>include\lpb</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lpb\lpb_convert.h">
+      <Filter>include\lpb</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lpb\lpb_inspect.h">
+      <Filter>include\lpb</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lpb\lpb_legacy_primitives.h">
+      <Filter>include\lpb</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lpb\lpb_repair.h">
+      <Filter>include\lpb</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lpb\lpb_target.h">
+      <Filter>include\lpb</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lpb\lpb_test_harness.h">
+      <Filter>include\lpb</Filter>
+    </ClInclude>
+    <ClInclude Include="include\lpb\lpb_types.h">
+      <Filter>include\lpb</Filter>
+    </ClInclude>
     <ClInclude Include="src\binary\binary_io.h">
       <Filter>src\binary</Filter>
     </ClInclude>
@@ -48,6 +90,9 @@
     <ClInclude Include="src\containers\aac_config.h">
       <Filter>src\containers</Filter>
     </ClInclude>
+    <ClInclude Include="src\containers\heif\heif_graph_internal.h">
+      <Filter>src\containers\heif</Filter>
+    </ClInclude>
     <ClInclude Include="src\containers\heif_internal.h">
       <Filter>src\containers</Filter>
     </ClInclude>
@@ -56,6 +101,12 @@
     </ClInclude>
     <ClInclude Include="src\containers\inline_transform_metadata.h">
       <Filter>src\containers</Filter>
+    </ClInclude>
+    <ClInclude Include="src\containers\isobmff.h">
+      <Filter>src\containers</Filter>
+    </ClInclude>
+    <ClInclude Include="src\containers\isobmff\isobmff_transplant_internal.h">
+      <Filter>src\containers\isobmff</Filter>
     </ClInclude>
     <ClInclude Include="src\containers\isobmff_mebx_transplant.h">
       <Filter>src\containers</Filter>
@@ -67,9 +118,6 @@
       <Filter>src\containers</Filter>
     </ClInclude>
     <ClInclude Include="src\containers\isobmff_video_profile.h">
-      <Filter>src\containers</Filter>
-    </ClInclude>
-    <ClInclude Include="src\containers\isobmff.h">
       <Filter>src\containers</Filter>
     </ClInclude>
     <ClInclude Include="src\containers\mp4_strip.h">
@@ -99,13 +147,22 @@
     <ClInclude Include="src\foundation\residue_fingerprint.h">
       <Filter>src\foundation</Filter>
     </ClInclude>
-    <ClInclude Include="src\foundation\sha256_core.h">
-      <Filter>src\foundation</Filter>
-    </ClInclude>
     <ClInclude Include="src\foundation\sha256.h">
       <Filter>src\foundation</Filter>
     </ClInclude>
+    <ClInclude Include="src\foundation\sha256_core.h">
+      <Filter>src\foundation</Filter>
+    </ClInclude>
+    <ClInclude Include="src\foundation\test_accounting.h">
+      <Filter>src\foundation</Filter>
+    </ClInclude>
     <ClInclude Include="src\media\compound_primary.h">
+      <Filter>src\media</Filter>
+    </ClInclude>
+    <ClInclude Include="src\media\discovery_heif.h">
+      <Filter>src\media</Filter>
+    </ClInclude>
+    <ClInclude Include="src\media\discovery_reader.h">
       <Filter>src\media</Filter>
     </ClInclude>
     <ClInclude Include="src\media\empty_audio_placeholder.h">
@@ -137,6 +194,9 @@
     </ClInclude>
     <ClInclude Include="src\media\image_exif_mapping.h">
       <Filter>src\media</Filter>
+    </ClInclude>
+    <ClInclude Include="src\media\inspector\inspector_internal.h">
+      <Filter>src\media\inspector</Filter>
     </ClInclude>
     <ClInclude Include="src\media\jpeg_backend.h">
       <Filter>src\media</Filter>
@@ -177,16 +237,25 @@
     <ClInclude Include="src\media\pixel_orientation.h">
       <Filter>src\media</Filter>
     </ClInclude>
+    <ClInclude Include="src\media\preservation\preservation_internal.h">
+      <Filter>src\media\preservation</Filter>
+    </ClInclude>
     <ClInclude Include="src\media\preserved_exif.h">
+      <Filter>src\media</Filter>
+    </ClInclude>
+    <ClInclude Include="src\media\repair_video_proof.h">
       <Filter>src\media</Filter>
     </ClInclude>
     <ClInclude Include="src\media\target_primary_observation.h">
       <Filter>src\media</Filter>
     </ClInclude>
-    <ClInclude Include="src\media\target_validator_v2.h">
+    <ClInclude Include="src\media\target_validator.h">
       <Filter>src\media</Filter>
     </ClInclude>
-    <ClInclude Include="src\media\target_validator.h">
+    <ClInclude Include="src\media\target_validator_common.h">
+      <Filter>src\media</Filter>
+    </ClInclude>
+    <ClInclude Include="src\media\target_validator_v2.h">
       <Filter>src\media</Filter>
     </ClInclude>
     <ClInclude Include="src\media\target_video_observation.h">
@@ -195,7 +264,13 @@
     <ClInclude Include="src\media\target_writer.h">
       <Filter>src\media</Filter>
     </ClInclude>
+    <ClInclude Include="src\media\video\video_internal.h">
+      <Filter>src\media\video</Filter>
+    </ClInclude>
     <ClInclude Include="src\media\video_converter.h">
+      <Filter>src\media</Filter>
+    </ClInclude>
+    <ClInclude Include="src\media\video_display_geometry.h">
       <Filter>src\media</Filter>
     </ClInclude>
     <ClInclude Include="src\media\video_presentation_timing.h">
@@ -213,6 +288,9 @@
     <ClInclude Include="src\media\video_sidecar_loader.h">
       <Filter>src\media</Filter>
     </ClInclude>
+    <ClInclude Include="src\media\video_sync_samples.h">
+      <Filter>src\media</Filter>
+    </ClInclude>
     <ClInclude Include="src\media\vivo_comment.h">
       <Filter>src\media</Filter>
     </ClInclude>
@@ -222,10 +300,10 @@
     <ClInclude Include="src\media\xmp_observation.h">
       <Filter>src\media</Filter>
     </ClInclude>
-    <ClInclude Include="src\metadata\exif_rewrite.h">
+    <ClInclude Include="src\metadata\exif.h">
       <Filter>src\metadata</Filter>
     </ClInclude>
-    <ClInclude Include="src\metadata\exif.h">
+    <ClInclude Include="src\metadata\exif_rewrite.h">
       <Filter>src\metadata</Filter>
     </ClInclude>
     <ClInclude Include="src\metadata\jpeg.h">
@@ -237,10 +315,13 @@
     <ClInclude Include="src\platform\windows_filesystem.h">
       <Filter>src\platform</Filter>
     </ClInclude>
-    <ClInclude Include="src\protocols\apple_mebx_templates.h">
-      <Filter>src\protocols</Filter>
+    <ClInclude Include="src\platform\windows_readonly_mapping.h">
+      <Filter>src\platform</Filter>
     </ClInclude>
     <ClInclude Include="src\protocols\apple.h">
+      <Filter>src\protocols</Filter>
+    </ClInclude>
+    <ClInclude Include="src\protocols\apple_mebx_templates.h">
       <Filter>src\protocols</Filter>
     </ClInclude>
     <ClInclude Include="src\protocols\clean\heif_cleaner.h">
@@ -254,6 +335,9 @@
     </ClInclude>
     <ClInclude Include="src\protocols\clean\xmp_cleaner.h">
       <Filter>src\protocols\clean</Filter>
+    </ClInclude>
+    <ClInclude Include="src\protocols\dual_file_target.h">
+      <Filter>src\protocols</Filter>
     </ClInclude>
     <ClInclude Include="src\protocols\google_v2_writer.h">
       <Filter>src\protocols</Filter>
@@ -275,11 +359,38 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="src\containers\heif.cpp">
+    <ClCompile Include="src\containers\heif\heif_auxiliary_graph.cpp">
+      <Filter>src\containers\heif</Filter>
+    </ClCompile>
+    <ClCompile Include="src\containers\heif\heif_box_writer.cpp">
+      <Filter>src\containers\heif</Filter>
+    </ClCompile>
+    <ClCompile Include="src\containers\heif\heif_graph_parser.cpp">
+      <Filter>src\containers\heif</Filter>
+    </ClCompile>
+    <ClCompile Include="src\containers\heif\heif_item_metadata.cpp">
+      <Filter>src\containers\heif</Filter>
+    </ClCompile>
+    <ClCompile Include="src\containers\heif\heif_item_mutators.cpp">
+      <Filter>src\containers\heif</Filter>
+    </ClCompile>
+    <ClCompile Include="src\containers\isobmff.cpp">
       <Filter>src\containers</Filter>
     </ClCompile>
-    <ClCompile Include="src\containers\isobmff_mebx_transplant.cpp">
-      <Filter>src\containers</Filter>
+    <ClCompile Include="src\containers\isobmff\isobmff_copy_timing.cpp">
+      <Filter>src\containers\isobmff</Filter>
+    </ClCompile>
+    <ClCompile Include="src\containers\isobmff\isobmff_core_parse.cpp">
+      <Filter>src\containers\isobmff</Filter>
+    </ClCompile>
+    <ClCompile Include="src\containers\isobmff\isobmff_mebx_core.cpp">
+      <Filter>src\containers\isobmff</Filter>
+    </ClCompile>
+    <ClCompile Include="src\containers\isobmff\isobmff_static_metadata.cpp">
+      <Filter>src\containers\isobmff</Filter>
+    </ClCompile>
+    <ClCompile Include="src\containers\isobmff\isobmff_track_assembly.cpp">
+      <Filter>src\containers\isobmff</Filter>
     </ClCompile>
     <ClCompile Include="src\containers\isobmff_metadata_keys.cpp">
       <Filter>src\containers</Filter>
@@ -288,9 +399,6 @@
       <Filter>src\containers</Filter>
     </ClCompile>
     <ClCompile Include="src\containers\isobmff_video_profile.cpp">
-      <Filter>src\containers</Filter>
-    </ClCompile>
-    <ClCompile Include="src\containers\isobmff.cpp">
       <Filter>src\containers</Filter>
     </ClCompile>
     <ClCompile Include="src\containers\mp4_strip.cpp">
@@ -302,10 +410,13 @@
     <ClCompile Include="src\foundation\residue_fingerprint.cpp">
       <Filter>src\foundation</Filter>
     </ClCompile>
+    <ClCompile Include="src\foundation\sha256.cpp">
+      <Filter>src\foundation</Filter>
+    </ClCompile>
     <ClCompile Include="src\foundation\sha256_core.cpp">
       <Filter>src\foundation</Filter>
     </ClCompile>
-    <ClCompile Include="src\foundation\sha256.cpp">
+    <ClCompile Include="src\foundation\test_harness_exports.cpp">
       <Filter>src\foundation</Filter>
     </ClCompile>
     <ClCompile Include="src\media\compound_primary.cpp">
@@ -323,11 +434,41 @@
     <ClCompile Include="src\media\huawei_conformance.cpp">
       <Filter>src\media</Filter>
     </ClCompile>
-    <ClCompile Include="src\media\image_converter_v2.cpp">
+    <ClCompile Include="src\media\huawei_repair.cpp">
       <Filter>src\media</Filter>
     </ClCompile>
     <ClCompile Include="src\media\image_converter.cpp">
       <Filter>src\media</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\image_converter_v2.cpp">
+      <Filter>src\media</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\inspector\inspector_apple.cpp">
+      <Filter>src\media\inspector</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\inspector\inspector_dispatch.cpp">
+      <Filter>src\media\inspector</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\inspector\inspector_gainmap.cpp">
+      <Filter>src\media\inspector</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\inspector\inspector_google_xiaomi.cpp">
+      <Filter>src\media\inspector</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\inspector\inspector_huawei.cpp">
+      <Filter>src\media\inspector</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\inspector\inspector_io_and_facts.cpp">
+      <Filter>src\media\inspector</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\inspector\inspector_oppo_vivo.cpp">
+      <Filter>src\media\inspector</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\inspector\inspector_samsung.cpp">
+      <Filter>src\media\inspector</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\inspector\inspector_xmp.cpp">
+      <Filter>src\media\inspector</Filter>
     </ClCompile>
     <ClCompile Include="src\media\jpeg_backend.cpp">
       <Filter>src\media</Filter>
@@ -344,22 +485,31 @@
     <ClCompile Include="src\media\media_extractor.cpp">
       <Filter>src\media</Filter>
     </ClCompile>
-    <ClCompile Include="src\media\media_inspector.cpp">
-      <Filter>src\media</Filter>
-    </ClCompile>
     <ClCompile Include="src\media\neutral_timing.cpp">
       <Filter>src\media</Filter>
     </ClCompile>
-    <ClCompile Include="src\media\preservation_observation.cpp">
+    <ClCompile Include="src\media\preservation\preservation_heic.cpp">
+      <Filter>src\media\preservation</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\preservation\preservation_orientation.cpp">
+      <Filter>src\media\preservation</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\preservation\preservation_tiff_xmp.cpp">
+      <Filter>src\media\preservation</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\preservation\preservation_verify.cpp">
+      <Filter>src\media\preservation</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\samsung_repair.cpp">
       <Filter>src\media</Filter>
     </ClCompile>
     <ClCompile Include="src\media\target_primary_observation.cpp">
       <Filter>src\media</Filter>
     </ClCompile>
-    <ClCompile Include="src\media\target_validator_v2.cpp">
+    <ClCompile Include="src\media\target_validator.cpp">
       <Filter>src\media</Filter>
     </ClCompile>
-    <ClCompile Include="src\media\target_validator.cpp">
+    <ClCompile Include="src\media\target_validator_v2.cpp">
       <Filter>src\media</Filter>
     </ClCompile>
     <ClCompile Include="src\media\target_video_observation.cpp">
@@ -368,7 +518,34 @@
     <ClCompile Include="src\media\target_writer.cpp">
       <Filter>src\media</Filter>
     </ClCompile>
-    <ClCompile Include="src\media\video_converter.cpp">
+    <ClCompile Include="src\media\target_xmp_observation.cpp">
+      <Filter>src\media</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\target_xmp_rewrite.cpp">
+      <Filter>src\media</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\video\video_diagnostics.cpp">
+      <Filter>src\media\video</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\video\video_mf_mft.cpp">
+      <Filter>src\media\video</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\video\video_mf_mux.cpp">
+      <Filter>src\media\video</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\video\video_mf_probe.cpp">
+      <Filter>src\media\video</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\video\video_probe.cpp">
+      <Filter>src\media\video</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\video\video_remux.cpp">
+      <Filter>src\media\video</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\video\video_transcode_dispatch.cpp">
+      <Filter>src\media\video</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\video_sidecar.cpp">
       <Filter>src\media</Filter>
     </ClCompile>
     <ClCompile Include="src\media\video_sidecar_bridge.cpp">
@@ -377,13 +554,10 @@
     <ClCompile Include="src\media\video_sidecar_loader.cpp">
       <Filter>src\media</Filter>
     </ClCompile>
-    <ClCompile Include="src\media\video_sidecar.cpp">
-      <Filter>src\media</Filter>
-    </ClCompile>
-    <ClCompile Include="src\metadata\exif_rewrite.cpp">
+    <ClCompile Include="src\metadata\exif.cpp">
       <Filter>src\metadata</Filter>
     </ClCompile>
-    <ClCompile Include="src\metadata\exif.cpp">
+    <ClCompile Include="src\metadata\exif_rewrite.cpp">
       <Filter>src\metadata</Filter>
     </ClCompile>
     <ClCompile Include="src\metadata\jpeg.cpp">
@@ -395,10 +569,10 @@
     <ClCompile Include="src\platform\windows_filesystem.cpp">
       <Filter>src\platform</Filter>
     </ClCompile>
-    <ClCompile Include="src\protocols\apple_mebx.cpp">
+    <ClCompile Include="src\protocols\apple.cpp">
       <Filter>src\protocols</Filter>
     </ClCompile>
-    <ClCompile Include="src\protocols\apple.cpp">
+    <ClCompile Include="src\protocols\apple_mebx.cpp">
       <Filter>src\protocols</Filter>
     </ClCompile>
     <ClCompile Include="src\protocols\clean\heif_cleaner.cpp">
@@ -413,13 +587,16 @@
     <ClCompile Include="src\protocols\clean\xmp_cleaner.cpp">
       <Filter>src\protocols\clean</Filter>
     </ClCompile>
+    <ClCompile Include="src\protocols\dual_file_target.cpp">
+      <Filter>src\protocols</Filter>
+    </ClCompile>
     <ClCompile Include="src\protocols\google_v2_writer.cpp">
       <Filter>src\protocols</Filter>
     </ClCompile>
-    <ClCompile Include="src\protocols\huawei_target.cpp">
+    <ClCompile Include="src\protocols\huawei.cpp">
       <Filter>src\protocols</Filter>
     </ClCompile>
-    <ClCompile Include="src\protocols\huawei.cpp">
+    <ClCompile Include="src\protocols\huawei_target.cpp">
       <Filter>src\protocols</Filter>
     </ClCompile>
     <ClCompile Include="src\protocols\samsung_inventory.cpp">

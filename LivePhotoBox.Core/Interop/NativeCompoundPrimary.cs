@@ -36,7 +36,7 @@ internal sealed class NativeCompoundPrimary : SafeHandleZeroOrMinusOneIsInvalid
 
     internal static HandoffAttempt TryFromCleanup(CleanupPlanAttempt attempt, string path)
     {
-        if (attempt.UseHarnessLibrary)
+        if (!attempt.Backend.SupportsCompoundHandoff)
             return new(null, new NotSupportedException("Compound lineage requires the production Native cleanup owner."));
         NativeResult result = NativeMethods.CompoundFromCleanup(attempt.ContextLease.Handle,
             attempt.NativeHandle, attempt.Generation, path, out ulong token);

@@ -1,0 +1,694 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Globalization;
+using System.Linq;
+using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
+using LivePhotoBox.Media.Extraction;
+using LivePhotoBox.Media.Models;
+using LivePhotoBox.Media.Inspection;
+using LivePhotoBox.Protocols.Cleaning;
+using LivePhotoBox.Media.Workspace;
+namespace LivePhotoBox.Interop;
+
+public static partial class NativeMediaService
+{
+    internal static async Task<(VideoFacts Facts, uint Reflection)> ProbeVideoRepairAsync(string path, CancellationToken token)
+    {
+        var attempt = await TryProbeVideoRepairAsync(path, token).ConfigureAwait(false);
+        if (attempt.Failure is { } failure) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        return (attempt.Facts!, attempt.Reflection);
+    }
+
+    internal sealed record RepairVideoProbeAttempt(VideoFacts? Facts, uint Reflection, Exception? Failure);
+
+    internal static Task<RepairVideoProbeAttempt> TryProbeVideoRepairAsync(string path, CancellationToken token)
+    {
+        if (token.IsCancellationRequested) return Task.FromResult(new RepairVideoProbeAttempt(null, 0, new OperationCanceledException(token)));
+        return Task.Run(() =>
+        {
+            using var context = NativeContext.Create(token);
+            var native = new NativeVideoItemFacts { StructSize = (uint)Marshal.SizeOf<NativeVideoItemFacts>() };
+            var result = NativeMethods.ProbeVideoRepair(context.Handle, path, ref native, out uint reflection);
+            if (result != NativeResult.Ok) return new RepairVideoProbeAttempt(null, 0, context.CreateFailure(result));
+            return new RepairVideoProbeAttempt(MapFromNativeVideoFacts(native), reflection, null);
+        }, CancellationToken.None);
+    }
+
+    internal sealed record VideoProbeAttempt(NativeResult Result, VideoFacts? Facts, string? Diagnostic)
+    {
+        internal bool Succeeded => Result == NativeResult.Ok && Facts is not null;
+    }
+
+    internal static Task<VideoProbeAttempt> TryProbeVideoAsync(string videoPath, CancellationToken token = default)
+    {
+        // Expected Native refusals are data. The strict public wrapper below
+        // remains available for compatibility callers.
+        return Task.Run(() =>
+        {
+            if (token.IsCancellationRequested)
+                return new VideoProbeAttempt(NativeResult.Cancelled, null, "Video probe cancelled.");
+            using var context = NativeContext.Create(token);
+            var native = new NativeVideoItemFacts { StructSize = (uint)Marshal.SizeOf<NativeVideoItemFacts>() };
+            NativeResult result = NativeMethods.ProbeVideoRepair(context.Handle, videoPath, ref native, out uint reflection);
+            return result == NativeResult.Ok
+                ? ProbeDisplayGeometry(context, videoPath, native, reflection)
+                : new VideoProbeAttempt(result, null, context.GetLastError());
+        }, CancellationToken.None);
+    }
+
+    private static unsafe VideoProbeAttempt ProbeDisplayGeometry(NativeContext context, string path,
+        NativeVideoItemFacts native, uint reflection)
+    {
+        uint* edges = stackalloc uint[5];
+        NativeResult result = NativeMethods.ProbeVideoDisplayGeometry(context.Handle, path, edges, 5);
+        if (result != NativeResult.Ok) return new(result, null, context.GetLastError());
+        return new(result, MapFromNativeVideoFacts(native) with
+        {
+            Reflection = reflection, HasDisplayAperture = edges[0] != 0,
+            CropTop = edges[1], CropBottom = edges[2], CropLeft = edges[3], CropRight = edges[4]
+        }, null);
+    }
+
+    public static Task<VideoFacts> ProbeVideoAsync(
+        string videoPath,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!File.Exists(videoPath))
+            throw new FileNotFoundException("Video file not found for probe.", videoPath);
+
+        return Task.Run(() =>
+        {
+            using var ctx = NativeContext.Create(cancellationToken);
+            unsafe
+            {
+                var nativeFacts = new NativeVideoItemFacts
+                {
+                    StructSize = checked((uint)sizeof(NativeVideoItemFacts))
+                };
+
+                NativeResult res = NativeMethods.ProbeVideoRepair(ctx.Handle, videoPath, ref nativeFacts, out uint reflection);
+                ctx.ThrowIfFailed(res);
+
+                var geometry = ProbeDisplayGeometry(ctx, videoPath, nativeFacts, reflection);
+                ctx.ThrowIfFailed(geometry.Result);
+                return geometry.Facts!;
+            }
+        }, cancellationToken);
+    }
+
+    public static Task RemuxVideoAsync(
+        string inputVideoPath,
+        string outputVideoPath,
+        VideoContainer targetContainer,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        return Task.Run(() =>
+        {
+            using var ctx = NativeContext.Create(cancellationToken);
+            NativeResult res = NativeMethods.RemuxVideo(
+                ctx.Handle,
+                inputVideoPath,
+                outputVideoPath,
+                (int)targetContainer);
+
+            ctx.ThrowIfFailed(res);
+        }, cancellationToken);
+    }
+
+    public static async Task<string> TranscodeVideoAsync(
+        string inputVideoPath,
+        string outputVideoPath,
+        VideoContainer targetContainer,
+        VideoCodec targetCodec,
+        int crf,
+        CancellationToken cancellationToken = default)
+    {
+        NativeVideoTranscodeAttempt attempt = await TranscodeVideoAttemptAsync(
+            inputVideoPath, outputVideoPath, targetContainer, targetCodec, crf, cancellationToken).ConfigureAwait(false);
+        ThrowIfVideoTranscodeFailed(attempt);
+        return attempt.Diagnostics.SelectedEncoder;
+    }
+
+    internal static async Task<NativeVideoTranscodeResult> TranscodeVideoWithDiagnosticsAsync(
+        string inputVideoPath,
+        string outputVideoPath,
+        VideoContainer targetContainer,
+        VideoCodec targetCodec,
+        int crf,
+        CancellationToken cancellationToken = default)
+    {
+        NativeVideoTranscodeAttempt attempt = await TranscodeVideoAttemptAsync(
+            inputVideoPath, outputVideoPath, targetContainer, targetCodec, crf, cancellationToken).ConfigureAwait(false);
+        ThrowIfVideoTranscodeFailed(attempt);
+        return attempt.Diagnostics;
+    }
+
+    internal static Task<NativeVideoTranscodeAttempt> TranscodeVideoAttemptAsync(
+        string inputVideoPath,
+        string outputVideoPath,
+        VideoContainer targetContainer,
+        VideoCodec targetCodec,
+        int crf,
+        CancellationToken cancellationToken = default,
+        PreservationPolicy preservationPolicy = PreservationPolicy.Strict, bool repairOrientation = false,
+        bool keepVideoStabilizationEdges = false, bool requireAllIntra = false)
+    {
+
+
+        return Task.Run(() =>
+        {
+            using var ctx = NativeContext.Create(cancellationToken);
+            unsafe
+            {
+                var native = new NativeVideoBackendDiagnostics
+                {
+                    StructSize = checked((uint)sizeof(NativeVideoBackendDiagnostics))
+                };
+                bool useDisplayAreaPolicy = !repairOrientation && preservationPolicy != PreservationPolicy.Strict &&
+                    (targetCodec != VideoCodec.Copy || keepVideoStabilizationEdges);
+                uint apiVersion = repairOrientation ? 2u : (requireAllIntra || useDisplayAreaPolicy) ? 3u : 1u;
+                uint reserved = apiVersion == 3u
+                    ? ((useDisplayAreaPolicy && keepVideoStabilizationEdges ? 1u : 0u) | (requireAllIntra ? 2u : 0u))
+                    : 0u;
+                var preservationRequest = new NativeVideoPreservationRequestV1
+                {
+                    StructSize = 16,
+                    ApiVersion = apiVersion,
+                    Policy = (uint)preservationPolicy,
+                    Reserved = reserved
+                };
+                if (sizeof(NativeVideoPreservationResultV2) != 192)
+                    throw new InvalidDataException("Complete video proof ABI layout mismatch.");
+                var complete = new NativeVideoPreservationResultV2 { StructSize = 192, ApiVersion = 2 };
+                NativeResult res = NativeMethods.TranscodeVideoV4(
+                    ctx.Handle,
+                    inputVideoPath,
+                    outputVideoPath,
+                    (int)targetContainer,
+                    (int)targetCodec,
+                    crf,
+                    in preservationRequest, ref native, ref complete);
+                var preservation = complete.Metadata;
+                var diagnostics = ProjectVideoDiagnostics(
+                    (VideoBackend)native.Backend,
+                    (VideoHardwareMode)native.HardwareMode,
+                    native.HardwareFallbackOccurred != 0,
+                    ReadFixedUtf8(native.SelectedEncoder, 64),
+                    ReadFixedUtf8(native.FallbackReason, 128));
+                string? lastError = res == NativeResult.Ok ? null : ctx.GetLastError();
+                Exception? failureException = null;
+                if (res != NativeResult.Ok)
+                {
+                    // Compatibility wrappers may throw this object later;
+                    // the attempt API itself returns the refusal as data.
+                    failureException = ctx.CreateFailure(res);
+                }
+
+                NativeRegisteredOutputEvidence? outputEvidence = null;
+                Exception? outputEvidenceFailure = null;
+                if (res == NativeResult.Ok)
+                {
+                    var evidenceAttempt = TryCaptureRegisteredOutputEvidence(ctx, outputVideoPath, MediaArtifactKind.MotionVideo);
+                    outputEvidence = evidenceAttempt.Evidence;
+                    outputEvidenceFailure = evidenceAttempt.Failure;
+                }
+
+                VideoMetadataPreservationEvidence? metadata = null;
+                if (res == NativeResult.Ok &&
+                    preservation.StructSize == 96 && preservation.ApiVersion == 1 &&
+                    preservation.Policy == (uint)preservationPolicy && preservation.Status == 1 &&
+                    preservation.SourceBoxCount > 0 &&
+                    preservation.SourceBoxCount == preservation.VerifiedBoxCount &&
+                    new ReadOnlySpan<byte>(preservation.SourceSha256, 32).SequenceEqual(
+                        new ReadOnlySpan<byte>(preservation.OutputSha256, 32)))
+                {
+                    metadata = new VideoMetadataPreservationEvidence
+                    {
+                        Policy = preservationPolicy, SourceBoxCount = preservation.SourceBoxCount,
+                        VerifiedBoxCount = preservation.VerifiedBoxCount, OpaqueBoxCount = preservation.OpaqueBoxCount,
+                        AudioBoxCount = preservation.AudioBoxCount,
+                        SourceSha256 = Convert.ToHexString(new ReadOnlySpan<byte>(preservation.SourceSha256, 32)),
+                        OutputSha256 = Convert.ToHexString(new ReadOnlySpan<byte>(preservation.OutputSha256, 32))
+                    };
+                }
+                VideoCompleteRemuxEvidence? proof = null;
+                if (res == NativeResult.Ok && complete.StructSize == 192 && complete.ApiVersion == 2 &&
+                    complete.ProofKind == 1 && complete.ProofFlags == 1 && targetCodec == VideoCodec.Copy &&
+                    metadata is not null && outputEvidence is not null && complete.SourceLength > 0 &&
+                    complete.OutputLength == (ulong)outputEvidence.ByteLength &&
+                    string.Equals(Convert.ToHexString(new ReadOnlySpan<byte>(complete.OutputFileSha256,32)),
+                        outputEvidence.Sha256,StringComparison.OrdinalIgnoreCase))
+                    proof = new(complete.SourceLength,complete.OutputLength,
+                        Convert.ToHexString(new ReadOnlySpan<byte>(complete.SourceFileSha256,32)),outputEvidence.Sha256);
+                return new NativeVideoTranscodeAttempt(
+                    res, diagnostics, lastError, failureException, outputEvidence, outputEvidenceFailure, metadata)
+                    { CompleteRemuxProof = proof };
+            }
+        }, CancellationToken.None);
+    }
+
+    internal static bool TryDeleteRegisteredOutput(
+        string outputPath,
+        NativeRegisteredOutputEvidence? expected)
+    {
+        if (!File.Exists(outputPath)) return true;
+        if (expected is null) return false;
+
+        try
+        {
+            using var handle = WindowsOwnedFilePublisher.OpenOwnedStagedFile(
+                outputPath, expected.FileIdentity);
+            PublishedOwnedFile current = WindowsOwnedFilePublisher.CaptureOwnedHandleEvidence(
+                handle, outputPath, expected.FileIdentity, CancellationToken.None);
+            if (!expected.FileIdentity.Matches(current.FileIdentity) ||
+                expected.ByteLength != current.ByteLength ||
+                !string.Equals(expected.Sha256, current.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            OwnedObjectCleanupProof proof = WindowsOwnedFilePublisher.DeleteOwnedObjectWithProof(
+                handle, expected.FileIdentity, outputPath, out _);
+            return proof is OwnedObjectCleanupProof.Gone or OwnedObjectCleanupProof.Unlinked;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeStagedOutputFileIdentity
+    {
+        public uint VolumeSerial;
+        public ulong FileIndex;
+        public ulong FileSize;
+        public uint LinkCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private unsafe struct NativeStagedOutputRecord
+    {
+        public uint StructSize;
+        public int ArtifactRole;
+        public uint AuxiliaryIndex;
+        public NativeStagedOutputFileIdentity Identity;
+        public fixed byte FinalPath[1024];
+    }
+
+    private readonly record struct StagedOutputReceipt(
+        MediaArtifactKind ArtifactRole,
+        uint AuxiliaryIndex,
+        uint VolumeSerial,
+        ulong FileIndex,
+        ulong FileSize,
+        uint LinkCount,
+        string FinalPath);
+
+    private static IReadOnlyList<StagedOutputReceipt> QueryContextStagedOutputs(nint contextHandle)
+    {
+        var result = new List<StagedOutputReceipt>();
+        if (contextHandle == nint.Zero)
+        {
+            return result;
+        }
+
+        unsafe
+        {
+            nuint count = NativeMethods.CleanGetStagedOutputs(contextHandle, nint.Zero, 0);
+            if (count == 0)
+            {
+                return result;
+            }
+
+            var buf = new NativeStagedOutputRecord[count];
+            fixed (NativeStagedOutputRecord* p = buf)
+            {
+                nuint written = NativeMethods.CleanGetStagedOutputs(contextHandle, (nint)p, count);
+                for (nuint i = 0; i < written && i < count; i++)
+                {
+                    NativeStagedOutputRecord* pRec = &p[i];
+                    string path = ReadFixedUtf8String(pRec->FinalPath, 1024);
+                    result.Add(new StagedOutputReceipt(
+                        (MediaArtifactKind)pRec->ArtifactRole,
+                        pRec->AuxiliaryIndex,
+                        pRec->Identity.VolumeSerial,
+                        pRec->Identity.FileIndex,
+                        pRec->Identity.FileSize,
+                        pRec->Identity.LinkCount,
+                        path));
+                }
+            }
+        }
+
+        return result;
+    }
+
+    internal static IReadOnlyDictionary<string, NativeRegisteredOutputEvidence> CaptureSamsungRepairOutputs(
+        NativeContext context,string workspace,string? finalPath)
+    {
+        var allowed=new Dictionary<string,MediaArtifactKind>(StringComparer.OrdinalIgnoreCase);
+        foreach(string stem in new[]{"main","autoplay"})
+            foreach(string suffix in new[]{"source","video","encoded","verified"})
+                allowed.Add(Path.GetFullPath(Path.Combine(workspace,$"{stem}-{suffix}.mp4")),MediaArtifactKind.MotionVideo);
+        if(finalPath!=null)allowed.Add(Path.GetFullPath(finalPath),MediaArtifactKind.PrimaryImage);
+        var outputs=new Dictionary<string,NativeRegisteredOutputEvidence>(StringComparer.OrdinalIgnoreCase);
+        foreach(var record in QueryContextStagedOutputs(context.Handle))
+        {
+            string path=Path.GetFullPath(record.FinalPath);
+            if(!allowed.TryGetValue(path,out var role)||role!=record.ArtifactRole||record.LinkCount!=1||record.FileSize==0||outputs.ContainsKey(path))
+                throw new InvalidDataException("Samsung repair returned an unbound or duplicate output receipt.");
+            var expected=new WindowsFileIdentity {VolumeSerialNumber=record.VolumeSerial,FileIndex=record.FileIndex,LinkCount=record.LinkCount,FileAttributes=0};
+            using var handle=WindowsOwnedFilePublisher.OpenOwnedStagedFile(path,expected);
+            var evidence=WindowsOwnedFilePublisher.CaptureOwnedHandleEvidence(handle,path,expected,CancellationToken.None);
+            if((ulong)evidence.ByteLength!=record.FileSize)throw new InvalidDataException("Samsung repair staging size changed.");
+            var result=new NativeRegisteredOutputEvidence(evidence.FileIdentity,evidence.ByteLength,evidence.Sha256);
+            WorkspaceOwnershipRegistry.RegisterCreatedFile(path,result.FileIdentity,result.ByteLength,result.Sha256,role.ToString());
+            outputs.Add(path,result);
+        }
+        return outputs;
+    }
+
+    internal static IReadOnlyDictionary<string, NativeRegisteredOutputEvidence> CaptureHuaweiRepairOutputs(
+        NativeContext context,string workspace,string? finalPath)
+    {
+        var allowed=new Dictionary<string,MediaArtifactKind>(StringComparer.OrdinalIgnoreCase);
+        foreach(string stem in new[]{"huawei"})
+            foreach(string suffix in new[]{"source","video","encoded","verified"})
+                allowed.Add(Path.GetFullPath(Path.Combine(workspace,$"{stem}-{suffix}.mp4")),MediaArtifactKind.MotionVideo);
+        if(finalPath!=null)allowed.Add(Path.GetFullPath(finalPath),MediaArtifactKind.PrimaryImage);
+        var outputs=new Dictionary<string,NativeRegisteredOutputEvidence>(StringComparer.OrdinalIgnoreCase);
+        foreach(var record in QueryContextStagedOutputs(context.Handle))
+        {
+            string path=Path.GetFullPath(record.FinalPath);
+            if(!allowed.TryGetValue(path,out var role)||role!=record.ArtifactRole||record.LinkCount!=1||record.FileSize==0||outputs.ContainsKey(path))
+                throw new InvalidDataException("Huawei repair returned an unbound or duplicate output receipt.");
+            var expected=new WindowsFileIdentity {VolumeSerialNumber=record.VolumeSerial,FileIndex=record.FileIndex,LinkCount=record.LinkCount,FileAttributes=0};
+            using var handle=WindowsOwnedFilePublisher.OpenOwnedStagedFile(path,expected);
+            var evidence=WindowsOwnedFilePublisher.CaptureOwnedHandleEvidence(handle,path,expected,CancellationToken.None);
+            if((ulong)evidence.ByteLength!=record.FileSize)throw new InvalidDataException("Huawei repair staging size changed.");
+            var result=new NativeRegisteredOutputEvidence(evidence.FileIdentity,evidence.ByteLength,evidence.Sha256);
+            WorkspaceOwnershipRegistry.RegisterCreatedFile(path,result.FileIdentity,result.ByteLength,result.Sha256,role.ToString());
+            outputs.Add(path,result);
+        }
+        return outputs;
+    }
+
+    internal sealed record RegisteredOutputAttempt(NativeRegisteredOutputEvidence? Evidence, Exception? Failure);
+
+    internal static NativeRegisteredOutputEvidence CaptureRegisteredOutputEvidence(
+        NativeContext context, string outputPath, MediaArtifactKind expectedRole)
+    {
+        var attempt = TryCaptureRegisteredOutputEvidence(context, outputPath, expectedRole);
+        if (attempt.Failure is { } failure) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        return attempt.Evidence!;
+    }
+
+    internal static RegisteredOutputAttempt TryCaptureRegisteredOutputEvidence(
+        NativeContext context,
+        string outputPath,
+        MediaArtifactKind expectedRole)
+    {
+        string fullOutputPath = Path.GetFullPath(outputPath);
+        IReadOnlyList<StagedOutputReceipt> records = QueryContextStagedOutputs(context.Handle);
+        if (records.Count != 1)
+        {
+            return new(null, new InvalidDataException(
+                $"Native conversion registered {records.Count} staged outputs; expected exactly one output for {expectedRole}."));
+        }
+
+        StagedOutputReceipt record = records[0];
+        if (record.ArtifactRole != expectedRole || record.LinkCount != 1 || record.FileSize == 0 ||
+            string.IsNullOrWhiteSpace(record.FinalPath) ||
+            !string.Equals(Path.GetFullPath(record.FinalPath), fullOutputPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return new(null, new InvalidDataException(
+                "Native conversion staged-output role, path, or creating-handle identity did not match the requested output."));
+        }
+
+        var expectedIdentity = new WindowsFileIdentity
+        {
+            VolumeSerialNumber = record.VolumeSerial,
+            FileIndex = record.FileIndex,
+            LinkCount = record.LinkCount,
+            FileAttributes = 0
+        };
+        // Match the exact commit access/share contract without exception-based IO.
+        using var owned = SourceReadAttempt.Open(record.FinalPath, 5, 0x80010080);
+        if (!owned.Succeeded) return new(null, new IOException($"Cannot retain Native staged output (system error {owned.Error})."));
+        if (!WindowsFileIdentity.TryCapture(owned.Handle, out var actual, out int error) ||
+            actual!.IsReparsePoint || (actual.FileAttributes & 16) != 0 ||
+            expectedIdentity.VolumeSerialNumber != actual.VolumeSerialNumber ||
+            expectedIdentity.FileIndex != actual.FileIndex || actual.LinkCount != 1)
+            return new(null, new InvalidDataException($"Native staged output no longer identifies its creating object (system error {error})."));
+        if (!owned.TryGetLength(out long length, out error) || length <= 0 || (ulong)length != record.FileSize)
+            return new(null, new InvalidDataException($"Native registered output length differs from its receipt (system error {error})."));
+        var hash = MediaFileHashAttempt.ComputeHeld(owned.Handle, length, CancellationToken.None);
+        if (hash.Failure is { } hashFailure) return new(null, hashFailure);
+        if (!owned.TryGetLength(out long finalLength, out error) || finalLength != length ||
+            !WindowsFileIdentity.TryCapture(owned.Handle, out var finalIdentity, out error) || !actual.Matches(finalIdentity!))
+            return new(null, new InvalidDataException("Native registered output changed while collecting evidence."));
+        var outputEvidence = new NativeRegisteredOutputEvidence(
+            actual, length, hash.Sha256!);
+        _ = WorkspaceOwnershipRegistry.RegisterCreatedFile(
+            record.FinalPath,
+            outputEvidence.FileIdentity,
+            outputEvidence.ByteLength,
+            outputEvidence.Sha256,
+            expectedRole.ToString());
+        return new(outputEvidence, null);
+    }
+
+    private static void ThrowIfVideoTranscodeFailed(NativeVideoTranscodeAttempt attempt)
+    {
+        if (attempt.ResultCode == NativeResult.Ok) return;
+        if (attempt.FailureException is { } exception)
+        {
+            ExceptionDispatchInfo.Capture(exception).Throw();
+        }
+        throw new InvalidOperationException(
+            string.IsNullOrWhiteSpace(attempt.LastError)
+                ? $"Native media operation failed with result: {attempt.ResultCode}"
+                : $"Native media operation failed ({attempt.ResultCode}): {attempt.LastError}");
+    }
+
+    private static unsafe string ReadFixedUtf8(byte* bytes, int capacity)
+    {
+        int length = 0;
+        while (length < capacity && bytes[length] != 0) length++;
+        return length == 0 ? string.Empty : Encoding.UTF8.GetString(bytes, length);
+    }
+
+    internal static NativeVideoTranscodeResult ProjectVideoDiagnostics(
+        VideoBackend backend,
+        VideoHardwareMode hardwareMode,
+        bool fallbackOccurred,
+        string identity,
+        string fallbackReason)
+    {
+        string backendVersion = string.Empty;
+        string inputProfile = "Unknown";
+        string outputProfile = "Unknown";
+        string selectedEncoder = identity;
+        bool minimalLibavSelected = false;
+        bool outputCandidateObserved = false;
+        bool identityValid = false;
+        bool inputRequiresHighPrecision = false;
+
+        string[] fields = identity.Split('|');
+        if (fields.Length == 3 && fields[0] == "p1")
+        {
+            identityValid = TryReadProfile(fields[1], 'i', out inputProfile, out inputRequiresHighPrecision) &
+                TryReadProfile(fields[2], 'o', out outputProfile);
+            selectedEncoder = string.Empty;
+        }
+        else if (fields.Length == 3 && fields[0] == "r1")
+        {
+            identityValid = TryReadProfile(fields[1], 'i', out inputProfile, out inputRequiresHighPrecision) &
+                TryReadProfile(fields[2], 'o', out outputProfile);
+            selectedEncoder = "ProjectIsoBmffStreamRemux";
+        }
+        else if (fields.Length == 4 && fields[0] == "m1")
+        {
+            identityValid = TryReadProfile(fields[1], 'i', out inputProfile, out inputRequiresHighPrecision) &
+                TryReadProfile(fields[2], 'o', out outputProfile);
+            selectedEncoder = fields[3] switch
+            {
+                "h264" => "WindowsMediaFoundationSoftwareH264",
+                "hevc" => "WindowsMediaFoundationSoftwareHEVC",
+                _ => identity
+            };
+            identityValid &= selectedEncoder != identity;
+        }
+        else if (fields.Length == 5 &&
+            (fields[0] == "s1s" || fields[0] == "s1c" || fields[0] == "s1v"))
+        {
+            minimalLibavSelected = true;
+            outputCandidateObserved = fields[0] is "s1c" or "s1v";
+            identityValid = TryReadProfile(fields[3], 'i', out inputProfile, out inputRequiresHighPrecision) &
+                TryReadProfile(fields[4], 'o', out outputProfile);
+            backendVersion = fields[1] switch
+            {
+                "np" => "not-packaged",
+                "?" => "Unknown",
+                var version => version
+            };
+            selectedEncoder = fallbackOccurred
+                ? fields[2] is "na" or "?"
+                    ? "minimal-libav/selected-encoder-unknown"
+                    : $"minimal-libav/{fields[2]}"
+                : fields[2] is "na" or "?"
+                ? "minimal-libav/P7-R4-HEVC-v2"
+                : $"minimal-libav/P7-R4-HEVC-v2/{fields[2]}";
+        }
+
+        uint droppedAuxVideo = 0;
+        uint droppedMebx = 0;
+        uint droppedOther = 0;
+        bool audioTranscodedToAac = false;
+        bool streamCopied = false;
+        int compatIdx = fallbackReason.IndexOf("compat:", StringComparison.OrdinalIgnoreCase);
+        if (compatIdx >= 0)
+        {
+            string body = fallbackReason[(compatIdx + 7)..];
+            var pairs = body.Split(';');
+            foreach (var pair in pairs)
+            {
+                var kv = pair.Split('=');
+                if (kv.Length == 2)
+                {
+                    switch (kv[0])
+                    {
+                        case "aux_vid": uint.TryParse(kv[1], out droppedAuxVideo); break;
+                        case "mebx": uint.TryParse(kv[1], out droppedMebx); break;
+                        case "other": uint.TryParse(kv[1], out droppedOther); break;
+                        case "pcm_aac": audioTranscodedToAac = kv[1] == "1"; break;
+                        case "copied": streamCopied = kv[1] == "1"; break;
+                    }
+                }
+            }
+        }
+
+        return new NativeVideoTranscodeResult(
+            backend,
+            hardwareMode,
+            fallbackOccurred,
+            selectedEncoder,
+            fallbackReason,
+            backendVersion,
+            inputProfile,
+            outputProfile,
+            minimalLibavSelected,
+            outputCandidateObserved,
+            identityValid,
+            inputRequiresHighPrecision,
+            droppedAuxVideo,
+            droppedMebx,
+            droppedOther,
+            audioTranscodedToAac,
+            streamCopied,
+            identityValid && minimalLibavSelected && fields[0] == "s1v" &&
+                fields[3] is "iH10.10.9.18.9.L" or "iH10.10.9.18.9.F" or "iA10.10.9.18.9.L" or "iA10.10.9.18.9.F" &&
+                fields[4] == "oA8.8.1.1.1.L");
+    }
+
+    private static bool TryReadProfile(string field, char prefix, out string profile)
+        => TryReadProfile(field, prefix, out profile, out _);
+
+    private static bool TryReadProfile(string field, char prefix, out string profile, out bool requiresHighPrecision)
+    {
+        requiresHighPrecision = false;
+        profile = "Unknown";
+        if (field.Length < 2 || field[0] != prefix) return false;
+        string token = field[1..];
+        if (token == "?") return true;
+
+        char codec = token[0];
+        string[] values = token[1..].Split('.');
+        if (values.Length != 6 || codec is not 'A' and not 'H' ||
+            !int.TryParse(values[0], NumberStyles.None, CultureInfo.InvariantCulture, out int lumaDepth) ||
+            !int.TryParse(values[1], NumberStyles.None, CultureInfo.InvariantCulture, out int chromaDepth) ||
+            !int.TryParse(values[2], NumberStyles.None, CultureInfo.InvariantCulture, out int primaries) ||
+            !int.TryParse(values[3], NumberStyles.None, CultureInfo.InvariantCulture, out int transfer) ||
+            !int.TryParse(values[4], NumberStyles.None, CultureInfo.InvariantCulture, out int matrix) ||
+            values[5] is not "F" and not "L" and not "?")
+        {
+            return false;
+        }
+
+        string codecName = codec == 'H' ? "HEVC" : "H.264";
+        requiresHighPrecision = lumaDepth > 8 || chromaDepth > 8 || transfer is >= 14 and <= 18;
+        string range = values[5] switch { "F" => "full", "L" => "limited", _ => "unknown" };
+        profile = $"{codecName};lumaDepth={lumaDepth};chromaDepth={chromaDepth};CICP={primaries}/{transfer}/{matrix};range={range}";
+        return true;
+    }
+
+    internal sealed record NativeVideoTranscodeResult(
+        VideoBackend Backend,
+        VideoHardwareMode HardwareMode,
+        bool HardwareFallbackOccurred,
+        string SelectedEncoder,
+        string HardwareFallbackReason,
+        string BackendVersion,
+        string InputProfile,
+        string OutputProfile,
+        bool MinimalLibavSelected,
+        bool OutputCandidateObserved,
+        bool IdentityValid,
+        bool InputRequiresHighPrecision = false,
+        uint DroppedAuxVideo = 0,
+        uint DroppedMebx = 0,
+        uint DroppedOther = 0,
+        bool AudioTranscodedToAac = false,
+        bool StreamCopied = false,
+        bool HdrDegradedToSdr = false);
+
+    internal sealed record NativeRegisteredOutputEvidence(
+        WindowsFileIdentity FileIdentity,
+        long ByteLength,
+        string Sha256);
+
+    internal sealed record NativeExtractionOutputBinding(
+        MediaArtifactKind ArtifactRole,
+        uint AuxiliaryIndex,
+        string Path);
+
+    internal sealed record NativeExtractionOutputEvidence(
+        MediaArtifactKind ArtifactRole,
+        uint AuxiliaryIndex,
+        string FinalPath,
+        WindowsFileIdentity FileIdentity,
+        long ByteLength,
+        string Sha256);
+
+    internal sealed record NativeImageConversionAttempt(
+        bool Reencoded,
+        NativeRegisteredOutputEvidence? OutputEvidence,
+        Exception? OutputEvidenceFailure)
+    {
+        internal NativeResult ResultCode { get; init; } = NativeResult.Ok;
+        internal string? Diagnostic { get; init; }
+    }
+
+    internal sealed record NativeVideoTranscodeAttempt(
+        NativeResult ResultCode,
+        NativeVideoTranscodeResult Diagnostics,
+        string? LastError,
+        Exception? FailureException,
+        NativeRegisteredOutputEvidence? OutputEvidence,
+        Exception? OutputEvidenceFailure,
+        VideoMetadataPreservationEvidence? MetadataPreservation)
+    {
+        public VideoCompleteRemuxEvidence? CompleteRemuxProof { get; init; }
+        public bool Succeeded => ResultCode == NativeResult.Ok;
+    }
+}
