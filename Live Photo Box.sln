@@ -17,8 +17,6 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LivePhotoBox.Core.Tests", "
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LivePhotoBox.CLI.Tests", "tests\LivePhotoBox.CLI.Tests\LivePhotoBox.CLI.Tests.csproj", "{0E5B6FA8-3BD7-46B8-8337-ED57D32D2822}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LivePhotoBox.UITests", "tests\LivePhotoBox.UITests\LivePhotoBox.UITests.csproj", "{C82A6679-41EC-41A9-B717-E2D703DA9E94}"
-EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -49,10 +47,6 @@ Global
 		{0E5B6FA8-3BD7-46B8-8337-ED57D32D2822}.Debug|x64.Build.0 = Debug|x64
 		{0E5B6FA8-3BD7-46B8-8337-ED57D32D2822}.Release|x64.ActiveCfg = Release|x64
 		{0E5B6FA8-3BD7-46B8-8337-ED57D32D2822}.Release|x64.Build.0 = Release|x64
-		{C82A6679-41EC-41A9-B717-E2D703DA9E94}.Debug|x64.ActiveCfg = Debug|Any CPU
-		{C82A6679-41EC-41A9-B717-E2D703DA9E94}.Debug|x64.Build.0 = Debug|Any CPU
-		{C82A6679-41EC-41A9-B717-E2D703DA9E94}.Release|x64.ActiveCfg = Release|Any CPU
-		{C82A6679-41EC-41A9-B717-E2D703DA9E94}.Release|x64.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -60,7 +54,6 @@ Global
 	GlobalSection(NestedProjects) = preSolution
 		{B0BB8D62-B016-40AB-A990-C9251D6CE279} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{0E5B6FA8-3BD7-46B8-8337-ED57D32D2822} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
-		{C82A6679-41EC-41A9-B717-E2D703DA9E94} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {A872D999-5EA8-4681-94F5-65A7B04BEFE8}

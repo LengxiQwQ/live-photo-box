@@ -148,7 +148,7 @@ internal static class TestCleanerPlans
                             context.ThrowIfFailed(result);
                         }
 
-                        return CleanupPlan.CreateForTests(context.Handle, plan, generation);
+                        return CleanupPlan.CreateForTests(context.Handle, plan, generation, TestHarnessCleanupNativeBackend.Instance);
                     }
                 }
                 finally
@@ -245,7 +245,7 @@ internal static class TestCleanerPlans
                             context.ThrowIfFailed(result);
                         }
 
-                        return CleanupPlan.CreateForTests(context.Handle, plan, generation);
+                        return CleanupPlan.CreateForTests(context.Handle, plan, generation, TestHarnessCleanupNativeBackend.Instance);
                     }
                 }
                 finally

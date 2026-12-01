@@ -24,6 +24,9 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
+    <PackageReference Include="Magick.NET-Q16-x64" Version="14.16.0" />
+    <PackageReference Include="PhotoSauce.MagicScaler" Version="0.15.0" />
+    <PackageReference Include="PhotoSauce.NativeCodecs.Libheif" Version="1.19.5-preview1" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
     <PackageReference Include="xunit" Version="2.9.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2">
@@ -41,7 +44,7 @@
     <Compile Include="..\..\LivePhotoBox\Services\ImageFormatService.cs" Link="Editor\ImageFormatService.cs" />
     <Compile Include="..\..\LivePhotoBox\Services\ExportSourcePreparation.cs" Link="Editor\ExportSourcePreparation.cs" />
     <Compile Include="..\..\LivePhotoBox\Services\EditExportMetadataPolicy.cs" Link="Editor\EditExportMetadataPolicy.cs" />
-    <Compile Include="..\..\LivePhotoBox\Services\MagickHeicThumbnailProvider.cs" Link="Editor\MagickHeicThumbnailProvider.cs" />
+    <Compile Include="..\..\LivePhotoBox\Services\MagicScalerHeicThumbnailProvider.cs" Link="Editor\MagicScalerHeicThumbnailProvider.cs" />
     <Compile Include="..\..\LivePhotoBox\Services\IThumbnailProvider.cs" Link="Editor\IThumbnailProvider.cs" />
   </ItemGroup>
 
@@ -58,7 +61,7 @@
       <Link>synthetic\谷歌自己合成的.heic</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="..\fixtures\synthetic\vfr-silent-last-short.mp4;..\fixtures\synthetic\bframes-silent-cfr.mp4">
+    <Content Include="..\fixtures\synthetic\vfr-silent-last-short.mp4;..\fixtures\synthetic\bframes-silent-cfr.mp4;..\fixtures\synthetic\tenbit-main10-sdr.heic;..\fixtures\synthetic\neutral-audio.mp4;..\fixtures\synthetic\neutral-silent.mov">
       <Link>synthetic\%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

@@ -34,9 +34,17 @@ set(LPB_PORTABLE_SOURCES
   LivePhotoBox.Native/src/containers/isobmff.cpp
   LivePhotoBox.Native/src/containers/isobmff_metadata_keys.cpp
   LivePhotoBox.Native/src/containers/isobmff_track_graph.cpp
-  LivePhotoBox.Native/src/containers/isobmff_mebx_transplant.cpp
+  LivePhotoBox.Native/src/containers/isobmff/isobmff_core_parse.cpp
+  LivePhotoBox.Native/src/containers/isobmff/isobmff_mebx_core.cpp
+  LivePhotoBox.Native/src/containers/isobmff/isobmff_static_metadata.cpp
+  LivePhotoBox.Native/src/containers/isobmff/isobmff_copy_timing.cpp
+  LivePhotoBox.Native/src/containers/isobmff/isobmff_track_assembly.cpp
   LivePhotoBox.Native/src/containers/isobmff_video_profile.cpp
-  LivePhotoBox.Native/src/containers/heif.cpp
+  LivePhotoBox.Native/src/containers/heif/heif_graph_parser.cpp
+  LivePhotoBox.Native/src/containers/heif/heif_auxiliary_graph.cpp
+  LivePhotoBox.Native/src/containers/heif/heif_box_writer.cpp
+  LivePhotoBox.Native/src/containers/heif/heif_item_metadata.cpp
+  LivePhotoBox.Native/src/containers/heif/heif_item_mutators.cpp
   LivePhotoBox.Native/src/foundation/residue_fingerprint.cpp
   LivePhotoBox.Native/src/foundation/sha256_core.cpp
   LivePhotoBox.Native/src/metadata/exif.cpp
@@ -74,8 +82,21 @@ set(LPB_MEDIA_SOURCES
   LivePhotoBox.Native/src/media/media_api.cpp
   LivePhotoBox.Native/src/media/media_cleaner.cpp
   LivePhotoBox.Native/src/media/media_extractor.cpp
-  LivePhotoBox.Native/src/media/media_inspector.cpp
-  LivePhotoBox.Native/src/media/preservation_observation.cpp
+  LivePhotoBox.Native/src/media/inspector/inspector_xmp.cpp
+  LivePhotoBox.Native/src/media/inspector/inspector_io_and_facts.cpp
+  LivePhotoBox.Native/src/media/inspector/inspector_apple.cpp
+  LivePhotoBox.Native/src/media/inspector/inspector_samsung.cpp
+  LivePhotoBox.Native/src/media/inspector/inspector_huawei.cpp
+  LivePhotoBox.Native/src/media/inspector/inspector_google_xiaomi.cpp
+  LivePhotoBox.Native/src/media/inspector/inspector_oppo_vivo.cpp
+  LivePhotoBox.Native/src/media/inspector/inspector_gainmap.cpp
+  LivePhotoBox.Native/src/media/inspector/inspector_dispatch.cpp
+  LivePhotoBox.Native/src/media/target_xmp_observation.cpp
+  LivePhotoBox.Native/src/media/target_xmp_rewrite.cpp
+  LivePhotoBox.Native/src/media/preservation/preservation_tiff_xmp.cpp
+  LivePhotoBox.Native/src/media/preservation/preservation_orientation.cpp
+  LivePhotoBox.Native/src/media/preservation/preservation_heic.cpp
+  LivePhotoBox.Native/src/media/preservation/preservation_verify.cpp
   LivePhotoBox.Native/src/media/neutral_timing.cpp
   LivePhotoBox.Native/src/media/target_writer.cpp
   LivePhotoBox.Native/src/media/target_validator.cpp
@@ -90,7 +111,13 @@ set(LPB_MEDIA_SOURCES
   LivePhotoBox.Native/src/metadata/target_exif.cpp
   LivePhotoBox.Native/src/protocols/google_v2_writer.cpp
   LivePhotoBox.Native/src/media/video_sidecar_bridge.cpp
-  LivePhotoBox.Native/src/media/video_converter.cpp)
+  LivePhotoBox.Native/src/media/video/video_diagnostics.cpp
+  LivePhotoBox.Native/src/media/video/video_probe.cpp
+  LivePhotoBox.Native/src/media/video/video_remux.cpp
+  LivePhotoBox.Native/src/media/video/video_mf_probe.cpp
+  LivePhotoBox.Native/src/media/video/video_mf_mft.cpp
+  LivePhotoBox.Native/src/media/video/video_mf_mux.cpp
+  LivePhotoBox.Native/src/media/video/video_transcode_dispatch.cpp)
 source_group("Portable core" FILES ${LPB_PORTABLE_SOURCES})
 source_group("Windows transaction and hash adapters" FILES ${LPB_PROTOCOL_METADATA_SOURCES})
 source_group("Windows platform" FILES ${LPB_WINDOWS_PLATFORM_SOURCES})
@@ -202,7 +229,9 @@ function(lpb_native_target target_name output_name harness)
     $<$<CONFIG:Debug>:_DEBUG> $<$<NOT:$<CONFIG:Debug>>:NDEBUG>)
   if(harness)
     target_compile_definitions(${target_name} PRIVATE LPB_NATIVE_TEST_HARNESS)
-    target_sources(${target_name} PRIVATE tests/native/target_primary_observation_tests.cpp
+    target_sources(${target_name} PRIVATE
+      LivePhotoBox.Native/src/foundation/test_harness_exports.cpp
+      tests/native/target_primary_observation_tests.cpp
       tests/native/target_google_xmp_tests.cpp tests/native/target_jpeg_metadata_tests.cpp
       tests/native/metadata_key_inventory_tests.cpp tests/native/track_graph_tests.cpp)
     # MSVC 19.51 intermittently crashes in its shared type-server PDB for this
@@ -256,6 +285,17 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+  set(LPB_TEST_SAMPLES_DIR "${CMAKE_SOURCE_DIR}/tests/fixtures/realsamples" CACHE PATH
+    "Directory containing real camera sample fixtures for Native CTests")
+  set(LPB_CTEST_FIXTURE_DIR "${CMAKE_CURRENT_BINARY_DIR}/ctest-fixtures")
+  add_executable(lpb_prepare_ctest_fixtures tests/native/prepare_ctest_fixtures.cpp)
+  target_compile_options(lpb_prepare_ctest_fixtures PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
+  add_test(NAME CTestFixtures_Setup COMMAND lpb_prepare_ctest_fixtures
+    "${CMAKE_SOURCE_DIR}/tests/fixtures/synthetic"
+    "${LPB_TEST_SAMPLES_DIR}"
+    "${LPB_CTEST_FIXTURE_DIR}")
+  set_tests_properties(CTestFixtures_Setup PROPERTIES FIXTURES_SETUP lpb_ctest_fixtures)
+
   add_executable(lpb_media_candidate_tests tests/native/media_candidate_tests.cpp)
   target_include_directories(lpb_media_candidate_tests PRIVATE LivePhotoBox.Native/include)
   target_compile_options(lpb_media_candidate_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
@@ -294,6 +334,7 @@ if(BUILD_TESTING)
       "$<TARGET_FILE:LivePhotoBoxNativeTestHarness>" lpb_test_p9_metadata_keys)
     add_test(NAME P9R8_TrackGraphMedia COMMAND lpb_target_structural_v2_host
       "$<TARGET_FILE:LivePhotoBoxNativeTestHarness>" lpb_test_p9_track_graph)
+    set_tests_properties(P9R8_TrackGraphMedia PROPERTIES LABELS "RequiresExternalEnv;P9R8")
   endif()
   add_executable(lpb_target_video_observation_tests tests/native/target_video_observation_tests.cpp
     LivePhotoBox.Native/src/media/target_video_observation.cpp)
@@ -319,25 +360,25 @@ if(BUILD_TESTING)
   target_compile_options(lpb_copy_track_preservation_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
   target_link_libraries(lpb_copy_track_preservation_tests PRIVATE livephotobox_portable_core)
   add_test(NAME P9R8_CopyTrackRealSamples COMMAND lpb_copy_track_preservation_tests
-    "${CMAKE_SOURCE_DIR}/.ai-tmp/cache/samples/苹果-双文件.MOV")
+    "${LPB_TEST_SAMPLES_DIR}/苹果-双文件.MOV")
   set_tests_properties(P9R8_CopyTrackRealSamples PROPERTIES LABELS "RealSamples;P9R8")
   add_executable(lpb_opaque_camera_records_tests tests/native/opaque_camera_records_tests.cpp)
   target_include_directories(lpb_opaque_camera_records_tests PRIVATE LivePhotoBox.Native/src)
   target_compile_options(lpb_opaque_camera_records_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
   target_link_libraries(lpb_opaque_camera_records_tests PRIVATE livephotobox_portable_core)
   add_test(NAME P9R8_OpaqueCameraRecords COMMAND lpb_opaque_camera_records_tests
-    "${CMAKE_SOURCE_DIR}/.ai-tmp/cache/samples/一加.jpg"
-    "${CMAKE_SOURCE_DIR}/.ai-tmp/cache/samples/一加-改了封面照片.jpg"
-    "${CMAKE_SOURCE_DIR}/.ai-tmp/cache/samples/oppo.jpg")
+    "${LPB_TEST_SAMPLES_DIR}/一加.jpg"
+    "${LPB_TEST_SAMPLES_DIR}/一加-改了封面照片.jpg"
+    "${LPB_TEST_SAMPLES_DIR}/oppo.jpg")
   set_tests_properties(P9R8_OpaqueCameraRecords PROPERTIES LABELS "RealSamples;P9R8")
   add_executable(lpb_ordinary_metadata_capsule_tests tests/native/ordinary_metadata_capsule_tests.cpp)
   target_include_directories(lpb_ordinary_metadata_capsule_tests PRIVATE LivePhotoBox.Native/src)
   target_compile_options(lpb_ordinary_metadata_capsule_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
   target_link_libraries(lpb_ordinary_metadata_capsule_tests PRIVATE livephotobox_portable_core)
   add_test(NAME P9R8_OrdinaryMetadataCapsule COMMAND lpb_ordinary_metadata_capsule_tests
-    "${CMAKE_SOURCE_DIR}/.ai-tmp/cache/samples/一加.jpg"
-    "${CMAKE_SOURCE_DIR}/.ai-tmp/cache/samples/一加-改了封面照片.jpg"
-    "${CMAKE_SOURCE_DIR}/.ai-tmp/cache/samples/oppo.jpg")
+    "${LPB_TEST_SAMPLES_DIR}/一加.jpg"
+    "${LPB_TEST_SAMPLES_DIR}/一加-改了封面照片.jpg"
+    "${LPB_TEST_SAMPLES_DIR}/oppo.jpg")
   set_tests_properties(P9R8_OrdinaryMetadataCapsule PROPERTIES LABELS "RealSamples;P9R8")
   add_executable(lpb_ordinary_metadata_container_tests tests/native/ordinary_metadata_container_tests.cpp)
   target_include_directories(lpb_ordinary_metadata_container_tests PRIVATE LivePhotoBox.Native/src)
@@ -351,7 +392,8 @@ if(BUILD_TESTING)
   target_compile_options(lpb_huawei_target_movie_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
   target_link_libraries(lpb_huawei_target_movie_tests PRIVATE livephotobox_portable_core)
   add_test(NAME P9R4_HuaweiMovie COMMAND lpb_huawei_target_movie_tests
-    "${CMAKE_SOURCE_DIR}/.ai-tmp/workspace/P9/target-writers/R2/inputs")
+    "${LPB_CTEST_FIXTURE_DIR}/p9-neutral")
+  set_tests_properties(P9R4_HuaweiMovie PROPERTIES FIXTURES_REQUIRED lpb_ctest_fixtures)
   add_executable(lpb_target_heif_xmp_tests tests/native/target_heif_xmp_tests.cpp)
   target_include_directories(lpb_target_heif_xmp_tests PRIVATE LivePhotoBox.Native/include LivePhotoBox.Native/src)
   target_compile_options(lpb_target_heif_xmp_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
@@ -362,8 +404,9 @@ if(BUILD_TESTING)
   target_compile_options(lpb_target_validator_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
   target_link_libraries(lpb_target_validator_tests PRIVATE LivePhotoBoxNative livephotobox_portable_core bcrypt)
   add_test(NAME P9R2_TargetValidator COMMAND lpb_target_validator_tests
-    "${CMAKE_SOURCE_DIR}/.ai-tmp/workspace/P9/target-writers/R2/inputs")
+    "${LPB_CTEST_FIXTURE_DIR}/p9-r2-validator")
   set_tests_properties(P9R2_TargetValidator PROPERTIES TIMEOUT 120
+    FIXTURES_REQUIRED lpb_ctest_fixtures
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:LivePhotoBoxNative>")
   if(LPB_BUILD_TEST_HARNESS)
     add_executable(lpb_target_writer_candidate_tests tests/native/target_writer_candidate_tests.cpp)
@@ -371,8 +414,9 @@ if(BUILD_TESTING)
     target_compile_options(lpb_target_writer_candidate_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
     target_link_libraries(lpb_target_writer_candidate_tests PRIVATE LivePhotoBoxNativeTestHarness bcrypt)
     add_test(NAME ABI20_TargetWriterCandidate COMMAND lpb_target_writer_candidate_tests
-      "${CMAKE_SOURCE_DIR}/.ai-tmp/workspace/P9/target-writers/R1/native-fixtures")
+      "${LPB_CTEST_FIXTURE_DIR}/abi20-candidate")
     set_tests_properties(ABI20_TargetWriterCandidate PROPERTIES TIMEOUT 90
+      FIXTURES_REQUIRED lpb_ctest_fixtures
       ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:LivePhotoBoxNativeTestHarness>")
   endif()
   add_executable(lpb_target_writer_foundation_tests tests/native/target_writer_foundation_tests.cpp)
@@ -380,8 +424,9 @@ if(BUILD_TESTING)
   target_compile_options(lpb_target_writer_foundation_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
   target_link_libraries(lpb_target_writer_foundation_tests PRIVATE LivePhotoBoxNative bcrypt)
   add_test(NAME P9R1_TargetWriterFoundation COMMAND lpb_target_writer_foundation_tests
-    "${CMAKE_SOURCE_DIR}/.ai-tmp/workspace/P9/target-writers/R1/native-fixtures")
+    "${LPB_CTEST_FIXTURE_DIR}/p9-r1-foundation")
   set_tests_properties(P9R1_TargetWriterFoundation PROPERTIES TIMEOUT 90
+    FIXTURES_REQUIRED lpb_ctest_fixtures
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:LivePhotoBoxNative>")
   add_executable(lpb_target_structure_tests tests/native/target_structure_tests.cpp)
   target_include_directories(lpb_target_structure_tests PRIVATE LivePhotoBox.Native/src)
@@ -399,9 +444,11 @@ if(BUILD_TESTING)
   target_compile_options(lpb_video_profile_smoke PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
   target_link_libraries(lpb_video_profile_smoke PRIVATE livephotobox_portable_core)
   add_test(NAME P5R5_VideoProfileRealSamples COMMAND lpb_video_profile_smoke
-    "${CMAKE_SOURCE_DIR}/.ai-tmp/cache/samples/P5-R5-v1/苹果双文件.MOV"
-    "${CMAKE_SOURCE_DIR}/.ai-tmp/cache/samples/P5-R5-v1/vivo双文件.mp4"
-    "${CMAKE_SOURCE_DIR}/.ai-tmp/workspace/P5/R5/huawei-extraction-pass-b/motion.mp4")
+    "${LPB_TEST_SAMPLES_DIR}/苹果双文件.MOV"
+    "${LPB_TEST_SAMPLES_DIR}/vivo双文件.mp4"
+    "${LPB_CTEST_FIXTURE_DIR}/huawei-motion.mp4")
+  set_tests_properties(P5R5_VideoProfileRealSamples PROPERTIES LABELS "RealSamples;P5R5"
+    FIXTURES_REQUIRED lpb_ctest_fixtures)
   add_executable(lpb_mf_vfr_encoder_smoke tests/native/mf_vfr_encoder_smoke.cpp)
   target_include_directories(lpb_mf_vfr_encoder_smoke PRIVATE LivePhotoBox.Native/src)
   target_compile_options(lpb_mf_vfr_encoder_smoke PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
@@ -410,8 +457,9 @@ if(BUILD_TESTING)
   set(LPB_P5R5_VFR_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/p5r5-vfr-ctest")
   file(MAKE_DIRECTORY "${LPB_P5R5_VFR_OUTPUT_DIR}")
   add_test(NAME P5R5_MediaFoundationSoftwareVfrEncoderProof COMMAND lpb_mf_vfr_encoder_smoke
-    "${CMAKE_SOURCE_DIR}/.ai-tmp/cache/samples/P5-R5-v1/苹果双文件.MOV"
+    "${LPB_TEST_SAMPLES_DIR}/苹果双文件.MOV"
     "${LPB_P5R5_VFR_OUTPUT_DIR}")
+  set_tests_properties(P5R5_MediaFoundationSoftwareVfrEncoderProof PROPERTIES LABELS "RealSamples;P5R5")
   if(LPB_BUILD_VIDEO_SIDECAR)
     # Synthetic deployment-state override exists ONLY inside this standalone
     # executable. It exercises the real conversion/staging/sidecar code without
