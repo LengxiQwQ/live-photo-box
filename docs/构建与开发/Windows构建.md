@@ -19,7 +19,14 @@ Debug 与 Release 的产品构建均带完整的现有视频运行库和许可�
 
 命令行的等价入口是 Visual Studio 的 MSBuild：`MSBuild.exe "Live Photo Box.sln" /restore /t:Build /m /p:Configuration=Debug /p:Platform=x64`。改为 Release 构建发布配置；使用 `/t:Rebuild` 重新生成。
 
-单独 `dotnet build` GUI 或 CLI 会自动准备 Native。`scripts/verify.ps1` 默认 `Build`，只恢复并构建公共解决方案；日常完整单元验证优先只构建受影响项目，再调用正式 CLI 检查真实成品。`Fast`/`Full` 当前执行同一套较宽检查，不是小修改默认命令，也不代表全产品验收；`Release` 额外运行的现有 CLI 集成仅为 split，不证明 P9 全来源转换。测试 scope 必须显式选择，已有 CI 显式选择不受默认值调整影响。
+单独 `dotnet build` GUI 或 CLI 会自动准备 Native。`scripts/verify.ps1` 的五个 `-Scope` 口径与 [测试执行与保留规则](测试执行与保留规则.md) 保持一致：
+- `Build`（默认）：用 Visual Studio MSBuild 恢复并构建公共解决方案（Native + GUI + CLI + 测试工程），不执行测试；
+- `Fast`：不构建 GUI，仅对 `Core.Tests` / `CLI.Tests` 运行小范围冒烟子集（支持 `-NoBuild`）；
+- `Targeted`：必选 `-TestFilter`，按 `-TestProject Core|CLI|Both` 定向运行（匹配 0 项即失败，支持 `-NoBuild`）；
+- `Full`：先构建完整解决方案一次，再以 `--no-build` 运行 `Core.Tests` 与 `CLI.Tests` 较广回归（需显式 `-AllowBroadTests`；CI 自动排除 `RealSamples`/`DerivedRealSamples`/`Extended`）；
+- `Release`：包含 `Full` 的全部构建与托管测试，并额外执行 `scripts/testing/run-cli-integration-test.py --phases split`（仅校验 split，不证明全部合成协议、编辑/修复或真机验收；CI 无私有样本时跳过该集成步，本地发版需带 `designs/各个机型测试/` 完整运行）。
+
+日常完整单元验证优先只构建受影响项目，并用 `-Scope Targeted` 或正式 CLI 检查真实成品；测试 scope 须显式选择，已有 CI 显式选择不受默认值调整影响。
 
 `SkipNativeBuild=true` 仅用于调用者已完成 Native 的流程，并核验本次源码、工具链、配置及产物身份；不是缺少运行库或跳过错误的开关。不要将它作为 IDE 构建必须手工设置的条件。
 

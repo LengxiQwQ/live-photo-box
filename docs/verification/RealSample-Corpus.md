@@ -1,58 +1,51 @@
-# RealSample corpus provisioning
+# 真机测试样本与复现规范（RealSample Corpus）
 
-## Purpose
+## 1. 样本边界与定位
 
-`Category=RealSamples` verifies real-device media and must never silently fall back to synthetic fixtures. The binary media is excluded from source control because no public redistribution authorization is recorded for these captures. `tests/fixtures/realsamples-manifest.json` is the sole canonical authority for the P4-v1 corpus identity, provenance status, and R5 HEIC expectations.
+- **真机源库**：`designs/各个机型测试/` 为项目唯一的只读真机测试样本库，收录各品牌手机实拍动图（Apple、Google/Redmi、Xiaomi、OPPO、一加、vivo、Samsung、HUAWEI、Honor 等）；媒体二进制因未授予公开再分发权限而不纳入 Git 源码控制。
+- **测试夹具目录**：`tests/fixtures/realsamples/` 供 `Category=RealSamples` 的托管测试与 Native CTest 读取，文件清单与 SHA-256 校验基准由 [realsamples-manifest.json](../../tests/fixtures/realsamples-manifest.json) 定义（亦可由本地缓存通过 `scripts/testing/setup-test-fixtures.ps1` 校验）。
+- **合成夹具**：`tests/fixtures/synthetic/谷歌自己合成的.heic` 随仓库跟踪，仅用于 `Category=SyntheticFixture` 测试。
+- **只读铁律**：任何脚本、测试或人工验证均**禁止直接写入或修改** `designs/各个机型测试/`；所有运行中产生的副本或中间缓存必须落盘至 `.ai-tmp/cache/samples/`。
 
-Synthetic media remains separate: `tests/fixtures/synthetic/谷歌自己合成的.heic` is tracked and is only used by `Category=SyntheticFixture`.
+---
 
-## Corpus authority
+## 2. 本地测试夹具校验（`Category=RealSamples`）
 
-- Version: `P4-v1`
-- Required files: 17
-- Transport: verifier-supplied archive; it is not publicly downloadable.
-- Archive filename: `LivePhotoBox-RealSamples-P4-v1.zip`
-- Archive size: `113797235` bytes
-- Archive SHA-256: `E6AC9A75B34A0EA7CBF0C882596118140A0D040D2AA090875B341981095CE7E6`
-- Layout: the archive root contains exactly the 17 manifest filenames, with no nested directories or extra files.
-
-The verifier must receive this exact archive through an authorized evidence hand-off. Do not substitute a same-named file, upload the corpus without recorded permission, or treat a developer's `designs/` directory as verification authority.
-
-## Provision
-
-From a clean checkout, place the supplied archive at a local path and run:
+从 `designs/各个机型测试/` 准备或校验 `tests/fixtures/realsamples/` 时，使用仓库内的 [setup-test-fixtures.ps1](../../scripts/testing/setup-test-fixtures.ps1)：
 
 ```powershell
-$env:LIVEPHOTOBOX_SAMPLES_ARCHIVE = '<path-to-LivePhotoBox-RealSamples-P4-v1.zip>'
-.\scripts\testing\setup-test-fixtures.ps1
-```
+# 从只读真机库校验并补齐本地 tests/fixtures/realsamples/
+.\scripts\testing\setup-test-fixtures.ps1 -SourceDirectory .\designs\各个机型测试
 
-The script is the canonical and only provisioning entry point. Its source priority is explicit `-SourceDirectory`, `LIVEPHOTOBOX_SAMPLES_ARCHIVE` (or `-ArchivePath`), then an existing verified target cache. It does not read `designs/` and it never downloads media during `dotnet test`.
-
-For a verifier-owned non-default corpus location:
-
-```powershell
-.\scripts\testing\setup-test-fixtures.ps1 -ArchivePath $env:LIVEPHOTOBOX_SAMPLES_ARCHIVE -TargetDirectory '<verified-corpus-root>'
-$env:LIVEPHOTOBOX_TEST_SAMPLES_DIR = '<verified-corpus-root>'
-```
-
-## Verify and test
-
-```powershell
+# 仅核对现有 tests/fixtures/realsamples/ 完整性（文件数量、大小与 SHA-256）
 .\scripts\testing\setup-test-fixtures.ps1 -VerifyOnly
+```
+
+若测试样本位于自定义路径，可设置 `LIVEPHOTOBOX_TEST_SAMPLES_DIR` 环境变量指向已校验目录，随后运行定向测试：
+
+```powershell
 dotnet test .\tests\LivePhotoBox.Core.Tests\LivePhotoBox.Core.Tests.csproj -c Release -p:Platform=x64 -p:SkipNativeBuild=true --filter 'Category=RealSamples'
 dotnet test .\tests\LivePhotoBox.Core.Tests\LivePhotoBox.Core.Tests.csproj -c Release -p:Platform=x64 -p:SkipNativeBuild=true --filter 'Category=SyntheticFixture'
 ```
 
-Provisioning verifies archive filename, size, SHA-256, a flat exact archive allow-list, and then every required file's filename, size, and SHA-256. Missing files, duplicate/nested archive entries, size mismatches, and hash mismatches are terminating failures. Extra files may remain in a provisioned directory, but they are not part of the formal corpus.
+`Category=RealSamples` 用例禁止在缺样本时静默退回合成夹具或跳过。
 
-The expected `-VerifyOnly` summary is 17 required and verified, with zero missing, hash mismatches, and size mismatches. The test resolver only resolves already-provisioned roots; it does not download, synthesize, or search a developer-specific source directory.
+---
 
-## Fresh-clone procedure
+## 3. 全机型全变体导出矩阵复现（Merge & Split）
 
-1. Start from a clone/worktree with no `tests/fixtures/realsamples/`, no `designs/` dependency, and no `LIVEPHOTOBOX_TEST_SAMPLES_DIR` value.
-2. Supply the exact authorized P4-v1 archive and execute the provision command above.
-3. Run `-VerifyOnly`, then set `LIVEPHOTOBOX_TEST_SAMPLES_DIR` only if a non-default target was chosen.
-4. Run the RealSamples and SyntheticFixture commands above. Record the resolved corpus root printed by setup and the test counts.
+使用 [export-all-variants-matrix.ps1](../../scripts/testing/export-all-variants-matrix.ps1) 对 `designs/各个机型测试/` 全部真机样本执行全目标协议导出与闭环校验：
 
-This establishes reproducibility with a supplied verifier corpus archive. It is not a claim that the corpus is publicly downloadable.
+```powershell
+# 仅跑全部样本 × 全协议 merge --all-variants
+.\scripts\testing\export-all-variants-matrix.ps1 -Configuration Release
+
+# 同时跑 merge + split --all-variants 双向矩阵（先构建 Release CLI）
+.\scripts\testing\export-all-variants-matrix.ps1 -IncludeSplitVariants -Configuration Release -Build
+```
+
+脚本执行行为：
+1. 将 `designs/各个机型测试/` 只读同步至 `.ai-tmp/cache/samples/all-variants-matrix/`；
+2. 自动配对双文件样本（如苹果 `.JPG/.HEIC + .MOV`、vivo 双文件 `.jpg + .mp4`）与单文件样本；
+3. 按样本调用 `lpb.exe`（`--all-variants --json -y -w`），输出产物至 `.ai-tmp/workspace/split-merge/all-variants-matrix/outputs/`；
+4. 生成机器可读 `results/summary.json` 与可视化矩阵报告 `results/report.md`（均位于 `.ai-tmp/` 下，不提交 Git）。
