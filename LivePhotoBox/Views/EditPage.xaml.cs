@@ -13,6 +13,7 @@ using LivePhotoBox.Models;
 using LivePhotoBox.Services;
 using LivePhotoBox.ViewModels;
 using Microsoft.UI.Input;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -24,6 +25,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Windows.ApplicationModel.DataTransfer;
@@ -96,8 +98,13 @@ public sealed partial class EditPage : Page
     private void EditPage_Loaded(object sender, RoutedEventArgs e)
     {
         if (App.MainWindow != null)
+        {
             App.MainWindow.Activated += MainWindow_Activated;
+            if (App.MainWindow.AppWindow != null)
+                App.MainWindow.AppWindow.Changed += AppWindow_Changed;
+        }
 
+        UpdateMaximizedState();
         ApplyLayoutVisibilityState();
         TopBar.SetInspectorOpenVisual(_isInspectorOpen);
         InspectorPanel.SyncExportVolumeSlider();
@@ -114,7 +121,11 @@ public sealed partial class EditPage : Page
         ResetSystemMediaMetadata();
 
         if (App.MainWindow != null)
+        {
             App.MainWindow.Activated -= MainWindow_Activated;
+            if (App.MainWindow.AppWindow != null)
+                App.MainWindow.AppWindow.Changed -= AppWindow_Changed;
+        }
 
         DetachKeyboardShortcuts();
         ViewModel.CleanupExternalEditSessions();
@@ -361,8 +372,56 @@ public sealed partial class EditPage : Page
     }
 
     // ══════════════════════════════════════════════════════════════
-    //  右侧检查器折叠 & 预览最大化（不触碰主窗口 NavigationView）
+    //  右侧检查器折叠、拖拽比例分栏（窗口/全屏独立记忆）与窄窗适配
     // ══════════════════════════════════════════════════════════════
+
+    private const double MinInspectorWidth = 260.0;
+    private const double MaxInspectorWidthWindow = 480.0;
+    private const double MaxInspectorWidthFullscreen = 640.0;
+    private const double MinStageWidth = 340.0;
+    private const double OverlayNarrowThreshold = 620.0;
+    private const double DefaultInspectorRatioWindow = 0.30;
+    private const double DefaultInspectorRatioFullscreen = 0.24;
+    private const string RatioKeyWindow = "EditPage_InfoRatio_Window";
+    private const string RatioKeyFullscreen = "EditPage_InfoRatio_Fullscreen";
+
+    private bool _isWindowMaximized;
+    private bool _isSplitterDragging;
+    private double _splitterAnchorX;
+    private double _splitterAnchorWidth;
+
+    private string CurrentRatioKey => _isWindowMaximized ? RatioKeyFullscreen : RatioKeyWindow;
+    private double DefaultRatioForCurrentMode => _isWindowMaximized ? DefaultInspectorRatioFullscreen : DefaultInspectorRatioWindow;
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsZoomed(IntPtr hWnd);
+
+    private void UpdateMaximizedState()
+    {
+        bool maximized = false;
+        var window = App.MainWindow;
+        if (window != null)
+            maximized = IsZoomed(WinRT.Interop.WindowNative.GetWindowHandle(window));
+        _isWindowMaximized = maximized
+            || App.MainWindow?.AppWindow?.Presenter is FullScreenPresenter;
+    }
+
+    private void AppWindow_Changed(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        bool wasMaximized = _isWindowMaximized;
+        UpdateMaximizedState();
+        if (args.DidPresenterChange || wasMaximized != _isWindowMaximized)
+            ApplyLayoutVisibilityState();
+    }
+
+    private double MaxInspectorWidthFor(double totalWidth)
+    {
+        double maxByStage = Math.Max(MinInspectorWidth, totalWidth - MinStageWidth);
+        if (!_isWindowMaximized)
+            return Math.Min(MaxInspectorWidthWindow, maxByStage);
+        return Math.Clamp(totalWidth * 0.45, MinInspectorWidth, Math.Min(MaxInspectorWidthFullscreen, maxByStage));
+    }
 
     private void OnToggleInspectorRequested()
     {
@@ -391,14 +450,177 @@ public sealed partial class EditPage : Page
     private void ApplyLayoutVisibilityState()
     {
         bool showInspector = _isInspectorOpen && !_isPreviewMaximized;
-        InspectorColumn.Width = showInspector ? new GridLength(284) : new GridLength(0);
-        InspectorPanel.Visibility = showInspector ? Visibility.Visible : Visibility.Collapsed;
 
         TopBar.Visibility = _isPreviewMaximized ? Visibility.Collapsed : Visibility.Visible;
         TimelineControl.Visibility = _isPreviewMaximized ? Visibility.Collapsed : Visibility.Visible;
-
         TopBar.SetInspectorOpenVisual(_isInspectorOpen);
         StageCanvas.SetMaximizeState(_isPreviewMaximized);
+
+        if (!showInspector)
+        {
+            Grid.SetColumn(InspectorPanel, 2);
+            Grid.SetColumnSpan(InspectorPanel, 1);
+            InspectorPanel.HorizontalAlignment = HorizontalAlignment.Stretch;
+            InspectorPanel.Width = double.NaN;
+            InspectorPanel.Visibility = Visibility.Collapsed;
+            GridSplitterHost.Visibility = Visibility.Collapsed;
+            StageColumn.MinWidth = 0;
+            StageColumn.Width = new GridLength(1, GridUnitType.Star);
+            InspectorColumn.MinWidth = 0;
+            InspectorColumn.Width = new GridLength(0);
+            return;
+        }
+
+        double totalWidth = WorkspaceContentGrid.ActualWidth;
+        bool useOverlay = totalWidth > 0 && totalWidth < OverlayNarrowThreshold;
+
+        InspectorPanel.Visibility = Visibility.Visible;
+
+        if (useOverlay)
+        {
+            // 超窄窗口下切换为右侧浮层，避免将暗房预览画布挤扁
+            GridSplitterHost.Visibility = Visibility.Collapsed;
+            StageColumn.MinWidth = 0;
+            StageColumn.Width = new GridLength(1, GridUnitType.Star);
+            InspectorColumn.MinWidth = 0;
+            InspectorColumn.Width = new GridLength(0);
+
+            Grid.SetColumn(InspectorPanel, 0);
+            Grid.SetColumnSpan(InspectorPanel, 3);
+            InspectorPanel.HorizontalAlignment = HorizontalAlignment.Right;
+            InspectorPanel.Width = Math.Clamp(totalWidth * 0.62, MinInspectorWidth, 300.0);
+            return;
+        }
+
+        Grid.SetColumn(InspectorPanel, 2);
+        Grid.SetColumnSpan(InspectorPanel, 1);
+        InspectorPanel.HorizontalAlignment = HorizontalAlignment.Stretch;
+        InspectorPanel.Width = double.NaN;
+        GridSplitterHost.Visibility = Visibility.Visible;
+        StageColumn.MinWidth = MinStageWidth;
+        InspectorColumn.MinWidth = MinInspectorWidth;
+
+        ApplyCurrentInspectorRatio();
+    }
+
+    private void WorkspaceContentGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_isSplitterDragging)
+            return;
+
+        UpdateMaximizedState();
+        ApplyLayoutVisibilityState();
+    }
+
+    private void ApplyCurrentInspectorRatio()
+    {
+        UpdateMaximizedState();
+        double ratio = AppSettingsService.GetValue(CurrentRatioKey, DefaultRatioForCurrentMode);
+        ApplyInspectorRatio(ratio);
+    }
+
+    private double ApplyInspectorRatio(double ratio)
+    {
+        double total = WorkspaceContentGrid.ActualWidth;
+        if (total <= 0)
+        {
+            double clampedFallback = Math.Clamp(ratio, 0.16, 0.45);
+            StageColumn.Width = new GridLength(1.0 - clampedFallback, GridUnitType.Star);
+            InspectorColumn.Width = new GridLength(clampedFallback, GridUnitType.Star);
+            return clampedFallback;
+        }
+
+        double maxInspector = MaxInspectorWidthFor(total);
+        double px = Math.Clamp(ratio * total, MinInspectorWidth, maxInspector);
+        double appliedRatio = Math.Clamp(px / total, 0.12, 0.55);
+
+        StageColumn.Width = new GridLength(1.0 - appliedRatio, GridUnitType.Star);
+        InspectorColumn.Width = new GridLength(appliedRatio, GridUnitType.Star);
+        return appliedRatio;
+    }
+
+    private void SaveCurrentInspectorRatio(double? ratio = null)
+    {
+        UpdateMaximizedState();
+        if (ratio is null)
+        {
+            double total = WorkspaceContentGrid.ActualWidth;
+            double px = InspectorPanel.ActualWidth;
+            if (total <= 0 || px <= 0) return;
+            ratio = Math.Clamp(px / total, 0.12, 0.55);
+        }
+
+        AppSettingsService.SetValue(CurrentRatioKey, Math.Round(ratio.Value, 4));
+    }
+
+    private void Splitter_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        UpdateMaximizedState();
+        _isSplitterDragging = true;
+        var point = e.GetCurrentPoint(WorkspaceContentGrid);
+        _splitterAnchorX = point.Position.X;
+        _splitterAnchorWidth = InspectorPanel.ActualWidth;
+        SplitterHoverIndicator.Opacity = 0.85;
+        GridSplitterHost.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void Splitter_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isSplitterDragging) return;
+
+        double total = WorkspaceContentGrid.ActualWidth;
+        if (total <= 0) return;
+
+        var point = e.GetCurrentPoint(WorkspaceContentGrid);
+        // 检查器位于右侧：向左拖（X 减小）增加检查器宽度，向右拖减小宽度
+        double newWidth = _splitterAnchorWidth - (point.Position.X - _splitterAnchorX);
+        newWidth = Math.Clamp(newWidth, MinInspectorWidth, MaxInspectorWidthFor(total));
+
+        StageColumn.Width = new GridLength(1, GridUnitType.Star);
+        InspectorColumn.Width = new GridLength(newWidth);
+        e.Handled = true;
+    }
+
+    private void Splitter_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isSplitterDragging) return;
+        _isSplitterDragging = false;
+        GridSplitterHost.ReleasePointerCapture(e.Pointer);
+        SplitterHoverIndicator.Opacity = 0;
+        SaveCurrentInspectorRatio();
+        ApplyCurrentInspectorRatio();
+        e.Handled = true;
+    }
+
+    private void Splitter_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        _isSplitterDragging = false;
+        SplitterHoverIndicator.Opacity = 0;
+        ProtectedCursor = null;
+    }
+
+    private void Splitter_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast);
+        SplitterHoverIndicator.Opacity = _isSplitterDragging ? 0.85 : 0.45;
+    }
+
+    private void Splitter_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isSplitterDragging)
+        {
+            ProtectedCursor = null;
+            SplitterHoverIndicator.Opacity = 0;
+        }
+    }
+
+    private void Splitter_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        UpdateMaximizedState();
+        double applied = ApplyInspectorRatio(DefaultRatioForCurrentMode);
+        SaveCurrentInspectorRatio(applied);
+        e.Handled = true;
     }
 
     // ══════════════════════════════════════════════════════════════

@@ -85,18 +85,20 @@
     </ResourceDictionary.ThemeDictionaries>
 
     <!-- ══════════════════════════════════════════════════════════════ -->
-    <!--  收敛字号阶梯（11px / 12px / 13px + 等宽数字时间码）             -->
+    <!--  收敛字号阶梯（胶囊仅单行用 Tight；正文/多行文本保持标准行高防挤压）    -->
     <!-- ══════════════════════════════════════════════════════════════ -->
     <Style x:Key="StudioGroupHeaderTextStyle" TargetType="TextBlock">
-        <Setter Property="FontSize" Value="11"/>
+        <Setter Property="FontSize" Value="12"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
-        <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}"/>
+        <Setter Property="LineHeight" Value="18"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
 
     <Style x:Key="StudioBodyTextStyle" TargetType="TextBlock">
         <Setter Property="FontSize" Value="12"/>
         <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}"/>
+        <Setter Property="LineHeight" Value="18"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
 
@@ -104,6 +106,7 @@
         <Setter Property="FontSize" Value="11"/>
         <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
         <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        <Setter Property="LineHeight" Value="16"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
 
@@ -111,6 +114,7 @@
         <Setter Property="FontSize" Value="11"/>
         <Setter Property="Foreground" Value="{ThemeResource TextFillColorTertiaryBrush}"/>
         <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        <Setter Property="LineHeight" Value="16"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
 
@@ -119,6 +123,7 @@
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
         <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}"/>
+        <Setter Property="TextLineBounds" Value="Tight"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
 
@@ -126,7 +131,59 @@
         <Setter Property="FontSize" Value="11"/>
         <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
         <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
+        <Setter Property="LineHeight" Value="16"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!--  检查器专用排版阶梯（标准行高，拒绝 Tight 造成折行贴字）            -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <Style x:Key="StudioInspectorSectionHeaderStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
+        <Setter Property="LineHeight" Value="17"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+
+    <Style x:Key="StudioInspectorBodyTextStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="12.5"/>
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}"/>
+        <Setter Property="LineHeight" Value="18"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+
+    <Style x:Key="StudioInspectorCaptionTextStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="11.5"/>
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
+        <Setter Property="LineHeight" Value="16"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+
+    <Style x:Key="StudioInspectorKeyLabelStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
+        <Setter Property="LineHeight" Value="18"/>
+        <Setter Property="VerticalAlignment" Value="Top"/>
+    </Style>
+
+    <Style x:Key="StudioInspectorValueTextStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}"/>
+        <Setter Property="LineHeight" Value="18"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+        <Setter Property="VerticalAlignment" Value="Top"/>
+    </Style>
+
+    <Style x:Key="StudioInspectorTabularValueStyle" TargetType="TextBlock" BasedOn="{StaticResource StudioInspectorValueTextStyle}">
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
+    </Style>
+
+    <Style x:Key="StudioInspectorMutedTextStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="11.5"/>
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorTertiaryBrush}"/>
+        <Setter Property="LineHeight" Value="17"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
     </Style>
 
 </ResourceDictionary>

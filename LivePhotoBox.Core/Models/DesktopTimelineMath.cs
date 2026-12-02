@@ -1,6 +1,19 @@
 using System;
+using System.Collections.Generic;
 
 namespace LivePhotoBox.Models;
+
+/// <summary>
+/// 桌面端时间轴的胶片排布模式。
+/// </summary>
+public enum TimelineDisplayMode
+{
+    /// <summary>顶格适配：无论窗口宽窄，100% 缩放时整条时间轴左右顶格铺满视口。</summary>
+    FitToWidth = 0,
+
+    /// <summary>等比逐帧：每一帧保持独立方格缩略图比例（不压缩），超出视口时可流畅横向滚动。</summary>
+    FrameProportional = 1
+}
 
 /// <summary>
 /// 桌面端 Win2D 时间轴单坐标系几何布局。
@@ -65,6 +78,139 @@ public static class DesktopTimelineMath
             TrackWidth: trackWidth,
             FrameWidth: frameWidth,
             ZoomFactor: clampedZoom);
+    }
+
+    /// <summary>
+    /// 基于指定显示模式（顶格适配 vs 等比逐帧）计算桌面时间轴统一轨道坐标系。
+    /// </summary>
+    public static DesktopTimelineLayout ComputeLayout(
+        double viewportWidth,
+        double zoomFactor,
+        int frameCount,
+        TimelineDisplayMode displayMode,
+        double proportionalBaseFrameWidth = 52.0,
+        double horizontalPadding = 14.0)
+    {
+        if (displayMode != TimelineDisplayMode.FrameProportional)
+            return ComputeLayout(viewportWidth, zoomFactor, frameCount, horizontalPadding);
+
+        double safeViewport = double.IsFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 480.0;
+        double safePadding = double.IsFinite(horizontalPadding) && horizontalPadding >= 0 ? horizontalPadding : 0.0;
+        double safeBase = double.IsFinite(proportionalBaseFrameWidth) && proportionalBaseFrameWidth > 4.0
+            ? proportionalBaseFrameWidth
+            : 52.0;
+        double clampedZoom = ClampZoom(zoomFactor);
+        int safeCount = Math.Max(1, frameCount);
+
+        double frameWidth = Math.Max(12.0, Math.Round(safeBase * clampedZoom));
+        double trackWidth = safeCount * frameWidth;
+        double canvasWidth = Math.Max(safeViewport, trackWidth + safePadding * 2.0);
+
+        return new DesktopTimelineLayout(
+            CanvasWidth: canvasWidth,
+            TrackLeft: safePadding,
+            TrackWidth: trackWidth,
+            FrameWidth: frameWidth,
+            ZoomFactor: clampedZoom);
+    }
+
+    /// <summary>
+    /// 将画布 X 坐标吸附到最近的离散帧边界索引 boundaryIndex ∈ [0, frameCount]。
+    /// </summary>
+    public static int SnapXToFrameBoundary(double x, int frameCount, DesktopTimelineLayout layout)
+    {
+        if (frameCount <= 0 || layout.FrameWidth <= 0 || !double.IsFinite(x))
+            return 0;
+
+        int raw = (int)Math.Round((x - layout.TrackLeft) / layout.FrameWidth, MidpointRounding.AwayFromZero);
+        return Math.Clamp(raw, 0, frameCount);
+    }
+
+    /// <summary>
+    /// 将帧边界索引 boundaryIndex ∈ [0, frameCount] 转换为精确微秒时间戳。
+    /// 边界 0 对应 0us，边界 frameCount 对应 totalDurationUs，中间边界对应下一帧起点时间。
+    /// </summary>
+    public static long FrameBoundaryToTimeUs(
+        int boundaryIndex,
+        IReadOnlyList<long> frameStartUs,
+        long totalDurationUs)
+    {
+        long safeTotal = Math.Max(0L, totalDurationUs);
+        int count = frameStartUs?.Count ?? 0;
+        if (count <= 0 || boundaryIndex <= 0)
+            return 0L;
+        if (boundaryIndex >= count)
+            return safeTotal;
+
+        long ts = frameStartUs![boundaryIndex];
+        return Math.Clamp(ts, 0L, safeTotal);
+    }
+
+    /// <summary>
+    /// 将微秒时间戳吸附回最近的离散帧边界索引 boundaryIndex ∈ [0, frameCount]。
+    /// </summary>
+    public static int TimeUsToNearestFrameBoundary(
+        long timeUs,
+        IReadOnlyList<long> frameStartUs,
+        long totalDurationUs)
+    {
+        int count = frameStartUs?.Count ?? 0;
+        if (count <= 0)
+            return 0;
+
+        long safeTotal = Math.Max(0L, totalDurationUs);
+        long clamped = Math.Clamp(timeUs, 0L, safeTotal);
+
+        int bestIdx = 0;
+        long bestDiff = Math.Abs(clamped - 0L);
+
+        for (int i = 1; i < count; i++)
+        {
+            long candidate = Math.Clamp(frameStartUs![i], 0L, safeTotal);
+            long diff = Math.Abs(clamped - candidate);
+            if (diff < bestDiff)
+            {
+                bestDiff = diff;
+                bestIdx = i;
+            }
+        }
+
+        long endDiff = Math.Abs(clamped - safeTotal);
+        if (endDiff <= bestDiff)
+            bestIdx = count;
+
+        return bestIdx;
+    }
+
+    /// <summary>
+    /// 夹持裁剪起止帧边界，保证至少保留 minSpanFrames 帧（默认 1 帧）且不越界。
+    /// </summary>
+    public static (int StartBoundary, int EndBoundary) ClampTrimBoundaries(
+        int startBoundary,
+        int endBoundary,
+        int frameCount,
+        bool editingStart,
+        int minSpanFrames = 1)
+    {
+        if (frameCount <= 0)
+            return (0, 0);
+
+        int safeMin = Math.Clamp(minSpanFrames, 1, frameCount);
+        int s = Math.Clamp(startBoundary, 0, frameCount - safeMin);
+        int e = Math.Clamp(endBoundary, safeMin, frameCount);
+
+        if (editingStart)
+        {
+            if (s > e - safeMin)
+                s = Math.Max(0, e - safeMin);
+        }
+        else
+        {
+            if (e < s + safeMin)
+                e = Math.Min(frameCount, s + safeMin);
+        }
+
+        return (s, e);
     }
 
     /// <summary>

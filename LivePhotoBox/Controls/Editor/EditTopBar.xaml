@@ -28,72 +28,81 @@
                 Style="{StaticResource StudioSoftButtonStyle}"
                 Click="OpenFilesButton_Click">
                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <ic:SymbolIcon Symbol="FolderOpen" FontSize="14"/>
-                    <TextBlock x:Uid="EditPage_OpenFilesLabel" VerticalAlignment="Center"/>
+                    <ic:SymbolIcon Symbol="FolderOpen" FontSize="14" VerticalAlignment="Center"/>
+                    <TextBlock x:Uid="EditPage_OpenFilesLabel" Style="{StaticResource StudioBadgeTextStyle}" FontSize="12"/>
                 </StackPanel>
             </Button>
 
             <!-- Column 1: Middle (File Identity + Quiet Diagnostic Badge + Draft Count + Export Progress) -->
-            <StackPanel
+            <Grid
                 Grid.Column="1"
-                Orientation="Horizontal"
-                Spacing="8"
+                ColumnSpacing="8"
                 VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
                 <Border
+                    Grid.Column="0"
                     Style="{StaticResource StudioVerticalDividerStyle}"
                     Visibility="{x:Bind ViewModel.HasDocument, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"/>
 
                 <TextBlock
+                    Grid.Column="1"
                     Text="{x:Bind ViewModel.PhotoFileName, Mode=OneWay}"
                     ToolTipService.ToolTip="{x:Bind ViewModel.FullPhotoFileName, Mode=OneWay}"
-                    FontSize="12"
+                    Style="{StaticResource StudioBadgeTextStyle}"
+                    FontSize="13"
                     FontWeight="SemiBold"
                     Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                    MaxWidth="240"
+                    MaxWidth="220"
                     TextTrimming="CharacterEllipsis"
-                    VerticalAlignment="Center"
                     Visibility="{x:Bind ViewModel.HasDocument, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"/>
 
                 <Border
+                    Grid.Column="2"
+                    Style="{StaticResource StudioStatusPillBorderStyle}"
                     Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                     CornerRadius="4"
-                    Padding="6,2"
-                    VerticalAlignment="Center"
+                    Padding="7,3"
                     Visibility="{x:Bind ViewModel.ShortProtocolBadgeText, Mode=OneWay, Converter={StaticResource StringNotEmptyConverter}}">
                     <TextBlock
                         Text="{x:Bind ViewModel.ShortProtocolBadgeText, Mode=OneWay}"
+                        Style="{StaticResource StudioBadgeTextStyle}"
                         FontSize="11"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        VerticalAlignment="Center"/>
+                        FontWeight="Medium"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                 </Border>
 
-                <!-- Quiet Diagnostic Badge + Popover Flyout -->
+                <!-- Quiet Diagnostic Badge + Popover Flyout (单图标 + Tight 行盒严格居中) -->
                 <Button
                     x:Name="DiagnosticBadgeButton"
-                    Height="24"
+                    Grid.Column="3"
                     MinHeight="24"
                     MinWidth="0"
-                    Padding="8,0"
+                    Padding="9,3,10,3"
                     CornerRadius="12"
                     BorderThickness="1"
                     VerticalAlignment="Center"
+                    HorizontalContentAlignment="Center"
+                    VerticalContentAlignment="Center"
                     Visibility="{x:Bind ViewModel.HasDiagnosticNotice, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                        <Ellipse
-                            x:Name="DiagnosticBadgeDot"
-                            Width="6"
-                            Height="6"
-                            VerticalAlignment="Center"/>
                         <ic:SymbolIcon
                             x:Name="DiagnosticBadgeIcon"
                             Symbol="Warning"
-                            FontSize="11"
+                            FontSize="12"
                             VerticalAlignment="Center"/>
                         <TextBlock
                             Text="{x:Bind ViewModel.DiagnosticBadgeShortLabel, Mode=OneWay}"
+                            Style="{StaticResource StudioBadgeTextStyle}"
                             FontSize="11"
-                            FontWeight="SemiBold"
-                            VerticalAlignment="Center"/>
+                            FontWeight="SemiBold"/>
                     </StackPanel>
                     <Button.Flyout>
                         <Flyout x:Name="DiagnosticFlyout" Placement="BottomEdgeAlignedLeft">
@@ -101,7 +110,7 @@
                                 <StackPanel Spacing="2">
                                     <TextBlock
                                         Text="{x:Bind ViewModel.DiagnosticNoticeTitle, Mode=OneWay}"
-                                        FontSize="12"
+                                        FontSize="13"
                                         FontWeight="SemiBold"
                                         Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                         TextWrapping="Wrap"/>
@@ -138,6 +147,7 @@
                                         MinHeight="24"
                                         Padding="12,0"
                                         CornerRadius="5"
+                                        VerticalContentAlignment="Center"
                                         Command="{x:Bind ViewModel.RunQuickDiagnosticRepairCommand}"
                                         Visibility="{x:Bind ViewModel.CanQuickDiagnosticRepair, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"
                                         IsEnabled="{x:Bind ViewModel.IsQuickDiagnosticRepairRunning, Mode=OneWay, Converter={StaticResource InverseBoolConverter}}">
@@ -149,8 +159,8 @@
                                                 Visibility="{x:Bind ViewModel.IsQuickDiagnosticRepairRunning, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"/>
                                             <TextBlock
                                                 x:Name="DiagnosticRepairLabel"
-                                                FontSize="12"
-                                                VerticalAlignment="Center"/>
+                                                Style="{StaticResource StudioBadgeTextStyle}"
+                                                FontSize="12"/>
                                         </StackPanel>
                                     </Button>
                                 </StackPanel>
@@ -159,12 +169,14 @@
                     </Button.Flyout>
                 </Button>
 
-                <!-- Draft Dirty Pill -->
+                <!-- Draft Dirty Pill (Tight 行盒 + 等宽数字，垂直居中防下沉与防宽度抖动) -->
                 <Border
+                    Grid.Column="4"
+                    Style="{StaticResource StudioStatusPillBorderStyle}"
+                    MinHeight="24"
+                    CornerRadius="12"
+                    Padding="9,3,10,3"
                     Background="{ThemeResource StudioAccentSoftBackgroundBrush}"
-                    CornerRadius="10"
-                    Padding="8,2"
-                    VerticalAlignment="Center"
                     Visibility="{x:Bind ViewModel.IsDraftDirty, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                         <Ellipse
@@ -174,15 +186,16 @@
                             VerticalAlignment="Center"/>
                         <TextBlock
                             Text="{x:Bind ViewModel.HeaderDraftBadgeText, Mode=OneWay}"
+                            Style="{StaticResource StudioTabularCounterTextStyle}"
                             FontSize="11"
                             FontWeight="SemiBold"
-                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                            VerticalAlignment="Center"/>
+                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
                     </StackPanel>
                 </Border>
 
                 <!-- Inline Export/Save Progress Cluster -->
                 <StackPanel
+                    Grid.Column="5"
                     Orientation="Horizontal"
                     Spacing="6"
                     VerticalAlignment="Center"
@@ -258,9 +271,9 @@
                         </Button.Flyout>
                     </Button>
                 </StackPanel>
-            </StackPanel>
+            </Grid>
 
-            <!-- Column 2: Right (Global Actions) -->
+            <!-- Column 2: Right (Global Actions — 固定槽位防状态切换位移) -->
             <StackPanel
                 Grid.Column="2"
                 Orientation="Horizontal"
@@ -289,9 +302,9 @@
                     Style="{StaticResource StudioSoftButtonStyle}"
                     IsEnabled="{x:Bind ViewModel.IsSelectedLivePhoto, Mode=OneWay}">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                        <ic:SymbolIcon Symbol="ArrowExportUp" FontSize="13"/>
-                        <TextBlock x:Name="ExportButtonLabel" VerticalAlignment="Center"/>
-                        <ic:SymbolIcon Symbol="ChevronDown" FontSize="10" Opacity="0.7"/>
+                        <ic:SymbolIcon Symbol="ArrowExportUp" FontSize="13" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="ExportButtonLabel" Style="{StaticResource StudioBadgeTextStyle}" FontSize="12"/>
+                        <ic:SymbolIcon Symbol="ChevronDown" FontSize="10" Opacity="0.7" VerticalAlignment="Center"/>
                     </StackPanel>
                     <Button.Flyout>
                         <MenuFlyout x:Name="ExportFlyout" Placement="BottomEdgeAlignedRight">
@@ -340,20 +353,24 @@
                     Padding="12,0"
                     CornerRadius="5"
                     VerticalAlignment="Center"
+                    VerticalContentAlignment="Center"
                     Command="{x:Bind ViewModel.SaveCommand}"
                     IsEnabled="{x:Bind ViewModel.CanSaveCopy, Mode=OneWay}">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                        <ic:SymbolIcon Symbol="Save" FontSize="13"/>
-                        <TextBlock x:Name="SaveCopyButtonLabel" FontSize="12" VerticalAlignment="Center"/>
+                        <ic:SymbolIcon Symbol="Save" FontSize="13" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="SaveCopyButtonLabel" Style="{StaticResource StudioBadgeTextStyle}" FontSize="12" FontWeight="SemiBold"/>
                     </StackPanel>
                 </Button>
 
                 <Button
                     x:Name="CloseFileButton"
-                    Style="{StaticResource StudioGhostIconButtonStyle}"
-                    Visibility="{x:Bind ViewModel.HasDocument, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"
+                    Style="{StaticResource StudioSoftButtonStyle}"
+                    IsEnabled="{x:Bind ViewModel.HasDocument, Mode=OneWay}"
                     Click="CloseFileButton_Click">
-                    <ic:SymbolIcon Symbol="Dismiss" FontSize="13"/>
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <ic:SymbolIcon Symbol="DocumentDismiss" FontSize="13" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="CloseFileButtonLabel" Style="{StaticResource StudioBadgeTextStyle}" FontSize="12"/>
+                    </StackPanel>
                 </Button>
 
                 <Border Style="{StaticResource StudioVerticalDividerStyle}"/>

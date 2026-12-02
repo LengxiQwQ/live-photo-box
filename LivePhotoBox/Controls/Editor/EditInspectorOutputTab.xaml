@@ -1,0 +1,226 @@
+<!-- EditInspectorOutputTab.xaml — 检查器 Tab 2：输出（目标格式 / 导出方案 / 待保存更改） -->
+<UserControl
+    x:Class="LivePhotoBox.Controls.Editor.EditInspectorOutputTab"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:ctk="using:CommunityToolkit.WinUI.Controls"
+    xmlns:ic="using:FluentIcons.WinUI"
+    mc:Ignorable="d">
+
+    <ScrollViewer
+        VerticalScrollBarVisibility="Auto"
+        HorizontalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="RootContentPanel" Padding="14,12,22,16" Spacing="16">
+
+            <!-- 分组 1：目标格式 -->
+            <StackPanel Spacing="8">
+                <TextBlock
+                    x:Uid="EditPage_InspectorTargetFormatSectionTitle"
+                    Style="{StaticResource StudioInspectorSectionHeaderStyle}" />
+
+                <Border Style="{StaticResource StudioInspectorCardStyle}">
+                    <StackPanel Spacing="12">
+                        <StackPanel Spacing="6">
+                            <TextBlock
+                                x:Uid="EditPage_InspectorTargetProtocolLabel"
+                                Style="{StaticResource StudioInspectorKeyLabelStyle}" />
+                            <ComboBox
+                                ItemsSource="{x:Bind ViewModel.TargetProtocolDisplayNames}"
+                                SelectedIndex="{x:Bind ViewModel.SelectedTargetProtocolIndex, Mode=TwoWay}"
+                                IsEnabled="{x:Bind ViewModel.HasDocument, Mode=OneWay}"
+                                HorizontalAlignment="Stretch"
+                                MinHeight="32"
+                                Padding="10,5,8,5"
+                                VerticalContentAlignment="Center"
+                                FontSize="12" />
+                        </StackPanel>
+
+                        <StackPanel Spacing="6">
+                            <TextBlock
+                                x:Uid="EditPage_InspectorTargetFormatLabel"
+                                Style="{StaticResource StudioInspectorKeyLabelStyle}" />
+                            <ComboBox
+                                ItemsSource="{x:Bind ViewModel.TargetFormatDisplayNames}"
+                                SelectedIndex="{x:Bind ViewModel.SelectedTargetFormatIndex, Mode=TwoWay}"
+                                IsEnabled="{x:Bind ViewModel.HasDocument, Mode=OneWay}"
+                                HorizontalAlignment="Stretch"
+                                MinHeight="32"
+                                Padding="10,5,8,5"
+                                VerticalContentAlignment="Center"
+                                FontSize="12" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- 分组 2：导出方案 -->
+            <StackPanel
+                Spacing="8"
+                Visibility="{x:Bind ViewModel.HasDocument, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                <TextBlock
+                    x:Uid="EditPage_InspectorOutputPlanTitle"
+                    Style="{StaticResource StudioInspectorSectionHeaderStyle}" />
+
+                <Border Style="{StaticResource StudioInspectorCardStyle}">
+                    <StackPanel Spacing="10">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition x:Name="OutputFormLabelCol" Width="64" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                Grid.Column="0"
+                                x:Uid="EditPage_InspectorOutputFormLabel"
+                                Style="{StaticResource StudioInspectorKeyLabelStyle}" />
+                            <TextBlock
+                                Grid.Column="1"
+                                Text="{x:Bind ViewModel.OutputFormSummaryText, Mode=OneWay}"
+                                Style="{StaticResource StudioInspectorTabularValueStyle}"
+                                FontWeight="SemiBold" />
+                        </Grid>
+
+                        <Grid
+                            ColumnSpacing="10"
+                            Visibility="{x:Bind ViewModel.IsVideoRowVisible, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition x:Name="OutputVideoLabelCol" Width="64" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock
+                                Grid.Column="0"
+                                x:Uid="EditPage_InspectorOutputVideoProcessLabel"
+                                Style="{StaticResource StudioInspectorKeyLabelStyle}" />
+                            <Grid Grid.Column="1" ColumnSpacing="7">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid Grid.Column="0" VerticalAlignment="Top" Margin="0,6,0,0">
+                                    <Ellipse
+                                        Width="6"
+                                        Height="6"
+                                        Fill="{ThemeResource SystemFillColorSuccessBrush}"
+                                        Visibility="{x:Bind ViewModel.IsVideoReencodeRequired, Mode=OneWay, Converter={StaticResource InverseVisibilityConverter}}" />
+                                    <Ellipse
+                                        Width="6"
+                                        Height="6"
+                                        Fill="{ThemeResource AccentFillColorDefaultBrush}"
+                                        Visibility="{x:Bind ViewModel.IsVideoReencodeRequired, Mode=OneWay, Converter={StaticResource VisibilityConverter}}" />
+                                </Grid>
+                                <TextBlock
+                                    Grid.Column="1"
+                                    Text="{x:Bind ViewModel.EncodingStrategyText, Mode=OneWay}"
+                                    Style="{StaticResource StudioInspectorValueTextStyle}" />
+                            </Grid>
+                        </Grid>
+
+                        <Border Style="{StaticResource StudioHairlineDividerStyle}" Opacity="0.6" />
+
+                        <!-- 副本名称采用整行堆叠展示，窄屏与长文件名下都不挤压 -->
+                        <StackPanel Spacing="4">
+                            <TextBlock
+                                x:Uid="EditPage_InspectorOutputFileNameLabel"
+                                Style="{StaticResource StudioInspectorKeyLabelStyle}" />
+                            <TextBlock
+                                Text="{x:Bind ViewModel.OutputFileNamePreviewText, Mode=OneWay}"
+                                Style="{StaticResource StudioInspectorTabularValueStyle}"
+                                IsTextSelectionEnabled="True"
+                                ToolTipService.ToolTip="{x:Bind ViewModel.OutputFileNamePreviewText, Mode=OneWay}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- 条件 HDR → SDR 封面提示 -->
+                <Border
+                    Background="{ThemeResource StudioAmberBadgeBackgroundBrush}"
+                    BorderBrush="{ThemeResource StudioAmberBadgeBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="10,8"
+                    Visibility="{x:Bind ViewModel.ShowHdrSdrCoverWarning, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <ic:SymbolIcon
+                            Grid.Column="0"
+                            Symbol="Warning"
+                            FontSize="14"
+                            Foreground="{ThemeResource StudioAmberBadgeForegroundBrush}"
+                            VerticalAlignment="Top"
+                            Margin="0,2,0,0" />
+                        <TextBlock
+                            Grid.Column="1"
+                            x:Uid="EditPage_InspectorHdrSdrNotice"
+                            Style="{StaticResource StudioInspectorValueTextStyle}"
+                            FontSize="11.5"
+                            Foreground="{ThemeResource StudioAmberBadgeForegroundBrush}" />
+                    </Grid>
+                </Border>
+            </StackPanel>
+
+            <!-- 分组 3：待保存更改 -->
+            <StackPanel Spacing="8">
+                <Grid MinHeight="22">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        Grid.Column="0"
+                        x:Uid="EditPage_InspectorDraftSummaryTitle"
+                        Style="{StaticResource StudioInspectorSectionHeaderStyle}" />
+                    <Button
+                        Grid.Column="1"
+                        x:Uid="EditPage_InspectorResetDraft"
+                        Style="{StaticResource StudioGhostButtonStyle}"
+                        Height="22"
+                        MinHeight="20"
+                        Padding="6,0"
+                        FontSize="11.5"
+                        Command="{x:Bind ViewModel.ResetAllDraftChangesCommand}"
+                        Visibility="{x:Bind ViewModel.IsDraftDirty, Mode=OneWay, Converter={StaticResource VisibilityConverter}}" />
+                </Grid>
+
+                <Border Style="{StaticResource StudioInspectorCardStyle}">
+                    <Grid>
+                        <ItemsControl
+                            ItemsSource="{x:Bind ViewModel.DraftChangePills}"
+                            Visibility="{x:Bind ViewModel.HasDraftChangePills, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <ctk:WrapPanel HorizontalSpacing="6" VerticalSpacing="6" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <Border
+                                        Style="{StaticResource StudioStatusPillBorderStyle}"
+                                        Background="{ThemeResource StudioAccentSoftBackgroundBrush}"
+                                        CornerRadius="5"
+                                        Padding="9,4">
+                                        <TextBlock
+                                            Text="{x:Bind}"
+                                            Style="{StaticResource StudioBadgeTextStyle}"
+                                            FontSize="11.5"
+                                            FontWeight="SemiBold"
+                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <TextBlock
+                            x:Uid="EditPage_InspectorNoDraftHint"
+                            Style="{StaticResource StudioInspectorMutedTextStyle}"
+                            Visibility="{x:Bind ViewModel.IsDraftDirty, Mode=OneWay, Converter={StaticResource InverseVisibilityConverter}}" />
+                    </Grid>
+                </Border>
+            </StackPanel>
+
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

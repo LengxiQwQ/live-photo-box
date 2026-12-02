@@ -77,8 +77,16 @@ public partial class EditViewModel
     public bool CanCompareOriginalCover =>
         HasDocument && IsSelectedLivePhoto && !IsSelectedFileVideo && !IsSelectedPairIncomplete;
 
+    /// <summary>
+    /// 仅在有真实画布上下文提示（如按住对比原图、或查看已替换的外部静图封面）时显示左上角浮标；
+    /// 常规浏览视频帧序号已交由底部时间轴展示，避免在画面左上角产生多余遮挡。
+    /// </summary>
     public bool ShowCanvasPreviewBadge =>
-        HasDocument && !IsSelectedFileVideo;
+        HasDocument &&
+        !IsSelectedFileVideo &&
+        (IsComparingOriginalCover ||
+         (!string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath) &&
+          (SelectedTimelineFrame == null || SelectedTimelineFrame.IsStillPhoto)));
 
     public bool IsCanvasResolutionDiffActive
     {
@@ -456,10 +464,35 @@ public partial class EditViewModel
     public bool IsVideoReencodeRequired => DraftEvaluation.RequiresVideoReencode;
     public bool ShowHdrSdrCoverWarning => DraftEvaluation.WillDegradeHdrCoverToSdr;
 
-    public string EncodingStrategyText =>
-        IsVideoReencodeRequired
-            ? ResourceService.GetString("EditPage_EncodingReencodeGpu")
-            : ResourceService.GetString("EditPage_EncodingRemuxCopy");
+    public string EncodingStrategyText
+    {
+        get
+        {
+            if (CurrentDocument == null)
+                return string.Empty;
+
+            var eval = DraftEvaluation;
+            if (!eval.RequiresVideoReencode)
+            {
+                return GetLocalizedOrFallback("EditPage_EncodingRemuxCopyShort", "无损直通");
+            }
+
+            var reasons = new List<string>();
+            if (eval.HasTrimChange) reasons.Add(GetLocalizedOrFallback("EditPage_ReencodeReasonTrim", "裁剪"));
+            if (eval.HasTransformChange) reasons.Add(GetLocalizedOrFallback("EditPage_ReencodeReasonTransform", "方向"));
+            if (eval.HasAudioChange) reasons.Add(GetLocalizedOrFallback("EditPage_ReencodeReasonAudio", "音频"));
+            if (eval.HasFrameEdits) reasons.Add(GetLocalizedOrFallback("EditPage_ReencodeReasonFrames", "帧编辑"));
+            if (eval.HasProtocolOrFormatChange) reasons.Add(GetLocalizedOrFallback("EditPage_ReencodeReasonFormat", "格式"));
+
+            string baseText = GetLocalizedOrFallback("EditPage_EncodingReencodeShort", "重新编码");
+            if (reasons.Count == 0)
+                return baseText;
+
+            string sep = GetLocalizedOrFallback("EditPage_ReencodeReasonSep", "、");
+            string fmt = GetLocalizedOrFallback("EditPage_EncodingReencodeWithReasonsFmt", "{0}（{1}）");
+            return string.Format(fmt, baseText, string.Join(sep, reasons));
+        }
+    }
 
     public ImageSource? CurrentCoverThumbnail
     {
@@ -517,9 +550,12 @@ public partial class EditViewModel
             {
                 return ResourceService.Format("EditPage_CoverDraftFrameStatus", idx + 1);
             }
-            return string.IsNullOrEmpty(CurrentFramePositionText)
-                ? ResourceService.GetString("EditPage_CoverOriginalStillStatus")
-                : CurrentFramePositionText;
+            string baseStatus = ResourceService.GetString("EditPage_CoverOriginalStillStatus");
+            if (CurrentDocument != null && CurrentDocument.Width > 0 && CurrentDocument.Height > 0)
+            {
+                return $"{baseStatus} · {CurrentDocument.Width}×{CurrentDocument.Height}";
+            }
+            return baseStatus;
         }
     }
 
@@ -706,8 +742,18 @@ public partial class EditViewModel
             DateTime? displayDate = CurrentDraft.CaptureDateTimeOverride ?? CurrentDocument?.Metadata.DateTaken;
             if (displayDate is DateTime dt)
             {
-                EditCaptureDate = new DateTimeOffset(dt);
-                EditCaptureTime = dt.TimeOfDay;
+                EditCaptureDate = new DateTimeOffset(dt.Date);
+                EditCaptureTime = new TimeSpan(dt.Hour, dt.Minute, dt.Second);
+            }
+            else if (CurrentDocument != null && !string.IsNullOrEmpty(CurrentDocument.PrimaryPath) && File.Exists(CurrentDocument.PrimaryPath))
+            {
+                try
+                {
+                    DateTime ct = File.GetCreationTime(CurrentDocument.PrimaryPath);
+                    EditCaptureDate = new DateTimeOffset(ct.Date);
+                    EditCaptureTime = new TimeSpan(ct.Hour, ct.Minute, ct.Second);
+                }
+                catch { }
             }
         }
         finally
@@ -797,6 +843,18 @@ public partial class EditViewModel
         OnPropertyChanged(nameof(IsVideoReencodeRequired));
         OnPropertyChanged(nameof(ShowHdrSdrCoverWarning));
         OnPropertyChanged(nameof(EncodingStrategyText));
+        OnPropertyChanged(nameof(OutputFormSummaryText));
+        OnPropertyChanged(nameof(OutputFileNamePreviewText));
+        OnPropertyChanged(nameof(ExifCaptureDateDisplay));
+        OnPropertyChanged(nameof(HasExifInfo));
+        OnPropertyChanged(nameof(EditCaptureDateTimeSummaryText));
+        OnPropertyChanged(nameof(HasCaptureDateTimeDraft));
+        OnPropertyChanged(nameof(VideoTimingAndRateDetail));
+        OnPropertyChanged(nameof(HasAudioTrack));
+        OnPropertyChanged(nameof(HasNoAudioNotice));
+        OnPropertyChanged(nameof(TotalFileSizeDisplay));
+        OnPropertyChanged(nameof(PhotoDynamicRangeDetail));
+        OnPropertyChanged(nameof(HasContainerTechnicalDetails));
         OnPropertyChanged(nameof(CurrentCoverThumbnail));
         OnPropertyChanged(nameof(CurrentCoverThumbnailPlaceholderVisibility));
         OnPropertyChanged(nameof(OriginalCoverThumbnail));
@@ -1297,12 +1355,84 @@ public partial class EditViewModel
         }
     }
 
+    /// <summary>输出面板：封装形态与扩展名摘要（如 "单文件 (.JPG + .MP4)" 或 "双文件 (.HEIC + .MOV)"）</summary>
+    public string OutputFormSummaryText
+    {
+        get
+        {
+            if (CurrentDocument == null)
+                return string.Empty;
+
+            var profile = EditSavePipeline.ResolveOutputProfile(
+                CurrentDocument.SourceProtocol,
+                CurrentDocument.ImageContainer,
+                CurrentDocument.VideoContainer,
+                CurrentDraft.TargetProtocol,
+                CurrentDraft.TargetMediaFormat);
+
+            string imgExt = EditSavePipeline.GetRecommendedOutputExtension(profile).ToUpperInvariant();
+            string vidExt = profile.MediaRequirement.VideoContainer == VideoContainer.Mov ? ".MOV" : ".MP4";
+            bool isDual = profile.TargetProtocol is TargetProtocol.AppleLivePhoto or TargetProtocol.VivoLegacyDualFile;
+            string formLabel = isDual
+                ? GetLocalizedOrFallback("EditPage_BadgeDualFile", "双文件")
+                : GetLocalizedOrFallback("EditPage_BadgeSingleFile", "单文件");
+            return $"{formLabel} ({imgExt} + {vidExt})";
+        }
+    }
+
+    /// <summary>输出面板：实时预览保存副本的目标文件名</summary>
+    public string OutputFileNamePreviewText
+    {
+        get
+        {
+            if (CurrentDocument == null || string.IsNullOrEmpty(CurrentDocument.PrimaryPath))
+                return string.Empty;
+
+            var profile = EditSavePipeline.ResolveOutputProfile(
+                CurrentDocument.SourceProtocol,
+                CurrentDocument.ImageContainer,
+                CurrentDocument.VideoContainer,
+                CurrentDraft.TargetProtocol,
+                CurrentDraft.TargetMediaFormat);
+
+            string stem = Path.GetFileNameWithoutExtension(CurrentDocument.PrimaryPath);
+            string suffix = DraftEvaluation.HasCoverChange ? "_cover" : "_edited";
+            string imgExt = EditSavePipeline.GetRecommendedOutputExtension(profile);
+            string vidExt = profile.MediaRequirement.VideoContainer == VideoContainer.Mov ? ".mov" : ".mp4";
+            bool isDual = profile.TargetProtocol is TargetProtocol.AppleLivePhoto or TargetProtocol.VivoLegacyDualFile;
+            return isDual
+                ? $"{stem}{suffix}{imgExt} + {vidExt}"
+                : $"{stem}{suffix}{imgExt}";
+        }
+    }
+
+    private long ResolveMinimumTrimSpanUs(long totalUs)
+    {
+        if (TimelineFrames.Count > 1 && totalUs > 0)
+        {
+            long avgFrameUs = Math.Max(10_000L, totalUs / TimelineFrames.Count);
+            return Math.Min(avgFrameUs, totalUs);
+        }
+        return Math.Min(200_000L, totalUs);
+    }
+
+    private long[] CollectTimelineFrameStartUs()
+    {
+        int count = TimelineFrames.Count;
+        var starts = new long[count];
+        for (int i = 0; i < count; i++)
+        {
+            starts[i] = Math.Max(0L, TimelineFrames[i].Timestamp.Ticks / 10L);
+        }
+        return starts;
+    }
+
     public void PreviewTrimRangeUs(long startUs, long endUs)
     {
         long total = TotalDurationUs;
         if (total <= 0) return;
 
-        long minSpan = Math.Min(200_000L, total);
+        long minSpan = ResolveMinimumTrimSpanUs(total);
         long s = Math.Clamp(startUs, 0L, Math.Max(0L, total - minSpan));
         long e = Math.Clamp(endUs, Math.Min(total, s + minSpan), total);
 
@@ -1329,7 +1459,7 @@ public partial class EditViewModel
             return;
         }
 
-        long minSpan = Math.Min(200_000L, total);
+        long minSpan = ResolveMinimumTrimSpanUs(total);
         long s = Math.Clamp(startUs ?? 0L, 0L, Math.Max(0L, total - minSpan));
         long e = Math.Clamp(endUs ?? total, Math.Min(total, s + minSpan), total);
 
@@ -1341,25 +1471,46 @@ public partial class EditViewModel
     [RelayCommand]
     private void SetTrimStartAtCurrentFrame()
     {
-        if (!CanEditTrim || SelectedTimelineFrame == null) return;
-        long targetStartUs = Math.Max(0L, SelectedTimelineFrame.Timestamp.Ticks / 10L);
-        long currentEndUs = EffectiveTrimEndUs;
-        long minSpan = Math.Min(200_000L, TotalDurationUs);
-        if (targetStartUs > currentEndUs - minSpan)
-            targetStartUs = Math.Max(0L, currentEndUs - minSpan);
-        CommitTrimRangeUs(targetStartUs, CurrentDraft.TrimEndUs);
+        if (!CanEditTrim || SelectedTimelineFrame == null || TimelineFrames.Count == 0) return;
+
+        long total = TotalDurationUs;
+        long[] frameStarts = CollectTimelineFrameStartUs();
+        int frameIdx = Math.Clamp(TimelineFrames.IndexOf(SelectedTimelineFrame), 0, frameStarts.Length - 1);
+        int currentEndBoundary = DesktopTimelineMath.TimeUsToNearestFrameBoundary(EffectiveTrimEndUs, frameStarts, total);
+
+        var (startB, endB) = DesktopTimelineMath.ClampTrimBoundaries(
+            frameIdx,
+            currentEndBoundary,
+            frameStarts.Length,
+            editingStart: true,
+            minSpanFrames: 1);
+
+        long targetStartUs = DesktopTimelineMath.FrameBoundaryToTimeUs(startB, frameStarts, total);
+        long targetEndUs = DesktopTimelineMath.FrameBoundaryToTimeUs(endB, frameStarts, total);
+        CommitTrimRangeUs(targetStartUs, CurrentDraft.TrimEndUs.HasValue ? targetEndUs : null);
     }
 
     [RelayCommand]
     private void SetTrimEndAtCurrentFrame()
     {
-        if (!CanEditTrim || SelectedTimelineFrame == null) return;
-        long targetEndUs = Math.Max(0L, SelectedTimelineFrame.Timestamp.Ticks / 10L);
-        long currentStartUs = EffectiveTrimStartUs;
-        long minSpan = Math.Min(200_000L, TotalDurationUs);
-        if (targetEndUs < currentStartUs + minSpan)
-            targetEndUs = Math.Min(TotalDurationUs, currentStartUs + minSpan);
-        CommitTrimRangeUs(CurrentDraft.TrimStartUs, targetEndUs);
+        if (!CanEditTrim || SelectedTimelineFrame == null || TimelineFrames.Count == 0) return;
+
+        long total = TotalDurationUs;
+        long[] frameStarts = CollectTimelineFrameStartUs();
+        int frameIdx = Math.Clamp(TimelineFrames.IndexOf(SelectedTimelineFrame), 0, frameStarts.Length - 1);
+        int currentStartBoundary = DesktopTimelineMath.TimeUsToNearestFrameBoundary(EffectiveTrimStartUs, frameStarts, total);
+
+        // 出点落在当前选中帧的末尾边界（frameIdx + 1），使当前帧包含在保留片段内
+        var (startB, endB) = DesktopTimelineMath.ClampTrimBoundaries(
+            currentStartBoundary,
+            frameIdx + 1,
+            frameStarts.Length,
+            editingStart: false,
+            minSpanFrames: 1);
+
+        long targetStartUs = DesktopTimelineMath.FrameBoundaryToTimeUs(startB, frameStarts, total);
+        long targetEndUs = DesktopTimelineMath.FrameBoundaryToTimeUs(endB, frameStarts, total);
+        CommitTrimRangeUs(CurrentDraft.TrimStartUs.HasValue ? targetStartUs : null, targetEndUs);
     }
 
     [RelayCommand]

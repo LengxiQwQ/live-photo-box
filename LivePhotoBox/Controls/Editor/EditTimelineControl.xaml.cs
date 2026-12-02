@@ -50,7 +50,10 @@ public sealed partial class EditTimelineControl : UserControl
     private const double ZoomButtonStep = 0.5;
     private const double WheelZoomStep = 0.35;
     private const double TrimHitTolerancePx = 9.0;
-    private const double CoverPinHitTolerancePx = 9.0;
+    private const double CoverPinHitTolerancePx = 10.0;
+    private const float CoverPinCenterY = FilmstripTop - 2f;
+    private const double CoverPinHitMinY = 10.0;
+    private const double CoverPinHitMaxY = FilmstripTop + 8.0;
     private const uint ThumbnailDecodeTargetHeight = 112;
 
     private static readonly SemaphoreSlim DecodeSemaphore = new(4, 4);
@@ -81,11 +84,14 @@ public sealed partial class EditTimelineControl : UserControl
     private string? _lastDocumentPrimaryPath;
 
     private double _zoomFactor = DesktopTimelineMath.MinZoomFactor;
+    private TimelineDisplayMode _displayMode = TimelineDisplayMode.FitToWidth;
     private TimeSpan? _livePlaybackPosition;
 
     private TimelineDragMode _dragMode;
     private long _trimDragStartUs;
     private long _trimDragEndUs;
+    private int _trimDragStartBoundary;
+    private int _trimDragEndBoundary;
     private double? _hoverCanvasX;
     private TimelineTrimHandleHit _hoveredTrimHandle;
     private CoverPinKind _hoveredCoverPin;
@@ -126,7 +132,7 @@ public sealed partial class EditTimelineControl : UserControl
         ArgumentNullException.ThrowIfNull(frame);
 
         int frameCount = ViewModel.TimelineFrames.Count;
-        if (frameCount > 0 && _zoomFactor > DesktopTimelineMath.MinZoomFactor + 0.001)
+        if (frameCount > 0 && TimelineScrollViewer.ScrollableWidth > 0.5)
         {
             int index = ViewModel.TimelineFrames.IndexOf(frame);
             if (index < 0 && frame.FrameIndex >= 0 && frame.FrameIndex < frameCount)
@@ -158,6 +164,7 @@ public sealed partial class EditTimelineControl : UserControl
     {
         UpdateTransportToggleVisuals();
         UpdateZoomControlsVisual();
+        UpdateDisplayModeToggleVisual();
         UpdateTrackEmptyState();
         SyncCanvasWidth();
         TimelineCanvas.Invalidate();
@@ -494,6 +501,57 @@ public sealed partial class EditTimelineControl : UserControl
         AdjustZoom(DesktopTimelineMath.MinZoomFactor - _zoomFactor);
     }
 
+    private void DisplayModeToggleButton_Click(object sender, RoutedEventArgs e)
+    {
+        _displayMode = _displayMode == TimelineDisplayMode.FitToWidth
+            ? TimelineDisplayMode.FrameProportional
+            : TimelineDisplayMode.FitToWidth;
+
+        UpdateDisplayModeToggleVisual();
+        SyncCanvasWidth();
+        TimelineScrollViewer.UpdateLayout();
+
+        if (ViewModel.SelectedTimelineFrame is { } selected)
+        {
+            ScrollFrameIntoView(selected);
+        }
+        else if (TimelineScrollViewer.ScrollableWidth <= 0.5)
+        {
+            TimelineScrollViewer.ChangeView(0, null, null, disableAnimation: true);
+        }
+
+        TimelineCanvas.Invalidate();
+    }
+
+    private void UpdateDisplayModeToggleVisual()
+    {
+        bool isProportional = _displayMode == TimelineDisplayMode.FrameProportional;
+        DisplayModeIcon.Symbol = isProportional ? Symbol.Grid : Symbol.ArrowAutofitWidth;
+        DisplayModeLabel.Text = IsChineseUi()
+            ? (isProportional ? "等比" : "顶格")
+            : (isProportional ? "Tile" : "Fit");
+
+        string tip = IsChineseUi()
+            ? (isProportional
+                ? "当前：等比逐帧方格（点击切换为顶格铺满模式）"
+                : "当前：左右顶格铺满（点击切换为等比逐帧方格模式）")
+            : (isProportional
+                ? "Mode: Proportional Frame Tiles (click for Fit to Width)"
+                : "Mode: Fit to Width (click for Proportional Frame Tiles)");
+        ToolTipService.SetToolTip(DisplayModeToggleButton, tip);
+
+        if (isProportional && _activeSoftToggleBackground != null && _activeAccentForeground != null)
+        {
+            DisplayModeToggleButton.Background = _activeSoftToggleBackground;
+            DisplayModeToggleButton.Foreground = _activeAccentForeground;
+        }
+        else
+        {
+            DisplayModeToggleButton.ClearValue(Control.BackgroundProperty);
+            DisplayModeToggleButton.ClearValue(Control.ForegroundProperty);
+        }
+    }
+
     private void FrameActionsFlyout_Opening(object? sender, object e)
     {
         Bindings.Update();
@@ -525,7 +583,9 @@ public sealed partial class EditTimelineControl : UserControl
             GetEffectiveViewportWidth(),
             _zoomFactor,
             ViewModel.TimelineFrames.Count,
-            TrackHorizontalPadding);
+            _displayMode,
+            proportionalBaseFrameWidth: FilmstripHeight,
+            horizontalPadding: TrackHorizontalPadding);
     }
 
     private void SyncCanvasWidth()
@@ -549,12 +609,12 @@ public sealed partial class EditTimelineControl : UserControl
         double viewportWidth = GetEffectiveViewportWidth();
         double oldScrollOffset = TimelineScrollViewer.HorizontalOffset;
         DesktopTimelineLayout oldLayout = DesktopTimelineMath.ComputeLayout(
-            viewportWidth, _zoomFactor, ViewModel.TimelineFrames.Count, TrackHorizontalPadding);
+            viewportWidth, _zoomFactor, ViewModel.TimelineFrames.Count, _displayMode, FilmstripHeight, TrackHorizontalPadding);
 
         _zoomFactor = nextZoom;
 
         DesktopTimelineLayout newLayout = DesktopTimelineMath.ComputeLayout(
-            viewportWidth, _zoomFactor, ViewModel.TimelineFrames.Count, TrackHorizontalPadding);
+            viewportWidth, _zoomFactor, ViewModel.TimelineFrames.Count, _displayMode, FilmstripHeight, TrackHorizontalPadding);
 
         double newScrollOffset = DesktopTimelineMath.ComputeAnchoredScrollOffset(
             oldScrollOffset,
@@ -918,19 +978,19 @@ public sealed partial class EditTimelineControl : UserControl
         DesktopTimelineLayout layout = ComputeCurrentLayout();
         long totalUs = ViewModel.TotalDurationUs;
 
-        DrawRulerLane(ds, sender, layout, totalUs, frames.Count, palette);
+        DrawRulerLane(ds, layout, totalUs, palette);
         DrawFilmstripLane(ds, sender, layout, totalUs, frames, palette);
         DrawWaveformLane(ds, layout, totalUs, palette);
         DrawHoverGhostCursor(ds, palette);
         DrawPlayhead(ds, sender, layout, palette);
+        // 封面标点绘制在播放头之上并与顶帽纵向错轨，重合时绝不被指针遮挡
+        DrawCoverMarkers(ds, sender, layout, frames.Count, palette);
     }
 
     private void DrawRulerLane(
         CanvasDrawingSession ds,
-        CanvasControl sender,
         DesktopTimelineLayout layout,
         long totalUs,
-        int frameCount,
         TimelinePalette palette)
     {
         float canvasW = (float)layout.CanvasWidth;
@@ -945,7 +1005,7 @@ public sealed partial class EditTimelineControl : UserControl
             using var textFormat = new CanvasTextFormat
             {
                 FontFamily = "Segoe UI",
-                FontSize = 10f,
+                FontSize = 10.5f,
                 HorizontalAlignment = CanvasHorizontalAlignment.Left,
                 VerticalAlignment = CanvasVerticalAlignment.Top,
                 WordWrapping = CanvasWordWrapping.NoWrap
@@ -958,7 +1018,7 @@ public sealed partial class EditTimelineControl : UserControl
                     break;
 
                 bool isMajor = stepIdx % 4 == 0;
-                float x = (float)Math.Round(DesktopTimelineMath.TimeUsToX(t, totalUs, layout)) + 0.5f;
+                float x = (float)Math.Floor(DesktopTimelineMath.TimeUsToX(t, totalUs, layout)) + 0.5f;
                 if (isMajor)
                 {
                     ds.DrawLine(x, 14f, x, RulerHeight - 1f, palette.RulerMajorTick, 1f);
@@ -966,7 +1026,7 @@ public sealed partial class EditTimelineControl : UserControl
                     string label = majorStepUs < 100_000L
                         ? $"{sec.ToString("F2", CultureInfo.InvariantCulture)}s"
                         : $"{sec.ToString("F1", CultureInfo.InvariantCulture)}s";
-                    float textX = Math.Min((float)(layout.TrackLeft + layout.TrackWidth - 32.0), x + 3f);
+                    float textX = Math.Min((float)(layout.TrackLeft + layout.TrackWidth - 34.0), x + 3f);
                     ds.DrawText(label, textX, 2f, palette.RulerText, textFormat);
                 }
                 else
@@ -975,40 +1035,122 @@ public sealed partial class EditTimelineControl : UserControl
                 }
             }
         }
+    }
 
-        // 原始封面圆形标记（当与当前封面不同时显示）
+    private void DrawCoverMarkers(
+        CanvasDrawingSession ds,
+        CanvasControl sender,
+        DesktopTimelineLayout layout,
+        int frameCount,
+        TimelinePalette palette)
+    {
+        if (frameCount <= 0)
+            return;
+
+        float playheadX = (float)GetPlayheadCanvasX(layout);
+        float pinY = CoverPinCenterY;
+        bool isDark = ActualTheme == ElementTheme.Dark;
+
+        // 原始封面精致双环圆点（当与当前封面不同时显示，位于标尺-胶片交界线，永不被播放头竖线遮挡）
         if (ViewModel.ShowOriginalCoverMarker)
         {
             int origIdx = ViewModel.OriginalCoverFrameIndex;
             if (origIdx >= 0 && origIdx < frameCount)
             {
-                float pinX = (float)DesktopTimelineMath.FrameIndexToCenterX(origIdx, frameCount, layout);
-                float pinY = 12f;
-                float radius = _hoveredCoverPin == CoverPinKind.Original ? 5f : 4f;
-                ds.FillCircle(pinX, pinY, radius, palette.OriginalPinFill);
-                ds.DrawCircle(pinX, pinY, radius, palette.PinStroke, 1.2f);
+                float pinX = (float)Math.Floor(DesktopTimelineMath.FrameIndexToCenterX(origIdx, frameCount, layout)) + 0.5f;
+                bool isOverlap = MathF.Abs(playheadX - pinX) <= 7f;
+                float radius = _hoveredCoverPin == CoverPinKind.Original ? 5.2f : 4.4f;
+
+                if (isOverlap)
+                {
+                    Color halo = Color.FromArgb(110, palette.OriginalPinFill.R, palette.OriginalPinFill.G, palette.OriginalPinFill.B);
+                    ds.FillCircle(pinX, pinY, radius + 3.0f, halo);
+                }
+
+                ds.FillCircle(pinX, pinY, radius, palette.RulerBackground);
+                ds.DrawCircle(pinX, pinY, radius, palette.OriginalPinFill, 1.8f);
+                ds.FillCircle(pinX, pinY, 1.6f, palette.OriginalPinFill);
             }
         }
 
-        // 当前封面菱形引脚
+        // 当前封面精致金色星标圆徽章（替换菱形：圆形金底 + 内嵌五角星，绘制在播放头之上绝不被遮挡）
         int currIdx = ViewModel.CurrentCoverFrameIndex;
         if (currIdx >= 0 && currIdx < frameCount)
         {
-            float pinX = (float)DesktopTimelineMath.FrameIndexToCenterX(currIdx, frameCount, layout);
-            float pinY = 12f;
-            float half = _hoveredCoverPin == CoverPinKind.Current ? 6f : 5f;
+            float pinX = (float)Math.Floor(DesktopTimelineMath.FrameIndexToCenterX(currIdx, frameCount, layout)) + 0.5f;
+            bool isOverlap = MathF.Abs(playheadX - pinX) <= 7f;
+            float badgeR = _hoveredCoverPin == CoverPinKind.Current
+                ? 7.4f
+                : (isOverlap ? 7.0f : 6.4f);
 
-            using var builder = new CanvasPathBuilder(sender);
-            builder.BeginFigure(pinX, pinY - half);
-            builder.AddLine(pinX + half, pinY);
-            builder.AddLine(pinX, pinY + half);
-            builder.AddLine(pinX - half, pinY);
-            builder.EndFigure(CanvasFigureLoop.Closed);
-            using CanvasGeometry diamond = CanvasGeometry.CreatePath(builder);
+            if (isOverlap)
+            {
+                Color activeRing = Color.FromArgb(120, palette.CurrentPinFill.R, palette.CurrentPinFill.G, palette.CurrentPinFill.B);
+                ds.FillCircle(pinX, pinY, badgeR + 3.0f, activeRing);
+            }
 
-            ds.FillGeometry(diamond, palette.CurrentPinFill);
-            ds.DrawGeometry(diamond, palette.PinStroke, 1.2f);
+            ds.FillCircle(pinX, pinY, badgeR, palette.CurrentPinFill);
+            ds.DrawCircle(pinX, pinY, badgeR, palette.PinStroke, 1.3f);
+
+            Color starFill = isDark
+                ? Color.FromArgb(255, 24, 22, 18)
+                : Color.FromArgb(255, 255, 255, 255);
+            using CanvasGeometry star = CreateFivePointStarGeometry(sender, pinX, pinY + 0.2f, badgeR * 0.62f, badgeR * 0.27f);
+            ds.FillGeometry(star, starFill);
         }
+    }
+
+    private static CanvasGeometry CreateFivePointStarGeometry(
+        CanvasControl sender,
+        float cx,
+        float cy,
+        float outerRadius,
+        float innerRadius)
+    {
+        using var builder = new CanvasPathBuilder(sender);
+        for (int i = 0; i < 10; i++)
+        {
+            float angle = -MathF.PI * 0.5f + (i * MathF.PI / 5f);
+            float r = (i & 1) == 0 ? outerRadius : innerRadius;
+            float px = cx + MathF.Cos(angle) * r;
+            float py = cy + MathF.Sin(angle) * r;
+            if (i == 0)
+                builder.BeginFigure(px, py);
+            else
+                builder.AddLine(px, py);
+        }
+        builder.EndFigure(CanvasFigureLoop.Closed);
+        return CanvasGeometry.CreatePath(builder);
+    }
+
+    private long[] BuildFrameStartUsArray()
+    {
+        var frames = ViewModel.TimelineFrames;
+        int count = frames.Count;
+        var starts = new long[count];
+        for (int i = 0; i < count; i++)
+        {
+            starts[i] = Math.Max(0L, frames[i].Timestamp.Ticks / 10L);
+        }
+        return starts;
+    }
+
+    private (int StartBoundary, int EndBoundary, double StartEdgeX, double EndEdgeX) ResolveFrameSnappedTrimGeometry(
+        DesktopTimelineLayout layout)
+    {
+        int count = ViewModel.TimelineFrames.Count;
+        long totalUs = ViewModel.TotalDurationUs;
+        if (count <= 0 || totalUs <= 0)
+            return (0, 0, layout.TrackLeft, layout.TrackLeft + layout.TrackWidth);
+
+        long[] frameStarts = BuildFrameStartUsArray();
+        int startB = DesktopTimelineMath.TimeUsToNearestFrameBoundary(ViewModel.EffectiveTrimStartUs, frameStarts, totalUs);
+        int endB = DesktopTimelineMath.TimeUsToNearestFrameBoundary(ViewModel.EffectiveTrimEndUs, frameStarts, totalUs);
+        var (clampedStart, clampedEnd) = DesktopTimelineMath.ClampTrimBoundaries(startB, endB, count, editingStart: true, minSpanFrames: 1);
+
+        double startX = DesktopTimelineMath.FrameBoundaryToX(clampedStart, count, layout);
+        double endX = DesktopTimelineMath.FrameBoundaryToX(clampedEnd, count, layout);
+        return (clampedStart, clampedEnd, startX, endX);
     }
 
     private void DrawFilmstripLane(
@@ -1023,14 +1165,7 @@ public sealed partial class EditTimelineControl : UserControl
         float trackLeft = (float)layout.TrackLeft;
         float trackWidth = (float)layout.TrackWidth;
 
-        long trimStartUs = ViewModel.EffectiveTrimStartUs;
-        long trimEndUs = ViewModel.EffectiveTrimEndUs;
-        double trimStartX = totalUs > 0
-            ? DesktopTimelineMath.TimeUsToX(trimStartUs, totalUs, layout)
-            : layout.TrackLeft;
-        double trimEndX = totalUs > 0
-            ? DesktopTimelineMath.TimeUsToX(trimEndUs, totalUs, layout)
-            : layout.TrackLeft + layout.TrackWidth;
+        var (_, _, trimStartX, trimEndX) = ResolveFrameSnappedTrimGeometry(layout);
 
         TimelineFrame? selectedFrame = ViewModel.SelectedTimelineFrame;
         int selectedDrawIndex = -1;
@@ -1081,10 +1216,17 @@ public sealed partial class EditTimelineControl : UserControl
                         1.5f);
                 }
 
+                // 当前封面帧顶部金色识别条（配合交界线菱形标点提供双重确认）
+                if (i == ViewModel.CurrentCoverFrameIndex)
+                {
+                    ds.FillRectangle(fLeft, FilmstripTop, fWidth, 2.5f, palette.CurrentPinFill);
+                }
+
                 // 后方已插帧：顶部强调细条
                 if (frame.InsertedAfterCount > 0)
                 {
-                    ds.FillRectangle(fLeft, FilmstripTop, fWidth, 3f, palette.InsertedAccent);
+                    float barTop = i == ViewModel.CurrentCoverFrameIndex ? FilmstripTop + 2.5f : FilmstripTop;
+                    ds.FillRectangle(fLeft, barTop, fWidth, 2.5f, palette.InsertedAccent);
                 }
 
                 // 单帧外部修改：底部青色细条
@@ -1235,7 +1377,7 @@ public sealed partial class EditTimelineControl : UserControl
             return;
 
         using var strokeStyle = new CanvasStrokeStyle { DashStyle = CanvasDashStyle.Dash };
-        float x = (float)hx;
+        float x = (float)Math.Floor(hx) + 0.5f;
         ds.DrawLine(x, RulerHeight, x, WaveformTop + WaveformHeight, palette.HoverGhostLine, 1f, strokeStyle);
     }
 
@@ -1245,19 +1387,19 @@ public sealed partial class EditTimelineControl : UserControl
         DesktopTimelineLayout layout,
         TimelinePalette palette)
     {
-        float x = (float)GetPlayheadCanvasX(layout);
+        float x = (float)Math.Floor(GetPlayheadCanvasX(layout)) + 0.5f;
 
-        // 1.5px 贯穿全高的精准播放头竖线（带极细对比描边防背景融合）
-        ds.DrawLine(x, 16f, x, CanvasHeightPx - 3f, palette.PlayheadHalo, 3.0f);
-        ds.DrawLine(x, 16f, x, CanvasHeightPx - 3f, palette.PlayheadColor, 1.5f);
+        // 1.5px 像素对齐贯穿竖线（位于封面标点下方图层，重合时干净穿背而过）
+        ds.DrawLine(x, 11.5f, x, CanvasHeightPx - 2.5f, palette.PlayheadHalo, 3.0f);
+        ds.DrawLine(x, 11.5f, x, CanvasHeightPx - 2.5f, palette.PlayheadColor, 1.5f);
 
-        // 标尺区倒五边形帽
+        // 标尺上缘精致倒五边形播放头帽（y: 1.5..12，与 y=22 的封面标点纵向错轨互不遮挡）
         using var builder = new CanvasPathBuilder(sender);
-        builder.BeginFigure(x - 5f, 3f);
-        builder.AddLine(x + 5f, 3f);
-        builder.AddLine(x + 5f, 11f);
-        builder.AddLine(x, 17f);
-        builder.AddLine(x - 5f, 11f);
+        builder.BeginFigure(x - 4.5f, 1.5f);
+        builder.AddLine(x + 4.5f, 1.5f);
+        builder.AddLine(x + 4.5f, 7.5f);
+        builder.AddLine(x, 12.0f);
+        builder.AddLine(x - 4.5f, 7.5f);
         builder.EndFigure(CanvasFigureLoop.Closed);
         using CanvasGeometry cap = CanvasGeometry.CreatePath(builder);
 
@@ -1306,8 +1448,8 @@ public sealed partial class EditTimelineControl : UserControl
         DesktopTimelineLayout layout = ComputeCurrentLayout();
         int frameCount = ViewModel.TimelineFrames.Count;
 
-        // 1. 标尺区封面引脚点击跳转
-        if (y <= RulerHeight)
+        // 1. 标尺-胶片交界线封面引脚点击跳转（优先于普通选帧）
+        if (y >= CoverPinHitMinY && y <= CoverPinHitMaxY)
         {
             CoverPinKind pinHit = HitTestCoverPin(x, y, frameCount, layout);
             if (pinHit == CoverPinKind.Original)
@@ -1328,23 +1470,29 @@ public sealed partial class EditTimelineControl : UserControl
             }
         }
 
-        // 2. 裁剪入/出点手柄命中（仅胶片区高度带）
+        // 2. 裁剪入/出点手柄命中（按帧边界对齐）
         if (ViewModel.CanEditTrim && y >= FilmstripTop - 4.0 && y <= FilmstripBottom + 4.0 && ViewModel.TotalDurationUs > 0)
         {
-            long totalUs = ViewModel.TotalDurationUs;
-            double startEdgeX = DesktopTimelineMath.TimeUsToX(ViewModel.EffectiveTrimStartUs, totalUs, layout);
-            double endEdgeX = DesktopTimelineMath.TimeUsToX(ViewModel.EffectiveTrimEndUs, totalUs, layout);
+            var (startB, endB, startEdgeX, endEdgeX) = ResolveFrameSnappedTrimGeometry(layout);
             TimelineTrimHandleHit hit = DesktopTimelineMath.HitTestTrimHandle(x, startEdgeX, endEdgeX, TrimHitTolerancePx);
             if (hit != TimelineTrimHandleHit.None)
             {
                 UserSeekStarted?.Invoke();
                 _livePlaybackPosition = null;
                 _dragMode = hit == TimelineTrimHandleHit.Start ? TimelineDragMode.TrimStart : TimelineDragMode.TrimEnd;
+                _trimDragStartBoundary = startB;
+                _trimDragEndBoundary = endB;
                 _trimDragStartUs = ViewModel.EffectiveTrimStartUs;
                 _trimDragEndUs = ViewModel.EffectiveTrimEndUs;
                 TimelineCanvas.CapturePointer(e.Pointer);
                 ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast);
-                UpdateHoverReadoutForTrim(_dragMode == TimelineDragMode.TrimStart ? _trimDragStartUs : _trimDragEndUs, _dragMode);
+                int activeFrameDisplay = _dragMode == TimelineDragMode.TrimStart
+                    ? Math.Clamp(startB + 1, 1, frameCount)
+                    : Math.Clamp(endB, 1, frameCount);
+                UpdateHoverReadoutForTrim(
+                    _dragMode == TimelineDragMode.TrimStart ? _trimDragStartUs : _trimDragEndUs,
+                    _dragMode,
+                    activeFrameDisplay);
                 e.Handled = true;
                 return;
             }
@@ -1383,17 +1531,42 @@ public sealed partial class EditTimelineControl : UserControl
         if (_dragMode is TimelineDragMode.TrimStart or TimelineDragMode.TrimEnd)
         {
             long totalUs = ViewModel.TotalDurationUs;
-            if (totalUs > 0)
+            int frameCount = ViewModel.TimelineFrames.Count;
+            if (totalUs > 0 && frameCount > 0)
             {
-                long pointerUs = DesktopTimelineMath.XToTimeUs(x, totalUs, layout);
-                long minSpan = Math.Min(200_000L, totalUs);
-                if (_dragMode == TimelineDragMode.TrimStart)
-                    _trimDragStartUs = Math.Clamp(pointerUs, 0L, Math.Max(0L, _trimDragEndUs - minSpan));
-                else
-                    _trimDragEndUs = Math.Clamp(pointerUs, Math.Min(totalUs, _trimDragStartUs + minSpan), totalUs);
+                // 严格按视频帧边界吸附（最小裁剪单位 = 1 帧）
+                int snappedBoundary = DesktopTimelineMath.SnapXToFrameBoundary(x, frameCount, layout);
+                bool editingStart = _dragMode == TimelineDragMode.TrimStart;
+                var (startB, endB) = DesktopTimelineMath.ClampTrimBoundaries(
+                    editingStart ? snappedBoundary : _trimDragStartBoundary,
+                    editingStart ? _trimDragEndBoundary : snappedBoundary,
+                    frameCount,
+                    editingStart,
+                    minSpanFrames: 1);
+
+                bool boundaryChanged = startB != _trimDragStartBoundary || endB != _trimDragEndBoundary;
+                _trimDragStartBoundary = startB;
+                _trimDragEndBoundary = endB;
+
+                long[] frameStarts = BuildFrameStartUsArray();
+                _trimDragStartUs = DesktopTimelineMath.FrameBoundaryToTimeUs(startB, frameStarts, totalUs);
+                _trimDragEndUs = DesktopTimelineMath.FrameBoundaryToTimeUs(endB, frameStarts, totalUs);
 
                 ViewModel.PreviewTrimRangeUs(_trimDragStartUs, _trimDragEndUs);
-                UpdateHoverReadoutForTrim(_dragMode == TimelineDragMode.TrimStart ? _trimDragStartUs : _trimDragEndUs, _dragMode);
+
+                // 拖动入/出点时同步预览当前吸附到的边界帧，提供所见即所得桌面裁剪手感
+                int previewFrameIdx = editingStart
+                    ? Math.Clamp(startB, 0, frameCount - 1)
+                    : Math.Clamp(endB - 1, 0, frameCount - 1);
+                if (boundaryChanged && !ReferenceEquals(ViewModel.SelectedTimelineFrame, ViewModel.TimelineFrames[previewFrameIdx]))
+                {
+                    ViewModel.SelectedTimelineFrame = ViewModel.TimelineFrames[previewFrameIdx];
+                }
+
+                UpdateHoverReadoutForTrim(
+                    editingStart ? _trimDragStartUs : _trimDragEndUs,
+                    _dragMode,
+                    previewFrameIdx + 1);
             }
             e.Handled = true;
             return;
@@ -1460,7 +1633,7 @@ public sealed partial class EditTimelineControl : UserControl
             return;
         }
 
-        if (_zoomFactor > DesktopTimelineMath.MinZoomFactor + 0.001)
+        if (TimelineScrollViewer.ScrollableWidth > 0.5)
         {
             double stepOffset = point.Properties.IsHorizontalMouseWheel ? delta * 0.6 : -delta * 0.6;
             double target = Math.Clamp(
@@ -1546,7 +1719,7 @@ public sealed partial class EditTimelineControl : UserControl
 
     private CoverPinKind HitTestCoverPin(double x, double y, int frameCount, DesktopTimelineLayout layout)
     {
-        if (y > RulerHeight || frameCount <= 0)
+        if (y < CoverPinHitMinY || y > CoverPinHitMaxY || frameCount <= 0)
             return CoverPinKind.None;
 
         double distCurr = double.MaxValue;
@@ -1579,27 +1752,34 @@ public sealed partial class EditTimelineControl : UserControl
         _hoveredCoverPin = HitTestCoverPin(x, y, frameCount, layout);
 
         _hoveredTrimHandle = TimelineTrimHandleHit.None;
+        int trimStartB = 0;
+        int trimEndB = frameCount;
         if (_hoveredCoverPin == CoverPinKind.None &&
             ViewModel.CanEditTrim &&
             y >= FilmstripTop - 4.0 &&
             y <= FilmstripBottom + 4.0 &&
             ViewModel.TotalDurationUs > 0)
         {
-            long totalUs = ViewModel.TotalDurationUs;
-            double startEdgeX = DesktopTimelineMath.TimeUsToX(ViewModel.EffectiveTrimStartUs, totalUs, layout);
-            double endEdgeX = DesktopTimelineMath.TimeUsToX(ViewModel.EffectiveTrimEndUs, totalUs, layout);
+            var (sb, eb, startEdgeX, endEdgeX) = ResolveFrameSnappedTrimGeometry(layout);
+            trimStartB = sb;
+            trimEndB = eb;
             _hoveredTrimHandle = DesktopTimelineMath.HitTestTrimHandle(x, startEdgeX, endEdgeX, TrimHitTolerancePx);
         }
 
         if (_hoveredTrimHandle != TimelineTrimHandleHit.None)
         {
             ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast);
-            long edgeUs = _hoveredTrimHandle == TimelineTrimHandleHit.Start
+            bool isStart = _hoveredTrimHandle == TimelineTrimHandleHit.Start;
+            long edgeUs = isStart
                 ? ViewModel.EffectiveTrimStartUs
                 : ViewModel.EffectiveTrimEndUs;
+            int frameNum = isStart
+                ? Math.Clamp(trimStartB + 1, 1, Math.Max(1, frameCount))
+                : Math.Clamp(trimEndB, 1, Math.Max(1, frameCount));
             UpdateHoverReadoutForTrim(
                 edgeUs,
-                _hoveredTrimHandle == TimelineTrimHandleHit.Start ? TimelineDragMode.TrimStart : TimelineDragMode.TrimEnd);
+                isStart ? TimelineDragMode.TrimStart : TimelineDragMode.TrimEnd,
+                frameNum);
             return;
         }
 
@@ -1633,13 +1813,15 @@ public sealed partial class EditTimelineControl : UserControl
         HoverReadoutPill.Visibility = Visibility.Visible;
     }
 
-    private void UpdateHoverReadoutForTrim(long timeUs, TimelineDragMode mode)
+    private void UpdateHoverReadoutForTrim(long timeUs, TimelineDragMode mode, int? frameNumber = null)
     {
         string timeText = EditViewModel.FormatTabularSeconds(timeUs / 1_000_000.0);
         string label = mode == TimelineDragMode.TrimStart
             ? ResourceService.GetString("EditPage_TrimSetStartBtn.Content")
             : ResourceService.GetString("EditPage_TrimSetEndBtn.Content");
-        HoverReadoutText.Text = $"{label} · {timeText}";
+        HoverReadoutText.Text = frameNumber is int fn && fn > 0
+            ? (IsChineseUi() ? $"{label} · 帧 #{fn} · {timeText}" : $"{label} · #{fn} · {timeText}")
+            : $"{label} · {timeText}";
         HoverReadoutPill.Visibility = Visibility.Visible;
     }
 

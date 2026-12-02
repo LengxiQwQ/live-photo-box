@@ -252,4 +252,66 @@ public sealed class DesktopTimelineMathTests
             viewportWidth: 800.0);
         Assert.Equal(400.0, zoomOutClamped, 6);
     }
+
+    [Fact]
+    public void ComputeLayout_FrameProportional_PreservesSquareTileRatioAndScrollWidth()
+    {
+        DesktopTimelineLayout prop = DesktopTimelineMath.ComputeLayout(
+            viewportWidth: 800.0,
+            zoomFactor: 1.0,
+            frameCount: 48,
+            displayMode: TimelineDisplayMode.FrameProportional,
+            proportionalBaseFrameWidth: 52.0,
+            horizontalPadding: 14.0);
+
+        Assert.Equal(52.0, prop.FrameWidth, 6);
+        Assert.Equal(48 * 52.0, prop.TrackWidth, 6);
+        Assert.Equal(48 * 52.0 + 28.0, prop.CanvasWidth, 6);
+
+        DesktopTimelineLayout fewFrames = DesktopTimelineMath.ComputeLayout(
+            viewportWidth: 800.0,
+            zoomFactor: 1.0,
+            frameCount: 5,
+            displayMode: TimelineDisplayMode.FrameProportional,
+            proportionalBaseFrameWidth: 52.0,
+            horizontalPadding: 14.0);
+
+        Assert.Equal(52.0, fewFrames.FrameWidth, 6);
+        Assert.Equal(260.0, fewFrames.TrackWidth, 6);
+        Assert.Equal(800.0, fewFrames.CanvasWidth, 6);
+
+        DesktopTimelineLayout fit = DesktopTimelineMath.ComputeLayout(
+            viewportWidth: 800.0,
+            zoomFactor: 1.0,
+            frameCount: 48,
+            displayMode: TimelineDisplayMode.FitToWidth,
+            proportionalBaseFrameWidth: 52.0,
+            horizontalPadding: 14.0);
+
+        Assert.Equal(800.0, fit.CanvasWidth, 6);
+        Assert.Equal(772.0, fit.TrackWidth, 6);
+    }
+
+    [Fact]
+    public void FrameBoundarySnapping_SnapsTrimHandlesToExactVideoFrames()
+    {
+        long[] frameStarts = { 0L, 100_000L, 200_000L, 300_000L, 400_000L };
+        const long totalUs = 500_000L;
+        DesktopTimelineLayout layout = DesktopTimelineMath.ComputeLayout(528.0, 1.0, frameStarts.Length, 14.0);
+
+        Assert.Equal(0, DesktopTimelineMath.SnapXToFrameBoundary(14.0 + 20.0, 5, layout));
+        Assert.Equal(1, DesktopTimelineMath.SnapXToFrameBoundary(14.0 + 60.0, 5, layout));
+        Assert.Equal(3, DesktopTimelineMath.SnapXToFrameBoundary(14.0 + 295.0, 5, layout));
+        Assert.Equal(5, DesktopTimelineMath.SnapXToFrameBoundary(14.0 + 490.0, 5, layout));
+
+        Assert.Equal(0L, DesktopTimelineMath.FrameBoundaryToTimeUs(0, frameStarts, totalUs));
+        Assert.Equal(200_000L, DesktopTimelineMath.FrameBoundaryToTimeUs(2, frameStarts, totalUs));
+        Assert.Equal(totalUs, DesktopTimelineMath.FrameBoundaryToTimeUs(5, frameStarts, totalUs));
+
+        Assert.Equal(2, DesktopTimelineMath.TimeUsToNearestFrameBoundary(215_000L, frameStarts, totalUs));
+        Assert.Equal(5, DesktopTimelineMath.TimeUsToNearestFrameBoundary(495_000L, frameStarts, totalUs));
+
+        Assert.Equal((2, 3), DesktopTimelineMath.ClampTrimBoundaries(4, 3, 5, editingStart: true, minSpanFrames: 1));
+        Assert.Equal((2, 3), DesktopTimelineMath.ClampTrimBoundaries(2, 1, 5, editingStart: false, minSpanFrames: 1));
+    }
 }

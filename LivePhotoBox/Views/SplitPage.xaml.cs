@@ -1,21 +1,15 @@
 /*
  * SplitPage.xaml.cs
  *
- * 实况照片拆分页面的代码后置。
- * 提供将单文件实况照片拆分为独立图片和视频文件的功能。
- * 包含任务列表自动滚动、文件夹选择、全屏预览和错误详情提示。
+ * 实况照片拆分页面的页面级协调器。
+ * 负责组合 SplitTopBar / SplitConfigPanel / SplitTaskQueuePanel，
+ * 并统一管理任务自动滚动、窗口级快捷键、左右分栏分隔条、全屏 Lightbox 预览、
+ * 错误详情 TeachingTip 以及分步引导教程。
  *
  * 对应 ViewModel：SplitViewModel
- *
- * 生命周期：
- *   - 构造函数 → 创建 TaskListAutoScroller，注册 Loaded/Unloaded
- *   - Loaded → 附加自动滚动器，绑定 ViewModel 事件
- *   - Unloaded → 分离自动滚动器，解绑事件
- *   - 用户操作（浏览文件夹、打开文件、预览等）通过事件处理
  */
 
-using LivePhotoBox.Controls;
-using LivePhotoBox.Collections;
+using LivePhotoBox.Controls.Split;
 using LivePhotoBox.Helpers;
 using LivePhotoBox.Models;
 using LivePhotoBox.Services;
@@ -24,17 +18,15 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Documents;
 using System;
 using System.Collections.Generic;
-using System.Collections.Specialized;
 using System.ComponentModel;
-using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
-using Windows.Storage;
 
 namespace LivePhotoBox.Views
 {
@@ -42,9 +34,6 @@ namespace LivePhotoBox.Views
     {
         // 任务列表自动滚动器，在处理/扫描过程中保持当前任务可见
         private readonly TaskListAutoScroller _scroller;
-
-        // 回到顶部悬浮按钮辅助类
-        private ScrollToTopButtonHelper? _scrollToTopHelper;
 
         // 是否已绑定 ViewModel 事件，防止重复绑定
         private bool _eventsHooked;
@@ -57,269 +46,13 @@ namespace LivePhotoBox.Views
         // 停止不可恢复，必须在一秒内连续按两次 Esc。
         private long _lastStopEscapeTick;
 
-        // 队列列宽的内容测量缓存。数据变化时重新测量，拖动时只做数值分配。
-        private readonly Dictionary<(string Text, double Size, bool Bold), double> _queueTextWidths = [];
-        private readonly HashSet<SplitTask> _observedQueueTasks = [];
-        private bool _taskQueueMinimumRefreshPending;
-        private int _taskQueueMeasurementVersion;
-        private bool _taskQueueAllowMinimumShrink;
-        private bool _taskQueueFinalLayoutRefreshPending;
-        private double _taskQueueSizeMinimum = 76;
-        private double _taskQueueStatusMinimum = 92;
-        private double _taskQueueActionsMinimum = 72;
-
-        // ── 拖拽状态 ──
-        private bool _isDropAllFolders;
-        private bool _dropHasFiles;
-        private bool _isLeftDropFolder;
-
         // 关联的 SplitViewModel
         public SplitViewModel ViewModel => AppViewModel.Instance.Split;
-
-        // 队列表面变化时统一更新表头和所有虚拟化行的比例列宽。
-        private void TaskListSurface_SizeChanged(object sender, SizeChangedEventArgs e)
-        {
-            UpdateTaskQueueColumnsForSurfaceWidth(e.NewSize.Width);
-            ScheduleFinalTaskQueueLayoutRefresh();
-        }
-
-        private void UpdateTaskQueueColumnsForSurfaceWidth(double surfaceWidth)
-        {
-            if (Resources["TaskQueueColumns"] is TaskQueueColumnLayout layout)
-            {
-                double borderWidth = SplitTaskListSurface.BorderThickness.Left
-                    + SplitTaskListSurface.BorderThickness.Right;
-                layout.UpdateProportional(
-                    Math.Max(0, surfaceWidth - borderWidth),
-                    _taskQueueSizeMinimum,
-                    _taskQueueStatusMinimum,
-                    _taskQueueActionsMinimum);
-            }
-        }
-
-        // 等当前布局周期结束后，以最终宽度刷新可见文件名；启动、最大化和还原都走这里。
-        private void ScheduleFinalTaskQueueLayoutRefresh()
-        {
-            if (_taskQueueFinalLayoutRefreshPending || !IsLoaded) return;
-            _taskQueueFinalLayoutRefreshPending = true;
-            SplitTaskListSurface.LayoutUpdated += TaskListSurface_FinalLayoutUpdated;
-        }
-
-        private void TaskListSurface_FinalLayoutUpdated(object? sender, object e)
-        {
-            SplitTaskListSurface.LayoutUpdated -= TaskListSurface_FinalLayoutUpdated;
-            _taskQueueFinalLayoutRefreshPending = false;
-            if (!IsLoaded) return;
-
-            UpdateTaskQueueColumnsForSurfaceWidth(SplitTaskListSurface.ActualWidth);
-            AdaptiveFileName.RefreshDescendants(SplitTaskListView);
-            AdaptiveFileName.RefreshDescendants(SplitDiagnosticListView);
-        }
-
-        private void AttachTaskQueueMeasurements()
-        {
-            ViewModel.Tasks.CollectionChanged += OnTaskQueueCollectionChanged;
-            foreach (SplitTask task in ViewModel.Tasks)
-                ObserveTaskQueueItem(task);
-            ScheduleTaskQueueMinimumRefresh(allowShrink: true);
-        }
-
-        private void DetachTaskQueueMeasurements()
-        {
-            ViewModel.Tasks.CollectionChanged -= OnTaskQueueCollectionChanged;
-            foreach (SplitTask task in _observedQueueTasks)
-                task.PropertyChanged -= OnTaskQueueItemPropertyChanged;
-            _observedQueueTasks.Clear();
-            _taskQueueMinimumRefreshPending = false;
-            _taskQueueAllowMinimumShrink = false;
-            if (_taskQueueFinalLayoutRefreshPending)
-            {
-                SplitTaskListSurface.LayoutUpdated -= TaskListSurface_FinalLayoutUpdated;
-                _taskQueueFinalLayoutRefreshPending = false;
-            }
-        }
-
-        private void OnTaskQueueCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
-        {
-            if (e.OldItems != null)
-            {
-                foreach (SplitTask task in e.OldItems.OfType<SplitTask>())
-                    StopObservingTaskQueueItem(task);
-            }
-
-            if (e.NewItems != null)
-            {
-                foreach (SplitTask task in e.NewItems.OfType<SplitTask>())
-                    ObserveTaskQueueItem(task);
-            }
-
-            bool removed = e.OldItems?.Count > 0;
-            if (e.Action == NotifyCollectionChangedAction.Reset)
-            {
-                var current = ViewModel.Tasks.ToHashSet();
-                foreach (var task in _observedQueueTasks.Where(t => !current.Contains(t)).ToArray())
-                {
-                    StopObservingTaskQueueItem(task);
-                    removed = true;
-                }
-                foreach (var task in current) ObserveTaskQueueItem(task);
-            }
-
-            ScheduleTaskQueueMinimumRefresh(allowShrink: removed && !ViewModel.IsScanning);
-        }
-
-        private void ObserveTaskQueueItem(SplitTask task)
-        {
-            if (_observedQueueTasks.Add(task))
-                task.PropertyChanged += OnTaskQueueItemPropertyChanged;
-        }
-
-        private void StopObservingTaskQueueItem(SplitTask task)
-        {
-            if (_observedQueueTasks.Remove(task))
-                task.PropertyChanged -= OnTaskQueueItemPropertyChanged;
-        }
-
-        private void OnTaskQueueItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
-        {
-            if (e.PropertyName is nameof(SplitTask.FileSize)
-                or nameof(SplitTask.ProgressText)
-                or nameof(SplitTask.Status)
-                or nameof(SplitTask.Details)
-                or nameof(SplitTask.DisplayStatusText))
-            {
-                ScheduleTaskQueueMinimumRefresh(allowShrink: false);
-            }
-        }
-
-        private void ScheduleTaskQueueMinimumRefresh(bool allowShrink)
-        {
-            _taskQueueAllowMinimumShrink |= allowShrink;
-            if (ViewModel.IsScanning) return;
-            if (_taskQueueMinimumRefreshPending) return;
-
-            _taskQueueMinimumRefreshPending = true;
-            if (!DispatcherQueue.TryEnqueue(() =>
-            {
-                bool canShrink = _taskQueueAllowMinimumShrink;
-                _taskQueueMinimumRefreshPending = false;
-                _taskQueueAllowMinimumShrink = false;
-                if (!IsLoaded || ViewModel.IsScanning) return;
-                _ = RefreshTaskQueueMinimumsSafelyAsync(canShrink);
-            }))
-            {
-                _taskQueueMinimumRefreshPending = false;
-                _taskQueueAllowMinimumShrink = false;
-            }
-        }
-
-        private async Task RefreshTaskQueueMinimumsSafelyAsync(bool allowShrink)
-        {
-            try { await RefreshTaskQueueMinimumsAsync(allowShrink, default); }
-            catch (OperationCanceledException) { }
-            catch (Exception error) { LogService.Split($"Column measurement failed: {error}", LogLevel.Warning, error); }
-        }
-
-        private async Task RefreshTaskQueueMinimumsAsync(bool allowShrink, System.Threading.CancellationToken token)
-        {
-            if (!IsLoaded) return;
-            if (Resources["TaskQueueColumns"] is not TaskQueueColumnLayout layout) return;
-            int version = ++_taskQueueMeasurementVersion;
-            const double textSafety = 4;
-            double sizeMinimum = MeasureText(QueueSizeHeader) + textSafety;
-            double statusMinimum = MeasureText(QueueStatusHeader) + textSafety;
-            var sizeTexts = ViewModel.Tasks.Select(task => task.FileSize)
-                .Concat(ViewModel.ScanDiagnostics.Select(row => row.DisplayFileSize)).Distinct(StringComparer.Ordinal);
-            var statusTexts = ViewModel.Tasks.Select(task => task.DisplayStatusText)
-                .Concat(ViewModel.ScanDiagnostics.Select(row => row.DisplayStatusText)).Distinct(StringComparer.Ordinal);
-            var measures = sizeTexts.Select(text => (Text: text, Status: false))
-                .Concat(statusTexts.Select(text => (Text: text, Status: true))).ToArray();
-            await UiBatchProcessor.RunAsync(measures.Length, index =>
-            {
-                if (!IsLoaded || version != _taskQueueMeasurementVersion) throw new OperationCanceledException();
-                var measure = measures[index];
-                double width = MeasureQueueText(measure.Text, 11, measure.Status) + textSafety;
-                if (measure.Status) statusMinimum = Math.Max(statusMinimum, 8 + 6 + width);
-                else sizeMinimum = Math.Max(sizeMinimum, width);
-            }, action => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => action()), token);
-            if (!IsLoaded || version != _taskQueueMeasurementVersion) return;
-            double actionsMinimum = Math.Max(72, MeasureText(QueueActionsHeader) + textSafety);
-            if (allowShrink)
-            {
-                _taskQueueSizeMinimum = sizeMinimum;
-                _taskQueueStatusMinimum = statusMinimum;
-                _taskQueueActionsMinimum = actionsMinimum;
-            }
-            else
-            {
-                _taskQueueSizeMinimum = Math.Max(_taskQueueSizeMinimum, sizeMinimum);
-                _taskQueueStatusMinimum = Math.Max(_taskQueueStatusMinimum, statusMinimum);
-                _taskQueueActionsMinimum = Math.Max(_taskQueueActionsMinimum, actionsMinimum);
-            }
-
-            double borderWidth = SplitTaskListSurface.BorderThickness.Left
-                + SplitTaskListSurface.BorderThickness.Right;
-            UpdateTaskQueueColumnsForSurfaceWidth(SplitTaskListSurface.ActualWidth);
-
-            if (SplitTaskListSurface.Parent is Grid parentGrid && parentGrid.ColumnDefinitions.Count > 2)
-            {
-                parentGrid.ColumnDefinitions[2].MinWidth = Math.Ceiling(Math.Max(
-                    _DesiredRightWidth,
-                    layout.MinimumSurfaceWidth + borderWidth));
-
-                if (!_isSplitterDragging && LeftConfigPanel.ActualWidth > MaxLeftWidthFor(parentGrid))
-                    parentGrid.ColumnDefinitions[0].Width = new GridLength(MaxLeftWidthFor(parentGrid));
-            }
-        }
-
-        private double MeasureQueueText(string text, double fontSize, bool semiBold)
-        {
-            var key = (text, fontSize, semiBold);
-            if (_queueTextWidths.TryGetValue(key, out double width)) return width;
-            width = MeasureText(text, fontSize, semiBold);
-            if (_queueTextWidths.Count < 8192) _queueTextWidths[key] = width;
-            return width;
-        }
-
-        private static double MeasureText(TextBlock textBlock)
-        {
-            if (string.IsNullOrEmpty(textBlock.Text)) return 0;
-            var probe = new TextBlock
-            {
-                Text = textBlock.Text,
-                FontSize = textBlock.FontSize > 0 && double.IsFinite(textBlock.FontSize)
-                    ? textBlock.FontSize
-                    : 14,
-                FontWeight = textBlock.FontWeight,
-                FontFamily = textBlock.FontFamily,
-                TextWrapping = TextWrapping.NoWrap
-            };
-            probe.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-            return probe.DesiredSize.Width;
-        }
-
-        private static double MeasureText(string? text, double fontSize, bool semiBold)
-        {
-            if (string.IsNullOrEmpty(text)) return 0;
-            var probe = new TextBlock
-            {
-                Text = text,
-                FontSize = fontSize > 0 && double.IsFinite(fontSize) ? fontSize : 14,
-                FontWeight = semiBold ? FontWeights.SemiBold : FontWeights.Normal,
-                TextWrapping = TextWrapping.NoWrap
-            };
-            probe.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-            return probe.DesiredSize.Width;
-        }
 
         // 构造函数：初始化组件、创建自动滚动器、注册加载/卸载事件
         public SplitPage()
         {
             InitializeComponent();
-
-            // 初始化 ToggleSwitch 状态（彻底移除开/关占位）
-            OverwriteToggle.OnContent = null;
-            OverwriteToggle.OffContent = null;
 
             _scroller = new TaskListAutoScroller(
                 "Split",
@@ -331,226 +64,10 @@ namespace LivePhotoBox.Views
             Unloaded += SplitPage_Unloaded;
         }
 
-        // 输出协议下拉框加载完成后注入品牌说明副标题。
-        private void ProtocolComboBox_Loaded(object sender, RoutedEventArgs e)
-        {
-            if (sender is not ComboBox comboBox) return;
-
-            // 防止 NavigationCacheMode="Required" 导致页面缓存后 Loaded 事件重复触发
-            comboBox.Loaded -= ProtocolComboBox_Loaded;
-
-            string[] names = new string[comboBox.Items.Count];
-            string[] hintKeys = ["SplitPage_Protocol_None_Hint", "SplitPage_Protocol_Apple_Hint", "SplitPage_Protocol_Vivo_Hint"];
-
-            double maxNameWidth = 0;
-            double fontSize = comboBox.FontSize > 0 && !double.IsNaN(comboBox.FontSize)
-                ? comboBox.FontSize : 14.0;
-
-            if (double.IsNaN(comboBox.Height))
-            {
-                comboBox.Height = 32;
-            }
-
-            for (int i = 0; i < comboBox.Items.Count && i < hintKeys.Length; i++)
-            {
-                if (comboBox.Items[i] is ComboBoxItem item)
-                {
-                    names[i] = (item.Content as string) ?? "";
-
-                    var measureBlock = new TextBlock { Text = names[i], FontSize = fontSize, TextWrapping = TextWrapping.NoWrap };
-                    measureBlock.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-                    maxNameWidth = Math.Max(maxNameWidth, measureBlock.DesiredSize.Width);
-
-                    var nameBlock = new TextBlock
-                    {
-                        Text = names[i],
-                        FontSize = fontSize,
-                        FontWeight = FontWeights.Normal
-                    };
-
-                    string hint = ResourceService.GetString(hintKeys[i]);
-                    var hintBlock = new TextBlock
-                    {
-                        Text = hint,
-                        FontSize = 11,
-                        Opacity = 0.65,
-                        Margin = new Thickness(0, 1, 0, 0),
-                        TextWrapping = TextWrapping.Wrap,
-                        MaxWidth = 200,
-                        Visibility = Visibility.Collapsed
-                    };
-
-                    var panel = new StackPanel
-                    {
-                        Spacing = 2,
-                        VerticalAlignment = VerticalAlignment.Center,
-                        HorizontalAlignment = HorizontalAlignment.Left,
-                        Children = { nameBlock, hintBlock }
-                    };
-
-                    item.Content = panel;
-                    item.Tag = (nameBlock, hintBlock);
-                }
-            }
-
-            comboBox.DropDownOpened += (_, _) =>
-            {
-                foreach (var obj in comboBox.Items)
-                {
-                    if (obj is ComboBoxItem item && item.Tag is (TextBlock nameBlock, TextBlock hintBlock))
-                    {
-                        nameBlock.FontWeight = FontWeights.SemiBold;
-                        hintBlock.Visibility = Visibility.Visible;
-                    }
-                }
-            };
-
-            void ResetToCollapsedState()
-            {
-                foreach (var obj in comboBox.Items)
-                {
-                    if (obj is ComboBoxItem item && item.Tag is (TextBlock nameBlock, TextBlock hintBlock))
-                    {
-                        nameBlock.FontWeight = FontWeights.Normal;
-                        hintBlock.Visibility = Visibility.Collapsed;
-                    }
-                }
-            }
-
-            comboBox.DropDownClosed += (_, _) => ResetToCollapsedState();
-            comboBox.SelectionChanged += (_, _) => ResetToCollapsedState();
-
-
-
-
-        }
-
-        // 匹配方式下拉框加载完成后注入品牌说明副标题（首项"所有单文件"，其余复用 MergePage 协议项提示）。
-        private void MatchProtocolComboBox_Loaded(object sender, RoutedEventArgs e)
-        {
-            if (sender is not ComboBox comboBox) return;
-            comboBox.Loaded -= MatchProtocolComboBox_Loaded;
-
-            string[] hintKeys =
-            [
-                "SplitPage_Match_All_Hint",
-                "SplitPage_Match_Fusion_Hint",
-                "SplitPage_Match_V1_Hint",
-                "SplitPage_Match_V2_Hint",
-                "SplitPage_Match_Oppo_Hint",
-                "SplitPage_Match_Vivo_Hint",
-                "SplitPage_Match_Samsung_Hint",
-                "SplitPage_Match_Huawei_Hint",
-            ];
-
-            double fontSize = comboBox.FontSize > 0 && !double.IsNaN(comboBox.FontSize)
-                ? comboBox.FontSize : 14.0;
-
-            for (int i = 0; i < comboBox.Items.Count && i < hintKeys.Length; i++)
-            {
-                if (comboBox.Items[i] is ComboBoxItem item)
-                {
-                    string name = (item.Content as string) ?? "";
-                    var nameBlock = new TextBlock
-                    {
-                        Text = name,
-                        FontSize = fontSize,
-                        FontWeight = FontWeights.Normal
-                    };
-
-                    string hint = ResourceService.GetString(hintKeys[i]);
-                    var hintBlock = new TextBlock
-                    {
-                        Text = hint,
-                        FontSize = 11,
-                        Opacity = 0.65,
-                        Margin = new Thickness(0, 1, 0, 0),
-                        TextWrapping = TextWrapping.Wrap,
-                        MaxWidth = 200,
-                        Visibility = Visibility.Collapsed
-                    };
-
-                    var panel = new StackPanel
-                    {
-                        Spacing = 2,
-                        VerticalAlignment = VerticalAlignment.Center,
-                        HorizontalAlignment = HorizontalAlignment.Left,
-                        Children = { nameBlock, hintBlock }
-                    };
-
-                    item.Content = panel;
-                    item.Tag = (nameBlock, hintBlock);
-                }
-            }
-
-            comboBox.DropDownOpened += (_, _) =>
-            {
-                foreach (var obj in comboBox.Items)
-                {
-                    if (obj is ComboBoxItem item && item.Tag is (TextBlock nameBlock, TextBlock hintBlock))
-                    {
-                        nameBlock.FontWeight = FontWeights.SemiBold;
-                        hintBlock.Visibility = Visibility.Visible;
-                    }
-                }
-            };
-
-            void ResetToCollapsedState()
-            {
-                foreach (var obj in comboBox.Items)
-                {
-                    if (obj is ComboBoxItem item && item.Tag is (TextBlock nameBlock, TextBlock hintBlock))
-                    {
-                        nameBlock.FontWeight = FontWeights.Normal;
-                        hintBlock.Visibility = Visibility.Collapsed;
-                    }
-                }
-            }
-
-            comboBox.DropDownClosed += (_, _) => ResetToCollapsedState();
-            comboBox.SelectionChanged += (_, _) => ResetToCollapsedState();
-        }
-
-
-
-
-
-        private void OutputFormatComboBox_DropDownOpened(object? sender, object e)
-        {
-            foreach (var item in ViewModel.AvailableOutputFormats)
-                item.IsExpanded = true;
-        }
-
-        private void OutputFormatComboBox_DropDownClosed(object? sender, object e)
-        {
-            foreach (var item in ViewModel.AvailableOutputFormats)
-                item.IsExpanded = false;
-        }
         private void SplitPage_Loaded(object sender, RoutedEventArgs e)
         {
             AttachSplitShortcuts();
-            _scroller.Attach(SplitTaskListView);
-
-            _scrollToTopHelper ??= new ScrollToTopButtonHelper(SplitTaskListView, ScrollToTopButton);
-            _scrollToTopHelper.Attach();
-
-            AttachDragEvents();
-
-            LeftPanelScrollViewer.VerticalScrollBarVisibility = Microsoft.UI.Xaml.Controls.ScrollBarVisibility.Visible;
-
-            // 英文模式下"清除"和"默认"按钮只显示图标，隐藏文字
-            if (!LivePhotoBox.Services.LanguageService.IsChineseUi())
-            {
-                NamingClearBtnText.Visibility = Visibility.Collapsed;
-                NamingResetBtnText.Visibility = Visibility.Collapsed;
-            }
-            else
-            {
-                NamingClearBtnText.Visibility = Visibility.Visible;
-                NamingResetBtnText.Visibility = Visibility.Visible;
-            }
-
-
+            _scroller.Attach(TaskQueuePanel.TaskListView);
 
             if (!_backendSettingsHooked)
             {
@@ -566,7 +83,6 @@ namespace LivePhotoBox.Views
             ViewModel.ScanPresentationRequested += PrepareScanPresentationAsync;
             ViewModel.ScanSessionStarting += OnScanSessionStarting;
             ViewModel.ScanResultsFinalizing += OnScanResultsFinalizing;
-            AttachTaskQueueMeasurements();
             _eventsHooked = true;
 
             // 恢复上次的自定义命名片段
@@ -586,12 +102,9 @@ namespace LivePhotoBox.Views
         {
             ErrorDetailTip.Dismiss();
             DetachSplitShortcuts();
-            _scrollToTopHelper?.Detach();
 
             _scroller.NotifyPageUnloading();
             _scroller.Detach();
-
-            DetachDragEvents();
 
             var appWindow = App.MainWindow?.AppWindow;
             if (appWindow != null)
@@ -611,7 +124,6 @@ namespace LivePhotoBox.Views
             ViewModel.ScanPresentationRequested -= PrepareScanPresentationAsync;
             ViewModel.ScanSessionStarting -= OnScanSessionStarting;
             ViewModel.ScanResultsFinalizing -= OnScanResultsFinalizing;
-            DetachTaskQueueMeasurements();
             _eventsHooked = false;
         }
 
@@ -633,21 +145,22 @@ namespace LivePhotoBox.Views
 
         private void OnScanSessionStarting(object? sender, EventArgs e)
         {
-            _taskQueueMeasurementVersion++;
+            TaskQueuePanel.InvalidateColumnMeasurements();
             _scroller.NotifyScanStarting();
         }
 
-        private async Task PrepareScanPresentationAsync(System.Threading.CancellationToken token)
+        private async Task PrepareScanPresentationAsync(CancellationToken token)
         {
-            try { await RefreshTaskQueueMinimumsAsync(allowShrink: true, token); }
+            try { await TaskQueuePanel.RefreshColumnMinimumsAsync(allowShrink: true, token); }
             catch (OperationCanceledException) when (!IsLoaded && !token.IsCancellationRequested) { return; }
-            await ScanResultsPresenter.WaitForLayoutAsync(this, token, SplitTaskListView, SplitDiagnosticListView);
+            await ScanResultsPresenter.WaitForLayoutAsync(
+                this, token, TaskQueuePanel.TaskListView, TaskQueuePanel.DiagnosticListView);
         }
 
-        private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
             if (e.PropertyName == nameof(ViewModel.ScanDiagnosticsCount))
-                ScheduleTaskQueueMinimumRefresh(allowShrink: true);
+                TaskQueuePanel.ScheduleColumnMinimumRefresh(allowShrink: true);
             if (e.PropertyName == nameof(ViewModel.IsScanning))
             {
                 if (!ViewModel.IsScanning)
@@ -665,373 +178,9 @@ namespace LivePhotoBox.Views
             }
         }
 
-        // ── 文件操作 ──────────────────────────────────
+        // ── 子面板事件协调（预览 / 错误详情 / 列宽约束） ──────────────────────────────────
 
-        // 浏览输入目录：选文件夹 → 设置 InputDirectory → 自动触发替换扫描
-        private async void BrowseInput_Click(object sender, RoutedEventArgs e)
-        {
-            if (sender is not Button btn) return;
-            btn.IsEnabled = false;
-            try
-            {
-                var folder = await FilePickerService.PickFolderAsync();
-                if (folder != null) ViewModel.InputDirectory = folder.Path;
-            }
-            catch (Exception ex)
-            {
-                LogService.Split($"BrowseInput failed: {ex.Message}", LogLevel.Error, ex);
-                ViewModel.ReportImportFailure(ex);
-            }
-            finally { btn.IsEnabled = true; }
-        }
-
-        // 浏览输出目录按钮点击：选择文件夹并更新 ViewModel。
-        // 同时自动填充原始文件移动目录默认值。
-        private async void BrowseOutput_Click(object sender, RoutedEventArgs e)
-        {
-            if (sender is not Button btn) return;
-            btn.IsEnabled = false;
-            try
-            {
-                var folder = await FilePickerService.PickFolderAsync();
-                if (folder != null)
-                {
-                    ViewModel.OutputDirectory = folder.Path;
-                    ViewModel.AutoFillOriginalDirectory();
-                }
-            }
-            catch (Exception ex)
-            {
-                LogService.Split($"BrowseOutput failed: {ex.Message}", LogLevel.Error, ex);
-            }
-            finally { btn.IsEnabled = true; }
-        }
-
-        // "添加文件"：多选图片文件 → 追加到队列
-        // 自动设置输出目录为第一个文件所在目录下的子文件夹（与拖拽行为一致）
-        private async void AddFiles_Click(object sender, RoutedEventArgs e)
-        {
-            if (sender is not Button btn) return;
-            btn.IsEnabled = false;
-            try
-            {
-                var picker = new Windows.Storage.Pickers.FileOpenPicker();
-                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow);
-                WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
-                picker.FileTypeFilter.Add(".jpg");
-                picker.FileTypeFilter.Add(".jpeg");
-                picker.FileTypeFilter.Add(".heic");
-                picker.FileTypeFilter.Add(".heif");
-                picker.FileTypeFilter.Add(".mov");
-                picker.FileTypeFilter.Add(".mp4");
-                var files = await picker.PickMultipleFilesAsync();
-                if (files.Count > 0)
-                {
-                    var paths = files.Select(f => f.Path).ToList();
-                    var wasEmpty = ViewModel.Tasks.Count == 0;
-                    await ViewModel.AddFilesToQueueAsync(paths);
-
-                    // 队列从空变为有内容时，自动设置输出目录为第一个文件所在目录下的子文件夹
-                    if (wasEmpty && ViewModel.Tasks.Count > 0)
-                    {
-                        var firstFileDir = Path.GetDirectoryName(paths[0]);
-                        if (!string.IsNullOrEmpty(firstFileDir))
-                        {
-                            ViewModel.OutputDirectory = Path.Combine(
-                                firstFileDir,
-                                ResourceService.GetString("OutputDir_SplitPhotos"));
-                        }
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                LogService.Split($"AddFiles failed: {ex.Message}", LogLevel.Error, ex);
-                ViewModel.ReportImportFailure(ex);
-            }
-            finally { btn.IsEnabled = true; }
-        }
-
-        // 开关切换时更新右侧状态文字（已通过 x:Bind 绑定到 ViewModel，此处仅作兜底）。
-        private void Toggle_Toggled(object sender, RoutedEventArgs e)
-        {
-        }
-
-        // 点击开关行（标签 + 状态文字）切换开关
-        private void ToggleRow_Tapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
-        {
-            if (sender is Panel panel)
-            {
-                foreach (var child in panel.Children)
-                {
-                    if (child is ToggleSwitch toggle)
-                    {
-                        toggle.IsOn = !toggle.IsOn;
-                        e.Handled = true;
-                        return;
-                    }
-                }
-            }
-        }
-
-        // 浏览原始文件存放目录
-        private async void BrowseOriginalDir_Click(object sender, RoutedEventArgs e)
-        {
-            if (sender is not Button btn) return;
-            btn.IsEnabled = false;
-            try
-            {
-                var folder = await FilePickerService.PickFolderAsync();
-                if (folder != null)
-                {
-                    ViewModel.MarkOriginalDirectoryUserSet();
-                    ViewModel.OriginalDirectory = folder.Path;
-                }
-            }
-            finally { btn.IsEnabled = true; }
-        }
-
-        // 文件操作按钮点击：在资源管理器中打开文件所在位置
-        private void FileGroupButton_Click(object sender, RoutedEventArgs e)
-        {
-            if (sender is not Button { Tag: string path } || string.IsNullOrWhiteSpace(path)) return;
-            try { FilePickerService.RevealInExplorer(path); }
-            catch (Exception ex) { LogService.Debug($"SplitPage reveal in explorer failed: {ex.Message}", LogSource.UI); }
-        }
-
-        // ════════════════════════════════════════════════════════════
-        //  拖拽文件夹导入（Drag & Drop）
-        // ════════════════════════════════════════════════════════════
-
-        private void AttachDragEvents()
-        {
-            LeftConfigPanel.DragEnter += LeftPanel_DragEnter;
-            LeftConfigPanel.DragOver += LeftPanel_DragOver;
-            LeftConfigPanel.DragLeave += LeftPanel_DragLeave;
-            LeftConfigPanel.Drop += LeftPanel_Drop;
-            SplitTaskListSurface.DragEnter += TaskList_DragEnter;
-            SplitTaskListSurface.DragOver += TaskList_DragOver;
-            SplitTaskListSurface.DragLeave += TaskList_DragLeave;
-            SplitTaskListSurface.Drop += TaskList_Drop;
-        }
-
-        private void DetachDragEvents()
-        {
-            LeftConfigPanel.DragEnter -= LeftPanel_DragEnter;
-            LeftConfigPanel.DragOver -= LeftPanel_DragOver;
-            LeftConfigPanel.DragLeave -= LeftPanel_DragLeave;
-            LeftConfigPanel.Drop -= LeftPanel_Drop;
-            SplitTaskListSurface.DragEnter -= TaskList_DragEnter;
-            SplitTaskListSurface.DragOver -= TaskList_DragOver;
-            SplitTaskListSurface.DragLeave -= TaskList_DragLeave;
-            SplitTaskListSurface.Drop -= TaskList_Drop;
-        }
-
-        // ── 左侧面板拖拽（仅接受文件夹 → 替换源目录） ──
-
-        private async void LeftPanel_DragEnter(object sender, DragEventArgs e)
-        {
-            _isLeftDropFolder = false;
-            if (e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
-            {
-                var deferral = e.GetDeferral();
-                try
-                {
-                    var items = await e.DataView.GetStorageItemsAsync();
-                    _isLeftDropFolder = items.Count > 0
-                        && items.All(i => i is StorageFolder);
-                }
-                catch { _isLeftDropFolder = false; }
-                finally { deferral.Complete(); }
-            }
-        }
-
-        private void LeftPanel_DragOver(object sender, DragEventArgs e)
-        {
-            e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.None;
-
-            if (_isLeftDropFolder)
-            {
-                e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy;
-                e.DragUIOverride.IsGlyphVisible = true;
-                e.DragUIOverride.IsCaptionVisible = false;
-                LeftDragOverlay.Visibility = Visibility.Visible;
-                LeftDragOverlayText.Text = ResourceService.GetString("SplitPage_DropFolderToReplace");
-            }
-
-            e.Handled = true;
-        }
-
-        private void LeftPanel_DragLeave(object sender, DragEventArgs e)
-        {
-            LeftDragOverlay.Visibility = Visibility.Collapsed;
-            _isLeftDropFolder = false;
-            Bindings.Update();
-            e.Handled = true;
-        }
-
-        private async void LeftPanel_Drop(object sender, DragEventArgs e)
-        {
-            try
-            {
-                LeftDragOverlay.Visibility = Visibility.Collapsed;
-
-                if (!e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
-                    return;
-
-                var items = await e.DataView.GetStorageItemsAsync();
-                var folder = items.OfType<StorageFolder>().FirstOrDefault();
-                if (folder != null && !string.IsNullOrEmpty(folder.Path) && Directory.Exists(folder.Path))
-                {
-                    ViewModel.InputDirectory = folder.Path;
-                    ViewModel.OutputDirectory = Path.Combine(
-                        folder.Path,
-                        ResourceService.GetString("OutputDir_SplitPhotos"));
-                }
-            }
-            catch (Exception ex) when (LivePhotoScanSupport.CanReportOperationFailure(ex))
-            {
-                ViewModel.ReportImportFailure(ex);
-            }
-        }
-
-        /// <summary>拖入时异步检测内容类型</summary>
-        private async void TaskList_DragEnter(object sender, DragEventArgs e)
-        {
-            _isDropAllFolders = false;
-            _dropHasFiles = false;
-            if (e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
-            {
-                var deferral = e.GetDeferral();
-                try
-                {
-                    var items = await e.DataView.GetStorageItemsAsync();
-                    _isDropAllFolders = items.Count > 0
-                        && items.All(i => i is StorageFolder);
-                    _dropHasFiles = items.Any(i => i is StorageFile);
-                }
-                catch { _isDropAllFolders = false; _dropHasFiles = false; }
-                finally { deferral.Complete(); }
-            }
-        }
-
-        private void TaskList_DragOver(object sender, DragEventArgs e)
-        {
-            e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.None;
-
-            if (_isDropAllFolders || _dropHasFiles)
-            {
-                e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy;
-                e.DragUIOverride.IsGlyphVisible = true;
-                e.DragUIOverride.IsCaptionVisible = false;
-                DragOverlay.Visibility = Visibility.Visible;
-                EmptyQueueHint.Visibility = Visibility.Collapsed;
-                RightDragOverlayText.Text = _isDropAllFolders && !_dropHasFiles
-                    ? ResourceService.GetString("SplitPage_DropFolderToAppend")
-                    : ResourceService.GetString("SplitPage_DropFileToAppend");
-            }
-
-            e.Handled = true;
-        }
-
-        private void TaskList_DragLeave(object sender, DragEventArgs e)
-        {
-            DragOverlay.Visibility = Visibility.Collapsed;
-            EmptyQueueHint.ClearValue(UIElement.VisibilityProperty);
-            Bindings.Update();
-            _isDropAllFolders = false;
-            _dropHasFiles = false;
-            e.Handled = true;
-        }
-
-        /// <summary>拖拽释放：文件夹→追加扫描，文件→追加配对</summary>
-        private async void TaskList_Drop(object sender, DragEventArgs e)
-        {
-            try
-            {
-                DragOverlay.Visibility = Visibility.Collapsed;
-                EmptyQueueHint.ClearValue(UIElement.VisibilityProperty);
-                Bindings.Update();
-
-                if (!e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
-                    return;
-
-                var items = await e.DataView.GetStorageItemsAsync();
-                if (items.Count == 0) return;
-
-                var folders = items.OfType<StorageFolder>().ToList();
-                var files = items.OfType<StorageFile>().ToList();
-                bool wasEmpty = ViewModel.Tasks.Count == 0;
-
-                await ViewModel.ImportStorageItemsAsync(
-                    folders.Select(f => f.Path).ToArray(), files.Select(f => f.Path).ToArray());
-
-                if (wasEmpty && ViewModel.Tasks.Count > 0)
-                {
-                    string? sourceDirectory = folders.FirstOrDefault()?.Path;
-                    if (string.IsNullOrEmpty(sourceDirectory) && files.Count > 0)
-                        sourceDirectory = Path.GetDirectoryName(files[0].Path);
-                    if (!string.IsNullOrEmpty(sourceDirectory))
-                    {
-                        ViewModel.OutputDirectory = Path.Combine(
-                            sourceDirectory,
-                            ResourceService.GetString("OutputDir_SplitPhotos"));
-                    }
-                }
-            }
-            catch (Exception ex) when (LivePhotoScanSupport.CanReportOperationFailure(ex))
-            {
-                ViewModel.ReportImportFailure(ex);
-            }
-        }
-
-        // 删除按钮：从队列移除当前任务
-        private void DeleteTask_Click(object sender, RoutedEventArgs e)
-        {
-            if (sender is Button { Tag: SplitTask task })
-            {
-                ViewModel.RemoveTask(task);
-                return;
-            }
-            // "⋮" 菜单里的删除项：菜单继承所在行任务的数据上下文
-            if (sender is MenuFlyoutItem { DataContext: SplitTask menuTask })
-                ViewModel.RemoveTask(menuTask);
-        }
-
-        // Flyout: 打开输出文件夹（仅任务成功完成后可用，等待/处理中/失败为灰色不可点）
-        private void Flyout_OpenOutputFolder_Click(object sender, RoutedEventArgs e)
-        {
-            if (sender is not MenuFlyoutItem { DataContext: SplitTask task }) return;
-            if (task.Status is not (ProcessStatus.Success or ProcessStatus.Warning)) return;
-            if (!string.IsNullOrWhiteSpace(task.OutputImagePath) && File.Exists(task.OutputImagePath))
-            {
-                FilePickerService.RevealInExplorer(task.OutputImagePath);
-                return;
-            }
-            if (ViewModel.OpenSplitOutputFolderCommand.CanExecute(null))
-                ViewModel.OpenSplitOutputFolderCommand.Execute(null);
-        }
-
-        // Flyout: 定位当前输入文件。
-        private void Flyout_OpenInputFolder_Click(object sender, RoutedEventArgs e)
-        {
-            if (sender is MenuFlyoutItem { DataContext: SplitTask task }
-                && !string.IsNullOrWhiteSpace(task.SourcePath)
-                && File.Exists(task.SourcePath))
-            {
-                FilePickerService.RevealInExplorer(task.SourcePath);
-                return;
-            }
-            if (ViewModel.OpenSplitInputFolderCommand.CanExecute(null))
-                ViewModel.OpenSplitInputFolderCommand.Execute(null);
-        }
-
-        // Flyout: 全屏预览
-        private void Flyout_Preview_Click(object sender, RoutedEventArgs e)
-        {
-            if ((sender as MenuFlyoutItem)?.DataContext is not SplitTask task) return;
-            PreviewTask(task);
-        }
+        private void TaskQueuePanel_TaskPreviewRequested(object? sender, SplitTask task) => PreviewTask(task);
 
         private void PreviewTask(SplitTask task)
         {
@@ -1044,9 +193,32 @@ namespace LivePhotoBox.Views
                 () => LightboxItemSource.FromSplitTasks(tasks), idx);
         }
 
-        // ── 全屏预览 ──────────────────────────────────
+        private void TaskQueuePanel_StatusDetailRequested(object? sender, SplitStatusDetailRequestedEventArgs e)
+        {
+            ErrorDetailTip.Title = ResourceService.GetString("ProductOutcome_ResultTitle");
+            ErrorDetailText.Text = e.Summary;
+            ErrorDetailTip.ToggleAt(e.Target, e.IsDiagnostic);
+        }
 
-        // 缩略图按钮点击：在 Lightbox 中全屏预览文件
+        private void TaskQueuePanel_DismissStatusDetailRequested(object? sender, EventArgs e)
+        {
+            ErrorDetailTip.Dismiss();
+        }
+
+        private void TaskQueuePanel_MinimumSurfaceWidthChanged(object? sender, double requiredSurfaceWidth)
+        {
+            if (ContentGrid.ColumnDefinitions.Count <= 2) return;
+
+            ContentGrid.ColumnDefinitions[2].MinWidth = Math.Ceiling(Math.Max(
+                _DesiredRightWidth,
+                requiredSurfaceWidth));
+
+            if (!_isSplitterDragging && ConfigPanel.ActualWidth > MaxLeftWidthFor(ContentGrid))
+                ContentGrid.ColumnDefinitions[0].Width = new GridLength(MaxLeftWidthFor(ContentGrid));
+        }
+
+        // ── 窗口级快捷键 ──────────────────────────────────
+
         private void AttachSplitShortcuts()
         {
             if (_splitShortcutHost != null || App.MainWindow?.Content is not UIElement host)
@@ -1063,7 +235,7 @@ namespace LivePhotoBox.Views
                 Windows.System.VirtualKeyModifiers.Control | Windows.System.VirtualKeyModifiers.Shift, () =>
                 {
                     if (!ViewModel.CanEditInputConfiguration) return false;
-                    BrowseInput_Click(BrowseInputButton, new RoutedEventArgs());
+                    ConfigPanel.TriggerBrowseInput();
                     return true;
                 });
 
@@ -1071,7 +243,7 @@ namespace LivePhotoBox.Views
                 Windows.System.VirtualKeyModifiers.Control, () =>
                 {
                     if (!ViewModel.CanEditInputConfiguration) return false;
-                    AddFiles_Click(AddFilesButton, new RoutedEventArgs());
+                    TopBar.TriggerAddFiles();
                     return true;
                 });
 
@@ -1079,7 +251,7 @@ namespace LivePhotoBox.Views
                 Windows.System.VirtualKeyModifiers.Menu, () =>
                 {
                     if (!ViewModel.CanEditOutputConfiguration) return false;
-                    BrowseOutput_Click(BrowseOutputButton, new RoutedEventArgs());
+                    ConfigPanel.TriggerBrowseOutput();
                     return true;
                 });
 
@@ -1101,7 +273,7 @@ namespace LivePhotoBox.Views
             RegisterSplitKeyboardAccelerator(Windows.System.VirtualKey.F,
                 Windows.System.VirtualKeyModifiers.Control, () =>
                 {
-                    QueueSearchBox.Focus(FocusState.Programmatic);
+                    TaskQueuePanel.FocusSearchBox();
                     return true;
                 });
         }
@@ -1166,18 +338,18 @@ namespace LivePhotoBox.Views
 
             if (onlyControl && e.Key == Windows.System.VirtualKey.O && ViewModel.CanEditInputConfiguration)
             {
-                AddFiles_Click(AddFilesButton, e);
+                TopBar.TriggerAddFiles();
                 e.Handled = true;
             }
             else if (controlShift && e.Key == Windows.System.VirtualKey.O && ViewModel.CanEditInputConfiguration)
             {
-                BrowseInput_Click(BrowseInputButton, e);
+                ConfigPanel.TriggerBrowseInput();
                 e.Handled = true;
             }
             else if (altDown && !controlDown && !shiftDown
                 && e.Key == Windows.System.VirtualKey.O && ViewModel.CanEditOutputConfiguration)
             {
-                BrowseOutput_Click(BrowseOutputButton, e);
+                ConfigPanel.TriggerBrowseOutput();
                 e.Handled = true;
             }
             else if (controlShift && e.Key == Windows.System.VirtualKey.I
@@ -1237,7 +409,7 @@ namespace LivePhotoBox.Views
             }
             else if (onlyControl && e.Key == Windows.System.VirtualKey.F)
             {
-                QueueSearchBox.Focus(FocusState.Programmatic);
+                TaskQueuePanel.FocusSearchBox();
                 e.Handled = true;
                 return;
             }
@@ -1248,11 +420,11 @@ namespace LivePhotoBox.Views
             }
             else if (noModifiers && e.Key is Windows.System.VirtualKey.Up or Windows.System.VirtualKey.Down)
             {
-                e.Handled = TryNavigateSplitTask(e.Key);
+                e.Handled = TaskQueuePanel.TryNavigateTask(e.Key);
                 focusQueue = e.Handled;
             }
             else if (noModifiers && e.Key is Windows.System.VirtualKey.Enter or Windows.System.VirtualKey.Space
-                && SplitTaskListView.SelectedItem is SplitTask previewTask)
+                && TaskQueuePanel.SelectedTask is SplitTask previewTask)
             {
                 PreviewTask(previewTask);
                 e.Handled = true;
@@ -1260,7 +432,7 @@ namespace LivePhotoBox.Views
             }
             else if (noModifiers && e.Key == Windows.System.VirtualKey.Delete
                 && !ViewModel.IsScanning && !ViewModel.IsProcessing
-                && SplitTaskListView.SelectedItem is SplitTask deleteTask)
+                && TaskQueuePanel.SelectedTask is SplitTask deleteTask)
             {
                 ViewModel.RemoveTask(deleteTask);
                 e.Handled = true;
@@ -1268,24 +440,7 @@ namespace LivePhotoBox.Views
             }
 
             if (focusQueue)
-                SplitTaskListView.Focus(FocusState.Programmatic);
-        }
-
-        private bool TryNavigateSplitTask(Windows.System.VirtualKey key)
-        {
-            if (ViewModel.DisplayTasks.Count == 0)
-                return false;
-
-            int currentIndex = SplitTaskListView.SelectedIndex;
-            int nextIndex = currentIndex < 0
-                ? 0
-                : key == Windows.System.VirtualKey.Up
-                    ? Math.Max(0, currentIndex - 1)
-                    : Math.Min(ViewModel.DisplayTasks.Count - 1, currentIndex + 1);
-
-            SplitTaskListView.SelectedIndex = nextIndex;
-            SplitTaskListView.ScrollIntoView(ViewModel.DisplayTasks[nextIndex]);
-            return true;
+                TaskQueuePanel.FocusTaskList();
         }
 
         private static bool IsSplitModifierDown(Windows.System.VirtualKey key)
@@ -1325,261 +480,6 @@ namespace LivePhotoBox.Views
             return false;
         }
 
-        private void DiagnosticToggle_Changed(object sender, RoutedEventArgs e)
-        {
-            if (SplitDiagnosticListView is null || DiagnosticToggleIcon is null) return;
-            ErrorDetailTip.Dismiss();
-            bool expanded = DiagnosticToggleButton.IsChecked == true;
-            SplitDiagnosticListView.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
-            DiagnosticToggleIcon.Glyph = expanded ? "\uE70E" : "\uE70D";
-            DiagnosticToggleText.Text = ResourceService.GetString(expanded ? "ScanDiagnostic_Collapse" : "ScanDiagnostic_Expand");
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(DiagnosticToggleButton, DiagnosticToggleText.Text);
-            AdaptiveFileName.RefreshDescendants(SplitDiagnosticListView);
-        }
-
-        private async void DiagnosticRow_Loaded(object sender, RoutedEventArgs e)
-        {
-            if (sender is FrameworkElement { DataContext: ScanDiagnosticDisplayItem item })
-                await item.LoadThumbnailAsync(DispatcherQueue);
-        }
-
-        private void ThumbnailButton_Click(object sender, RoutedEventArgs e)
-        {
-            if (sender is not Button { DataContext: SplitTask task }) return;
-            PreviewTask(task);
-        }
-
-        // ── 错误详情提示 ──────────────────────────────────
-
-        // 点击状态文本显示错误详情 TeachingTip
-        private void StatusTextBlock_Tapped(object sender, TappedRoutedEventArgs e)
-        {
-            if (sender is not FrameworkElement element) return;
-            string summary;
-            if (element.DataContext is ScanDiagnosticDisplayItem diagnostic)
-                summary = diagnostic.OutcomeSummary;
-            else if (element.DataContext is SplitTask task)
-            {
-                if (string.IsNullOrWhiteSpace(task.OutcomeSummary) &&
-                    (task.Status != ProcessStatus.Failed || string.IsNullOrWhiteSpace(task.Details))) return;
-                summary = string.IsNullOrWhiteSpace(task.OutcomeSummary) ? task.Details : task.OutcomeSummary;
-            }
-            else return;
-
-            e.Handled = true;
-            ErrorDetailTip.Title = ResourceService.GetString("ProductOutcome_ResultTitle");
-            ErrorDetailText.Text = summary;
-            ErrorDetailTip.ToggleAt(element, element.DataContext is ScanDiagnosticDisplayItem);
-        }
-
-        private void GoToSplitSettings_Click(object sender, RoutedEventArgs e)
-        {
-            if (App.MainWindow is MainWindow mainWindow)
-                mainWindow.NavigateToSettings("Split");
-        }
-
-        // 排序下拉框：自适应宽度
-        private void QueueSortCombo_Loaded(object sender, RoutedEventArgs e)
-        {
-            if (sender is ComboBox comboBox)
-            {
-                comboBox.Loaded -= QueueSortCombo_Loaded;
-                ComboBoxHelper.AutoFitWidth(comboBox);
-                ScheduleTaskQueueMinimumRefresh(allowShrink: true);
-            }
-        }
-
-        // 队列筛选菜单：点击设置过滤状态
-        private void QueueFilter_Click(object sender, RoutedEventArgs e)
-        {
-            if (sender is not MenuFlyoutItem { Tag: string tag }) return;
-            if (tag == "Issues")
-            {
-                ViewModel.ViewProblematicItems();
-                return;
-            }
-            ViewModel.FilterIssuesOnly = false;
-            ViewModel.FilterStatus = tag switch
-            {
-                "Pending" => ProcessStatus.Pending,
-                "Success" => ProcessStatus.Success,
-                "Warning" => ProcessStatus.Warning,
-                "Failed" => ProcessStatus.Failed,
-                _ => null
-            };
-        }
-
-        private static FontIcon CreateCheckIcon() => new() { Glyph = "", FontSize = 6 };
-
-        // 展开筛选菜单时：同步选中状态（✓ 图标）+ 统一宽度边距
-        private void QueueFilterFlyout_Opening(object sender, object e)
-        {
-            if (sender is not MenuFlyout flyout) return;
-
-            double maxTextWidth = 0;
-            var measureTb = new TextBlock { FontSize = 14, TextWrapping = TextWrapping.NoWrap };
-            foreach (var item in flyout.Items)
-            {
-                if (item is not MenuFlyoutItem mi) continue;
-                measureTb.Text = mi.Text;
-                measureTb.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-                maxTextWidth = Math.Max(maxTextWidth, measureTb.DesiredSize.Width);
-            }
-
-            var currentStatus = ViewModel.FilterStatus;
-            foreach (var item in flyout.Items)
-            {
-                if (item is not MenuFlyoutItem mi || mi.Tag is not string tag) continue;
-                mi.MinWidth = maxTextWidth + 76;
-                mi.Padding = new Thickness(14, 10, 14, 10);
-                mi.MinHeight = 40;
-
-                if (tag == "Issues")
-                {
-                    mi.Icon = ViewModel.FilterIssuesOnly ? CreateCheckIcon() : null;
-                }
-                else
-                {
-                    var itemStatus = tag switch
-                    {
-                        "Pending" => (ProcessStatus?)ProcessStatus.Pending,
-                        "Success" => (ProcessStatus?)ProcessStatus.Success,
-                        "Warning" => (ProcessStatus?)ProcessStatus.Warning,
-                        "Failed" => (ProcessStatus?)ProcessStatus.Failed,
-                        _ => null
-                    };
-                    mi.Icon = !ViewModel.FilterIssuesOnly && itemStatus == currentStatus ? CreateCheckIcon() : null;
-                }
-            }
-        }
-
-        // ── 自定义命名模板事件 ──────────────────────────────────
-
-        // 添加命名片段：根据 Tag 创建对应类型的 NamingSegment 并加入列表。
-        private async void NamingAddSegment_Click(object sender, RoutedEventArgs e)
-        {
-            if (!ViewModel.CanEditSelectedMode) return;
-            if (sender is not MenuFlyoutItem { Tag: string tag }) return;
-
-            NamingSegmentType type = tag switch
-            {
-                "OriginalName" => NamingSegmentType.OriginalName,
-                "Date" => NamingSegmentType.Date,
-                "Time" => NamingSegmentType.Time,
-                "ExifDate" => NamingSegmentType.ExifDate,
-                "ExifTime" => NamingSegmentType.ExifTime,
-                "Counter" => NamingSegmentType.Counter,
-                "Literal" => NamingSegmentType.Literal,
-                _ => NamingSegmentType.OriginalName,
-            };
-
-            string format = type switch
-            {
-                NamingSegmentType.Date => "yyyyMMdd",
-                NamingSegmentType.Time => "HHmmss",
-                NamingSegmentType.ExifDate => "yyyyMMdd",
-                NamingSegmentType.ExifTime => "HHmmss",
-                NamingSegmentType.Counter => "D3",
-                NamingSegmentType.Literal => await PromptForLiteralAsync(),
-                _ => "",
-            };
-
-            if (type == NamingSegmentType.Literal && string.IsNullOrEmpty(format))
-                return;
-
-            ViewModel.NamingSegments.Add(new NamingSegment(type, format));
-            ViewModel.SyncSegmentsToTemplate();
-
-            LeftPanelScrollViewer.ChangeView(null, LeftPanelScrollViewer.ScrollableHeight, null);
-        }
-
-        // 弹出文字输入对话框（用于 Literal 类型的 segment），底部附带 token 参考。
-        private async Task<string> PromptForLiteralAsync()
-        {
-            var textBox = new TextBox
-            {
-                PlaceholderText = ResourceService.GetString("SplitPage_NamingTemplate_AddLiteral_Placeholder"),
-                FontSize = 14,
-                MinHeight = 32,
-            };
-
-            var tokenHelp = new TextBlock
-            {
-                Text = ResourceService.GetString("SplitPage_NamingTemplate_HelpText"),
-                FontSize = 11,
-                Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorTertiaryBrush"],
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Microsoft.UI.Xaml.Thickness(0, 8, 0, 0),
-            };
-
-            var panel = new StackPanel { Children = { textBox, tokenHelp } };
-
-            var dialog = new ContentDialog
-            {
-                Title = ResourceService.GetString("SplitPage_NamingTemplate_AddLiteral_Title"),
-                Content = panel,
-                PrimaryButtonText = ResourceService.GetString("Msg_Confirm"),
-                CloseButtonText = ResourceService.GetString("Msg_Cancel"),
-                XamlRoot = XamlRoot,
-                DefaultButton = ContentDialogButton.Primary,
-            };
-
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-                return textBox.Text?.Trim() ?? "";
-
-            return "";
-        }
-
-        // 拖拽排序完成后同步模板
-        private void NamingSegmentList_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
-        {
-            ViewModel.SyncSegmentsToTemplate();
-        }
-
-        // 删除命名片段。
-        private void NamingSegmentDelete_Click(object sender, RoutedEventArgs e)
-        {
-            if (!ViewModel.CanEditSelectedMode) return;
-            if (sender is not Button { Tag: NamingSegment segment }) return;
-            ViewModel.NamingSegments.Remove(segment);
-            ViewModel.SyncSegmentsToTemplate();
-        }
-
-        // 预设模板映射（Tag 标识 → 模板字符串）。拆分页不使用 {protocol} 后缀。
-        private static readonly Dictionary<string, string> PresetTemplates = new()
-        {
-            ["Default"]   = "{name}",
-            ["LivePhoto"] = "LivePhoto{date}{counter:D3}",
-            ["Timestamp"] = "{date}_{time}_{counter:D3}",
-            ["Full"]      = "{name}_{date}_{time}",
-        };
-
-        // 一键填充预设模板。
-        private void NamingPreset_Click(object sender, RoutedEventArgs e)
-        {
-            if (!ViewModel.CanEditSelectedMode) return;
-            if (sender is not MenuFlyoutItem { Tag: string key }) return;
-            if (!PresetTemplates.TryGetValue(key, out var template)) return;
-            ViewModel.CustomNamingPattern = template;
-            ViewModel.LoadSegmentsFromTemplate();
-        }
-
-        // 清空所有命名片段。
-        private void NamingClear_Click(object sender, RoutedEventArgs e)
-        {
-            if (!ViewModel.CanEditSelectedMode) return;
-            ViewModel.NamingSegments.Clear();
-            ViewModel.SyncSegmentsToTemplate();
-        }
-
-        // 重置为默认模板。
-        private void NamingReset_Click(object sender, RoutedEventArgs e)
-        {
-            if (!ViewModel.CanEditSelectedMode) return;
-            ViewModel.CustomNamingPattern = "{name}";
-            ViewModel.LoadSegmentsFromTemplate();
-        }
-
         // ── 拖拽分隔条（GridSplitter） ──
         private const double _MinLeftWidth = 260;
         private const double _MaxLeftWidth = 520;
@@ -1612,9 +512,7 @@ namespace LivePhotoBox.Views
         [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
         private static extern bool IsZoomed(IntPtr hWnd);
 
-        // 左栏最大宽度：普通窗口维持 520px 上限；最大化/全屏时按内容区宽度放大
-        // （约 50%，绝对上限 960px）。否则宽窗口下分隔条只有 260-520px 可拖，
-        // 队列宽度几乎无法调整。
+        // 左栏最大宽度：普通窗口维持 520px 上限；最大化/全屏时按内容区宽度放大（约 50%，绝对上限 960px）。
         private double MaxLeftWidthFor(Grid parentGrid)
         {
             double total = parentGrid.ActualWidth - 4;
@@ -1628,12 +526,9 @@ namespace LivePhotoBox.Views
             return Math.Clamp(total * 0.5, _MinLeftWidth, Math.Min(_MaxLeftWidthFullscreen, rightLimit));
         }
 
-        // 窗口状态变化时重新检测模式：DidPresenterChange 与状态比对都作为触发条件
-        // （任一生效即重设比例），配合 IsZoomed 的实时检测，最大化 ⇄ 还原时
-        // 各自恢复对应模式保存的比例，互不影响。
-        private void AppWindow_Changed(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowChangedEventArgs args)
+        private void AppWindow_Changed(AppWindow sender, AppWindowChangedEventArgs args)
         {
-            if (LeftConfigPanel.Parent is not Grid parentGrid) return;
+            if (ConfigPanel.Parent is not Grid parentGrid) return;
             bool wasMaximized = _isMaximized;
             UpdateMaximizedState();
             if (args.DidPresenterChange || wasMaximized != _isMaximized)
@@ -1643,22 +538,22 @@ namespace LivePhotoBox.Views
         // 分隔条按下：记录锚点（鼠标 X + 左栏宽度）
         private void Splitter_PointerPressed(object sender, PointerRoutedEventArgs e)
         {
-            ScheduleTaskQueueMinimumRefresh(allowShrink: true);
+            TaskQueuePanel.ScheduleColumnMinimumRefresh(allowShrink: true);
             UpdateMaximizedState();
             _isSplitterDragging = true;
-            var parentGrid = (Grid)LeftConfigPanel.Parent!;
+            var parentGrid = (Grid)ConfigPanel.Parent!;
             var point = e.GetCurrentPoint(parentGrid);
             _splitterAnchorX = point.Position.X;
-            _splitterAnchorWidth = LeftConfigPanel.ActualWidth;
+            _splitterAnchorWidth = ConfigPanel.ActualWidth;
             GridSplitterBar.CapturePointer(e.Pointer);
             e.Handled = true;
         }
 
-        // 分隔条拖动：鼠标的移动量原样加到左栏宽度上（不直接以鼠标 X 为准，避免像素错位）
+        // 分隔条拖动：鼠标的移动量原样加到左栏宽度上
         private void Splitter_PointerMoved(object sender, PointerRoutedEventArgs e)
         {
             if (!_isSplitterDragging) return;
-            if (LeftConfigPanel.Parent is not Grid parentGrid) return;
+            if (ConfigPanel.Parent is not Grid parentGrid) return;
             var point = e.GetCurrentPoint(parentGrid);
             var newWidth = _splitterAnchorWidth + (point.Position.X - _splitterAnchorX);
             newWidth = Math.Clamp(newWidth, _MinLeftWidth, MaxLeftWidthFor(parentGrid));
@@ -1672,7 +567,7 @@ namespace LivePhotoBox.Views
             _isSplitterDragging = false;
             GridSplitterBar.ReleasePointerCapture(e.Pointer);
             SaveCurrentRatio();
-            if (LeftConfigPanel.Parent is Grid parentGrid)
+            if (ConfigPanel.Parent is Grid parentGrid)
                 ApplyCurrentRatio(parentGrid);
             e.Handled = true;
         }
@@ -1680,7 +575,7 @@ namespace LivePhotoBox.Views
         private void Splitter_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
         {
             _isSplitterDragging = false;
-            ScheduleFinalTaskQueueLayoutRefresh();
+            TaskQueuePanel.ScheduleFinalLayoutRefresh();
         }
 
         // 鼠标进入分隔条 → 显示左右拖拽光标
@@ -1699,11 +594,11 @@ namespace LivePhotoBox.Views
         // 双击分隔条：当前模式重置为默认的 1:2 比例
         private void Splitter_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
         {
-            if (LeftConfigPanel.Parent is Grid parentGrid)
+            if (ConfigPanel.Parent is Grid parentGrid)
             {
                 double applied = ApplyLeftRatio(parentGrid, DefaultRatioFor());
                 SaveCurrentRatio(applied);
-                ScheduleFinalTaskQueueLayoutRefresh();
+                TaskQueuePanel.ScheduleFinalLayoutRefresh();
             }
             e.Handled = true;
         }
@@ -1711,7 +606,7 @@ namespace LivePhotoBox.Views
         // 恢复当前模式保存的比例；无保存时按默认 1:2 比例
         private void RestoreLeftPanelWidth()
         {
-            if (LeftConfigPanel.Parent is not Grid parentGrid) return;
+            if (ConfigPanel.Parent is not Grid parentGrid) return;
             UpdateMaximizedState();
             ApplyCurrentRatio(parentGrid);
         }
@@ -1720,17 +615,14 @@ namespace LivePhotoBox.Views
         private void ApplyCurrentRatio(Grid parentGrid)
         {
             UpdateMaximizedState();
-            double ratio = Services.AppSettingsService.GetValue(CurrentRatioKey, DefaultRatioFor());
+            double ratio = AppSettingsService.GetValue(CurrentRatioKey, DefaultRatioFor());
             ApplyLeftRatio(parentGrid, ratio);
-            ScheduleFinalTaskQueueLayoutRefresh();
+            TaskQueuePanel.ScheduleFinalLayoutRefresh();
         }
 
         // 默认比例：左栏 1 份 : 右栏 2 份（1:2，左栏占 1/3），与窗口宽度无关
         private static double DefaultRatioFor() => 1.0 / 3.0;
 
-        // 按比例设置左栏并返回实际生效的比例；左右两栏都用 star 列，
-        // 窗口缩放时由布局引擎
-        // 在同一帧内同步伸缩，分隔条不会滞后（避免“先固定像素、再事后重算”的两遍布局）
         private double ApplyLeftRatio(Grid parentGrid, double ratio)
         {
             double total = parentGrid.ActualWidth - 4;
@@ -1751,19 +643,15 @@ namespace LivePhotoBox.Views
             UpdateMaximizedState();
             if (ratio is null)
             {
-                if (LeftConfigPanel.Parent is not Grid parentGrid) return;
-                double px = LeftConfigPanel.ActualWidth;
+                if (ConfigPanel.Parent is not Grid parentGrid) return;
+                double px = ConfigPanel.ActualWidth;
                 double total = parentGrid.ActualWidth - 4;
                 if (px <= 0 || total <= 0) return;
                 ratio = Math.Clamp(px / total, 0.10, 0.90);
             }
-            Services.AppSettingsService.SetValue(CurrentRatioKey, Math.Round(ratio.Value, 4));
+            AppSettingsService.SetValue(CurrentRatioKey, Math.Round(ratio.Value, 4));
         }
 
-        // 窗口大小变化：始终按当前模式重设比例（star 列重设后仍保持同一比例，
-        // 无副作用）。关键点是最后一次尺寸变化必然发生在最终宽度上，像素钳制
-        // 不会再用过渡中的宽度把比例算歪——否则最大化 ⇄ 还原后左栏会变成
-        // 一个既非用户拖动值、也非默认值的奇怪宽度。
         private void ContentGrid_SizeChanged(object sender, SizeChangedEventArgs e)
         {
             if (sender is not Grid parentGrid) return;
@@ -1771,8 +659,6 @@ namespace LivePhotoBox.Views
 
             ApplyCurrentRatio(parentGrid);
         }
-
-        // ── 拖拽分隔条结束 ──
 
         // ── 拆分引导教程 ──────────────────────────────────
 
@@ -1787,13 +673,11 @@ namespace LivePhotoBox.Views
             public bool UseTip2;                       // 是否使用独立气泡（锚定在分隔条列）
         }
 
-        // 当前引导所处的步骤索引（-1 表示未在引导中）
         private int _tutorialIndex = -1;
-        // 等待关闭动画结束后要打开的下一步索引（-1 表示无待开启步骤）
         private int _tutorialPendingIndex = -1;
         private readonly List<TutorialStep> _tutorialSteps = new();
 
-        // 点击顶栏帮助按钮：启动拆分页的引导教程（不再跳转到主页）
+        // 点击顶栏帮助按钮或按 F1：启动拆分页的引导教程
         private void HelpBtn_Click(object sender, RoutedEventArgs e)
         {
             if (TutorialTip.IsOpen) { TutorialTip.IsOpen = false; return; }
@@ -1816,52 +700,45 @@ namespace LivePhotoBox.Views
                 return;
             }
 
-            // 延迟解析目标控件：防止在页面加载前引用未初始化的控件
+            // 延迟解析目标控件：跨子控件名称作用域解析锚点
             TutorialTip.Target = ResolveTarget(step.TargetName);
 
-            // 标题带 emoji + 计数：📁 设置输入输出目录（1/7）
             int total = _tutorialSteps.Count;
             TutorialTip.Title = step.TitleKey != null
                 ? $"{ResourceService.GetString(step.TitleKey)}（{index + 1}/{total}）"
                 : "";
 
-            // 正文：按 **粗体** 标记拆分段落
             var content = step.ContentKey != null ? ResourceService.GetString(step.ContentKey) : "";
-            BuildTutorialContent(content);
+            BuildTutorialContent(TutorialContentPanel, content);
 
-            // 每个步骤使用独立的弹出位置
             TutorialTip.PreferredPlacement = step.Placement;
-
-            // 最后一步只有一个「完成」按钮，隐藏「下一步」
             TutorialTip.ActionButtonContent = step.IsLast ? null : ResourceService.GetString("SplitTutorial_Btn_Next");
             TutorialTip.CloseButtonContent = ResourceService.GetString(step.IsLast ? "SplitTutorial_Btn_Done" : "SplitTutorial_Btn_Close");
 
             TutorialTip.IsOpen = true;
         }
 
-        // 显示第 2 步（拖拽与扫描）：锚定在分隔条列的中间，无箭头
+        // 显示第 2 步（拖拽与扫描）：锚定在分隔条列的中间
         private void ShowTutorialStep2()
         {
-            _tutorialIndex = 1; // 第 2 步索引
+            _tutorialIndex = 1;
 
             int total = _tutorialSteps.Count;
             TutorialTip2.Title = $"{ResourceService.GetString("SplitTutorial_Step02_Title")}（2/{total}）";
-            BuildTutorialContent2(ResourceService.GetString("SplitTutorial_Step02_Content"));
+            BuildTutorialContent(TutorialContentPanel2, ResourceService.GetString("SplitTutorial_Step02_Content"));
 
             TutorialTip2.ActionButtonContent = ResourceService.GetString("SplitTutorial_Btn_Next");
             TutorialTip2.CloseButtonContent = ResourceService.GetString("SplitTutorial_Btn_Close");
 
-            // 将气泡锚定到分隔条上方 20% 处的锚点
             TutorialTip2.Target = TutorialTip2Anchor;
             TutorialTip2.PreferredPlacement = TeachingTipPlacementMode.Bottom;
 
             TutorialTip2.IsOpen = true;
         }
 
-        // 第 2 步正文渲染
-        private void BuildTutorialContent2(string text)
+        // 按段落拆分正文，段内支持 **粗体** 标记
+        private static void BuildTutorialContent(StackPanel panel, string text)
         {
-            var panel = TutorialContentPanel2;
             panel.Children.Clear();
 
             var paragraphs = text.Split('\n');
@@ -1878,36 +755,6 @@ namespace LivePhotoBox.Views
                     LineHeight = 20,
                     LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
                     IsTextSelectionEnabled = true,
-                    // Foreground inherited from parent (theme-aware)
-                };
-
-                AppendBoldSegments(tb, para);
-                panel.Children.Add(tb);
-            }
-        }
-
-        // 按段落（空行分隔）拆分正文，段内支持 **粗体** 标记；
-        // 每段是一个独立 TextBlock，粗体部分用 Run + FontWeight 实现
-        private void BuildTutorialContent(string text)
-        {
-            var panel = TutorialContentPanel;
-            panel.Children.Clear();
-
-            var paragraphs = text.Split('\n');
-            foreach (var raw in paragraphs)
-            {
-                var para = raw.Trim();
-                if (para.Length == 0) continue;
-
-                var tb = new TextBlock
-                {
-                    MaxWidth = 400,
-                    TextWrapping = TextWrapping.Wrap,
-                    FontSize = 12,
-                    LineHeight = 20,
-                    LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
-                    IsTextSelectionEnabled = true,
-                    // Foreground inherited from parent (theme-aware)
                 };
 
                 AppendBoldSegments(tb, para);
@@ -1934,7 +781,6 @@ namespace LivePhotoBox.Views
                 int boldEnd = para.IndexOf("**", boldStart + 2);
                 if (boldEnd < 0)
                 {
-                    // 没有配对的结束 ** → 作为普通文本
                     tb.Inlines.Add(new Run { Text = para[boldStart..] });
                     return;
                 }
@@ -1944,19 +790,21 @@ namespace LivePhotoBox.Views
             }
         }
 
-        // 根据名称解析目标控件（在页面加载完成后 FindName 才可用）
+        // 跨当前页面与子控件名称作用域解析引导锚点
         private FrameworkElement? ResolveTarget(string? name)
         {
             if (string.IsNullOrEmpty(name)) return null;
-            return FindName(name) as FrameworkElement;
+            return FindName(name) as FrameworkElement
+                ?? ConfigPanel.ResolveTutorialTarget(name)
+                ?? TopBar.ResolveTutorialTarget(name);
         }
 
-        // 构建拆分页的引导步骤（目标控件用名称存储，显示时才解析）
+        // 构建拆分页的引导步骤
         private void BuildTutorialSteps()
         {
             _tutorialSteps.Clear();
 
-            // 第 1 步：输入输出目录（指向整个输入输出区域，从右侧弹出）
+            // 第 1 步：输入输出目录
             _tutorialSteps.Add(new TutorialStep
             {
                 TargetName = "InputOutputSection",
@@ -1965,7 +813,7 @@ namespace LivePhotoBox.Views
                 Placement = TeachingTipPlacementMode.Right,
             });
 
-            // 第 2 步：拖拽与扫描（无箭头，锚定在分隔条列中间）
+            // 第 2 步：拖拽与扫描（锚定在分隔条列中间）
             _tutorialSteps.Add(new TutorialStep
             {
                 TitleKey = "SplitTutorial_Step02_Title",
@@ -1974,7 +822,7 @@ namespace LivePhotoBox.Views
                 UseTip2 = true,
             });
 
-            // 第 3 步：匹配方式（筛选协议）
+            // 第 3 步：匹配方式
             _tutorialSteps.Add(new TutorialStep
             {
                 TargetName = "MatchProtocolComboBox",
@@ -2010,7 +858,7 @@ namespace LivePhotoBox.Views
                 Placement = TeachingTipPlacementMode.Right,
             });
 
-            // 第 7 步：开始拆分（右上角主操作按钮；从按钮下方弹出）
+            // 第 7 步：开始拆分
             _tutorialSteps.Add(new TutorialStep
             {
                 TargetName = "StartSplitButton",
@@ -2021,7 +869,6 @@ namespace LivePhotoBox.Views
             });
         }
 
-        // 下一步按钮：记录待跳转步骤，关闭后再打开（解决 TeachingTip 关闭动画问题）
         private void TutorialTip_ActionButtonClick(TeachingTip sender, object args)
         {
             int next = _tutorialIndex + 1;
@@ -2032,7 +879,6 @@ namespace LivePhotoBox.Views
             }
         }
 
-        // 关闭/完成按钮：结束引导
         private void TutorialTip_CloseButtonClick(TeachingTip sender, object args)
         {
             _tutorialPendingIndex = -1;
@@ -2040,13 +886,11 @@ namespace LivePhotoBox.Views
             _tutorialIndex = -1;
         }
 
-        // 关闭动画完成后：如果有待跳转步骤，打开下一步
         private void TutorialTip_Closed(TeachingTip sender, TeachingTipClosedEventArgs args)
         {
             ShowTutorialPendingIfAny();
         }
 
-        // ---- 第 2 步气泡（分隔条列锚点）导航 ----
         private void TutorialTip2_ActionButtonClick(TeachingTip sender, object args)
         {
             int next = _tutorialIndex + 1;
@@ -2069,7 +913,6 @@ namespace LivePhotoBox.Views
             ShowTutorialPendingIfAny();
         }
 
-        // 统一的下一步调度
         private void ShowTutorialPendingIfAny()
         {
             if (_tutorialPendingIndex < 0) return;

@@ -203,6 +203,27 @@ namespace LivePhotoBox.ViewModels
             OnPropertyChanged(nameof(ExifShootingParams));
             OnPropertyChanged(nameof(ExifPlaceName));
             OnPropertyChanged(nameof(EditCaptureDateTimeSummaryText));
+            OnPropertyChanged(nameof(EditCaptureCalendarDate));
+            OnPropertyChanged(nameof(EditCaptureHour));
+            OnPropertyChanged(nameof(EditCaptureMinute));
+            OnPropertyChanged(nameof(EditCaptureSecond));
+            OnPropertyChanged(nameof(HasCaptureDateTimeDraft));
+            OnPropertyChanged(nameof(ProtocolMorphologyBadgeText));
+            OnPropertyChanged(nameof(TotalFileSizeDisplay));
+            OnPropertyChanged(nameof(PhotoResolutionDetail));
+            OnPropertyChanged(nameof(PhotoFormatAndSizeDetail));
+            OnPropertyChanged(nameof(PhotoDynamicRangeDetail));
+            OnPropertyChanged(nameof(VideoResolutionAndCodecDetail));
+            OnPropertyChanged(nameof(VideoTimingAndRateDetail));
+            OnPropertyChanged(nameof(VideoSizeAndBitrateDetail));
+            OnPropertyChanged(nameof(VideoOrientationAndAudioDetail));
+            OnPropertyChanged(nameof(HasAudioTrack));
+            OnPropertyChanged(nameof(HasNoAudioNotice));
+            OnPropertyChanged(nameof(ContainerStructureDetail));
+            OnPropertyChanged(nameof(HasContainerTechnicalDetails));
+            OnPropertyChanged(nameof(ExifCaptureDateDisplay));
+            OnPropertyChanged(nameof(HasExifInfo));
+            OnPropertyChanged(nameof(SourceDirectoryDisplay));
 
             SyncDraftForDocument(value);
             StartDocumentDiagnostic(value);
@@ -215,6 +236,22 @@ namespace LivePhotoBox.ViewModels
             OnPropertyChanged(nameof(VideoInfoLine));
             OnPropertyChanged(nameof(ProtocolLine));
             OnPropertyChanged(nameof(ShortProtocolBadgeText));
+            OnPropertyChanged(nameof(ProtocolMorphologyBadgeText));
+            OnPropertyChanged(nameof(TotalFileSizeDisplay));
+            OnPropertyChanged(nameof(PhotoResolutionDetail));
+            OnPropertyChanged(nameof(PhotoFormatAndSizeDetail));
+            OnPropertyChanged(nameof(PhotoDynamicRangeDetail));
+            OnPropertyChanged(nameof(VideoResolutionAndCodecDetail));
+            OnPropertyChanged(nameof(VideoTimingAndRateDetail));
+            OnPropertyChanged(nameof(VideoSizeAndBitrateDetail));
+            OnPropertyChanged(nameof(VideoOrientationAndAudioDetail));
+            OnPropertyChanged(nameof(HasAudioTrack));
+            OnPropertyChanged(nameof(HasNoAudioNotice));
+            OnPropertyChanged(nameof(ContainerStructureDetail));
+            OnPropertyChanged(nameof(HasContainerTechnicalDetails));
+            OnPropertyChanged(nameof(ExifCaptureDateDisplay));
+            OnPropertyChanged(nameof(HasExifInfo));
+            OnPropertyChanged(nameof(SourceDirectoryDisplay));
             OnPropertyChanged(nameof(TimelineInfo));
             OnPropertyChanged(nameof(FpsDisplayText));
             OnPropertyChanged(nameof(FormattedCurrentTimecode));
@@ -277,15 +314,15 @@ namespace LivePhotoBox.ViewModels
 
                 string vendor = CurrentDocument.SourceProtocol switch
                 {
-                    SourceProtocol.AppleLivePhoto => "Apple",
-                    SourceProtocol.OppoLivePhoto => "OPPO",
-                    SourceProtocol.VivoLivePhoto or SourceProtocol.VivoLegacyDualFile => "vivo",
-                    SourceProtocol.SamsungMotionPhotoJpeg or SourceProtocol.SamsungMotionPhotoHeic => "Samsung",
-                    SourceProtocol.HuaweiMovingPhoto => "HUAWEI",
-                    SourceProtocol.HonorMovingPhoto => "HONOR",
-                    SourceProtocol.GoogleMicroVideoV1 => "Google V1",
-                    SourceProtocol.GoogleMotionPhotoV2 => "Google V2",
-                    _ => "Live"
+                    SourceProtocol.AppleLivePhoto => "Apple Live Photo",
+                    SourceProtocol.OppoLivePhoto => "OPPO Live Photo",
+                    SourceProtocol.VivoLivePhoto or SourceProtocol.VivoLegacyDualFile => "vivo Live Photo",
+                    SourceProtocol.SamsungMotionPhotoJpeg or SourceProtocol.SamsungMotionPhotoHeic => "Samsung Motion Photo",
+                    SourceProtocol.HuaweiMovingPhoto => "HUAWEI Moving Photo",
+                    SourceProtocol.HonorMovingPhoto => "HONOR Moving Photo",
+                    SourceProtocol.GoogleMicroVideoV1 => "Micro Video (V1)",
+                    SourceProtocol.GoogleMotionPhotoV2 => "Motion Photo (V2)",
+                    _ => "Live Photo"
                 };
 
                 string form = CurrentDocument.LivePhotoType == LivePhotoType.DualFile
@@ -296,6 +333,271 @@ namespace LivePhotoBox.ViewModels
 
                 return $"{vendor} · {form}";
             }
+        }
+
+        /// <summary>信息面板：封装形态标签（单文件 / 双文件 / 静态照片 / 独立视频）</summary>
+        public string ProtocolMorphologyBadgeText
+        {
+            get
+            {
+                if (CurrentDocument == null || SessionState != EditSessionState.Ready)
+                    return string.Empty;
+                if (IsSelectedFileVideo)
+                    return GetLocalizedOrFallback("EditPage_MorphologyVideo", "独立视频");
+                if (!IsSelectedLivePhoto)
+                    return GetLocalizedOrFallback("EditPage_MorphologyPhoto", "静态照片");
+                return CurrentDocument.LivePhotoType == LivePhotoType.DualFile
+                    ? GetLocalizedOrFallback("EditPage_BadgeDualFile", "双文件")
+                    : GetLocalizedOrFallback("EditPage_BadgeSingleFile", "单文件");
+            }
+        }
+
+        /// <summary>信息面板：文件总大小（双文件合并计算）</summary>
+        public string TotalFileSizeDisplay
+        {
+            get
+            {
+                if (CurrentDocument == null || SessionState != EditSessionState.Ready)
+                    return string.Empty;
+
+                long totalBytes = 0;
+                try
+                {
+                    if (File.Exists(CurrentDocument.PrimaryPath))
+                        totalBytes += new FileInfo(CurrentDocument.PrimaryPath).Length;
+                    if (!string.IsNullOrEmpty(CurrentDocument.MotionPath) && File.Exists(CurrentDocument.MotionPath))
+                        totalBytes += new FileInfo(CurrentDocument.MotionPath).Length;
+                }
+                catch { }
+
+                return totalBytes > 0 ? FileSizeFormatter.Format(totalBytes) : string.Empty;
+            }
+        }
+
+        /// <summary>信息面板：静图分辨率、像素数与画幅比（如 "4032 × 3024 · 12.2 MP · 4:3"）</summary>
+        public string PhotoResolutionDetail
+        {
+            get
+            {
+                if (CurrentDocument == null || SessionState != EditSessionState.Ready || IsSelectedFileVideo)
+                    return string.Empty;
+                if (CurrentDocument.Width == 0 || CurrentDocument.Height == 0)
+                    return "—";
+
+                double mp = (CurrentDocument.Width * (double)CurrentDocument.Height) / 1_000_000.0;
+                string ratio = FormatAspectRatio(CurrentDocument.Width, CurrentDocument.Height);
+                return $"{CurrentDocument.Width} × {CurrentDocument.Height} · {mp:F1} MP · {ratio}";
+            }
+        }
+
+        /// <summary>信息面板：静图格式与体积（如 "HEIC · 3.42 MB"）</summary>
+        public string PhotoFormatAndSizeDetail
+        {
+            get
+            {
+                if (CurrentDocument == null || SessionState != EditSessionState.Ready || IsSelectedFileVideo)
+                    return string.Empty;
+
+                string ext = Path.GetExtension(CurrentDocument.PrimaryPath).TrimStart('.').ToUpperInvariant();
+                string size = GetPhotoSizeDisplay(CurrentDocument);
+                return $"{ext} · {size}";
+            }
+        }
+
+        /// <summary>信息面板：静图动态范围（如 "HDR GainMap" / "SDR"）</summary>
+        public string PhotoDynamicRangeDetail
+        {
+            get
+            {
+                if (CurrentDocument == null || SessionState != EditSessionState.Ready || IsSelectedFileVideo)
+                    return string.Empty;
+
+                return CurrentDocument.HasGainMap
+                    ? GetLocalizedOrFallback("EditPage_BadgeHdrGainMap", "HDR GainMap")
+                    : "SDR";
+            }
+        }
+
+        /// <summary>信息面板：动态视频分辨率、编码与容器（如 "1920 × 1440 · H.265 · MP4"）</summary>
+        public string VideoResolutionAndCodecDetail
+        {
+            get
+            {
+                if (CurrentDocument == null || SessionState != EditSessionState.Ready || !IsVideoRowVisible)
+                    return string.Empty;
+
+                var parts = new List<string>();
+                uint vw = CurrentDocument.VideoWidth > 0 ? CurrentDocument.VideoWidth : (IsSelectedFileVideo ? CurrentDocument.Width : 0);
+                uint vh = CurrentDocument.VideoHeight > 0 ? CurrentDocument.VideoHeight : (IsSelectedFileVideo ? CurrentDocument.Height : 0);
+                if (vw > 0 && vh > 0)
+                    parts.Add($"{vw} × {vh}");
+
+                if (CurrentDocument.VideoCodec != VideoCodec.Unknown)
+                {
+                    parts.Add(CurrentDocument.VideoCodec switch
+                    {
+                        VideoCodec.H264 => "H.264",
+                        VideoCodec.Hevc => "H.265",
+                        _ => CurrentDocument.VideoCodec.ToString()
+                    });
+                }
+
+                if (CurrentDocument.VideoContainer != VideoContainer.Unknown)
+                    parts.Add(CurrentDocument.VideoContainer.ToString().ToUpperInvariant());
+
+                return parts.Count > 0 ? string.Join(" · ", parts) : "—";
+            }
+        }
+
+        /// <summary>信息面板：动态视频时长、帧率与总帧数（如 "1.60s · 30 fps · 48 帧"）</summary>
+        public string VideoTimingAndRateDetail
+        {
+            get
+            {
+                if (CurrentDocument == null || SessionState != EditSessionState.Ready || !IsVideoRowVisible)
+                    return string.Empty;
+
+                var parts = new List<string>();
+                if (CurrentDocument.DurationSeconds > 0)
+                    parts.Add($"{CurrentDocument.DurationSeconds:F2}s");
+                if (CurrentDocument.FrameRate > 0)
+                    parts.Add($"{CurrentDocument.FrameRate:0.##} fps");
+                int frameCount = TimelineFrames.Count > 0 ? TimelineFrames.Count : CurrentDocument.TotalFrames;
+                if (frameCount > 0)
+                {
+                    string framesFmt = GetLocalizedOrFallback("EditPage_FramesCountFmt", "{0} 帧");
+                    parts.Add(string.Format(framesFmt, frameCount));
+                }
+
+                return parts.Count > 0 ? string.Join(" · ", parts) : "—";
+            }
+        }
+
+        /// <summary>信息面板：动态视频体积与平均码率（如 "2.18 MB · 10.9 Mbps"）</summary>
+        public string VideoSizeAndBitrateDetail
+        {
+            get
+            {
+                if (CurrentDocument == null || SessionState != EditSessionState.Ready || !IsVideoRowVisible)
+                    return string.Empty;
+
+                long videoBytes = ResolveMotionVideoByteLength(CurrentDocument);
+                if (videoBytes <= 0)
+                    return "—";
+
+                string sizeText = FileSizeFormatter.Format(videoBytes);
+                if (CurrentDocument.DurationSeconds > 0.05)
+                {
+                    double mbps = (videoBytes * 8.0) / CurrentDocument.DurationSeconds / 1_000_000.0;
+                    return $"{sizeText} · {mbps:F1} Mbps";
+                }
+                return sizeText;
+            }
+        }
+
+        /// <summary>信息面板：音轨状态与视频方向（如 "含音轨 · 0°"）</summary>
+        public string VideoOrientationAndAudioDetail
+        {
+            get
+            {
+                if (CurrentDocument == null || SessionState != EditSessionState.Ready || !IsVideoRowVisible)
+                    return string.Empty;
+
+                string audio = CurrentDocument.HasAudio
+                    ? GetLocalizedOrFallback("EditPage_BadgeHasAudio", "含音轨")
+                    : GetLocalizedOrFallback("EditPage_BadgeNoAudio", "无音轨");
+                return $"{audio} · {CurrentDocument.RotationDegrees}°";
+            }
+        }
+
+        public bool HasAudioTrack => CurrentDocument?.HasAudio == true;
+
+        public bool HasNoAudioNotice => HasDocument && IsVideoRowVisible && !HasAudioTrack;
+
+        /// <summary>信息面板：底层封装结构明细（单文件偏移 / 双文件配对状态，折叠显示）</summary>
+        public string ContainerStructureDetail
+        {
+            get
+            {
+                if (CurrentDocument == null || SessionState != EditSessionState.Ready)
+                    return string.Empty;
+
+                if (CurrentDocument.HasEmbeddedMotionVideo && CurrentDocument.MotionVideoByteOffset > 0)
+                {
+                    string fmt = GetLocalizedOrFallback("EditPage_ContainerOffsetFmt", "视频偏移 0x{0:X}");
+                    return string.Format(fmt, CurrentDocument.MotionVideoByteOffset);
+                }
+                if (CurrentDocument.LivePhotoType == LivePhotoType.DualFile)
+                {
+                    return CurrentDocument.IsPairComplete
+                        ? GetLocalizedOrFallback("EditPage_ContainerDualComplete", "双文件配对完整")
+                        : GetLocalizedOrFallback("EditPage_ContainerDualMissing", "缺失配对视频");
+                }
+                return string.Empty;
+            }
+        }
+
+        public bool HasContainerTechnicalDetails =>
+            !string.IsNullOrEmpty(ContainerStructureDetail) || !string.IsNullOrEmpty(PairingSpecLine);
+
+        /// <summary>信息面板：所在目录路径（供复制或查看）</summary>
+        public string SourceDirectoryDisplay =>
+            CurrentDocument != null && SessionState == EditSessionState.Ready && !string.IsNullOrEmpty(CurrentDocument.PrimaryPath)
+                ? (Path.GetDirectoryName(CurrentDocument.PrimaryPath) ?? string.Empty)
+                : string.Empty;
+
+        /// <summary>信息面板：格式化拍摄时间（含秒；未记录时留空不占 EXIF 行）</summary>
+        public string ExifCaptureDateDisplay
+        {
+            get
+            {
+                if (CurrentDocument == null || SessionState != EditSessionState.Ready)
+                    return string.Empty;
+                DateTime? effectiveDate = CurrentDraft.CaptureDateTimeOverride ?? CurrentDocument.Metadata.DateTaken;
+                return effectiveDate.HasValue
+                    ? effectiveDate.Value.ToString("yyyy/MM/dd HH:mm:ss")
+                    : string.Empty;
+            }
+        }
+
+        public bool HasExifInfo =>
+            CurrentDocument != null && SessionState == EditSessionState.Ready && (
+                !string.IsNullOrEmpty(ExifCamera) ||
+                !string.IsNullOrEmpty(ExifLensParams) ||
+                !string.IsNullOrEmpty(ExifShootingParams) ||
+                !string.IsNullOrEmpty(ExifCaptureDateDisplay) ||
+                !string.IsNullOrEmpty(ExifPlaceName));
+
+        private long ResolveMotionVideoByteLength(EditDocument doc)
+        {
+            if (doc.MotionVideoByteLength > 0)
+                return doc.MotionVideoByteLength;
+
+            string? videoPath = doc.MotionPath ?? (IsSelectedFileVideo ? doc.PrimaryPath : null);
+            if (!string.IsNullOrEmpty(videoPath) && File.Exists(videoPath))
+            {
+                try { return new FileInfo(videoPath).Length; } catch { }
+            }
+            return 0L;
+        }
+
+        private static string FormatAspectRatio(uint width, uint height)
+        {
+            if (width == 0 || height == 0) return string.Empty;
+            uint a = width, b = height;
+            while (b != 0)
+            {
+                uint t = a % b;
+                a = b;
+                b = t;
+            }
+            uint rw = width / a;
+            uint rh = height / a;
+            if (rw <= 21 && rh <= 21)
+                return $"{rw}:{rh}";
+
+            double ratio = width / (double)height;
+            return ratio >= 1.0 ? $"{ratio:F2}:1" : $"1:{(1.0 / ratio):F2}";
         }
 
         public string PhotoInfoLine
@@ -369,13 +671,9 @@ namespace LivePhotoBox.ViewModels
         {
             get
             {
-                if (CurrentDocument == null || SessionState != EditSessionState.Ready)
+                if (CurrentDocument == null || SessionState != EditSessionState.Ready || CurrentDraft.StripCameraModel)
                     return string.Empty;
-                if (CurrentDraft.StripCameraModel)
-                    return ResourceService.GetString("EditPage_UnknownDevice");
-                return !string.IsNullOrEmpty(CurrentDocument.Metadata.CameraModel)
-                    ? CurrentDocument.Metadata.CameraModel
-                    : ResourceService.GetString("EditPage_UnknownDevice");
+                return CurrentDocument.Metadata.CameraModel ?? string.Empty;
             }
         }
 
@@ -471,39 +769,165 @@ namespace LivePhotoBox.ViewModels
             OnPropertyChanged(nameof(IsInspectorOutputTabVisible));
         }
 
-        [RelayCommand]
-        private void SelectOutputTab()
-        {
-            SelectedInspectorTabIndex = 2;
-        }
-
         [ObservableProperty]
         private DateTimeOffset _editCaptureDate = DateTimeOffset.Now;
 
         [ObservableProperty]
         private TimeSpan _editCaptureTime = TimeSpan.Zero;
 
-        partial void OnEditCaptureDateChanged(DateTimeOffset value) =>
+        partial void OnEditCaptureDateChanged(DateTimeOffset value)
+        {
             OnPropertyChanged(nameof(EditCaptureDateTimeSummaryText));
+            OnPropertyChanged(nameof(EditCaptureCalendarDate));
+            if (!_isSyncingDraftSelectors && CurrentDocument != null)
+            {
+                CommitCaptureDateTimeDraft(value.Date + EditCaptureTime);
+            }
+        }
 
-        partial void OnEditCaptureTimeChanged(TimeSpan value) =>
+        partial void OnEditCaptureTimeChanged(TimeSpan value)
+        {
             OnPropertyChanged(nameof(EditCaptureDateTimeSummaryText));
+            OnPropertyChanged(nameof(EditCaptureHour));
+            OnPropertyChanged(nameof(EditCaptureMinute));
+            OnPropertyChanged(nameof(EditCaptureSecond));
+            if (!_isSyncingDraftSelectors && CurrentDocument != null)
+            {
+                CommitCaptureDateTimeDraft(EditCaptureDate.Date + value);
+            }
+        }
 
-        /// <summary>紧凑单行日期时间按钮摘要（如 "2026/11/28 17:42"）</summary>
+        /// <summary>供现代桌面端 CalendarDatePicker 绑定的可空日期属性</summary>
+        public DateTimeOffset? EditCaptureCalendarDate
+        {
+            get => EditCaptureDate;
+            set
+            {
+                if (value is DateTimeOffset dto && dto.Date != EditCaptureDate.Date)
+                {
+                    EditCaptureDate = new DateTimeOffset(dto.Date, EditCaptureDate.Offset);
+                }
+            }
+        }
+
+        public double EditCaptureHour
+        {
+            get => EditCaptureTime.Hours;
+            set
+            {
+                if (!double.IsFinite(value)) return;
+                int h = Math.Clamp((int)Math.Round(value), 0, 23);
+                if (h != EditCaptureTime.Hours)
+                    EditCaptureTime = new TimeSpan(h, EditCaptureTime.Minutes, EditCaptureTime.Seconds);
+            }
+        }
+
+        public double EditCaptureMinute
+        {
+            get => EditCaptureTime.Minutes;
+            set
+            {
+                if (!double.IsFinite(value)) return;
+                int m = Math.Clamp((int)Math.Round(value), 0, 59);
+                if (m != EditCaptureTime.Minutes)
+                    EditCaptureTime = new TimeSpan(EditCaptureTime.Hours, m, EditCaptureTime.Seconds);
+            }
+        }
+
+        public double EditCaptureSecond
+        {
+            get => EditCaptureTime.Seconds;
+            set
+            {
+                if (!double.IsFinite(value)) return;
+                int s = Math.Clamp((int)Math.Round(value), 0, 59);
+                if (s != EditCaptureTime.Seconds)
+                    EditCaptureTime = new TimeSpan(EditCaptureTime.Hours, EditCaptureTime.Minutes, s);
+            }
+        }
+
+        public bool HasCaptureDateTimeDraft => CurrentDraft.CaptureDateTimeOverride.HasValue;
+
+        private static DateTime TruncateToSeconds(DateTime dt) =>
+            new DateTime(dt.Year, dt.Month, dt.Day, dt.Hour, dt.Minute, dt.Second, dt.Kind);
+
+        private void CommitCaptureDateTimeDraft(DateTime candidate)
+        {
+            if (CurrentDocument == null) return;
+
+            DateTime normalized = TruncateToSeconds(candidate);
+            DateTime? overrideValue = normalized;
+            if (CurrentDocument.Metadata.DateTaken is DateTime sourceDt &&
+                TruncateToSeconds(sourceDt) == normalized)
+            {
+                overrideValue = null;
+            }
+
+            if (overrideValue == CurrentDraft.CaptureDateTimeOverride)
+                return;
+
+            _historyStack.Commit(CurrentDraft.WithMetadataChanges(
+                overrideValue,
+                CurrentDraft.StripGpsLocation,
+                CurrentDraft.StripCameraModel));
+        }
+
+        [RelayCommand]
+        private void SetCaptureDateTimeNow()
+        {
+            if (CurrentDocument == null) return;
+            CommitCaptureDateTimeDraft(DateTime.Now);
+        }
+
+        [RelayCommand]
+        private void ResetCaptureDateTime()
+        {
+            if (CurrentDocument == null || !CurrentDraft.CaptureDateTimeOverride.HasValue) return;
+            _historyStack.Commit(CurrentDraft.WithMetadataChanges(
+                null,
+                CurrentDraft.StripGpsLocation,
+                CurrentDraft.StripCameraModel));
+        }
+
+        /// <summary>紧凑单行日期时间按钮摘要（如 "2026/11/28 17:42:08" 或 "未记录"）</summary>
         public string EditCaptureDateTimeSummaryText
         {
             get
             {
-                var combined = EditCaptureDate.Date + EditCaptureTime;
-                return combined.ToString("yyyy/MM/dd HH:mm");
+                DateTime? effective = CurrentDraft.CaptureDateTimeOverride ?? CurrentDocument?.Metadata.DateTaken;
+                return effective.HasValue
+                    ? effective.Value.ToString("yyyy/MM/dd HH:mm:ss")
+                    : GetLocalizedOrFallback("EditPage_DateTimeNotRecorded", "未记录");
             }
         }
 
         [ObservableProperty]
         private bool _stripGpsLocation;
 
+        partial void OnStripGpsLocationChanged(bool value)
+        {
+            if (_isSyncingDraftSelectors || CurrentDocument == null) return;
+            if (value == CurrentDraft.StripGpsLocation) return;
+
+            _historyStack.Commit(CurrentDraft.WithMetadataChanges(
+                CurrentDraft.CaptureDateTimeOverride,
+                value,
+                CurrentDraft.StripCameraModel));
+        }
+
         [ObservableProperty]
         private bool _stripCameraModel;
+
+        partial void OnStripCameraModelChanged(bool value)
+        {
+            if (_isSyncingDraftSelectors || CurrentDocument == null) return;
+            if (value == CurrentDraft.StripCameraModel) return;
+
+            _historyStack.Commit(CurrentDraft.WithMetadataChanges(
+                CurrentDraft.CaptureDateTimeOverride,
+                CurrentDraft.StripGpsLocation,
+                value));
+        }
 
         // ══════════════════════════════════════════════════════════════
         //  时间轴帧数据与视觉刷新事件（供 Win2D 控件订阅）
@@ -699,34 +1123,6 @@ namespace LivePhotoBox.ViewModels
             {
                 try { FilePickerService.RevealInExplorer(path); }
                 catch (Exception ex) { LogService.FileOp($"LocateCurrentFileInExplorer failed: {ex.Message}", LogLevel.Warning, ex); }
-            }
-        }
-
-        [RelayCommand]
-        private async Task ApplyPropertyModificationsAsync()
-        {
-            if (CurrentDocument == null) return;
-
-            try
-            {
-                DateTime? newDateTaken = EditCaptureDate.Date + EditCaptureTime;
-                if (CurrentDocument.Metadata.DateTaken is DateTime sourceDt && newDateTaken == sourceDt)
-                    newDateTaken = null;
-
-                LogService.FileOp(
-                    $"Applying property modifications to draft for '{CurrentDocument.PrimaryPath}': Date={EditCaptureDate.Date + EditCaptureTime:yyyy/MM/dd HH:mm:ss}, StripGps={StripGpsLocation}, StripCamera={StripCameraModel}",
-                    LogLevel.Info);
-
-                _historyStack.Commit(CurrentDraft.WithMetadataChanges(
-                    newDateTaken,
-                    StripGpsLocation,
-                    StripCameraModel));
-
-                await Task.CompletedTask;
-            }
-            catch (Exception ex)
-            {
-                LogService.FileOp($"Failed to apply property modifications: {ex.Message}", LogLevel.Error, ex);
             }
         }
 

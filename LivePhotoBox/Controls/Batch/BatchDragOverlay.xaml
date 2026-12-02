@@ -1,0 +1,25 @@
+<!-- BatchDragOverlay.xaml — 批处理页面共享拖拽视觉反馈覆盖层 -->
+<UserControl
+    x:Class="LivePhotoBox.Controls.Batch.BatchDragOverlay"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    IsHitTestVisible="False"
+    mc:Ignorable="d">
+
+    <Grid IsHitTestVisible="False">
+        <Border Background="#90000000" CornerRadius="{x:Bind OverlayCornerRadius, Mode=OneWay}"/>
+        <Rectangle Stroke="White" StrokeThickness="2" StrokeDashArray="6,3"
+                   RadiusX="{x:Bind OverlayRadius, Mode=OneWay}"
+                   RadiusY="{x:Bind OverlayRadius, Mode=OneWay}"
+                   Margin="4"/>
+        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8">
+            <FontIcon Glyph="{x:Bind Glyph, Mode=OneWay}" FontSize="36" Foreground="White"/>
+            <TextBlock Text="{x:Bind Text, Mode=OneWay}"
+                       Style="{StaticResource StudioBadgeTextStyle}"
+                       FontSize="14" FontWeight="SemiBold"
+                       Foreground="White" HorizontalAlignment="Center"/>
+        </StackPanel>
+    </Grid>
+</UserControl>

@@ -87,14 +87,14 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <!--  左侧：等宽时间码 + 帧序号/FPS + 加载环 + 时间轴缩放  -->
+                <!--  左侧：等宽时间码 + 帧序号/FPS + 加载环 + 时间轴缩放（固定槽宽防位移）  -->
                 <StackPanel
                     Grid.Column="0"
                     Orientation="Horizontal"
                     Spacing="6"
                     HorizontalAlignment="Left"
                     VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" MinWidth="104">
                         <TextBlock
                             Text="{x:Bind ViewModel.FormattedCurrentTimecode, Mode=OneWay}"
                             Style="{StaticResource StudioTabularTimecodeStyle}" />
@@ -114,18 +114,21 @@
                     <StackPanel
                         Orientation="Horizontal"
                         Spacing="5"
+                        MinWidth="86"
                         VerticalAlignment="Center"
                         Visibility="{x:Bind ViewModel.CurrentFramePositionText, Mode=OneWay, Converter={StaticResource StringNotEmptyConverter}}">
                         <TextBlock
                             Text="{x:Bind ViewModel.CurrentFramePositionText, Mode=OneWay}"
-                            Style="{StaticResource StudioCaptionTextStyle}" />
+                            Style="{StaticResource StudioTabularCaptionStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <TextBlock
                             Text="·"
                             Style="{StaticResource StudioMutedTextStyle}"
                             Visibility="{x:Bind ViewModel.FpsDisplayText, Mode=OneWay, Converter={StaticResource StringNotEmptyConverter}}" />
                         <TextBlock
                             Text="{x:Bind ViewModel.FpsDisplayText, Mode=OneWay}"
-                            Style="{StaticResource StudioMutedTextStyle}"
+                            Style="{StaticResource StudioTabularCaptionStyle}"
+                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                             Visibility="{x:Bind ViewModel.FpsDisplayText, Mode=OneWay, Converter={StaticResource StringNotEmptyConverter}}" />
                     </StackPanel>
 
@@ -143,7 +146,7 @@
 
                     <StackPanel
                         Orientation="Horizontal"
-                        Spacing="1"
+                        Spacing="2"
                         VerticalAlignment="Center"
                         Visibility="{x:Bind ViewModel.HasTimelineFrames, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
                         <Button
@@ -152,18 +155,20 @@
                             Width="24"
                             Height="24"
                             Click="ZoomOutButton_Click">
-                            <ic:SymbolIcon Symbol="ZoomOut" FontSize="13" />
+                            <ic:SymbolIcon Symbol="Subtract" FontSize="12" />
                         </Button>
                         <Button
                             x:Name="ZoomResetButton"
                             Style="{StaticResource StudioGhostButtonStyle}"
+                            Width="44"
                             Height="24"
-                            Padding="6,0"
+                            Padding="0"
                             Click="ZoomResetButton_Click">
                             <TextBlock
                                 x:Name="ZoomResetText"
                                 Text="100%"
-                                Style="{StaticResource StudioTabularCaptionStyle}" />
+                                Style="{StaticResource StudioTabularCaptionStyle}"
+                                HorizontalAlignment="Center" />
                         </Button>
                         <Button
                             x:Name="ZoomInButton"
@@ -171,12 +176,32 @@
                             Width="24"
                             Height="24"
                             Click="ZoomInButton_Click">
-                            <ic:SymbolIcon Symbol="ZoomIn" FontSize="13" />
+                            <ic:SymbolIcon Symbol="Add" FontSize="12" />
+                        </Button>
+
+                        <Border Style="{StaticResource StudioVerticalDividerStyle}" Height="12" Margin="3,0" />
+
+                        <!-- 双模式切换：顶格适配 vs 等比逐帧方格 -->
+                        <Button
+                            x:Name="DisplayModeToggleButton"
+                            Style="{StaticResource StudioGhostButtonStyle}"
+                            Height="24"
+                            MinWidth="54"
+                            Padding="7,0"
+                            Click="DisplayModeToggleButton_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <ic:SymbolIcon x:Name="DisplayModeIcon" Symbol="ArrowAutofitWidth" FontSize="13" VerticalAlignment="Center" />
+                                <TextBlock
+                                    x:Name="DisplayModeLabel"
+                                    Text="顶格"
+                                    Style="{StaticResource StudioBadgeTextStyle}"
+                                    FontSize="11" />
+                            </StackPanel>
                         </Button>
                     </StackPanel>
                 </StackPanel>
 
-                <!--  居中：逐帧步进 / 播放暂停 / 试听静音 / 循环开关  -->
+                <!--  居中：简洁 NLE 实心逐帧步进 / 播放暂停 / 试听静音 / 循环开关  -->
                 <StackPanel
                     Grid.Column="1"
                     Orientation="Horizontal"
@@ -189,16 +214,19 @@
                         Style="{StaticResource StudioGhostIconButtonStyle}"
                         IsEnabled="{x:Bind ViewModel.CanNavigatePreviousFrame, Mode=OneWay}"
                         Click="PrevFrameButton_Click">
-                        <ic:SymbolIcon Symbol="PreviousFrame" FontSize="15" />
+                        <Viewbox Width="13" Height="13">
+                            <PathIcon Data="M 2,1.5 L 3.6,1.5 L 3.6,12.5 L 2,12.5 Z M 11.8,2 L 4.8,7 L 11.8,12 Z" />
+                        </Viewbox>
                     </Button>
 
                     <Button
                         x:Name="PlayPauseButton"
                         x:Uid="EditPage_TimelinePlay"
                         Style="{StaticResource StudioSoftIconButtonStyle}"
+                        Width="32"
                         IsEnabled="{x:Bind ViewModel.CanPlayLivePhoto, Mode=OneWay}"
                         Click="PlayPauseButton_Click">
-                        <ic:SymbolIcon x:Name="PlayPauseIcon" Symbol="Play" FontSize="14" />
+                        <ic:SymbolIcon x:Name="PlayPauseIcon" Symbol="Play" IconVariant="Filled" FontSize="13" />
                     </Button>
 
                     <Button
@@ -207,7 +235,9 @@
                         Style="{StaticResource StudioGhostIconButtonStyle}"
                         IsEnabled="{x:Bind ViewModel.CanNavigateNextFrame, Mode=OneWay}"
                         Click="NextFrameButton_Click">
-                        <ic:SymbolIcon Symbol="NextFrame" FontSize="15" />
+                        <Viewbox Width="13" Height="13">
+                            <PathIcon Data="M 10.4,1.5 L 12,1.5 L 12,12.5 L 10.4,12.5 Z M 2.2,2 L 9.2,7 L 2.2,12 Z" />
+                        </Viewbox>
                     </Button>
 
                     <Border Style="{StaticResource StudioVerticalDividerStyle}" />
@@ -218,7 +248,7 @@
                         Style="{StaticResource StudioGhostIconButtonStyle}"
                         IsEnabled="{x:Bind ViewModel.CanPlayLivePhoto, Mode=OneWay}"
                         Click="PreviewMuteButton_Click">
-                        <ic:SymbolIcon x:Name="PreviewMuteIcon" Symbol="Speaker2" FontSize="15" />
+                        <ic:SymbolIcon x:Name="PreviewMuteIcon" Symbol="Speaker2" FontSize="14" />
                     </Button>
 
                     <Button
@@ -227,7 +257,7 @@
                         Style="{StaticResource StudioGhostIconButtonStyle}"
                         IsEnabled="{x:Bind ViewModel.CanPlayLivePhoto, Mode=OneWay}"
                         Click="LoopToggleButton_Click">
-                        <ic:SymbolIcon x:Name="LoopToggleIcon" Symbol="ArrowRepeatAll" FontSize="15" />
+                        <ic:SymbolIcon x:Name="LoopToggleIcon" Symbol="ArrowRepeatAll" FontSize="14" />
                     </Button>
                 </StackPanel>
 
@@ -244,12 +274,12 @@
                         Style="{StaticResource StudioSoftButtonStyle}"
                         Command="{x:Bind ViewModel.MarkSelectedFrameAsCoverCommand}"
                         IsEnabled="{x:Bind ViewModel.CanMarkSelectedFrameAsCover, Mode=OneWay}">
-                        <StackPanel Orientation="Horizontal" Spacing="5">
-                            <ic:SymbolIcon Symbol="Star" FontSize="13" />
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <ic:SymbolIcon Symbol="Star" IconVariant="Filled" FontSize="13" Foreground="{ThemeResource StudioAmberDotBrush}" VerticalAlignment="Center" />
                             <TextBlock
                                 x:Uid="EditPage_TimelineSetAsCoverLabel"
-                                FontSize="12"
-                                VerticalAlignment="Center" />
+                                Style="{StaticResource StudioBadgeTextStyle}"
+                                FontSize="12" />
                         </StackPanel>
                     </Button>
 
@@ -262,9 +292,10 @@
                         IsEnabled="{x:Bind ViewModel.CanEditTrim, Mode=OneWay}">
                         <TextBlock
                             Text="["
+                            Style="{StaticResource StudioBadgeTextStyle}"
                             FontSize="13"
                             FontWeight="SemiBold"
-                            VerticalAlignment="Center"
+                            Margin="0,-1,0,0"
                             HorizontalAlignment="Center" />
                     </Button>
 
@@ -275,9 +306,10 @@
                         IsEnabled="{x:Bind ViewModel.CanEditTrim, Mode=OneWay}">
                         <TextBlock
                             Text="]"
+                            Style="{StaticResource StudioBadgeTextStyle}"
                             FontSize="13"
                             FontWeight="SemiBold"
-                            VerticalAlignment="Center"
+                            Margin="0,-1,0,0"
                             HorizontalAlignment="Center" />
                     </Button>
 
@@ -385,21 +417,22 @@
                         RightTapped="TimelineCanvas_RightTapped" />
                 </ScrollViewer>
 
-                <!--  底部右侧悬停帧号与时间码浮层读数  -->
+                <!--  底部右侧悬停帧号与时间码浮层读数（Tight 光学居中 + 可读 11px 字号）  -->
                 <Border
                     x:Name="HoverReadoutPill"
                     Style="{StaticResource StudioFloatingPillStyle}"
                     HorizontalAlignment="Right"
                     VerticalAlignment="Bottom"
                     Margin="0,0,10,6"
-                    Padding="7,2"
-                    CornerRadius="4"
+                    Padding="8,3"
+                    CornerRadius="5"
                     IsHitTestVisible="False"
                     Visibility="Collapsed">
                     <TextBlock
                         x:Name="HoverReadoutText"
                         Style="{StaticResource StudioTabularCaptionStyle}"
-                        FontSize="10" />
+                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                        FontSize="11" />
                 </Border>
 
                 <!--  非实况照片空态提示  -->

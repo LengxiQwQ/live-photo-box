@@ -1,0 +1,397 @@
+<!-- 设置页调试工具区：展开/恢复默认按钮、应用日志、GitHub Token 管理与实验性调试开关 -->
+<UserControl
+    x:Class="LivePhotoBox.Controls.Settings.SettingsDebugSection"
+    x:Name="ControlRoot"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:toolkit="using:CommunityToolkit.WinUI.Controls"
+    xmlns:ic="using:FluentIcons.WinUI"
+    mc:Ignorable="d">
+
+    <!-- ====================================================================== -->
+    <!--  调试工具区                                                           -->
+    <!-- ====================================================================== -->
+    <StackPanel Margin="0,0,0,0" Spacing="16">
+        <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <ToggleButton Grid.Column="0"
+                          IsChecked="{x:Bind IsTestToolsVisible, Mode=TwoWay}"
+                          HorizontalAlignment="Left">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xEC7A;" FontSize="14"/>
+                    <TextBlock Text="{x:Bind TestToolsToggleButtonText, Mode=OneWay}" FontSize="13" VerticalAlignment="Center"/>
+                </StackPanel>
+            </ToggleButton>
+
+            <Button Grid.Column="1"
+                    Click="RestoreDefaultSettings_Click"
+                    HorizontalAlignment="Right"
+                    BorderThickness="0"
+                    Style="{ThemeResource DefaultButtonStyle}">
+                <Button.Resources>
+                    <SolidColorBrush x:Key="ButtonBackground" Color="#D32F2F"/>
+                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#EF5350"/>
+                    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#C62828"/>
+                    <SolidColorBrush x:Key="ButtonForeground" Color="White"/>
+                    <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="White"/>
+                    <SolidColorBrush x:Key="ButtonForegroundPressed" Color="White"/>
+                    <SolidColorBrush x:Key="ButtonBorderBrush" Color="Transparent"/>
+                    <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="Transparent"/>
+                    <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="Transparent"/>
+                </Button.Resources>
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xE72C;" FontSize="14" Foreground="White"/>
+                    <TextBlock x:Uid="SettingsPage_Restore_Button_Text" FontSize="13" Foreground="White" VerticalAlignment="Center"/>
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <TextBlock Text="{x:Bind CrashNoticeText, Mode=OneTime}"
+                   Visibility="{x:Bind CrashNoticeVisibility, Mode=OneWay}"
+                   Foreground="{ThemeResource SystemErrorTextColor}"
+                   FontSize="12"
+                   TextWrapping="Wrap"
+                   HorizontalAlignment="Center"
+                   Margin="0,16,0,16"/>
+
+        <StackPanel Spacing="20"
+                    Visibility="{x:Bind TestToolsVisibility, Mode=OneWay}">
+
+            <!-- 应用日志 -->
+            <StackPanel Spacing="4">
+                <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,6">
+                    <FontIcon Glyph="&#xE7BA;" FontSize="18" Foreground="{ThemeResource SystemAccentColor}"/>
+                    <TextBlock x:Uid="SettingsPage_Crash_Header" FontSize="18" FontWeight="SemiBold" FontFamily="Microsoft YaHei UI"/>
+                </StackPanel>
+
+                <controls:SettingsCard FontFamily="Microsoft YaHei UI">
+                    <controls:SettingsCard.HeaderIcon>
+                        <ic:SymbolIcon Symbol="ClipboardTextEdit" />
+                    </controls:SettingsCard.HeaderIcon>
+                    <controls:SettingsCard.Description>
+                        <StackPanel Spacing="12">
+                            <!-- 本次日志 + 上一次日志（同一排，中间留空） -->
+                            <StackPanel Orientation="Horizontal" Spacing="24" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <TextBlock x:Uid="SettingsPage_CrashCurrentTime_Label" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                                    <HyperlinkButton Command="{x:Bind ViewModel.OpenCurrentLogActionCommand, Mode=OneWay}" Padding="0" VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind ViewModel.CurrentLogFileNameText, Mode=OneWay}" TextWrapping="Wrap" FontSize="15" FontWeight="SemiBold"/>
+                                    </HyperlinkButton>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <TextBlock x:Uid="SettingsPage_CrashLastTime_Label" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                                    <HyperlinkButton Command="{x:Bind ViewModel.OpenPreviousLogActionCommand, Mode=OneWay}" Padding="0" VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind ViewModel.PreviousLogFileNameText, Mode=OneWay}" TextWrapping="Wrap" FontSize="15" FontWeight="SemiBold"/>
+                                    </HyperlinkButton>
+                                </StackPanel>
+                            </StackPanel>
+                            <toolkit:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                                <Button Command="{x:Bind ViewModel.OpenCrashLogFolderActionCommand, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE838;" FontSize="14"/>
+                                        <TextBlock x:Uid="SettingsPage_CrashOpenFolder_Button_Text" FontSize="13" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button Command="{x:Bind ViewModel.ExportCurrentLogActionCommand, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE74E;" FontSize="14"/>
+                                        <TextBlock x:Uid="SettingsPage_CrashExportCurrent_Button_Text" FontSize="13" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button Command="{x:Bind ViewModel.ExportPreviousLogActionCommand, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE74E;" FontSize="14"/>
+                                        <TextBlock x:Uid="SettingsPage_CrashExportLatest_Button_Text" FontSize="13" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button Command="{x:Bind ViewModel.ClearCrashLogsActionCommand, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE74D;" FontSize="14"/>
+                                        <TextBlock x:Uid="SettingsPage_CrashClear_Button_Text" FontSize="13" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button Command="{x:Bind ViewModel.OpenIssueFeedbackActionCommand, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE8A7;" FontSize="14"/>
+                                        <TextBlock x:Uid="SettingsPage_CrashIssue_Button_Text" FontSize="13" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                            </toolkit:WrapPanel>
+
+                            <TextBlock x:Uid="SettingsPage_CrashLogPrivacyHint"
+                                       FontSize="11"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </controls:SettingsCard.Description>
+                </controls:SettingsCard>
+            </StackPanel>
+
+            <!-- ==================== 调试工具 — 全部统一使用 SettingsCard ==================== -->
+
+
+            <!-- ⚠️ 调试工具区通用规范 ⚠️
+
+                 颜色：
+                 本区域所有能改变主题色的交互控件（ToggleSwitch、Slider、按钮等），
+                 必须统一使用红色（#D32F2F 及其 Hover/Pressed 变体）作为覆写颜色，
+                 不得跟随系统主题色（SystemAccentColor）。
+                 原因：调试工具属于危险/实验性功能，红色起到"警告"作用，
+                 提醒用户这些设置可能会影响程序正常运行。
+
+                 开关文本：
+                 本区域的所有 ToggleSwitch 必须使用 x:Uid="Toggle_EnabledDisabled"，
+                 使其显示"已启用 / 已禁用"而不是默认的"开 / 关"，
+                 语义更符合调试功能的性质。
+
+                 如果新增任何带颜色的控件（开关、滑块、按钮、单选等），
+                 请参照下方已有控件的 Resources 写法添加红色覆写。 -->
+            <StackPanel Spacing="4">
+                <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,6">
+                    <FontIcon Glyph="&#xEBE8;" FontSize="18" Foreground="{ThemeResource SystemAccentColor}"/>
+                    <TextBlock x:Uid="SettingsPage_Test_Header" FontSize="18" FontWeight="SemiBold" FontFamily="Microsoft YaHei UI"/>
+                </StackPanel>
+
+                <TextBlock x:Uid="SettingsPage_Test_Warning"
+                           FontSize="12"
+                           Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                           TextWrapping="Wrap"
+                           Margin="0,0,0,12"/>
+
+                <!-- 操作按钮 -->
+                <controls:SettingsCard FontFamily="Microsoft YaHei UI">
+                    <controls:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xEC7A;" FontSize="16"/>
+                    </controls:SettingsCard.HeaderIcon>
+                    <controls:SettingsCard.Description>
+                        <toolkit:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                            <Button Click="RestartAppButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE72C;" FontSize="14"/>
+                                    <TextBlock x:Uid="SettingsPage_RestartApp_Button_Text" FontSize="13" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                        </toolkit:WrapPanel>
+                    </controls:SettingsCard.Description>
+                </controls:SettingsCard>
+
+                <!-- GitHub API Token（仅非打包模式可见，绕过未认证 60次/小时限流） -->
+                <controls:SettingsCard x:Name="GitHubTokenCard" FontFamily="Microsoft YaHei UI">
+                    <controls:SettingsCard.Header>
+                        <TextBlock x:Uid="SettingsPage_Debug_GitHubTokenHeader" FontFamily="Microsoft YaHei UI"/>
+                    </controls:SettingsCard.Header>
+                    <controls:SettingsCard.Description>
+                        <StackPanel Spacing="2">
+                            <TextBlock x:Uid="SettingsPage_Debug_GitHubTokenDesc" FontSize="12"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                            <HyperlinkButton FontSize="12"
+                                             Padding="0"
+                                             Click="OpenGitHubTokenGuide_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <TextBlock x:Uid="SettingsPage_Debug_GitHubTokenGuideLink" VerticalAlignment="Center"/>
+                                    <FontIcon Glyph="&#xE8A7;" FontSize="11" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </HyperlinkButton>
+                        </StackPanel>
+                    </controls:SettingsCard.Description>
+                    <controls:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE72E;" FontSize="16"/>
+                    </controls:SettingsCard.HeaderIcon>
+                    <StackPanel Orientation="Vertical" Spacing="8" MinWidth="320" Margin="0,4,0,4">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Grid Width="280" Height="32" VerticalAlignment="Center">
+                                <PasswordBox x:Name="GitHubTokenBox"
+                                             Width="280" Height="32"
+                                             IsPasswordRevealButtonEnabled="False"
+                                             VerticalAlignment="Center"/>
+                                <Button x:Name="ClearTokenBoxBtn"
+                                        Width="28" Height="28"
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Center"
+                                        Margin="0,0,2,0"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        Padding="0"
+                                        Click="ClearTokenBox_Click">
+                                    <FontIcon Glyph="&#xE711;" FontSize="10"
+                                              Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                                </Button>
+                            </Grid>
+                            <Button x:Name="SaveGitHubTokenBtn"
+                                    x:Uid="SettingsPage_Debug_GitHubTokenSaveBtn"
+                                    Click="SaveGitHubToken_Click"
+                                    Height="32" Padding="12,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <Grid>
+                            <TextBlock x:Name="GitHubTokenStatus"
+                                       FontSize="11"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                       TextWrapping="Wrap"/>
+                            <Button x:Name="ClearGitHubTokenBtn"
+                                    x:Uid="SettingsPage_Debug_GitHubTokenClearBtn"
+                                    Click="ClearGitHubToken_Click"
+                                    HorizontalAlignment="Right"
+                                    Height="24" Padding="8,0"
+                                    FontSize="11"
+                                    Visibility="Collapsed"/>
+                        </Grid>
+                    </StackPanel>
+                </controls:SettingsCard>
+
+                <!-- 照片历史页面显示开关 -->
+                <controls:SettingsCard FontFamily="Microsoft YaHei UI">
+                    <controls:SettingsCard.Header>
+                        <TextBlock x:Uid="SettingsPage_Debug_PhotoHistoryHeader" FontFamily="Microsoft YaHei UI"/>
+                    </controls:SettingsCard.Header>
+                    <controls:SettingsCard.Description>
+                        <TextBlock x:Uid="SettingsPage_Debug_PhotoHistoryDesc" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                    </controls:SettingsCard.Description>
+                    <controls:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE81C;" FontSize="16"/>
+                    </controls:SettingsCard.HeaderIcon>
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <Button Click="OpenHistoryPage_Click" MinWidth="0" Padding="8,4"
+                                Visibility="{x:Bind ViewModel.IsHistoryPageVisible, Mode=OneWay, Converter={StaticResource InverseVisibilityConverter}}">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE8E5;" FontSize="12"/>
+                                <TextBlock x:Uid="SettingsPage_Debug_OpenHistoryBtn" FontSize="12"/>
+                            </StackPanel>
+                        </Button>
+                        <ToggleSwitch IsOn="{x:Bind ViewModel.IsHistoryPageVisible, Mode=TwoWay}"
+                                      x:Uid="Toggle_EnabledDisabled">
+                            <!-- 警告：调试工具区的开关统一使用红色（警告色），文本显示"已启用/已禁用"，不要跟随主题色 -->
+                            <ToggleSwitch.Resources>
+                                <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#D32F2F"/>
+                                <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#EF5350"/>
+                                <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#C62828"/>
+                            </ToggleSwitch.Resources>
+                        </ToggleSwitch>
+                    </StackPanel>
+                </controls:SettingsCard>
+
+                <!-- 写入照片操作记录（红色 = 调试工具区警告色，不要跟随主题色）
+                     打开后会记录本软件对照片所做的合成、拆分、修复等操作历史，
+                     可在照片历史页面中查看完整的处理记录。 -->
+                <controls:SettingsCard FontFamily="Microsoft YaHei UI">
+                    <controls:SettingsCard.Header>
+                        <TextBlock x:Uid="SettingsPage_Debug_WriteHistoryHeader" FontFamily="Microsoft YaHei UI"/>
+                    </controls:SettingsCard.Header>
+                    <controls:SettingsCard.Description>
+                        <TextBlock x:Uid="SettingsPage_Debug_WriteHistoryDesc" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                    </controls:SettingsCard.Description>
+                    <controls:SettingsCard.HeaderIcon>
+                        <ic:SymbolIcon Symbol="DocumentImage" />
+                    </controls:SettingsCard.HeaderIcon>
+                    <ToggleSwitch IsOn="{x:Bind ViewModel.IsDetailedHistoryEnabled, Mode=TwoWay}"
+                                  x:Uid="Toggle_EnabledDisabled">
+                        <ToggleSwitch.Resources>
+                            <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#D32F2F"/>
+                            <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#EF5350"/>
+                            <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#C62828"/>
+                        </ToggleSwitch.Resources>
+                    </ToggleSwitch>
+                </controls:SettingsCard>
+
+                <!-- 扫描缩略图开关（红色 = 调试工具区警告色，不要跟随主题色） -->
+                <controls:SettingsCard FontFamily="Microsoft YaHei UI">
+                    <controls:SettingsCard.Header>
+                        <TextBlock x:Uid="SettingsPage_ScanThumbnailToggleLabel" FontFamily="Microsoft YaHei UI"/>
+                    </controls:SettingsCard.Header>
+                    <controls:SettingsCard.Description>
+                        <TextBlock x:Uid="SettingsPage_ScanThumbnailToggleDesc" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                    </controls:SettingsCard.Description>
+                    <controls:SettingsCard.HeaderIcon>
+                        <ic:SymbolIcon Symbol="FolderSearch" />
+                    </controls:SettingsCard.HeaderIcon>
+                    <ToggleSwitch IsOn="{x:Bind ViewModel.IsRepairScanLoadThumbnail, Mode=TwoWay}"
+                                  x:Uid="Toggle_EnabledDisabled">
+                        <ToggleSwitch.Resources>
+                            <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#D32F2F"/>
+                            <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#EF5350"/>
+                            <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#C62828"/>
+                        </ToggleSwitch.Resources>
+                    </ToggleSwitch>
+                </controls:SettingsCard>
+
+                <!-- HEIC 预览并发数（红色 = 调试工具区警告色，不要跟随主题色） -->
+                <controls:SettingsCard FontFamily="Microsoft YaHei UI">
+                    <controls:SettingsCard.Header>
+                        <TextBlock x:Uid="SettingsPage_HeicConcurrencyLabel" FontFamily="Microsoft YaHei UI"/>
+                    </controls:SettingsCard.Header>
+                    <controls:SettingsCard.Description>
+                        <TextBlock x:Uid="SettingsPage_HeicConcurrencyDesc" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                    </controls:SettingsCard.Description>
+                    <controls:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE7C5;" FontSize="16"/>
+                    </controls:SettingsCard.HeaderIcon>
+                    <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                        <Slider Minimum="1"
+                                Maximum="{x:Bind ViewModel.MaxHeicConcurrency, Mode=OneWay}"
+                                Value="{x:Bind ViewModel.HeicConcurrency, Mode=TwoWay}"
+                                StepFrequency="1"
+                                Width="220"
+                                VerticalAlignment="Center">
+                            <Slider.Resources>
+                                <SolidColorBrush x:Key="SliderTrackValueFill" Color="#D32F2F"/>
+                                <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="#EF5350"/>
+                                <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="#C62828"/>
+                                <SolidColorBrush x:Key="SliderThumbBackground" Color="#D32F2F"/>
+                                <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="#EF5350"/>
+                                <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="#C62828"/>
+                            </Slider.Resources>
+                        </Slider>
+                        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1" CornerRadius="4"
+                                MinWidth="36" Height="36"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center">
+                            <TextBlock Text="{x:Bind ViewModel.HeicConcurrency, Mode=OneWay}"
+                                       TextAlignment="Center"
+                                       FontSize="15"
+                                       FontWeight="SemiBold"
+                                       Typography.NumeralAlignment="Tabular"
+                                       VerticalAlignment="Center"
+                                       HorizontalAlignment="Center"
+                                       Margin="8,0"/>
+                        </Border>
+                    </StackPanel>
+                </controls:SettingsCard>
+
+                <!-- 合成页面双文件协议实验功能开关（红色 = 调试工具区警告色，不要跟随主题色） -->
+                <controls:SettingsCard FontFamily="Microsoft YaHei UI">
+                    <controls:SettingsCard.Header>
+                        <TextBlock x:Uid="SettingsPage_Debug_EnableMergeDualFileHeader" FontFamily="Microsoft YaHei UI"/>
+                    </controls:SettingsCard.Header>
+                    <controls:SettingsCard.Description>
+                        <TextBlock x:Uid="SettingsPage_Debug_EnableMergeDualFileDesc" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                    </controls:SettingsCard.Description>
+                    <controls:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xEBE8;" FontSize="16"/>
+                    </controls:SettingsCard.HeaderIcon>
+                    <ToggleSwitch IsOn="{x:Bind ViewModel.IsExperimentalMergeDualFileEnabled, Mode=TwoWay}"
+                                  x:Uid="Toggle_EnabledDisabled">
+                        <ToggleSwitch.Resources>
+                            <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#D32F2F"/>
+                            <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#EF5350"/>
+                            <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#C62828"/>
+                        </ToggleSwitch.Resources>
+                    </ToggleSwitch>
+                </controls:SettingsCard>
+            </StackPanel>
+        </StackPanel>
+
+        <TextBlock x:Uid="SettingsPage_Footer"
+                   FontSize="12" Opacity="0.3"
+                   HorizontalAlignment="Center"
+                   Margin="0,38,0,20"/>
+    </StackPanel>
+</UserControl>

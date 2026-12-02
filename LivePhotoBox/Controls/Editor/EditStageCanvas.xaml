@@ -17,6 +17,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:controls="using:LivePhotoBox.Controls"
     xmlns:ic="using:FluentIcons.WinUI"
+    xmlns:canvas="using:Microsoft.Graphics.Canvas.UI.Xaml"
     mc:Ignorable="d"
     IsTabStop="False">
 
@@ -44,6 +45,15 @@
     <Grid x:Name="StageRootGrid"
           Background="{ThemeResource StudioStageBackgroundBrush}"
           SizeChanged="StageRootGrid_SizeChanged">
+
+        <!-- ══════════════════════════════════════════════════════════════ -->
+        <!--  0. 暗房透明点阵网格背景（标识非铺满/透明区域，自动适配浅/深色）    -->
+        <!-- ══════════════════════════════════════════════════════════════ -->
+        <canvas:CanvasControl x:Name="StageBackdropCanvas"
+                              HorizontalAlignment="Stretch"
+                              VerticalAlignment="Stretch"
+                              IsHitTestVisible="False"
+                              Draw="StageBackdropCanvas_Draw"/>
 
         <!-- ══════════════════════════════════════════════════════════════ -->
         <!--  1. 无框暗房主画布（PhotoViewer + PureMediaViewer + 实时变换）   -->
@@ -141,7 +151,8 @@
         <!-- ══════════════════════════════════════════════════════════════ -->
         <Border x:Name="CanvasContextBadge"
                 Style="{StaticResource StudioFloatingPillStyle}"
-                CornerRadius="12"
+                MinHeight="26"
+                CornerRadius="13"
                 Padding="10,4"
                 Margin="12,12,0,0"
                 HorizontalAlignment="Left"
@@ -156,6 +167,8 @@
                          Style="{StaticResource ContextDotDefaultStyle}"/>
                 <TextBlock Text="{x:Bind ViewModel.CanvasPreviewBadgeText, Mode=OneWay}"
                            Style="{StaticResource StudioCaptionTextStyle}"
+                           FontSize="12"
+                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                            MaxWidth="440"/>
             </StackPanel>
         </Border>
@@ -196,8 +209,8 @@
                                            VerticalAlignment="Center"/>
                             <TextBlock x:Name="CompareOriginalLabel"
                                        x:Uid="EditPage_CompareOriginalLabel"
-                                       FontSize="12"
-                                       VerticalAlignment="Center"/>
+                                       Style="{StaticResource StudioBadgeTextStyle}"
+                                       FontSize="12"/>
                         </StackPanel>
                     </Grid>
                 </Button>
@@ -218,18 +231,19 @@
                     <ic:SymbolIcon Symbol="Subtract" FontSize="13"/>
                 </Button>
 
-                <!-- 缩放百分比（点击切换适应窗口 / 100%） -->
+                <!-- 缩放百分比（固定宽度 + 等宽数字，缩放变化绝不位移） -->
                 <Button x:Name="ZoomPercentButton"
                         x:Uid="EditPage_ZoomResetBtn"
                         Style="{StaticResource StudioGhostButtonStyle}"
+                        Width="48"
                         Height="26"
-                        MinWidth="40"
-                        Padding="4,0"
+                        Padding="0"
                         AllowFocusOnInteraction="False"
                         Click="ZoomPercentButton_Click">
                     <TextBlock x:Name="ZoomPercentText"
                                Text="100%"
                                Style="{StaticResource StudioTabularCaptionStyle}"
+                               FontSize="12"
                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                HorizontalAlignment="Center"/>
                 </Button>
@@ -249,7 +263,7 @@
                 <Border Style="{StaticResource StudioVerticalDividerStyle}"
                         Height="14"/>
 
-                <!-- 最大化 / 还原预览 -->
+                <!-- 最大化 / 还原预览（统一 FluentIcons 描边粗细） -->
                 <Button x:Name="MaximizeButton"
                         x:Uid="EditPage_MaximizeButton"
                         Style="{StaticResource StudioGhostIconButtonStyle}"
@@ -257,9 +271,9 @@
                         Height="26"
                         AllowFocusOnInteraction="False"
                         Click="MaximizeButton_Click">
-                    <FontIcon x:Name="MaximizeButtonIcon"
-                              Glyph="&#xE740;"
-                              FontSize="12"/>
+                    <ic:SymbolIcon x:Name="MaximizeButtonIcon"
+                                   Symbol="FullScreenMaximize"
+                                   FontSize="14"/>
                 </Button>
             </StackPanel>
         </Border>

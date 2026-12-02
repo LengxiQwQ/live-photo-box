@@ -128,8 +128,9 @@ public sealed partial class EditTopBar : UserControl
         AutomationProperties.SetName(SaveCopyButton, saveLabel);
 
         string closeLabel = ResourceService.GetString("EditPage_CloseFile.Label");
-        ToolTipService.SetToolTip(CloseFileButton, closeLabel);
-        AutomationProperties.SetName(CloseFileButton, closeLabel);
+        CloseFileButtonLabel.Text = string.IsNullOrWhiteSpace(closeLabel) ? "关闭文件" : closeLabel;
+        ToolTipService.SetToolTip(CloseFileButton, $"{CloseFileButtonLabel.Text} (Ctrl+W)");
+        AutomationProperties.SetName(CloseFileButton, CloseFileButtonLabel.Text);
 
         string toggleInspectorLabel = ResourceService.GetString("EditPage_ToggleInspector.Label");
         ToolTipService.SetToolTip(ToggleInspectorButton, ResourceService.GetString("EditPage_ToggleInspector.ToolTipService.ToolTip"));
@@ -150,7 +151,6 @@ public sealed partial class EditTopBar : UserControl
         string bgKey;
         string borderKey;
         string fgKey;
-        string dotKey;
         Symbol iconSymbol;
 
         if (ViewModel.IsDiagnosticSuccess)
@@ -158,15 +158,13 @@ public sealed partial class EditTopBar : UserControl
             bgKey = "StudioSuccessBadgeBackgroundBrush";
             borderKey = "StudioSuccessBadgeBorderBrush";
             fgKey = "StudioSuccessBadgeForegroundBrush";
-            dotKey = "StudioSuccessBadgeForegroundBrush";
-            iconSymbol = Symbol.Checkmark;
+            iconSymbol = Symbol.CheckmarkCircle;
         }
         else if (ViewModel.IsDiagnosticError)
         {
             bgKey = "StudioErrorBadgeBackgroundBrush";
             borderKey = "StudioErrorBadgeBorderBrush";
             fgKey = "StudioErrorBadgeForegroundBrush";
-            dotKey = "StudioErrorBadgeForegroundBrush";
             iconSymbol = Symbol.ErrorCircle;
         }
         else
@@ -174,18 +172,27 @@ public sealed partial class EditTopBar : UserControl
             bgKey = "StudioAmberBadgeBackgroundBrush";
             borderKey = "StudioAmberBadgeBorderBrush";
             fgKey = "StudioAmberBadgeForegroundBrush";
-            dotKey = "StudioAmberDotBrush";
             iconSymbol = Symbol.Warning;
         }
 
         if (ResolveThemeBrush(bgKey) is Brush bg)
+        {
             DiagnosticBadgeButton.Background = bg;
+            DiagnosticBadgeButton.Resources["ButtonBackgroundPointerOver"] = bg;
+            DiagnosticBadgeButton.Resources["ButtonBackgroundPressed"] = bg;
+        }
         if (ResolveThemeBrush(borderKey) is Brush border)
+        {
             DiagnosticBadgeButton.BorderBrush = border;
+            DiagnosticBadgeButton.Resources["ButtonBorderBrushPointerOver"] = border;
+            DiagnosticBadgeButton.Resources["ButtonBorderBrushPressed"] = border;
+        }
         if (ResolveThemeBrush(fgKey) is Brush fg)
+        {
             DiagnosticBadgeButton.Foreground = fg;
-        if (ResolveThemeBrush(dotKey) is Brush dot)
-            DiagnosticBadgeDot.Fill = dot;
+            DiagnosticBadgeButton.Resources["ButtonForegroundPointerOver"] = fg;
+            DiagnosticBadgeButton.Resources["ButtonForegroundPressed"] = fg;
+        }
 
         DiagnosticBadgeIcon.Symbol = iconSymbol;
     }

@@ -1,0 +1,540 @@
+<!-- EditInspectorEditTab.xaml — 检查器 Tab 0：剪辑（素材 / 画面方向 / 片段裁剪 / 导出音频） -->
+<UserControl
+    x:Class="LivePhotoBox.Controls.Editor.EditInspectorEditTab"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:ic="using:FluentIcons.WinUI"
+    mc:Ignorable="d">
+
+    <ScrollViewer
+        VerticalScrollBarVisibility="Auto"
+        HorizontalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="RootContentPanel" Padding="14,12,22,16" Spacing="16">
+
+            <!-- 分组 1：媒体素材 -->
+            <StackPanel Spacing="8">
+                <TextBlock
+                    x:Uid="EditPage_InspectorMediaCardTitle"
+                    Style="{StaticResource StudioInspectorSectionHeaderStyle}" />
+
+                <!-- 封面静图行 -->
+                <StackPanel
+                    Spacing="6"
+                    Visibility="{x:Bind ViewModel.IsPhotoRowVisible, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                    <Border Style="{StaticResource StudioInspectorCardStyle}" Padding="10,8">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border
+                                Grid.Column="0"
+                                Width="42"
+                                Height="42"
+                                CornerRadius="6"
+                                Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                                <Grid>
+                                    <Image
+                                        Source="{x:Bind ViewModel.CurrentCoverThumbnail, Mode=OneWay}"
+                                        Stretch="UniformToFill" />
+                                    <ic:SymbolIcon
+                                        Symbol="Image"
+                                        FontSize="16"
+                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        Visibility="{x:Bind ViewModel.CurrentCoverThumbnailPlaceholderVisibility, Mode=OneWay}" />
+                                </Grid>
+                            </Border>
+
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                <TextBlock
+                                    x:Uid="EditPage_InspectorCurrentCoverLabel"
+                                    Style="{StaticResource StudioInspectorBodyTextStyle}"
+                                    FontWeight="SemiBold"
+                                    TextTrimming="CharacterEllipsis" />
+                                <TextBlock
+                                    Text="{x:Bind ViewModel.CurrentCoverStatusText, Mode=OneWay}"
+                                    Style="{StaticResource StudioInspectorCaptionTextStyle}"
+                                    TextTrimming="CharacterEllipsis"
+                                    ToolTipService.ToolTip="{x:Bind ViewModel.CurrentCoverStatusText, Mode=OneWay}" />
+                            </StackPanel>
+
+                            <StackPanel
+                                Grid.Column="2"
+                                Orientation="Horizontal"
+                                Spacing="2"
+                                VerticalAlignment="Center">
+                                <Button
+                                    x:Uid="EditPage_InspectorSelectImage"
+                                    Style="{StaticResource StudioGhostIconButtonStyle}"
+                                    Command="{x:Bind ViewModel.ReplaceCoverImageCommand}"
+                                    IsEnabled="{x:Bind ViewModel.HasDocument, Mode=OneWay}">
+                                    <ic:SymbolIcon Symbol="ArrowSwap" FontSize="14" />
+                                </Button>
+                                <Button
+                                    x:Uid="EditPage_InspectorEditCoverInAnotherApp"
+                                    Style="{StaticResource StudioGhostIconButtonStyle}"
+                                    Command="{x:Bind ViewModel.EditCoverInExternalAppCommand}"
+                                    IsEnabled="{x:Bind ViewModel.CanEditCoverExternal, Mode=OneWay}">
+                                    <ic:SymbolIcon Symbol="Open" FontSize="14" />
+                                </Button>
+                                <Button
+                                    x:Uid="EditPage_InspectorRestoreCoverIconBtn"
+                                    Style="{StaticResource StudioGhostIconButtonStyle}"
+                                    Command="{x:Bind ViewModel.RestoreOriginalCoverInDraftCommand}"
+                                    Visibility="{x:Bind ViewModel.DraftEvaluation.HasCoverChange, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                                    <ic:SymbolIcon Symbol="ArrowUndo" FontSize="14" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- 封面外部协同编辑监听胶囊 -->
+                    <Border
+                        Background="{ThemeResource StudioAccentSoftBackgroundBrush}"
+                        CornerRadius="6"
+                        Padding="10,6"
+                        Visibility="{x:Bind ViewModel.IsCoverExternalEditing, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Ellipse
+                                Grid.Column="0"
+                                Width="6"
+                                Height="6"
+                                Fill="{ThemeResource AccentFillColorDefaultBrush}"
+                                VerticalAlignment="Center" />
+
+                            <TextBlock
+                                Grid.Column="1"
+                                Text="{x:Bind ViewModel.CoverExternalEditStatusText, Mode=OneWay}"
+                                Style="{StaticResource StudioInspectorCaptionTextStyle}"
+                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                TextTrimming="CharacterEllipsis"
+                                ToolTipService.ToolTip="{x:Bind ViewModel.CoverExternalEditStatusText, Mode=OneWay}" />
+
+                            <StackPanel
+                                Grid.Column="2"
+                                Orientation="Horizontal"
+                                Spacing="2"
+                                VerticalAlignment="Center">
+                                <Button
+                                    x:Uid="EditPage_ExternalEditSyncNowIconBtn"
+                                    Style="{StaticResource StudioGhostIconButtonStyle}"
+                                    Width="24"
+                                    Height="24"
+                                    Command="{x:Bind ViewModel.SyncExternalCoverNowCommand}">
+                                    <ic:SymbolIcon Symbol="ArrowSync" FontSize="12" />
+                                </Button>
+                                <Button
+                                    x:Uid="EditPage_ExternalEditStopIconBtn"
+                                    Style="{StaticResource StudioGhostIconButtonStyle}"
+                                    Width="24"
+                                    Height="24"
+                                    Command="{x:Bind ViewModel.StopExternalCoverEditCommand}">
+                                    <ic:SymbolIcon Symbol="Dismiss" FontSize="12" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+
+                <!-- OPPO 原始封面基准行（仅 OPPO 协议显示） -->
+                <Border
+                    Style="{StaticResource StudioInspectorCardStyle}"
+                    Padding="10,8"
+                    Visibility="{x:Bind ViewModel.IsOriginalCoverAvailable, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <Border
+                            Grid.Column="0"
+                            Width="42"
+                            Height="42"
+                            CornerRadius="6"
+                            Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                            <Grid>
+                                <Image
+                                    Source="{x:Bind ViewModel.OriginalCoverThumbnail, Mode=OneWay}"
+                                    Stretch="UniformToFill" />
+                                <ic:SymbolIcon
+                                    Symbol="Image"
+                                    FontSize="16"
+                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Visibility="{x:Bind ViewModel.OriginalCoverThumbnailPlaceholderVisibility, Mode=OneWay}" />
+                            </Grid>
+                        </Border>
+
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock
+                                x:Uid="EditPage_InspectorOriginalCoverLabel"
+                                Style="{StaticResource StudioInspectorBodyTextStyle}"
+                                FontWeight="SemiBold"
+                                TextTrimming="CharacterEllipsis" />
+                            <TextBlock
+                                Text="{x:Bind ViewModel.TimelineInfo, Mode=OneWay}"
+                                Style="{StaticResource StudioInspectorCaptionTextStyle}"
+                                Typography.NumeralAlignment="Tabular" />
+                        </StackPanel>
+
+                        <Button
+                            Grid.Column="2"
+                            x:Uid="EditPage_InspectorJumpOriginalIconBtn"
+                            Style="{StaticResource StudioGhostIconButtonStyle}"
+                            Command="{x:Bind ViewModel.GoToOriginalPhotoCommand}"
+                            IsEnabled="{x:Bind ViewModel.IsGoToOriginalPhotoEnabled, Mode=OneWay}">
+                            <ic:SymbolIcon Symbol="ArrowForward" FontSize="14" />
+                        </Button>
+                    </Grid>
+                </Border>
+
+                <!-- 动态视频行 -->
+                <StackPanel
+                    Spacing="6"
+                    Visibility="{x:Bind ViewModel.IsVideoRowVisible, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                    <Border Style="{StaticResource StudioInspectorCardStyle}" Padding="10,8">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border
+                                Grid.Column="0"
+                                Width="42"
+                                Height="42"
+                                CornerRadius="6"
+                                Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                                <Grid>
+                                    <Image
+                                        Source="{x:Bind ViewModel.CurrentVideoThumbnail, Mode=OneWay}"
+                                        Stretch="UniformToFill" />
+                                    <ic:SymbolIcon
+                                        Symbol="VideoClip"
+                                        FontSize="16"
+                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        Visibility="{x:Bind ViewModel.CurrentVideoThumbnailPlaceholderVisibility, Mode=OneWay}" />
+                                </Grid>
+                            </Border>
+
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                <TextBlock
+                                    x:Uid="EditPage_InspectorReplaceVideo"
+                                    Style="{StaticResource StudioInspectorBodyTextStyle}"
+                                    FontWeight="SemiBold"
+                                    TextTrimming="CharacterEllipsis" />
+                                <TextBlock
+                                    Text="{x:Bind ViewModel.CurrentVideoStatusText, Mode=OneWay}"
+                                    Style="{StaticResource StudioInspectorCaptionTextStyle}"
+                                    TextTrimming="CharacterEllipsis"
+                                    ToolTipService.ToolTip="{x:Bind ViewModel.CurrentVideoStatusText, Mode=OneWay}" />
+                            </StackPanel>
+
+                            <StackPanel
+                                Grid.Column="2"
+                                Orientation="Horizontal"
+                                Spacing="2"
+                                VerticalAlignment="Center">
+                                <Button
+                                    x:Uid="EditPage_InspectorSelectVideo"
+                                    Style="{StaticResource StudioGhostIconButtonStyle}"
+                                    Command="{x:Bind ViewModel.ReplaceMotionVideoCommand}"
+                                    IsEnabled="{x:Bind ViewModel.HasDocument, Mode=OneWay}">
+                                    <ic:SymbolIcon Symbol="ArrowSwap" FontSize="14" />
+                                </Button>
+                                <Button
+                                    x:Uid="EditPage_InspectorEditVideoInAnotherApp"
+                                    Style="{StaticResource StudioGhostIconButtonStyle}"
+                                    Command="{x:Bind ViewModel.EditVideoInExternalAppCommand}"
+                                    IsEnabled="{x:Bind ViewModel.CanEditVideoExternal, Mode=OneWay}">
+                                    <ic:SymbolIcon Symbol="Open" FontSize="14" />
+                                </Button>
+                                <Button
+                                    x:Uid="EditPage_InspectorRestoreVideoIconBtn"
+                                    Style="{StaticResource StudioGhostIconButtonStyle}"
+                                    Command="{x:Bind ViewModel.RestoreOriginalVideoInDraftCommand}"
+                                    Visibility="{x:Bind ViewModel.DraftEvaluation.HasVideoAssetChange, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                                    <ic:SymbolIcon Symbol="ArrowUndo" FontSize="14" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- 视频外部协同编辑监听胶囊 -->
+                    <Border
+                        Background="{ThemeResource StudioAccentSoftBackgroundBrush}"
+                        CornerRadius="6"
+                        Padding="10,6"
+                        Visibility="{x:Bind ViewModel.IsVideoExternalEditing, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Ellipse
+                                Grid.Column="0"
+                                Width="6"
+                                Height="6"
+                                Fill="{ThemeResource AccentFillColorDefaultBrush}"
+                                VerticalAlignment="Center" />
+
+                            <TextBlock
+                                Grid.Column="1"
+                                Text="{x:Bind ViewModel.VideoExternalEditStatusText, Mode=OneWay}"
+                                Style="{StaticResource StudioInspectorCaptionTextStyle}"
+                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                TextTrimming="CharacterEllipsis"
+                                ToolTipService.ToolTip="{x:Bind ViewModel.VideoExternalEditStatusText, Mode=OneWay}" />
+
+                            <StackPanel
+                                Grid.Column="2"
+                                Orientation="Horizontal"
+                                Spacing="2"
+                                VerticalAlignment="Center">
+                                <Button
+                                    x:Uid="EditPage_ExternalEditSyncNowIconBtn"
+                                    Style="{StaticResource StudioGhostIconButtonStyle}"
+                                    Width="24"
+                                    Height="24"
+                                    Command="{x:Bind ViewModel.SyncExternalVideoNowCommand}">
+                                    <ic:SymbolIcon Symbol="ArrowSync" FontSize="12" />
+                                </Button>
+                                <Button
+                                    x:Uid="EditPage_ExternalEditStopIconBtn"
+                                    Style="{StaticResource StudioGhostIconButtonStyle}"
+                                    Width="24"
+                                    Height="24"
+                                    Command="{x:Bind ViewModel.StopExternalVideoEditCommand}">
+                                    <ic:SymbolIcon Symbol="Dismiss" FontSize="12" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+            </StackPanel>
+
+            <!-- 分组 2：画面方向 -->
+            <StackPanel Spacing="8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        Grid.Column="0"
+                        x:Uid="EditPage_InspectorTransformTitle"
+                        Style="{StaticResource StudioInspectorSectionHeaderStyle}" />
+                    <TextBlock
+                        Grid.Column="1"
+                        Text="{x:Bind ViewModel.DraftTransformSummaryText, Mode=OneWay}"
+                        Style="{StaticResource StudioInspectorCaptionTextStyle}"
+                        Typography.NumeralAlignment="Tabular"
+                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                        FontWeight="SemiBold"
+                        Visibility="{x:Bind ViewModel.HasTransformDraft, Mode=OneWay, Converter={StaticResource VisibilityConverter}}" />
+                </Grid>
+
+                <Border Style="{StaticResource StudioInspectorCardStyle}" Padding="8">
+                    <Grid ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <Button
+                            Grid.Column="0"
+                            x:Uid="EditPage_RotateLeftBtn"
+                            Style="{StaticResource StudioSoftButtonStyle}"
+                            Height="30"
+                            HorizontalAlignment="Stretch"
+                            Padding="0"
+                            Command="{x:Bind ViewModel.RotateLeftCommand}"
+                            IsEnabled="{x:Bind ViewModel.CanEditTransform, Mode=OneWay}">
+                            <ic:SymbolIcon Symbol="ArrowRotateCounterclockwise" FontSize="15" />
+                        </Button>
+
+                        <Button
+                            Grid.Column="1"
+                            x:Uid="EditPage_RotateRightBtn"
+                            Style="{StaticResource StudioSoftButtonStyle}"
+                            Height="30"
+                            HorizontalAlignment="Stretch"
+                            Padding="0"
+                            Command="{x:Bind ViewModel.RotateRightCommand}"
+                            IsEnabled="{x:Bind ViewModel.CanEditTransform, Mode=OneWay}">
+                            <ic:SymbolIcon Symbol="ArrowRotateClockwise" FontSize="15" />
+                        </Button>
+
+                        <Button
+                            Grid.Column="2"
+                            x:Uid="EditPage_FlipHorizontalIconBtn"
+                            Style="{StaticResource StudioSoftButtonStyle}"
+                            Height="30"
+                            HorizontalAlignment="Stretch"
+                            Padding="0"
+                            Command="{x:Bind ViewModel.ToggleFlipHorizontalCommand}"
+                            IsEnabled="{x:Bind ViewModel.CanEditTransform, Mode=OneWay}">
+                            <ic:SymbolIcon Symbol="FlipHorizontal" FontSize="15" />
+                        </Button>
+
+                        <Button
+                            Grid.Column="3"
+                            x:Uid="EditPage_ResetTransformBtn"
+                            Style="{StaticResource StudioGhostButtonStyle}"
+                            Height="30"
+                            HorizontalAlignment="Stretch"
+                            Padding="4,0"
+                            Command="{x:Bind ViewModel.ResetTransformCommand}"
+                            IsEnabled="{x:Bind ViewModel.HasTransformDraft, Mode=OneWay}" />
+                    </Grid>
+                </Border>
+            </StackPanel>
+
+            <!-- 分组 3：片段裁剪区间 -->
+            <StackPanel
+                Spacing="8"
+                Visibility="{x:Bind ViewModel.IsVideoRowVisible, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                <Grid MinHeight="22">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        Grid.Column="0"
+                        x:Uid="EditPage_InspectorTrimSectionTitle"
+                        Style="{StaticResource StudioInspectorSectionHeaderStyle}" />
+                    <Button
+                        Grid.Column="1"
+                        x:Uid="EditPage_TrimResetBtn"
+                        Style="{StaticResource StudioGhostButtonStyle}"
+                        Height="22"
+                        MinHeight="20"
+                        Padding="6,0"
+                        FontSize="11.5"
+                        Command="{x:Bind ViewModel.ResetTrimRangeCommand}"
+                        Visibility="{x:Bind ViewModel.HasTrimDraft, Mode=OneWay, Converter={StaticResource VisibilityConverter}}" />
+                </Grid>
+
+                <Border Style="{StaticResource StudioInspectorCardStyle}" Padding="12,10">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            Grid.Column="0"
+                            Text="{x:Bind ViewModel.TrimSummaryText, Mode=OneWay}"
+                            Style="{StaticResource StudioInspectorTabularValueStyle}" />
+                        <TextBlock
+                            Grid.Column="1"
+                            Text="{x:Bind ViewModel.TrimDurationText, Mode=OneWay}"
+                            Style="{StaticResource StudioInspectorTabularValueStyle}"
+                            FontWeight="SemiBold"
+                            TextAlignment="Right"
+                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                    </Grid>
+                </Border>
+            </StackPanel>
+
+            <!-- 分组 4：导出音频 -->
+            <StackPanel
+                Spacing="8"
+                Visibility="{x:Bind ViewModel.IsVideoRowVisible, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                <Grid MinHeight="22">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        Grid.Column="0"
+                        x:Uid="EditPage_InspectorAudio"
+                        Style="{StaticResource StudioInspectorSectionHeaderStyle}" />
+                    <TextBlock
+                        Grid.Column="1"
+                        Text="{x:Bind ViewModel.DraftVolumePercentText, Mode=OneWay}"
+                        Style="{StaticResource StudioInspectorTabularValueStyle}"
+                        FontWeight="SemiBold"
+                        TextAlignment="Right"
+                        Visibility="{x:Bind ViewModel.HasAudioTrack, Mode=OneWay, Converter={StaticResource VisibilityConverter}}" />
+                </Grid>
+
+                <Border Style="{StaticResource StudioInspectorCardStyle}" Padding="12,10">
+                    <Grid>
+                        <StackPanel
+                            Spacing="6"
+                            Visibility="{x:Bind ViewModel.HasAudioTrack, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <ic:SymbolIcon
+                                    Grid.Column="0"
+                                    Symbol="Speaker2"
+                                    FontSize="16"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    VerticalAlignment="Center" />
+                                <Slider
+                                    x:Name="ExportVolumeSlider"
+                                    Grid.Column="1"
+                                    Minimum="0"
+                                    Maximum="200"
+                                    Value="100"
+                                    StepFrequency="1"
+                                    SmallChange="5"
+                                    LargeChange="25"
+                                    SnapsTo="StepValues"
+                                    TickPlacement="None"
+                                    IsThumbToolTipEnabled="False"
+                                    IsEnabled="{x:Bind ViewModel.CanAdjustExportVolume, Mode=OneWay}"
+                                    VerticalAlignment="Center"
+                                    ValueChanged="OnExportVolumeSliderValueChanged"
+                                    PointerCaptureLost="OnExportVolumeSliderPointerCaptureLost"
+                                    KeyUp="OnExportVolumeSliderKeyUp"
+                                    LostFocus="OnExportVolumeSliderLostFocus" />
+                            </Grid>
+
+                            <CheckBox
+                                x:Uid="EditPage_InspectorRemoveTrack"
+                                FontSize="12"
+                                MinHeight="28"
+                                MinWidth="0"
+                                Padding="8,0,0,0"
+                                VerticalContentAlignment="Center"
+                                IsChecked="{x:Bind ViewModel.DraftRemoveAudio, Mode=TwoWay}"
+                                IsEnabled="{x:Bind ViewModel.CanEditExportAudio, Mode=OneWay}" />
+                        </StackPanel>
+
+                        <TextBlock
+                            x:Uid="EditPage_InspectorNoAudioTrackHint"
+                            Style="{StaticResource StudioInspectorMutedTextStyle}"
+                            Visibility="{x:Bind ViewModel.HasNoAudioNotice, Mode=OneWay, Converter={StaticResource VisibilityConverter}}" />
+                    </Grid>
+                </Border>
+            </StackPanel>
+
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

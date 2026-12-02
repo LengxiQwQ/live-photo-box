@@ -1663,9 +1663,13 @@ public sealed class SourceInspectorRoutingRegressionTests
         Assert.DoesNotContain("GetAppendedVideoLength", method, StringComparison.Ordinal);
         Assert.DoesNotContain("ReadMetadataTextSync", method, StringComparison.Ordinal);
 
+        string openPipelineSource = ReadProductionSource("LivePhotoBox.Core", "Services", "EditOpenPipeline.cs");
         Assert.DoesNotContain("FastMetadataReader", source, StringComparison.Ordinal);
-        Assert.Contains("ReadRebuiltResolutionsAsync", source, StringComparison.Ordinal);
-        Assert.Contains("facts.PrimaryImage", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("FastMetadataReader", openPipelineSource, StringComparison.Ordinal);
+        Assert.Contains("_openPipeline", source, StringComparison.Ordinal);
+        Assert.Contains("new SourceInspector()", openPipelineSource, StringComparison.Ordinal);
+        Assert.Contains("InspectAsync", openPipelineSource, StringComparison.Ordinal);
+        Assert.Contains("EditDocumentMapper.FromInspectedFacts", openPipelineSource, StringComparison.Ordinal);
         string previewBoundary = ExtractMethod(source,
             "private async Task UpdatePreviewForTimelineFrameAsync", "private async Task UpdatePreviewForTimelineFrameCoreAsync");
         Assert.Contains("catch (Exception ex)", previewBoundary, StringComparison.Ordinal);

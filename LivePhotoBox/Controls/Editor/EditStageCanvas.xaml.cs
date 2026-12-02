@@ -1,5 +1,7 @@
+using Symbol = FluentIcons.Common.Symbol;
 using LivePhotoBox.Services;
 using LivePhotoBox.ViewModels;
+using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -10,6 +12,7 @@ using System;
 using System.ComponentModel;
 using System.Globalization;
 using Windows.Foundation;
+using Windows.UI;
 
 namespace LivePhotoBox.Controls.Editor;
 
@@ -20,9 +23,6 @@ namespace LivePhotoBox.Controls.Editor;
 /// </summary>
 public sealed partial class EditStageCanvas : UserControl
 {
-    private const string MaximizeGlyph = "\uE740";
-    private const string RestoreGlyph = "\uE73F";
-
     private bool _isSubscribedToViewModel;
     private bool _isComparePointerHeld;
     private bool _isDragOverlayVisible;
@@ -80,7 +80,7 @@ public sealed partial class EditStageCanvas : UserControl
     /// <summary>同步最大化/还原按钮图标与提示文本。</summary>
     public void SetMaximizeState(bool isMaximized)
     {
-        MaximizeButtonIcon.Glyph = isMaximized ? RestoreGlyph : MaximizeGlyph;
+        MaximizeButtonIcon.Symbol = isMaximized ? Symbol.FullScreenMinimize : Symbol.FullScreenMaximize;
 
         string tooltipKey = isMaximized
             ? "EditPage_RestorePreviewTooltip"
@@ -168,6 +168,53 @@ public sealed partial class EditStageCanvas : UserControl
     private void OnActualThemeChanged(FrameworkElement sender, object args)
     {
         UpdateContextBadgeVisual();
+        StageBackdropCanvas.Invalidate();
+    }
+
+    private void StageBackdropCanvas_Draw(CanvasControl sender, CanvasDrawEventArgs args)
+    {
+        float width = (float)sender.ActualWidth;
+        float height = (float)sender.ActualHeight;
+        if (width <= 0 || height <= 0)
+            return;
+
+        bool isDark = ActualTheme == ElementTheme.Dark;
+        Color baseColor = isDark
+            ? Color.FromArgb(255, 18, 19, 22)
+            : Color.FromArgb(255, 234, 236, 239);
+        Color dotColor = isDark
+            ? Color.FromArgb(28, 255, 255, 255)
+            : Color.FromArgb(30, 0, 0, 0);
+        Color gridLineColor = isDark
+            ? Color.FromArgb(10, 255, 255, 255)
+            : Color.FromArgb(12, 0, 0, 0);
+
+        var ds = args.DrawingSession;
+        ds.Clear(baseColor);
+
+        // 24px 细微工程格线 + 交点圆点（兼顾暗房专业质感与透明背景识别度）
+        const float step = 24f;
+        for (float x = step * 0.5f; x < width; x += step)
+        {
+            float sx = MathF.Floor(x) + 0.5f;
+            ds.DrawLine(sx, 0f, sx, height, gridLineColor, 1f);
+        }
+
+        for (float y = step * 0.5f; y < height; y += step)
+        {
+            float sy = MathF.Floor(y) + 0.5f;
+            ds.DrawLine(0f, sy, width, sy, gridLineColor, 1f);
+        }
+
+        for (float y = step * 0.5f; y < height; y += step)
+        {
+            float sy = MathF.Floor(y) + 0.5f;
+            for (float x = step * 0.5f; x < width; x += step)
+            {
+                float sx = MathF.Floor(x) + 0.5f;
+                ds.FillCircle(sx, sy, 1.0f, dotColor);
+            }
+        }
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)

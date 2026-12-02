@@ -1,0 +1,127 @@
+<!-- 设置页系统与示例分区：通知与声音、示例内容 -->
+<UserControl
+    x:Class="LivePhotoBox.Controls.Settings.SettingsSystemSection"
+    x:Name="ControlRoot"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:toolkit="using:CommunityToolkit.WinUI.Controls"
+    mc:Ignorable="d">
+
+    <StackPanel Spacing="28">
+        <!-- ====================================================================== -->
+        <!--  通知与声音                                                            -->
+        <!-- ====================================================================== -->
+        <StackPanel Spacing="4">
+            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,6">
+                <FontIcon Glyph="&#xEA8F;" FontSize="18" Foreground="{ThemeResource SystemAccentColor}"/>
+                <TextBlock x:Uid="SettingsPage_Notifications_Header" FontSize="18" FontWeight="SemiBold" FontFamily="Microsoft YaHei UI"/>
+            </StackPanel>
+
+            <controls:SettingsCard FontFamily="Microsoft YaHei UI">
+                <controls:SettingsCard.Header>
+                    <TextBlock x:Uid="SettingsPage_NotificationFrequency_Label" FontFamily="Microsoft YaHei UI"/>
+                </controls:SettingsCard.Header>
+                <controls:SettingsCard.Description>
+                    <TextBlock x:Uid="SettingsPage_NotificationFrequency_Desc" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                </controls:SettingsCard.Description>
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE9E9;" FontSize="16"/>
+                </controls:SettingsCard.HeaderIcon>
+                <ComboBox x:Name="NotificationFrequencyComboBox"
+                          SelectedIndex="{x:Bind ViewModel.NotificationFrequencyIndex, Mode=TwoWay}"
+                          MinWidth="220"
+                          Loaded="NotificationComboBox_Loaded">
+                    <ComboBoxItem x:Uid="SettingsPage_NotifFreq_Always"/>
+                    <ComboBoxItem x:Uid="SettingsPage_NotifFreq_Over15"/>
+                    <ComboBoxItem x:Uid="SettingsPage_NotifFreq_Over30"/>
+                    <ComboBoxItem x:Uid="SettingsPage_NotifFreq_Over60"/>
+                    <ComboBoxItem x:Uid="SettingsPage_NotifFreq_Over120"/>
+                    <ComboBoxItem x:Uid="SettingsPage_NotifFreq_Over300"/>
+                    <ComboBoxItem x:Uid="SettingsPage_NotifFreq_Never"/>
+                </ComboBox>
+            </controls:SettingsCard>
+
+            <controls:SettingsCard FontFamily="Microsoft YaHei UI">
+                <controls:SettingsCard.Header>
+                    <TextBlock x:Uid="SettingsPage_NotificationSound_Label" FontFamily="Microsoft YaHei UI"/>
+                </controls:SettingsCard.Header>
+                <controls:SettingsCard.Description>
+                    <TextBlock x:Uid="SettingsPage_NotificationSound_Desc" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                </controls:SettingsCard.Description>
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE767;" FontSize="16"/>
+                </controls:SettingsCard.HeaderIcon>
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button Command="{x:Bind ViewModel.PreviewNotificationSoundCommand, Mode=OneWay}"
+                            Width="32" Height="32" Padding="0"
+                            VerticalAlignment="Center"
+                            x:Uid="SettingsPage_NotifSound_Preview">
+                        <FontIcon Glyph="&#xE767;" FontSize="16"/>
+                    </Button>
+                    <ComboBox x:Name="NotificationSoundComboBox"
+                              SelectedIndex="{x:Bind ViewModel.NotificationSoundIndex, Mode=TwoWay}"
+                              MinWidth="220"
+                              Loaded="NotificationComboBox_Loaded">
+                        <ComboBoxItem x:Uid="SettingsPage_NotifSound_Mail"/>
+                        <ComboBoxItem x:Uid="SettingsPage_NotifSound_Default"/>
+                        <ComboBoxItem x:Uid="SettingsPage_NotifSound_Reminder"/>
+                        <ComboBoxItem x:Uid="SettingsPage_NotifSound_IM"/>
+                        <ComboBoxItem x:Uid="SettingsPage_NotifSound_Alarm"/>
+                    </ComboBox>
+                </StackPanel>
+            </controls:SettingsCard>
+
+            <controls:SettingsCard FontFamily="Microsoft YaHei UI">
+                <controls:SettingsCard.Header>
+                    <TextBlock x:Uid="SettingsPage_BackgroundOnlyNotif_Label" FontFamily="Microsoft YaHei UI"/>
+                </controls:SettingsCard.Header>
+                <controls:SettingsCard.Description>
+                    <TextBlock x:Uid="SettingsPage_BackgroundOnlyNotif_Desc" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                </controls:SettingsCard.Description>
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xEC42;" FontSize="16"/>
+                </controls:SettingsCard.HeaderIcon>
+                <ToggleSwitch IsOn="{x:Bind ViewModel.IsBackgroundOnlyNotification, Mode=TwoWay}"
+                              x:Uid="Toggle_OnOff"/>
+            </controls:SettingsCard>
+        </StackPanel>
+
+        <!-- ====================================================================== -->
+        <!--  示例内容                                                             -->
+        <!-- ====================================================================== -->
+        <StackPanel x:Name="SampleContentRoot" Spacing="4">
+            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,6">
+                <FontIcon Glyph="&#xE8B9;" FontSize="18" Foreground="{ThemeResource SystemAccentColor}"/>
+                <TextBlock x:Uid="SettingsPage_SampleContent_Header"
+                           FontSize="18" FontWeight="SemiBold" FontFamily="Microsoft YaHei UI"/>
+            </StackPanel>
+
+            <controls:SettingsCard FontFamily="Microsoft YaHei UI">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE896;" FontSize="16"/>
+                </controls:SettingsCard.HeaderIcon>
+                <controls:SettingsCard.Description>
+                    <toolkit:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                        <Button Click="DownloadSamplePhotos_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE896;" FontSize="14"/>
+                                <TextBlock x:Uid="SettingsPage_SampleContent_DownloadButtonText"
+                                           FontSize="13" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Click="ClearLocalSamples_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE74D;" FontSize="14"/>
+                                <TextBlock x:Uid="SettingsPage_SampleContent_ClearButtonText"
+                                           FontSize="13" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                    </toolkit:WrapPanel>
+                </controls:SettingsCard.Description>
+            </controls:SettingsCard>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

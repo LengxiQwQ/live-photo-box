@@ -1,0 +1,140 @@
+<!-- BatchStatusFooter.xaml — 批处理页面共享底部状态栏（进度条 + 状态文本 + 统计圆点 + 耗时） -->
+<UserControl
+    x:Class="LivePhotoBox.Controls.Batch.BatchStatusFooter"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <Border Style="{StaticResource SurfaceCardStyle}"
+            Padding="14,5,14,6"
+            CornerRadius="{x:Bind FooterCornerRadius, Mode=OneWay}">
+        <Grid RowSpacing="4">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- 进度条区域：底层轨道线（始终可见）+ 上层填充（透明背景透出轨道） -->
+            <Rectangle Grid.Row="0" Height="4" VerticalAlignment="Center"
+                       Margin="0,4,0,4" RadiusX="2" RadiusY="2"
+                       Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
+                       HorizontalAlignment="Stretch"/>
+            <ProgressBar Grid.Row="0" Height="4" CornerRadius="2"
+                         Margin="0,4,0,4" VerticalAlignment="Center"
+                         Value="{x:Bind ProgressValue, Mode=OneWay}" Maximum="100"
+                         IsIndeterminate="{x:Bind IsIndeterminate, Mode=OneWay}"
+                         Foreground="{x:Bind ProgressBarState, Converter={StaticResource ProgressBarForegroundConverter}, Mode=OneWay}"
+                         Background="Transparent"
+                         BorderThickness="0" Padding="0" HorizontalAlignment="Stretch"/>
+
+            <!-- 状态文字（左）+ 统计圆点 + 耗时（右） -->
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <TextBlock Grid.Column="0"
+                           Style="{StaticResource StudioBadgeTextStyle}"
+                           FontSize="12" FontWeight="SemiBold"
+                           HorizontalAlignment="Left"
+                           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                           Text="{x:Bind StatusText, Mode=OneWay}"
+                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" Opacity="0.92"/>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <!-- 总计 -->
+                    <StackPanel Orientation="Horizontal" Spacing="3"
+                                Visibility="{x:Bind TotalVisible, Mode=OneWay}">
+                        <Border Width="7" Height="7" CornerRadius="4" Background="#888888" VerticalAlignment="Center"/>
+                        <TextBlock x:Uid="MergePage_FooterTotal"
+                                   Style="{StaticResource StudioBadgeTextStyle}"
+                                   FontSize="11"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock Text="{x:Bind TotalCount, Mode=OneWay}"
+                                   Style="{StaticResource StudioTabularCounterTextStyle}"
+                                   FontSize="11" Margin="1,0,0,0"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    </StackPanel>
+                    <!-- 成功 -->
+                    <StackPanel Orientation="Horizontal" Spacing="3"
+                                Visibility="{x:Bind SuccessVisible, Mode=OneWay}">
+                        <Border Width="7" Height="7" CornerRadius="4" Background="#10B981" VerticalAlignment="Center"/>
+                        <TextBlock x:Uid="MergePage_FooterSuccess"
+                                   Style="{StaticResource StudioBadgeTextStyle}"
+                                   FontSize="11"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock Text="{x:Bind SuccessCount, Mode=OneWay}"
+                                   Style="{StaticResource StudioTabularCounterTextStyle}"
+                                   FontSize="11" Margin="1,0,0,0"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    </StackPanel>
+                    <!-- 需确认（警告） -->
+                    <StackPanel Orientation="Horizontal" Spacing="3"
+                                Visibility="{x:Bind WarningVisible, Mode=OneWay}">
+                        <Border Width="7" Height="7" CornerRadius="4" Background="#F59E0B" VerticalAlignment="Center"/>
+                        <TextBlock x:Uid="Queue_WarningCountLabel"
+                                   Style="{StaticResource StudioBadgeTextStyle}"
+                                   FontSize="11"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock Text="{x:Bind WarningCount, Mode=OneWay}"
+                                   Style="{StaticResource StudioTabularCounterTextStyle}"
+                                   FontSize="11" Margin="1,0,0,0"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    </StackPanel>
+                    <!-- 失败 -->
+                    <StackPanel Orientation="Horizontal" Spacing="3"
+                                Visibility="{x:Bind FailedVisible, Mode=OneWay}">
+                        <Border Width="7" Height="7" CornerRadius="4" Background="#EF4444" VerticalAlignment="Center"/>
+                        <TextBlock x:Uid="MergePage_FooterFailed"
+                                   Style="{StaticResource StudioBadgeTextStyle}"
+                                   FontSize="11"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock Text="{x:Bind FailedCount, Mode=OneWay}"
+                                   Style="{StaticResource StudioTabularCounterTextStyle}"
+                                   FontSize="11" Margin="1,0,0,0"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    </StackPanel>
+                    <!-- 未处理 -->
+                    <StackPanel Orientation="Horizontal" Spacing="3"
+                                Visibility="{x:Bind UnprocessedVisible, Mode=OneWay}">
+                        <Border Width="7" Height="7" CornerRadius="4" Background="#F59E0B" VerticalAlignment="Center"/>
+                        <TextBlock x:Uid="MergePage_FooterUnprocessed"
+                                   Style="{StaticResource StudioBadgeTextStyle}"
+                                   FontSize="11"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock Text="{x:Bind PendingCount, Mode=OneWay}"
+                                   Style="{StaticResource StudioTabularCounterTextStyle}"
+                                   FontSize="11" Margin="1,0,0,0"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    </StackPanel>
+                    <!-- 已取消 -->
+                    <StackPanel Orientation="Horizontal" Spacing="3"
+                                Visibility="{x:Bind CancelledVisible, Mode=OneWay}">
+                        <Border Width="7" Height="7" CornerRadius="4" Background="#EF4444" VerticalAlignment="Center"/>
+                        <TextBlock x:Uid="MergePage_FooterCancelled"
+                                   Style="{StaticResource StudioBadgeTextStyle}"
+                                   FontSize="11"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock Text="{x:Bind CancelledCount, Mode=OneWay}"
+                                   Style="{StaticResource StudioTabularCounterTextStyle}"
+                                   FontSize="11" Margin="1,0,0,0"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    </StackPanel>
+                    <!-- 问题项入口按钮 -->
+                    <HyperlinkButton x:Uid="Queue_ViewIssues" Content="查看隔离和失败"
+                                     Command="{x:Bind ViewProblematicItemsCommand, Mode=OneWay}"
+                                     Padding="4,0" FontSize="11" VerticalAlignment="Center"
+                                     Visibility="{x:Bind ProblematicItemsActionVisible, Mode=OneWay}"/>
+                    <!-- 耗时 -->
+                    <TextBlock Style="{StaticResource StudioTabularCounterTextStyle}"
+                               FontSize="11"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                               Text="{x:Bind ElapsedTimeText, Mode=OneWay}"/>
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Border>
+</UserControl>

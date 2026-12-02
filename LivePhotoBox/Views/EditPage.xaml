@@ -2,7 +2,7 @@
     EditPage.xaml — 单张实况照片精修工作台（Live Photo Studio）
     纯原生 WinUI 3 + Mica + Win2D 解耦薄壳：
       Row 0: EditTopBar（44px 3 列顶栏 + 静默诊断小图标与 Flyout）
-      Row 1: EditStageCanvas（沉浸暗房画布） + EditInspectorPanel（284px 无框 3 Tab 检查器）
+      Row 1: EditStageCanvas（沉浸暗房画布） + 可拖拽比例分隔条 + EditInspectorPanel（可调宽 3 Tab 检查器）
       Row 2: EditTimelineControl（Win2D 纯桌面端单坐标系时间轴）
 -->
 <Page
@@ -32,11 +32,15 @@
                            CloseFileRequested="OnCloseFileRequested"
                            ToggleInspectorRequested="OnToggleInspectorRequested"/>
 
-        <!-- Row 1：暗房预览舞台 + 可折叠 284px 无框 3 Tab 检查器 -->
-        <Grid Grid.Row="1">
+        <!-- Row 1：暗房预览舞台 + 可拖拽比例分隔条 + 可折叠/自适应 3 Tab 检查器 -->
+        <Grid x:Name="WorkspaceContentGrid"
+              Grid.Row="1"
+              ColumnSpacing="0"
+              SizeChanged="WorkspaceContentGrid_SizeChanged">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" MinWidth="320"/>
-                <ColumnDefinition x:Name="InspectorColumn" Width="284"/>
+                <ColumnDefinition x:Name="StageColumn" Width="7*" MinWidth="340"/>
+                <ColumnDefinition x:Name="SplitterColumn" Width="Auto"/>
+                <ColumnDefinition x:Name="InspectorColumn" Width="3*" MinWidth="260" MaxWidth="640"/>
             </Grid.ColumnDefinitions>
 
             <editor:EditStageCanvas x:Name="StageCanvas"
@@ -49,8 +53,34 @@
                                     ZoomResetRequested="OnZoomResetRequested"
                                     MaximizeToggleRequested="OnMaximizeToggleRequested"/>
 
+            <!-- 可拖拽比例分隔条（窗口态与全屏态独立记忆比例，双击恢复默认） -->
+            <Grid x:Name="GridSplitterHost"
+                  Grid.Column="1"
+                  Width="6"
+                  Margin="-3,0,-3,0"
+                  Canvas.ZIndex="10"
+                  Background="Transparent"
+                  VerticalAlignment="Stretch"
+                  PointerPressed="Splitter_PointerPressed"
+                  PointerMoved="Splitter_PointerMoved"
+                  PointerReleased="Splitter_PointerReleased"
+                  PointerCaptureLost="Splitter_PointerCaptureLost"
+                  PointerEntered="Splitter_PointerEntered"
+                  PointerExited="Splitter_PointerExited"
+                  DoubleTapped="Splitter_DoubleTapped">
+                <Border x:Name="SplitterHoverIndicator"
+                        Width="2"
+                        CornerRadius="1"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Stretch"
+                        Background="{ThemeResource AccentFillColorDefaultBrush}"
+                        Opacity="0"
+                        IsHitTestVisible="False"/>
+            </Grid>
+
             <editor:EditInspectorPanel x:Name="InspectorPanel"
-                                       Grid.Column="1"
+                                       Grid.Column="2"
+                                       Canvas.ZIndex="12"
                                        HorizontalAlignment="Stretch"
                                        VerticalAlignment="Stretch"/>
         </Grid>
