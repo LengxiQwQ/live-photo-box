@@ -242,6 +242,8 @@ public partial class EditViewModel
         if (IsTimelinePlaying)
         {
             OnPropertyChanged(nameof(CanvasPreviewBadgeText));
+            OnPropertyChanged(nameof(FormattedCurrentTimecode));
+            NotifyTimelineVisualChanged();
         }
     }
 
@@ -336,6 +338,9 @@ public partial class EditViewModel
         OnPropertyChanged(nameof(HasTrimDraft));
         OnPropertyChanged(nameof(CanEditTrim));
         OnPropertyChanged(nameof(TrimSummaryText));
+        OnPropertyChanged(nameof(TrimDurationText));
+        OnPropertyChanged(nameof(FormattedCurrentTimecode));
+        OnPropertyChanged(nameof(FormattedTotalDuration));
         OnPropertyChanged(nameof(CanEditTimelineFrames));
         OnPropertyChanged(nameof(IsSelectedFrameDeleted));
         OnPropertyChanged(nameof(CanDeleteSelectedFrame));
@@ -345,6 +350,7 @@ public partial class EditViewModel
         OnPropertyChanged(nameof(CanEditSelectedFrameExternal));
         UpdateTimelineFrameTrimStates();
         SyncTimelineFrameEditsFromDraft();
+        NotifyTimelineVisualChanged();
     }
 
     private void ResetAudioWaveform()
@@ -1102,6 +1108,7 @@ public partial class EditViewModel
             _historyStack.Commit(CurrentDraft.WithAudio(CurrentDraft.VolumePercent, value));
         }
         OnPropertyChanged(nameof(CanAdjustExportVolume));
+        NotifyTimelineVisualChanged();
     }
 
     [ObservableProperty]
@@ -1121,6 +1128,44 @@ public partial class EditViewModel
 
     [ObservableProperty]
     private bool _isQuickDiagnosticRepairRunning;
+
+    partial void OnIsDiagnosticInfoBarVisibleChanged(bool value) => NotifyDiagnosticBadgeChanged();
+    partial void OnDiagnosticInfoBarSeverityChanged(InfoBarSeverity value) => NotifyDiagnosticBadgeChanged();
+    partial void OnDiagnosticInfoBarTitleChanged(string value) => OnPropertyChanged(nameof(DiagnosticNoticeTitle));
+    partial void OnDiagnosticInfoBarMessageChanged(string value) => OnPropertyChanged(nameof(DiagnosticNoticeMessage));
+
+    private void NotifyDiagnosticBadgeChanged()
+    {
+        OnPropertyChanged(nameof(HasDiagnosticNotice));
+        OnPropertyChanged(nameof(IsDiagnosticWarning));
+        OnPropertyChanged(nameof(IsDiagnosticSuccess));
+        OnPropertyChanged(nameof(IsDiagnosticError));
+        OnPropertyChanged(nameof(DiagnosticBadgeShortLabel));
+    }
+
+    /// <summary>顶栏静默诊断小徽标是否显示（替代原压在画布上的大黄条 InfoBar）</summary>
+    public bool HasDiagnosticNotice => HasDocument && IsDiagnosticInfoBarVisible;
+    public bool IsDiagnosticWarning => HasDiagnosticNotice && DiagnosticInfoBarSeverity == InfoBarSeverity.Warning;
+    public bool IsDiagnosticSuccess => HasDiagnosticNotice && DiagnosticInfoBarSeverity == InfoBarSeverity.Success;
+    public bool IsDiagnosticError => HasDiagnosticNotice && DiagnosticInfoBarSeverity == InfoBarSeverity.Error;
+    public string DiagnosticNoticeTitle => DiagnosticInfoBarTitle;
+    public string DiagnosticNoticeMessage => DiagnosticInfoBarMessage;
+
+    /// <summary>顶栏静默诊断小徽标简短文案（4 字左右，不喧宾夺主）</summary>
+    public string DiagnosticBadgeShortLabel => DiagnosticInfoBarSeverity switch
+    {
+        InfoBarSeverity.Success => GetLocalizedOrFallback("EditPage_DiagnosticBadgeRepaired", "已修复"),
+        InfoBarSeverity.Error => GetLocalizedOrFallback("EditPage_DiagnosticBadgeFailed", "修复失败"),
+        _ => GetLocalizedOrFallback("EditPage_DiagnosticBadgeNotice", "兼容提示")
+    };
+
+    private static string GetLocalizedOrFallback(string key, string fallback)
+    {
+        string text = ResourceService.GetString(key);
+        return string.IsNullOrWhiteSpace(text) || string.Equals(text, key, StringComparison.Ordinal)
+            ? fallback
+            : text;
+    }
 
     public int DraftRotationDegrees => CurrentDraft.RotationDegrees;
 
@@ -1237,7 +1282,18 @@ public partial class EditViewModel
             if (total <= 0) return "--";
             double startSec = EffectiveTrimStartUs / 1_000_000.0;
             double endSec = EffectiveTrimEndUs / 1_000_000.0;
-            return $"{startSec:F2}s – {endSec:F2}s";
+            return $"{startSec:F2}s → {endSec:F2}s";
+        }
+    }
+
+    public string TrimDurationText
+    {
+        get
+        {
+            long total = TotalDurationUs;
+            if (total <= 0) return "--";
+            double durSec = Math.Max(0L, EffectiveTrimEndUs - EffectiveTrimStartUs) / 1_000_000.0;
+            return $"{durSec:F2}s";
         }
     }
 
@@ -1258,7 +1314,9 @@ public partial class EditViewModel
         OnPropertyChanged(nameof(EffectiveTrimEndUs));
         OnPropertyChanged(nameof(HasTrimDraft));
         OnPropertyChanged(nameof(TrimSummaryText));
+        OnPropertyChanged(nameof(TrimDurationText));
         UpdateTimelineFrameTrimStates();
+        NotifyTimelineVisualChanged();
     }
 
     public void CommitTrimRangeUs(long? startUs, long? endUs)
@@ -1350,6 +1408,7 @@ public partial class EditViewModel
         _previewVolumePercent = clamped;
         OnPropertyChanged(nameof(DraftVolumePercent));
         OnPropertyChanged(nameof(DraftVolumePercentText));
+        NotifyTimelineVisualChanged();
     }
 
     public void CommitExportVolumePercent(int percent)
@@ -1357,6 +1416,7 @@ public partial class EditViewModel
         int clamped = Math.Clamp(percent, 0, 200);
         _previewVolumePercent = null;
         _historyStack.Commit(CurrentDraft.WithAudio(clamped, DraftRemoveAudio));
+        NotifyTimelineVisualChanged();
     }
 
     [RelayCommand]

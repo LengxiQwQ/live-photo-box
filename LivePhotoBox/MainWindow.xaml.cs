@@ -311,8 +311,6 @@ namespace LivePhotoBox
             ViewModel.Settings.PropertyChanged += OnSettingsPropertyChanged;
             ViewModel.Settings.PropertyChanged += OnSettingsHistoryVisibilityChanged;
             ViewModel.RequestNavigateToPage += OnRequestNavigateToPage;
-            // 编辑页左侧目录扫描：IsScanning 变化时刷新任务栏（无处理时显示动画条）
-            ViewModel.Edit.PropertyChanged += OnEditViewModelPropertyChanged;
 
             // 应用初始化配置
             UpdateTheme();
@@ -398,7 +396,6 @@ namespace LivePhotoBox
             ViewModel.Settings.PropertyChanged -= OnSettingsPropertyChanged;
             ViewModel.Settings.PropertyChanged -= OnSettingsHistoryVisibilityChanged;
             ViewModel.RequestNavigateToPage -= OnRequestNavigateToPage;
-            ViewModel.Edit.PropertyChanged -= OnEditViewModelPropertyChanged;
             _acrylicDebounceCts?.Cancel();
             _successFlashCts?.Cancel();
             AppWindow.Hide();
@@ -452,16 +449,6 @@ namespace LivePhotoBox
                 case nameof(AppViewModel.IsAnyWorkPageProcessing):
                     UpdateTaskbarProgress();
                     break;
-            }
-        }
-
-        // 响应 EditViewModel 属性变更：左侧目录扫描开始/结束时刷新任务栏。
-        private void OnEditViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
-        {
-            if (_isShuttingDown || ApplicationShutdown.IsClosing) return;
-            if (e.PropertyName == nameof(EditViewModel.IsScanning))
-            {
-                UpdateTaskbarProgress();
             }
         }
 
@@ -1094,19 +1081,6 @@ namespace LivePhotoBox
                 {
                     _scanStartTimes.Remove(vm);
                 }
-            }
-
-            var edit = ViewModel.Edit;
-            if (edit.IsScanning)
-            {
-                if (!_scanStartTimes.ContainsKey(edit))
-                {
-                    _scanStartTimes[edit] = DateTime.UtcNow;
-                }
-            }
-            else
-            {
-                _scanStartTimes.Remove(edit);
             }
         }
 

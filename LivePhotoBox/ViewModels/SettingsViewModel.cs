@@ -555,24 +555,6 @@ namespace LivePhotoBox.ViewModels
 
         #endregion
 
-        #region KeyPhoto Timeline Settings
-
-        /// <summary>
-        /// 关键帧时间轴模式：0 = 经典 ListView（原有），1 = 胶片模式（固定选中框 + 逐帧步进）。
-        /// 设置在设置页面调整，KeyPhotoPage 读取后分别激活对应模式。
-        /// </summary>
-        [ObservableProperty]
-        private int _timelineModeIndex;
-
-        partial void OnTimelineModeIndexChanged(int value)
-        {
-            if (_isInitializing) return;
-            AppSettingsService.SetValue(nameof(TimelineModeIndex), value);
-            LogService.Info($"Timeline mode changed to: {(value == 0 ? "Classic ListView" : "Filmstrip")}", LogSource.Settings);
-        }
-
-        #endregion
-
         #region Debug / Test Tools
 
         // 修复页面扫描时加载视频缩略图（默认关 = 不加载）
@@ -702,7 +684,6 @@ namespace LivePhotoBox.ViewModels
             IsDragDropAutoPairEnabled = AppSettingsService.GetValue(nameof(IsDragDropAutoPairEnabled), false);
             IsOutputPreserveSubfolderStructure = AppSettingsService.GetValue(nameof(IsOutputPreserveSubfolderStructure), true);
             ThumbnailProviderIndex = AppSettingsService.GetValue(nameof(ThumbnailProviderIndex), 0);
-            TimelineModeIndex = AppSettingsService.GetValue(nameof(TimelineModeIndex), 1);
             IsRememberWindowLayout = AppSettingsService.GetValue(nameof(IsRememberWindowLayout), true);
             NotificationFrequencyIndex = AppSettingsService.GetValue(nameof(NotificationFrequencyIndex), 0);
             NotificationSoundIndex = AppSettingsService.GetValue(nameof(NotificationSoundIndex), 0);

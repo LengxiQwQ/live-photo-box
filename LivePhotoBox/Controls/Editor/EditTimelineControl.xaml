@@ -1,0 +1,426 @@
+<UserControl
+    x:Class="LivePhotoBox.Controls.Editor.EditTimelineControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:ic="using:FluentIcons.WinUI"
+    xmlns:canvas="using:Microsoft.Graphics.Canvas.UI.Xaml"
+    mc:Ignorable="d"
+    IsTabStop="False">
+
+    <Border
+        Background="{ThemeResource StudioDockBackgroundBrush}"
+        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+        BorderThickness="0,1,0,0">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="36" />
+                <RowDefinition Height="1" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!--  可选单帧外部编辑监听紧凑横幅  -->
+            <Border
+                x:Name="ExternalFrameEditBanner"
+                Grid.Row="0"
+                Padding="12,3"
+                MinHeight="28"
+                Background="{ThemeResource StudioAccentSoftBackgroundBrush}"
+                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                BorderThickness="0,0,0,1"
+                Visibility="{x:Bind ViewModel.IsSingleFrameExternalEditing, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <ic:SymbolIcon
+                        Grid.Column="0"
+                        Symbol="ImageEdit"
+                        FontSize="13"
+                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                        VerticalAlignment="Center" />
+
+                    <TextBlock
+                        Grid.Column="1"
+                        Text="{x:Bind ViewModel.SingleFrameExternalEditStatusText, Mode=OneWay}"
+                        Style="{StaticResource StudioCaptionTextStyle}"
+                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                        VerticalAlignment="Center" />
+
+                    <StackPanel
+                        Grid.Column="2"
+                        Orientation="Horizontal"
+                        Spacing="4"
+                        VerticalAlignment="Center">
+                        <Button
+                            x:Uid="EditPage_ExternalEditSyncNowBtn"
+                            Style="{StaticResource StudioGhostButtonStyle}"
+                            Height="22"
+                            FontSize="11"
+                            Padding="8,0"
+                            Command="{x:Bind ViewModel.SyncExternalFrameNowCommand}" />
+                        <Button
+                            x:Uid="EditPage_ExternalEditStopBtn"
+                            Style="{StaticResource StudioGhostButtonStyle}"
+                            Height="22"
+                            FontSize="11"
+                            Padding="8,0"
+                            Command="{x:Bind ViewModel.StopExternalFrameEditCommand}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!--  36px 桌面端精简播控与帧操作顶栏  -->
+            <Grid
+                Grid.Row="1"
+                Height="36"
+                Padding="12,0"
+                ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!--  左侧：等宽时间码 + 帧序号/FPS + 加载环 + 时间轴缩放  -->
+                <StackPanel
+                    Grid.Column="0"
+                    Orientation="Horizontal"
+                    Spacing="6"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <TextBlock
+                            Text="{x:Bind ViewModel.FormattedCurrentTimecode, Mode=OneWay}"
+                            Style="{StaticResource StudioTabularTimecodeStyle}" />
+                        <TextBlock
+                            Text="/"
+                            Style="{StaticResource StudioTabularCaptionStyle}"
+                            Opacity="0.55" />
+                        <TextBlock
+                            Text="{x:Bind ViewModel.FormattedTotalDuration, Mode=OneWay}"
+                            Style="{StaticResource StudioTabularCaptionStyle}" />
+                    </StackPanel>
+
+                    <Border
+                        Style="{StaticResource StudioVerticalDividerStyle}"
+                        Visibility="{x:Bind ViewModel.CurrentFramePositionText, Mode=OneWay, Converter={StaticResource StringNotEmptyConverter}}" />
+
+                    <StackPanel
+                        Orientation="Horizontal"
+                        Spacing="5"
+                        VerticalAlignment="Center"
+                        Visibility="{x:Bind ViewModel.CurrentFramePositionText, Mode=OneWay, Converter={StaticResource StringNotEmptyConverter}}">
+                        <TextBlock
+                            Text="{x:Bind ViewModel.CurrentFramePositionText, Mode=OneWay}"
+                            Style="{StaticResource StudioCaptionTextStyle}" />
+                        <TextBlock
+                            Text="·"
+                            Style="{StaticResource StudioMutedTextStyle}"
+                            Visibility="{x:Bind ViewModel.FpsDisplayText, Mode=OneWay, Converter={StaticResource StringNotEmptyConverter}}" />
+                        <TextBlock
+                            Text="{x:Bind ViewModel.FpsDisplayText, Mode=OneWay}"
+                            Style="{StaticResource StudioMutedTextStyle}"
+                            Visibility="{x:Bind ViewModel.FpsDisplayText, Mode=OneWay, Converter={StaticResource StringNotEmptyConverter}}" />
+                    </StackPanel>
+
+                    <ProgressRing
+                        Width="14"
+                        Height="14"
+                        IsActive="{x:Bind ViewModel.IsTimelineLoading, Mode=OneWay}"
+                        Opacity="{x:Bind ViewModel.TimelineLoadingOpacity, Mode=OneWay}"
+                        VerticalAlignment="Center" />
+
+                    <Border
+                        Style="{StaticResource StudioVerticalDividerStyle}"
+                        Margin="2,0"
+                        Visibility="{x:Bind ViewModel.HasTimelineFrames, Mode=OneWay, Converter={StaticResource VisibilityConverter}}" />
+
+                    <StackPanel
+                        Orientation="Horizontal"
+                        Spacing="1"
+                        VerticalAlignment="Center"
+                        Visibility="{x:Bind ViewModel.HasTimelineFrames, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                        <Button
+                            x:Name="ZoomOutButton"
+                            Style="{StaticResource StudioGhostIconButtonStyle}"
+                            Width="24"
+                            Height="24"
+                            Click="ZoomOutButton_Click">
+                            <ic:SymbolIcon Symbol="ZoomOut" FontSize="13" />
+                        </Button>
+                        <Button
+                            x:Name="ZoomResetButton"
+                            Style="{StaticResource StudioGhostButtonStyle}"
+                            Height="24"
+                            Padding="6,0"
+                            Click="ZoomResetButton_Click">
+                            <TextBlock
+                                x:Name="ZoomResetText"
+                                Text="100%"
+                                Style="{StaticResource StudioTabularCaptionStyle}" />
+                        </Button>
+                        <Button
+                            x:Name="ZoomInButton"
+                            Style="{StaticResource StudioGhostIconButtonStyle}"
+                            Width="24"
+                            Height="24"
+                            Click="ZoomInButton_Click">
+                            <ic:SymbolIcon Symbol="ZoomIn" FontSize="13" />
+                        </Button>
+                    </StackPanel>
+                </StackPanel>
+
+                <!--  居中：逐帧步进 / 播放暂停 / 试听静音 / 循环开关  -->
+                <StackPanel
+                    Grid.Column="1"
+                    Orientation="Horizontal"
+                    Spacing="3"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+                    <Button
+                        x:Name="PrevFrameButton"
+                        x:Uid="EditPage_TimelinePreviousFrame"
+                        Style="{StaticResource StudioGhostIconButtonStyle}"
+                        IsEnabled="{x:Bind ViewModel.CanNavigatePreviousFrame, Mode=OneWay}"
+                        Click="PrevFrameButton_Click">
+                        <ic:SymbolIcon Symbol="PreviousFrame" FontSize="15" />
+                    </Button>
+
+                    <Button
+                        x:Name="PlayPauseButton"
+                        x:Uid="EditPage_TimelinePlay"
+                        Style="{StaticResource StudioSoftIconButtonStyle}"
+                        IsEnabled="{x:Bind ViewModel.CanPlayLivePhoto, Mode=OneWay}"
+                        Click="PlayPauseButton_Click">
+                        <ic:SymbolIcon x:Name="PlayPauseIcon" Symbol="Play" FontSize="14" />
+                    </Button>
+
+                    <Button
+                        x:Name="NextFrameButton"
+                        x:Uid="EditPage_TimelineNextFrame"
+                        Style="{StaticResource StudioGhostIconButtonStyle}"
+                        IsEnabled="{x:Bind ViewModel.CanNavigateNextFrame, Mode=OneWay}"
+                        Click="NextFrameButton_Click">
+                        <ic:SymbolIcon Symbol="NextFrame" FontSize="15" />
+                    </Button>
+
+                    <Border Style="{StaticResource StudioVerticalDividerStyle}" />
+
+                    <Button
+                        x:Name="PreviewMuteButton"
+                        x:Uid="EditPage_TimelinePreviewMute"
+                        Style="{StaticResource StudioGhostIconButtonStyle}"
+                        IsEnabled="{x:Bind ViewModel.CanPlayLivePhoto, Mode=OneWay}"
+                        Click="PreviewMuteButton_Click">
+                        <ic:SymbolIcon x:Name="PreviewMuteIcon" Symbol="Speaker2" FontSize="15" />
+                    </Button>
+
+                    <Button
+                        x:Name="LoopToggleButton"
+                        x:Uid="EditPage_TimelineLoop"
+                        Style="{StaticResource StudioGhostIconButtonStyle}"
+                        IsEnabled="{x:Bind ViewModel.CanPlayLivePhoto, Mode=OneWay}"
+                        Click="LoopToggleButton_Click">
+                        <ic:SymbolIcon x:Name="LoopToggleIcon" Symbol="ArrowRepeatAll" FontSize="15" />
+                    </Button>
+                </StackPanel>
+
+                <!--  右侧：设为封面 / 入出点裁剪 / 删帧恢复 / 插帧与外部单帧编辑菜单  -->
+                <StackPanel
+                    Grid.Column="2"
+                    Orientation="Horizontal"
+                    Spacing="4"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Center">
+                    <Button
+                        x:Name="SetCoverButton"
+                        x:Uid="EditPage_TimelineSetAsCover"
+                        Style="{StaticResource StudioSoftButtonStyle}"
+                        Command="{x:Bind ViewModel.MarkSelectedFrameAsCoverCommand}"
+                        IsEnabled="{x:Bind ViewModel.CanMarkSelectedFrameAsCover, Mode=OneWay}">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <ic:SymbolIcon Symbol="Star" FontSize="13" />
+                            <TextBlock
+                                x:Uid="EditPage_TimelineSetAsCoverLabel"
+                                FontSize="12"
+                                VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Border Style="{StaticResource StudioVerticalDividerStyle}" />
+
+                    <Button
+                        x:Name="SetTrimStartButton"
+                        Style="{StaticResource StudioGhostIconButtonStyle}"
+                        Command="{x:Bind ViewModel.SetTrimStartAtCurrentFrameCommand}"
+                        IsEnabled="{x:Bind ViewModel.CanEditTrim, Mode=OneWay}">
+                        <TextBlock
+                            Text="["
+                            FontSize="13"
+                            FontWeight="SemiBold"
+                            VerticalAlignment="Center"
+                            HorizontalAlignment="Center" />
+                    </Button>
+
+                    <Button
+                        x:Name="SetTrimEndButton"
+                        Style="{StaticResource StudioGhostIconButtonStyle}"
+                        Command="{x:Bind ViewModel.SetTrimEndAtCurrentFrameCommand}"
+                        IsEnabled="{x:Bind ViewModel.CanEditTrim, Mode=OneWay}">
+                        <TextBlock
+                            Text="]"
+                            FontSize="13"
+                            FontWeight="SemiBold"
+                            VerticalAlignment="Center"
+                            HorizontalAlignment="Center" />
+                    </Button>
+
+                    <Button
+                        x:Name="DeleteRestoreFrameButton"
+                        Style="{StaticResource StudioGhostIconButtonStyle}"
+                        Command="{x:Bind ViewModel.ToggleDeleteFrameCommand}"
+                        IsEnabled="{x:Bind ViewModel.CanDeleteSelectedFrame, Mode=OneWay}"
+                        ToolTipService.ToolTip="{x:Bind ViewModel.DeleteSelectedFrameButtonLabel, Mode=OneWay}">
+                        <ic:SymbolIcon x:Name="DeleteRestoreFrameIcon" Symbol="Delete" FontSize="15" />
+                    </Button>
+
+                    <Button
+                        x:Name="FrameActionsMenuButton"
+                        x:Uid="EditPage_TimelineInsertFrame"
+                        Style="{StaticResource StudioGhostIconButtonStyle}"
+                        IsEnabled="{x:Bind ViewModel.CanEditTimelineFrames, Mode=OneWay}">
+                        <ic:SymbolIcon Symbol="MoreHorizontal" FontSize="15" />
+                        <Button.Flyout>
+                            <MenuFlyout x:Name="FrameActionsFlyout" Placement="TopEdgeAlignedRight" Opening="FrameActionsFlyout_Opening">
+                                <MenuFlyoutItem
+                                    x:Name="FlyoutInsertFreezeItem"
+                                    x:Uid="EditPage_TimelineInsertFreezeFrame"
+                                    Command="{x:Bind ViewModel.InsertFreezeFrameAfterFrameCommand}"
+                                    IsEnabled="{x:Bind ViewModel.CanEditTimelineFrames, Mode=OneWay}">
+                                    <MenuFlyoutItem.Icon>
+                                        <ic:SymbolIcon Symbol="Pin" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem
+                                    x:Name="FlyoutInsertExternalItem"
+                                    x:Uid="EditPage_TimelineInsertExternalImage"
+                                    Command="{x:Bind ViewModel.InsertExternalImageAfterFrameCommand}"
+                                    IsEnabled="{x:Bind ViewModel.CanEditTimelineFrames, Mode=OneWay}">
+                                    <MenuFlyoutItem.Icon>
+                                        <ic:SymbolIcon Symbol="ImageAdd" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem
+                                    x:Name="FlyoutClearInsertedItem"
+                                    x:Uid="EditPage_TimelineClearInsertedFrames"
+                                    Command="{x:Bind ViewModel.ClearInsertedFramesAfterFrameCommand}"
+                                    IsEnabled="{x:Bind ViewModel.HasSelectedFrameInsertedFrames, Mode=OneWay}">
+                                    <MenuFlyoutItem.Icon>
+                                        <ic:SymbolIcon Symbol="DismissCircle" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutSeparator />
+                                <MenuFlyoutItem
+                                    x:Name="FlyoutEditExternalItem"
+                                    x:Uid="EditPage_TimelineEditFrameExternal"
+                                    Command="{x:Bind ViewModel.EditFrameInExternalAppCommand}"
+                                    IsEnabled="{x:Bind ViewModel.CanEditSelectedFrameExternal, Mode=OneWay}">
+                                    <MenuFlyoutItem.Icon>
+                                        <ic:SymbolIcon Symbol="ImageEdit" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem
+                                    x:Name="FlyoutRevertExternalItem"
+                                    x:Uid="EditPage_TimelineRevertFrameExternal"
+                                    Command="{x:Bind ViewModel.RevertExternalFrameEditCommand}"
+                                    IsEnabled="{x:Bind ViewModel.IsSelectedFrameExternallyEdited, Mode=OneWay}">
+                                    <MenuFlyoutItem.Icon>
+                                        <ic:SymbolIcon Symbol="ArrowHookUpLeft" />
+                                    </MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                            </MenuFlyout>
+                        </Button.Flyout>
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <!--  极细分割线  -->
+            <Border Grid.Row="2" Style="{StaticResource StudioHairlineDividerStyle}" Opacity="0.7" />
+
+            <!--  Win2D 高精度时间轴轨道区 + 空态提示  -->
+            <Grid
+                x:Name="TrackHostGrid"
+                Grid.Row="3"
+                MinHeight="104"
+                Background="{ThemeResource StudioTimelineTrackBackgroundBrush}">
+
+                <ScrollViewer
+                    x:Name="TimelineScrollViewer"
+                    HorizontalScrollBarVisibility="Auto"
+                    VerticalScrollBarVisibility="Disabled"
+                    HorizontalScrollMode="Enabled"
+                    VerticalScrollMode="Disabled"
+                    ZoomMode="Disabled"
+                    SizeChanged="TimelineScrollViewer_SizeChanged"
+                    ViewChanged="TimelineScrollViewer_ViewChanged">
+                    <canvas:CanvasControl
+                        x:Name="TimelineCanvas"
+                        Height="102"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Top"
+                        CreateResources="TimelineCanvas_CreateResources"
+                        Draw="TimelineCanvas_Draw"
+                        PointerPressed="TimelineCanvas_PointerPressed"
+                        PointerMoved="TimelineCanvas_PointerMoved"
+                        PointerReleased="TimelineCanvas_PointerReleased"
+                        PointerCaptureLost="TimelineCanvas_PointerCaptureLost"
+                        PointerExited="TimelineCanvas_PointerExited"
+                        PointerWheelChanged="TimelineCanvas_PointerWheelChanged"
+                        RightTapped="TimelineCanvas_RightTapped" />
+                </ScrollViewer>
+
+                <!--  底部右侧悬停帧号与时间码浮层读数  -->
+                <Border
+                    x:Name="HoverReadoutPill"
+                    Style="{StaticResource StudioFloatingPillStyle}"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Bottom"
+                    Margin="0,0,10,6"
+                    Padding="7,2"
+                    CornerRadius="4"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed">
+                    <TextBlock
+                        x:Name="HoverReadoutText"
+                        Style="{StaticResource StudioTabularCaptionStyle}"
+                        FontSize="10" />
+                </Border>
+
+                <!--  非实况照片空态提示  -->
+                <StackPanel
+                    x:Name="EmptyStateContainer"
+                    Orientation="Horizontal"
+                    Spacing="8"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed">
+                    <ic:SymbolIcon
+                        Symbol="Filmstrip"
+                        FontSize="16"
+                        Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    <TextBlock
+                        x:Uid="EditPage_TimelineEmptyHint"
+                        Style="{StaticResource StudioMutedTextStyle}"
+                        FontSize="12" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Border>
+</UserControl>

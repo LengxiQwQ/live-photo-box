@@ -78,9 +78,7 @@ internal static class ApplicationShutdown
             catch (Exception error) { HadCleanupFailure = true; LogService.Error("Shutdown cancellation callback failed.", error); }
             Trace("cancel.end.drain.begin");
             await Work.WaitForIdleAsync();
-            Trace("drain.end.thumbnails.begin");
-            await ThumbnailScheduler.StopAsync();
-            Trace("thumbnails.end.vm.begin");
+            Trace("drain.end.vm.begin");
             if (App.MainWindow is MainWindow main)
             {
                 main.ViewModel.Cleanup();

@@ -216,6 +216,7 @@
 				<_XamlOutputs Include="$(OutDir)*.pri" />
 				<!-- appsettings.json 是运行时生成，不随构建发布 -->
 				<_XamlDirs Include="$(OutDir)Controls\**\*" />
+				<_XamlDirs Include="$(OutDir)Styles\**\*" />
 				<_XamlDirs Include="$(OutDir)Views\**\*" />
 			</ItemGroup>
 			<Copy SourceFiles="@(_XamlOutputs)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />

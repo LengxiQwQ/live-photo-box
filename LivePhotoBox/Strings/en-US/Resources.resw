@@ -4844,4 +4844,32 @@ Inputs: {1}
   <data name="EditPage_SaveCopyInProgress" xml:space="preserve"><value>Saving copy…</value></data>
   <data name="EditPage_SaveCopyComplete" xml:space="preserve"><value>Copy saved</value></data>
   <data name="EditPage_SaveCopyFailed" xml:space="preserve"><value>Failed to save copy</value></data>
+  <data name="EditPage_OpenFilesLabel.Text" xml:space="preserve"><value>Open</value></data>
+  <data name="EditPage_OpenFilesBtn.ToolTipService.ToolTip" xml:space="preserve"><value>Open Live Photo or paired files (Ctrl+O)</value></data>
+  <data name="EditPage_BadgeDualFile" xml:space="preserve"><value>Dual-file</value></data>
+  <data name="EditPage_BadgeSingleFile" xml:space="preserve"><value>Single-file</value></data>
+  <data name="EditPage_DiagnosticBadgeNotice" xml:space="preserve"><value>Notice</value></data>
+  <data name="EditPage_DiagnosticBadgeRepaired" xml:space="preserve"><value>Repaired</value></data>
+  <data name="EditPage_DiagnosticBadgeFailed" xml:space="preserve"><value>Failed</value></data>
+  <data name="EditPage_DiagnosticFlyoutSubtitle.Text" xml:space="preserve"><value>Asset metadata advisory only; does not affect app stability</value></data>
+  <data name="EditPage_DiagnosticDismissBtn.Content" xml:space="preserve"><value>Dismiss</value></data>
+  <data name="EditPage_InspectorTab_Info.Content" xml:space="preserve"><value>Info</value></data>
+  <data name="EditPage_InspectorTab_Output.Content" xml:space="preserve"><value>Output</value></data>
+  <data name="EditPage_InspectorTrimSectionTitle.Text" xml:space="preserve"><value>Trim Range</value></data>
+  <data name="EditPage_InspectorGoOutputBtn.Content" xml:space="preserve"><value>Settings</value></data>
+  <data name="EditPage_InspectorDateTimeFlyoutHint.Text" xml:space="preserve"><value>Click Apply below to record capture time changes into draft</value></data>
+  <data name="EditPage_TimelineSetInBtn.ToolTipService.ToolTip" xml:space="preserve"><value>Set trim start at current frame (I)</value></data>
+  <data name="EditPage_TimelineSetOutBtn.ToolTipService.ToolTip" xml:space="preserve"><value>Set trim end at current frame (O)</value></data>
+  <data name="EditPage_TimelineZoomInBtn.ToolTipService.ToolTip" xml:space="preserve"><value>Zoom in timeline (Ctrl+Wheel)</value></data>
+  <data name="EditPage_TimelineZoomOutBtn.ToolTipService.ToolTip" xml:space="preserve"><value>Zoom out timeline (Ctrl+Wheel)</value></data>
+  <data name="EditPage_TimelineHoverHint" xml:space="preserve"><value>Click/drag to scrub · Drag [ ] brackets to trim · Right-click frame for actions</value></data>
+  <data name="EditPage_InspectorTransformTitle.Text" xml:space="preserve"><value>Orientation</value></data>
+  <data name="EditPage_InspectorInfoPhotoLabel.Text" xml:space="preserve"><value>Still</value></data>
+  <data name="EditPage_InspectorInfoVideoLabel.Text" xml:space="preserve"><value>Video</value></data>
+  <data name="EditPage_InspectorInfoTimelineLabel.Text" xml:space="preserve"><value>Motion</value></data>
+  <data name="EditPage_InspectorInfoPairingLabel.Text" xml:space="preserve"><value>Pairing</value></data>
+  <data name="EditPage_InspectorDraftSummaryTitle.Text" xml:space="preserve"><value>Pending Draft Changes</value></data>
+  <data name="EditPage_UnsavedDraftTitle" xml:space="preserve"><value>Unsaved Draft Changes</value></data>
+  <data name="EditPage_UnsavedDraftMessage" xml:space="preserve"><value>The current photo has unsaved draft edits. Continuing will discard these in-memory changes without modifying your original file. Continue?</value></data>
+  <data name="EditPage_UnsavedDraftDiscardBtn" xml:space="preserve"><value>Discard &amp; Continue</value></data>
 </root>

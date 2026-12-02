@@ -4886,4 +4886,32 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
   <data name="EditPage_SaveCopyInProgress" xml:space="preserve"><value>正在保存副本…</value></data>
   <data name="EditPage_SaveCopyComplete" xml:space="preserve"><value>副本已保存</value></data>
   <data name="EditPage_SaveCopyFailed" xml:space="preserve"><value>保存副本失败</value></data>
+  <data name="EditPage_OpenFilesLabel.Text" xml:space="preserve"><value>打开文件</value></data>
+  <data name="EditPage_OpenFilesBtn.ToolTipService.ToolTip" xml:space="preserve"><value>打开实况照片或双文件 (Ctrl+O)</value></data>
+  <data name="EditPage_BadgeDualFile" xml:space="preserve"><value>双文件</value></data>
+  <data name="EditPage_BadgeSingleFile" xml:space="preserve"><value>单文件</value></data>
+  <data name="EditPage_DiagnosticBadgeNotice" xml:space="preserve"><value>兼容提示</value></data>
+  <data name="EditPage_DiagnosticBadgeRepaired" xml:space="preserve"><value>已修复</value></data>
+  <data name="EditPage_DiagnosticBadgeFailed" xml:space="preserve"><value>修复失败</value></data>
+  <data name="EditPage_DiagnosticFlyoutSubtitle.Text" xml:space="preserve"><value>仅提醒当前素材元数据状态，不影响软件运行</value></data>
+  <data name="EditPage_DiagnosticDismissBtn.Content" xml:space="preserve"><value>忽略</value></data>
+  <data name="EditPage_InspectorTab_Info.Content" xml:space="preserve"><value>信息</value></data>
+  <data name="EditPage_InspectorTab_Output.Content" xml:space="preserve"><value>输出</value></data>
+  <data name="EditPage_InspectorTrimSectionTitle.Text" xml:space="preserve"><value>片段裁剪区间</value></data>
+  <data name="EditPage_InspectorGoOutputBtn.Content" xml:space="preserve"><value>设置</value></data>
+  <data name="EditPage_InspectorDateTimeFlyoutHint.Text" xml:space="preserve"><value>修改拍摄时间后点击下方“应用属性修改”写入草稿</value></data>
+  <data name="EditPage_TimelineSetInBtn.ToolTipService.ToolTip" xml:space="preserve"><value>设当前帧为裁剪入点 (I)</value></data>
+  <data name="EditPage_TimelineSetOutBtn.ToolTipService.ToolTip" xml:space="preserve"><value>设当前帧为裁剪出点 (O)</value></data>
+  <data name="EditPage_TimelineZoomInBtn.ToolTipService.ToolTip" xml:space="preserve"><value>放大时间轴 (Ctrl+滚轮)</value></data>
+  <data name="EditPage_TimelineZoomOutBtn.ToolTipService.ToolTip" xml:space="preserve"><value>缩小时间轴 (Ctrl+滚轮)</value></data>
+  <data name="EditPage_TimelineHoverHint" xml:space="preserve"><value>左键点击/拖放精确定位 · 拖动左右 [ ] 细柄裁剪 · 右键帧呼出菜单</value></data>
+  <data name="EditPage_InspectorTransformTitle.Text" xml:space="preserve"><value>画面方向</value></data>
+  <data name="EditPage_InspectorInfoPhotoLabel.Text" xml:space="preserve"><value>静图</value></data>
+  <data name="EditPage_InspectorInfoVideoLabel.Text" xml:space="preserve"><value>视频</value></data>
+  <data name="EditPage_InspectorInfoTimelineLabel.Text" xml:space="preserve"><value>动态</value></data>
+  <data name="EditPage_InspectorInfoPairingLabel.Text" xml:space="preserve"><value>配对</value></data>
+  <data name="EditPage_InspectorDraftSummaryTitle.Text" xml:space="preserve"><value>待保存更改摘要</value></data>
+  <data name="EditPage_UnsavedDraftTitle" xml:space="preserve"><value>存在未保存的编辑草稿</value></data>
+  <data name="EditPage_UnsavedDraftMessage" xml:space="preserve"><value>当前照片有尚未保存副本的修改，继续操作将丢弃这些内存草稿（原文件不会被改动）。是否继续？</value></data>
+  <data name="EditPage_UnsavedDraftDiscardBtn" xml:space="preserve"><value>丢弃并继续</value></data>
 </root>
