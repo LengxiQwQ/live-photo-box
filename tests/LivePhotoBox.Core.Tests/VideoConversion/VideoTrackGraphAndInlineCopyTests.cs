@@ -301,12 +301,10 @@ public sealed class P9R8NativeInlineSceneCopyTests
             Assert.Equal(NativeResult.Ok,bestEffortResult);Assert.Equal(0U,bestEffortProof.ProofKind);Assert.Equal(0U,bestEffortProof.ProofFlags);
             Assert.True(File.Exists(output) && new FileInfo(output).Length > 0);
         }
-        else
+        else if(defect=="valid")
         {
-        var request=new NativeVideoPreservationRequestV1{StructSize=16,ApiVersion=1,Policy=1};
-        var result=NativeMethods.TranscodeVideoV4(context.Handle,input,output,targetContainer:2,targetCodec:1,crf:23,in request,ref diagnostic,ref proof);
-        if(defect=="valid")
-        {
+            var request=new NativeVideoPreservationRequestV1{StructSize=16,ApiVersion=1,Policy=1};
+            var result=NativeMethods.TranscodeVideoV4(context.Handle,input,output,targetContainer:2,targetCodec:1,crf:23,in request,ref diagnostic,ref proof);
             Assert.Equal(NativeResult.Ok,result);Assert.Equal(1U,proof.ProofKind);Assert.Equal(1U,proof.ProofFlags);
             Assert.Equal((ulong)b.Length,proof.SourceLength);Assert.Equal((ulong)new FileInfo(output).Length,proof.OutputLength);
             Assert.Equal(Hash(b),ProofHash(proof,true));Assert.Equal(Hash(File.ReadAllBytes(output)),ProofHash(proof,false));
@@ -327,9 +325,26 @@ public sealed class P9R8NativeInlineSceneCopyTests
         }
         else
         {
+            // Strict (Policy=0) rejects malformed inline scene metadata; BestEffort (Policy=1) falls back to transcode with ProofKind==0.
+            var strictRequest=new NativeVideoPreservationRequestV1{StructSize=16,ApiVersion=1,Policy=0};
+            var result=NativeMethods.TranscodeVideoV4(context.Handle,input,output,targetContainer:2,targetCodec:1,crf:23,in strictRequest,ref diagnostic,ref proof);
             Assert.NotEqual(NativeResult.Ok,result);Assert.Equal(0U,proof.ProofKind);Assert.Equal(0U,proof.ProofFlags);Assert.Equal(0U,proof.Metadata.Status);
             Assert.False(File.Exists(output));Assert.Equal(input,Assert.Single(Directory.GetFiles(folder.Path)));
-        }
+
+            var bestEffortRequest=new NativeVideoPreservationRequestV1{StructSize=16,ApiVersion=1,Policy=1};
+            var bestEffortProof=new NativeVideoPreservationResultV2{StructSize=192,ApiVersion=2,ProofKind=1,ProofFlags=1};
+            var bestEffortResult=NativeMethods.TranscodeVideoV4(context.Handle,input,output,targetContainer:2,targetCodec:1,crf:23,in bestEffortRequest,ref diagnostic,ref bestEffortProof);
+            if(defect=="implicit")
+            {
+                // 盒长度 size=0 破坏了内部 ISOBMFF 盒边界导致解封装失败，BestEffort 同样应诚实报错。
+                Assert.NotEqual(NativeResult.Ok,bestEffortResult);Assert.Equal(0U,bestEffortProof.ProofKind);Assert.Equal(0U,bestEffortProof.ProofFlags);
+                Assert.False(File.Exists(output));
+            }
+            else
+            {
+                Assert.Equal(NativeResult.Ok,bestEffortResult);Assert.Equal(0U,bestEffortProof.ProofKind);Assert.Equal(0U,bestEffortProof.ProofFlags);
+                Assert.True(File.Exists(output) && new FileInfo(output).Length > 0);
+            }
         }
         Assert.Equal(b,File.ReadAllBytes(input));Assert.Equal(originalHash,Hash(File.ReadAllBytes(original)));
     }
@@ -424,12 +439,10 @@ public sealed class P9R8NativeInlineTransformCopyTests
             Assert.Equal(NativeResult.Ok,bestEffortResult);Assert.Equal(0U,bestEffortProof.ProofKind);Assert.Equal(0U,bestEffortProof.ProofFlags);
             Assert.True(File.Exists(output) && new FileInfo(output).Length > 0);
         }
-        else
+        else if(defect=="valid")
         {
-        var request=new NativeVideoPreservationRequestV1{StructSize=16,ApiVersion=1,Policy=1};
-        var result=NativeMethods.TranscodeVideoV4(context.Handle,input,output,targetContainer:2,targetCodec:1,crf:23,in request,ref diagnostic,ref proof);
-        if(defect=="valid")
-        {
+            var request=new NativeVideoPreservationRequestV1{StructSize=16,ApiVersion=1,Policy=1};
+            var result=NativeMethods.TranscodeVideoV4(context.Handle,input,output,targetContainer:2,targetCodec:1,crf:23,in request,ref diagnostic,ref proof);
             Assert.Equal(NativeResult.Ok,result);Assert.Equal(1U,proof.ProofKind);Assert.Equal(1U,proof.ProofFlags);
             Assert.Equal((ulong)b.Length,proof.SourceLength);Assert.Equal((ulong)new FileInfo(output).Length,proof.OutputLength);
             Assert.Equal(Hash(b),ProofHash(proof,true));Assert.Equal(Hash(File.ReadAllBytes(output)),ProofHash(proof,false));
@@ -437,10 +450,27 @@ public sealed class P9R8NativeInlineTransformCopyTests
         }
         else
         {
+            // Strict (Policy=0) rejects malformed inline transform metadata; BestEffort (Policy=1) falls back to transcode with ProofKind==0.
+            var strictRequest=new NativeVideoPreservationRequestV1{StructSize=16,ApiVersion=1,Policy=0};
+            var result=NativeMethods.TranscodeVideoV4(context.Handle,input,output,targetContainer:2,targetCodec:1,crf:23,in strictRequest,ref diagnostic,ref proof);
             Assert.NotEqual(NativeResult.Ok,result);Assert.Equal(0U,proof.ProofKind);Assert.Equal(0U,proof.ProofFlags);Assert.Equal(0U,proof.Metadata.Status);
             var error=Record.Exception(()=>context.ThrowIfFailed(result));Assert.NotNull(error);Assert.Contains("movie static metadata",error.Message);
             Assert.False(File.Exists(output));Assert.Equal(input,Assert.Single(Directory.GetFiles(folder.Path)));
-        }
+
+            var bestEffortRequest=new NativeVideoPreservationRequestV1{StructSize=16,ApiVersion=1,Policy=1};
+            var bestEffortProof=new NativeVideoPreservationResultV2{StructSize=192,ApiVersion=2,ProofKind=1,ProofFlags=1};
+            var bestEffortResult=NativeMethods.TranscodeVideoV4(context.Handle,input,output,targetContainer:2,targetCodec:1,crf:23,in bestEffortRequest,ref diagnostic,ref bestEffortProof);
+            if(defect is "implicit-url" or "implicit-mett")
+            {
+                // 盒长度 size=0 破坏了内部 ISOBMFF 盒边界导致解封装失败，BestEffort 同样应诚实报错。
+                Assert.NotEqual(NativeResult.Ok,bestEffortResult);Assert.Equal(0U,bestEffortProof.ProofKind);Assert.Equal(0U,bestEffortProof.ProofFlags);
+                Assert.False(File.Exists(output));
+            }
+            else
+            {
+                Assert.Equal(NativeResult.Ok,bestEffortResult);Assert.Equal(0U,bestEffortProof.ProofKind);Assert.Equal(0U,bestEffortProof.ProofFlags);
+                Assert.True(File.Exists(output) && new FileInfo(output).Length > 0);
+            }
         }
         Assert.Equal(b,File.ReadAllBytes(input));Assert.Equal(sourceHash,Hash(File.ReadAllBytes(original)));
     }
@@ -545,12 +575,10 @@ public sealed class P9R8NativeTimedOpaqueCopyTests
             Assert.Equal(NativeResult.Ok,bestEffortResult);Assert.Equal(0U,bestEffortProof.ProofKind);Assert.Equal(0U,bestEffortProof.ProofFlags);
             Assert.True(File.Exists(output) && new FileInfo(output).Length > 0);
         }
-        else
+        else if(defect=="valid")
         {
-        var request=new NativeVideoPreservationRequestV1{StructSize=16,ApiVersion=1,Policy=1};
-        var result=NativeMethods.TranscodeVideoV4(context.Handle,input,output,targetContainer:2,targetCodec:1,crf:23,in request,ref diagnostic,ref proof);
-        if(defect=="valid")
-        {
+            var request=new NativeVideoPreservationRequestV1{StructSize=16,ApiVersion=1,Policy=1};
+            var result=NativeMethods.TranscodeVideoV4(context.Handle,input,output,targetContainer:2,targetCodec:1,crf:23,in request,ref diagnostic,ref proof);
             Assert.Equal(NativeResult.Ok,result);Assert.Equal(1U,proof.ProofKind);Assert.Equal(1U,proof.ProofFlags);
             Assert.Equal((ulong)b.Length,proof.SourceLength);Assert.Equal((ulong)new FileInfo(output).Length,proof.OutputLength);
             Assert.Equal(Hash(b),ProofHash(proof,true));Assert.Equal(Hash(File.ReadAllBytes(output)),ProofHash(proof,false));
@@ -558,9 +586,26 @@ public sealed class P9R8NativeTimedOpaqueCopyTests
         }
         else
         {
+            // Strict (Policy=0) rejects incomplete timed metadata track graph; BestEffort (Policy=1) falls back to transcode with ProofKind==0.
+            var strictRequest=new NativeVideoPreservationRequestV1{StructSize=16,ApiVersion=1,Policy=0};
+            var result=NativeMethods.TranscodeVideoV4(context.Handle,input,output,targetContainer:2,targetCodec:1,crf:23,in strictRequest,ref diagnostic,ref proof);
             Assert.NotEqual(NativeResult.Ok,result);Assert.Equal(0U,proof.ProofKind);Assert.Equal(0U,proof.ProofFlags);Assert.Equal(0U,proof.Metadata.Status);
             Assert.False(File.Exists(output));Assert.Equal(input,Assert.Single(Directory.GetFiles(folder.Path)));
-        }
+
+            var bestEffortRequest=new NativeVideoPreservationRequestV1{StructSize=16,ApiVersion=1,Policy=1};
+            var bestEffortProof=new NativeVideoPreservationResultV2{StructSize=192,ApiVersion=2,ProofKind=1,ProofFlags=1};
+            var bestEffortResult=NativeMethods.TranscodeVideoV4(context.Handle,input,output,targetContainer:2,targetCodec:1,crf:23,in bestEffortRequest,ref diagnostic,ref bestEffortProof);
+            if(defect is "implicit-url" or "implicit-mett")
+            {
+                // 盒长度 size=0 破坏了内部 ISOBMFF 盒边界导致解封装失败，BestEffort 同样应诚实报错。
+                Assert.NotEqual(NativeResult.Ok,bestEffortResult);Assert.Equal(0U,bestEffortProof.ProofKind);Assert.Equal(0U,bestEffortProof.ProofFlags);
+                Assert.False(File.Exists(output));
+            }
+            else
+            {
+                Assert.Equal(NativeResult.Ok,bestEffortResult);Assert.Equal(0U,bestEffortProof.ProofKind);Assert.Equal(0U,bestEffortProof.ProofFlags);
+                Assert.True(File.Exists(output) && new FileInfo(output).Length > 0);
+            }
         }
         Assert.Equal(b,File.ReadAllBytes(input));Assert.Equal(sourceHash,Hash(File.ReadAllBytes(original)));
     }

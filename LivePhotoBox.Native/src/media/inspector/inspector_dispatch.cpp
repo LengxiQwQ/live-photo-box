@@ -965,14 +965,57 @@ lpb_result inspect_source(
             set_inspection_status(context,LPB_INSPECTION_FAILURE_AMBIGUOUS,LPB_INSPECTION_STAGE_PAIRING);
             return LPB_RESULT_INVALID_ARGUMENT;
         }
-        if (jpeg_end != primary_size&&!retained_mpf_nonlive) {
-            set_error(context, single_vivo_id.empty()
-                ? "JPEG contains unexplained trailing bytes; source protocol is ambiguous."
-                : "vivo legacy image marker has no matching video identifier; pairing is ambiguous.");
-            set_inspection_status(context, LPB_INSPECTION_FAILURE_AMBIGUOUS,
-                LPB_INSPECTION_STAGE_PAIRING,
-                single_vivo_id.empty() ? 0 : LPB_CAPABILITY_VIVO_LEGACY);
-            return LPB_RESULT_INVALID_ARGUMENT;
+        if (jpeg_end != primary_size && !retained_mpf_nonlive) {
+            if (!single_vivo_id.empty()) {
+                // 确实携带了旧版 vivo 配对标记但缺失配对视频，保留原有的配对缺失提示以供扫描/修复识别。
+                set_error(context, "vivo legacy image marker has no matching video identifier; pairing is ambiguous.");
+                set_inspection_status(context, LPB_INSPECTION_FAILURE_AMBIGUOUS,
+                    LPB_INSPECTION_STAGE_PAIRING, LPB_CAPABILITY_VIVO_LEGACY);
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
+            // 区分普通 JPEG 的无害填充/软件尾字节 与 疑似损坏/未认领的实况协议尾块（MP4/SEF/Huawei/XMP）。
+            const std::span<const uint8_t> tail(
+                primary_data.data() + static_cast<size_t>(jpeg_end),
+                static_cast<size_t>(primary_size - jpeg_end));
+            const auto tail_contains = [&](std::string_view needle) {
+                if (tail.size() < needle.size()) return false;
+                const auto* p = reinterpret_cast<const char*>(tail.data());
+                return std::string_view(p, tail.size()).find(needle) != std::string_view::npos;
+            };
+            const bool tail_is_pure_padding = std::all_of(tail.begin(), tail.end(), [](uint8_t b) {
+                return b == 0x00 || b == 0xFF || b == ' ' || b == '\t' || b == '\r' || b == '\n';
+            });
+            const std::span<const uint8_t> head(primary_data.data(), static_cast<size_t>(jpeg_end));
+            const auto head_contains = [&](std::string_view needle) {
+                if (head.size() < needle.size()) return false;
+                const auto* p = reinterpret_cast<const char*>(head.data());
+                return std::string_view(p, head.size()).find(needle) != std::string_view::npos;
+            };
+            const bool header_claims_unrecognized_motion_photo =
+                !tail_is_pure_padding &&
+                head_contains("<x:xmpmeta") &&
+                (head_contains("MotionPhoto") || head_contains("MicroVideo"));
+            const bool looks_like_unclaimed_protocol_tail =
+                header_claims_unrecognized_motion_photo ||
+                tail_contains("ftyp") || tail_contains("SEFH") || tail_contains("SEFT") ||
+                tail_contains("MotionPhoto_Data") || tail_contains("LIVE_") ||
+                tail_contains("<x:xmpmeta") || tail_contains("GCamera:") ||
+                tail_contains("MicroVideo") || tail_contains("MotionPhoto");
+            if (looks_like_unclaimed_protocol_tail) {
+                set_error(context, "JPEG contains unexplained protocol-like trailing bytes; source protocol is ambiguous.");
+                set_inspection_status(context, LPB_INSPECTION_FAILURE_AMBIGUOUS,
+                    LPB_INSPECTION_STAGE_PAIRING, 0);
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
+            // 宽进严出：微信/QQ/相机/修图软件保存的普通 JPEG 常在 EOI (FF D9) 后附带少量无害填充或非协议尾字节，
+            // 直接安全截断到 jpeg_end 按普通静态照片接纳，绝不拒收用户照片。
+            out_facts->protocol = LPB_SOURCE_PROTOCOL_NON_LIVE;
+            out_facts->primary_image.is_present = 1;
+            out_facts->primary_image.file_range.offset = 0;
+            out_facts->primary_image.file_range.length = jpeg_end;
+            out_facts->protocol_tail_range.offset = 0;
+            out_facts->protocol_tail_range.length = 0;
+            return LPB_RESULT_OK;
         }
         out_facts->protocol = LPB_SOURCE_PROTOCOL_NON_LIVE;
         out_facts->primary_image.is_present = 1;

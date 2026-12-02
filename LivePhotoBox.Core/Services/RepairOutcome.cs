@@ -50,11 +50,6 @@ public static partial class LivePhotoRepairService
             result = new("failed", ex.Message);
         }
         var cleanupFailures = cleanupScope.Failures;
-        var paths = new[] { result.Image, result.Video }.Where(path => path is not null).Select(path => path!).ToArray();
-        string isolationRoot = GetIsolationDirectory(outputDirectory);
-        bool alreadyIsolated = paths.Length > 0 && paths.All(path => Path.GetFullPath(path).StartsWith(
-            Path.GetFullPath(isolationRoot) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
-        if (alreadyIsolated) result = result with { IsolationDirectory = isolationRoot };
         if (cleanupFailures.Count > 0)
         {
             var messages = cleanupFailures.ToList();
@@ -110,8 +105,7 @@ public static partial class LivePhotoRepairService
             if (path == null) return;
             bool copy = member == "copied" || result.Status == "copied" ||
                 (result.Actions.Length != 0 && result.Actions.All(x => x.State is "not_selected" or "not_needed" or "not_completed"));
-            outputs.Add(new(role, System.IO.Path.GetFullPath(path), (result.Status == "warning" || result.IsolationDirectory is not null)
-                ? copy ? "isolated_copy" : "isolated_repaired" : copy ? "copy" : "repaired"));
+            outputs.Add(new(role, System.IO.Path.GetFullPath(path), copy ? "copy" : "repaired"));
         }
         Add("image", result.Image, result.ImageStatus); Add("video", result.Video, result.VideoStatus);
         return outputs.ToArray();

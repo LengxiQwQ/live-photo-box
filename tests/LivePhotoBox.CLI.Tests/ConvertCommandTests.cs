@@ -46,7 +46,7 @@ public sealed class ConvertExpectedResultTests
     [Theory]
     [InlineData(".jpg")]
     [InlineData(".mp4")]
-    public async Task ReadableCorruptSource_IsCopiedUnchangedToIsolation_WithoutExceptions(string extension)
+    public async Task ReadableCorruptSource_ReturnsErrorWithoutQuarantineCopy_WithoutExceptions(string extension)
     {
         string dir = CliTestHost.CreateTempDir("lpb-convert-corrupt-");
         try
@@ -58,13 +58,11 @@ public sealed class ConvertExpectedResultTests
             string output = Path.Combine(outputDir, "converted" + extension);
             var (result, exceptions) = await RunObservedAsync(source, "-o", output);
 
-            Assert.Equal(2, result.ExitCode);
+            Assert.Equal(1, result.ExitCode);
             Assert.Empty(exceptions);
             Assert.False(File.Exists(output));
-            string[] files = Directory.GetFiles(outputDir, "*", SearchOption.AllDirectories);
-            string isolated = Assert.Single(files);
-            Assert.Contains("Quarantine", isolated, StringComparison.OrdinalIgnoreCase);
-            Assert.Equal(SHA256.HashData(bytes), SHA256.HashData(File.ReadAllBytes(isolated)));
+            Assert.Empty(Directory.Exists(outputDir) ? Directory.GetFiles(outputDir, "*", SearchOption.AllDirectories) : []);
+            Assert.Equal(SHA256.HashData(bytes), SHA256.HashData(File.ReadAllBytes(source)));
         }
         finally { Directory.Delete(dir, recursive: true); }
     }

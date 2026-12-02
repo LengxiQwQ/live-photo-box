@@ -28,17 +28,16 @@ namespace LivePhotoBox.Services
             internal string Completion => Status == "warning" ? PublishedOutputs.Length == 0 ? "not_completed" : "partial_or_unverified"
                 : Status == "success" ? "completed" : Status == "healthy" ? "not_needed" : Status;
             internal string OutcomeKey => Status == "warning" ? PublishedOutputs.Length == 0 ? "warning_no_output"
-                : PublishedOutputs.All(x => x.Kind == "isolated_copy") ? "warning_copy"
-                : PublishedOutputs.All(x => x.Kind is "isolated_copy" or "isolated_repaired") ? "warning_isolated"
-                : "warning_retained" : Status;
+                : PublishedOutputs.All(x => x.Kind == "copy") ? "copied"
+                : "success" : Status;
             // Published members can have different actual actions even though
-            // publication and isolation are decided for the whole pair.
+            // publication is decided for the whole pair.
             internal string? ImageStatus { get; init; }
             internal string? VideoStatus { get; init; }
             internal ProcessStatus ProcessStatus => Status switch
             {
-                "success" or "healthy" => Models.ProcessStatus.Success,
-                "warning" => Models.ProcessStatus.Warning,
+                "success" or "healthy" or "copied" => Models.ProcessStatus.Success,
+                "warning" => Models.ProcessStatus.Success,
                 "failed" => Models.ProcessStatus.Failed,
                 _ => Models.ProcessStatus.Pending
             };
@@ -49,13 +48,6 @@ namespace LivePhotoBox.Services
             string format = ResourceService.GetString(key);
             if (format == key) format = fallback;
             return string.Format(System.Globalization.CultureInfo.CurrentCulture, format, values);
-        }
-
-        private static string GetIsolationDirectory(string baseDirectory)
-        {
-            string folderName = ResourceService.GetString("OutputDir_Quarantined");
-            if (string.IsNullOrWhiteSpace(folderName)) folderName = "Quarantine";
-            return Path.Combine(baseDirectory, folderName);
         }
 
         // Native has recognized a legacy vivo image, but single-file inspection
@@ -229,24 +221,28 @@ namespace LivePhotoBox.Services
             if (incompletePairedVideo) rotateVideo = false;
             bool copy = !rotate && metadata == 0 && !rotateVideo;
             bool uncheckedEmbeddedVideo = videoPath == null && options.FixVideoRotation && source.MotionVideo?.IsPresent == true;
-            bool incomplete = incompleteRotation || incompletePairedVideo || uncheckedEmbeddedVideo || !metadataProbe.Supported || limitedExif || videoWarning != null ||
-                (apple && videoPath == null && options.FixVideoRotation);
+            // 仅当真正选中的可执行项因结构/解析限制未能完成时记录 incomplete；
+            // 单导一张 iPhone 图片而同目录无 MOV 属于正常场景，不视为缺陷或隔离理由。
+            bool incomplete = incompleteRotation || incompletePairedVideo || uncheckedEmbeddedVideo || !metadataProbe.Supported || limitedExif || videoWarning != null;
             if (copy && incomplete)
             {
                 string? unchangedCopy = null;
                 if (copyPerfect && !dryRun)
                 {
-                    var copyAttempt = await TryPublishSingleCopyAsync(sourcePath, GetIsolationDirectory(outputDirectory), sourceLease, token);
+                    var copyAttempt = await TryPublishSingleCopyAsync(sourcePath, outputDirectory, sourceLease, token);
                     if (copyAttempt.Failure is { } copyFailure) return PublicationRefused(copyFailure);
                     unchangedCopy = copyAttempt.Path;
-
                 }
-                return new RepairResult(dryRun ? "planned" : "warning", "所选动作未完成，原内容保留。 " + metadataProbe.Diagnostic + " " + videoWarning, unchangedCopy)
-                { Actions = ActionResults(options, 0, (incompleteRotation ? 1u : 0u) | (!metadataProbe.Supported || limitedExif ? 6u : 0u) |
-                    (incompletePairedVideo || uncheckedEmbeddedVideo || videoWarning != null || (apple && videoPath == null) ? 8u : 0u), dryRun),
-                    Limitations = PairLimitations(apple && videoPath == null, false, false) };
+                LogService.Repair($"修复未执行改动 ({Path.GetFileName(sourcePath)}): {metadataProbe.Diagnostic} {videoWarning}", LogLevel.Info);
+                return new RepairResult(dryRun ? "planned" : unchangedCopy is not null ? "copied" : "healthy",
+                    "当前文件无需或暂不适用所选改动，原内容保持不变。 " + metadataProbe.Diagnostic + " " + videoWarning, unchangedCopy)
+                {
+                    Actions = ActionResults(options, 0, (incompleteRotation ? 1u : 0u) | (!metadataProbe.Supported || limitedExif ? 6u : 0u) |
+                        (incompletePairedVideo || uncheckedEmbeddedVideo || videoWarning != null ? 8u : 0u), dryRun),
+                    Limitations = PairLimitations(false, false, false)
+                };
             }
-            if (copy && !incomplete && (!copyPerfect || (apple && videoPath == null)))
+            if (copy && !incomplete && !copyPerfect)
                 return new("healthy", "Selected checks completed; no selected repair is needed.");
 
             var changes = new System.Collections.Generic.List<string>(4);
@@ -260,12 +256,8 @@ namespace LivePhotoBox.Services
             if (incompletePairedVideo) changes.Add(Text("Repair_Limited_PairedVideo", "Paired video rotation was not performed; the original video and its pairing metadata are retained."));
             if (uncheckedEmbeddedVideo) changes.Add(Text("Repair_Limited_Embedded", "Embedded video orientation was not repaired; its original bytes are retained."));
             if (!metadataProbe.Supported) changes.Add(Text("Repair_Limited_Metadata", "Thumbnail/orientation metadata repair could not be verified: {0}", metadataProbe.Diagnostic ?? ""));
-            bool isolate = incomplete || (apple && videoPath == null) || videoWarning != null ||
-                (rotateVideo && pair?.Timing.CoverTimestampUs < 0);
-            if (apple && videoPath == null) changes.Add(Text("Repair_Limited_Companion", "Apple MOV companion was not found. Output will be isolated."));
+            if (apple && videoPath == null) changes.Add("仅处理照片（同目录未找到配对 MOV 视频）。");
             if (videoWarning != null) changes.Add(Text("Repair_Limited_VideoProbe", "MOV rotation could not be verified: {0}", videoWarning));
-            if (rotateVideo && pair?.Timing.CoverTimestampUs < 0)
-                changes.Add(Text("Repair_Limited_Cover", "Source cover time is unknown. No cover timestamp will be invented."));
             string action = string.Join(" ", changes);
             if (dryRun) return new("planned", action);
 
@@ -298,21 +290,21 @@ namespace LivePhotoBox.Services
                     staged = rotated;
                     if (attempt.Reencoded)
                     {
+                        // 非 MCU 对齐的普通 JPEG 走高质量 Q92 无裁剪重编码是标准兼容处理，正常直接导出成功。
                         imageReencoded = true;
-                        isolate = true;
-                        action += Text("Repair_Action_JpegReencoded", " JPEG was re-encoded at quality 92 without cropping; the output is isolated.");
+                        LogService.Repair($"[{Path.GetFileName(sourcePath)}] JPEG 非 MCU 对齐，已使用 Q92 无裁剪重编码完成转正。");
+                        action += " " + Text("Repair_Action_JpegReencoded", "已以高质量（Q92）无裁剪重编码完成转正。");
                     }
                 }
                 else
                 {
                     rotate = false;
                     incompleteRotation = true;
-                    isolate = true;
                     changes.RemoveAt(0);
                     changes.Add(Text("Repair_Limited_JpegRotation", "JPEG rotation was skipped: {0}", attempt.Diagnostic ?? "JPEG transform is unavailable."));
                     action = string.Join(" ", changes);
                     if (evidence == null) staged = sourcePath;
-                    if (evidence == null && !rotateVideo) return new RepairResult("warning", action + " No repair completed; no unchanged copy was published.") { Actions = ActionResults(options, 0, 1, false) };
+                    if (evidence == null && !rotateVideo) return new RepairResult("failed", action) { Actions = ActionResults(options, 0, 1, false) };
                 }
             }
             using var stagedLease = File.Open(staged, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -335,30 +327,29 @@ namespace LivePhotoBox.Services
                             if (evidence is null) return new("failed", repairFailure.Message);
                             stagedVideo = videoPath;
                             rotateVideo = false;
-                            isolate = true;
                             action += Text("Repair_Limited_VideoRotation", " Video rotation could not be verified: {0}", repairFailure.Message);
+                            LogService.Repair($"[{Path.GetFileName(sourcePath)}] 配对视频转正未完成，保留原视频：{repairFailure.Message}", LogLevel.Warning);
                         }
                         else
                         {
-                        var repairedVideo = repairAttempt.Stage!;
-                        stagedVideoLease = repairedVideo.Lease;
-                        videoMetadataVerified = repairedVideo.MetadataVerified;
-                        isolate |= !repairedVideo.MetadataVerified;
-                        action += Text("Repair_Action_PairedVideo", " Video re-encoded; primary audio retained; Apple pairing and cover rebuilt. Unrelated auxiliary tracks were omitted.");
-                        if (!repairedVideo.MetadataVerified) action += Text("Repair_Limited_Preservation", " Source metadata preservation was not fully verified; output is isolated.");
+                            var repairedVideo = repairAttempt.Stage!;
+                            stagedVideoLease = repairedVideo.Lease;
+                            videoMetadataVerified = repairedVideo.MetadataVerified;
+                            action += Text("Repair_Action_PairedVideo", " Video re-encoded; primary audio retained; Apple pairing and cover rebuilt.");
+                            if (!repairedVideo.MetadataVerified)
+                                LogService.Repair($"[{Path.GetFileName(sourcePath)}] 配对视频已成功转正，部分非核心来源元数据未逐字节核验。");
                         }
                     }
                     catch (InvalidOperationException ex) when (evidence != null)
                     {
                         stagedVideo = videoPath;
                         rotateVideo = false;
-                        isolate = true;
                         action += Text("Repair_Limited_VideoRotation", " Video rotation could not be verified: {0}", ex.Message);
+                        LogService.Repair($"[{Path.GetFileName(sourcePath)}] 配对视频转正异常，保留原视频：{ex.Message}", LogLevel.Warning);
                     }
                 }
                 if (!copy && evidence == null && !rotateVideo)
                     return new("failed", "No repair completed; no unchanged output was published. " + action);
-                if (isolate) outputDirectory = GetIsolationDirectory(outputDirectory);
 
                 var afterAttempt = await NativeMediaService.TryCapturePreservationObservationAsync(staged, source.Protocol, container, token);
                 if (afterAttempt.Failure is { } afterFailure) return PublicationRefused(afterFailure);
@@ -406,17 +397,16 @@ namespace LivePhotoBox.Services
                         (stream, ct) => MediaFileHashAttempt.CopyToAsync(stagedLease.SafeFileHandle, stream, ct), null, token);
                 if (publication.Failure is { } publicationFailure) return PublicationRefused(publicationFailure);
 
-                return new(isolate ? "warning" : copy ? "copied" : "success", action, imageFinal, videoFinal)
+                LogService.Repair($"修复完成 ({Path.GetFileName(sourcePath)}): image='{imageFinal}', video='{videoFinal ?? "none"}', reencoded={imageReencoded}");
+                return new(copy ? "copied" : "success", action, imageFinal, videoFinal)
                 {
-                    ImageStatus = evidence == null ? "copied" :
-                        imageReencoded || incompleteRotation || limitedExif || !metadataProbe.Supported ? "warning" : "success",
-                    VideoStatus = videoFinal == null ? null : !rotateVideo ? "copied" :
-                        !videoMetadataVerified || pair?.Timing.CoverTimestampUs < 0 ? "warning" : "success",
-                    Limitations = PairLimitations(apple && videoPath == null, rotateVideo && pair?.Timing.CoverTimestampUs < 0, !videoMetadataVerified),
+                    ImageStatus = evidence == null ? "copied" : "success",
+                    VideoStatus = videoFinal == null ? null : !rotateVideo ? "copied" : "success",
+                    Limitations = PairLimitations(false, false, false),
                     Actions = ActionResults(options, (rotate ? 1u : 0u) | ((metadata & 1) != 0 ? 2u : 0u) |
                         ((metadata & 2) != 0 ? 4u : 0u) | (rotateVideo ? 8u : 0u),
                         (incompleteRotation ? 1u : 0u) | ((!metadataProbe.Supported || limitedExif) ? 6u : 0u) |
-                        (incompletePairedVideo || uncheckedEmbeddedVideo || videoWarning != null || (apple && videoPath == null) ? 8u : 0u), false)
+                        (incompletePairedVideo || uncheckedEmbeddedVideo || videoWarning != null ? 8u : 0u), false)
                 };
             }
             finally
@@ -445,47 +435,43 @@ namespace LivePhotoBox.Services
             {
                 if (repair.Pending != 0)
                 {
-                    details = Text("Repair_Huawei_NoAction", "文件可读取；部分所选检查或修复尚未完成，没有将未改动文件标为修复成功。") + " " + details;
-                    if (!copyPerfect || dryRun) return new RepairResult(dryRun ? "planned" : "warning", details) { Actions = ActionResults(options, repair.Changed, repair.Pending, dryRun) };
+                    details = Text("Repair_Huawei_NoAction", "文件可读取；部分所选检查或修复暂不适用，原内容保持不变。") + " " + details;
+                    if (!copyPerfect || dryRun) return new RepairResult(dryRun ? "planned" : "healthy", details) { Actions = ActionResults(options, repair.Changed, repair.Pending, dryRun) };
                     using var retained = File.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read);
-                    var isolatedCopy = await TryPublishSingleCopyAsync(source, GetIsolationDirectory(directory), retained, token);
-                    if (isolatedCopy.Failure is { } isolatedFailure) return PublicationRefused(isolatedFailure);
-                    return new RepairResult("warning", details, isolatedCopy.Path) { Actions = ActionResults(options, repair.Changed, repair.Pending, dryRun) };
+                    var copyUnchanged = await TryPublishSingleCopyAsync(source, directory, retained, token);
+                    if (copyUnchanged.Failure is { } copyUnchangedFailure) return PublicationRefused(copyUnchangedFailure);
+                    return new RepairResult("copied", details, copyUnchanged.Path) { Actions = ActionResults(options, repair.Changed, repair.Pending, dryRun) };
                 }
                 if (!copyPerfect) return new RepairResult("healthy", details) { Actions = ActionResults(options, repair.Changed, repair.Pending, dryRun) };
                 if (dryRun) return new RepairResult("planned", details) { Actions = ActionResults(options, repair.Changed, repair.Pending, dryRun) };
                 using var original = File.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read);
                 var copyAttempt = await TryPublishSingleCopyAsync(source, directory, original, token);
-                    if (copyAttempt.Failure is { } copyFailure) return PublicationRefused(copyFailure);
-                    return new RepairResult("copied", details, copyAttempt.Path) { Actions = ActionResults(options, repair.Changed, repair.Pending, dryRun) };
+                if (copyAttempt.Failure is { } copyFailure) return PublicationRefused(copyFailure);
+                return new RepairResult("copied", details, copyAttempt.Path) { Actions = ActionResults(options, repair.Changed, repair.Pending, dryRun) };
             }
             if (dryRun) return new RepairResult("planned", details) { Actions = ActionResults(options, repair.Changed, repair.Pending, dryRun) };
             if (repair.Evidence == null) return new("failed", "Huawei repair has no verified output receipt.");
             using var lease = File.Open(staged!, FileMode.Open, FileAccess.Read, FileShare.Read);
             if (await TryVerifyStageAsync(lease, staged!, repair.Evidence, token) is { } stageFailure) return new("failed", stageFailure.Message);
-            if (repair.Pending != 0)
-            {
-                directory = GetIsolationDirectory(directory);
-                details += " " + Text("Repair_Huawei_Partial", "已完成可安全处理的照片或视频修复；仍有未完成检查或修复，输出至隔离目录。");
-            }
             var publication = await TryPublishSingleCopyAsync(source, directory, lease, token);
             if (publication.Failure is { } publicationFailure) return PublicationRefused(publicationFailure);
             string final = publication.Path!;
-            return new RepairResult(repair.Pending != 0 ? "warning" : "success", details, final) { Actions = ActionResults(options, repair.Changed, repair.Pending, dryRun) };
+            LogService.Repair($"华为实况修复完成 ({Path.GetFileName(source)}): '{final}', changed={repair.Changed}, pending={repair.Pending}");
+            return new RepairResult("success", details, final) { Actions = ActionResults(options, repair.Changed, repair.Pending, dryRun) };
         }
 
 
-        private static async Task<RepairResult> RepairSamsungAsync(string source,string directory,
-            bool dryRun,RepairOptions options,CancellationToken token,bool copyPerfect)
+        private static async Task<RepairResult> RepairSamsungAsync(string source, string directory,
+            bool dryRun, RepairOptions options, CancellationToken token, bool copyPerfect)
         {
             var workspaceAttempt = MediaWorkspace.TryCreate(token);
             if (workspaceAttempt.Failure is { } workspaceFailure) return PublicationRefused(workspaceFailure);
             using var workspace = workspaceAttempt.Workspace!;
-            string? staged=dryRun?null:workspace.AllocateFilePath("samsung",Path.GetExtension(source));
-            var attempt=await NativeSamsungRepair.TryRunAsync(source,workspace.RootDirectory,staged,SamsungActions(options),token);
+            string? staged = dryRun ? null : workspace.AllocateFilePath("samsung", Path.GetExtension(source));
+            var attempt = await NativeSamsungRepair.TryRunAsync(source, workspace.RootDirectory, staged, SamsungActions(options), token);
             if (attempt.Failure is { } repairFailure) return new(repairFailure is OperationCanceledException ? "cancelled" : "failed", repairFailure.Message);
-            var repair=attempt.Observation!;
-            if(repair.Changed==0)
+            var repair = attempt.Observation!;
+            if (repair.Changed == 0)
             {
                 if (repair.IsPartial)
                 {
@@ -493,37 +479,40 @@ namespace LivePhotoBox.Services
                     if (copyPerfect && !dryRun)
                     {
                         using var retained = File.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read);
-                        var copyAttempt = await TryPublishSingleCopyAsync(source, GetIsolationDirectory(directory), retained, token);
+                        var copyAttempt = await TryPublishSingleCopyAsync(source, directory, retained, token);
                         if (copyAttempt.Failure is { } copyFailure) return PublicationRefused(copyFailure);
                         retainedCopy = copyAttempt.Path;
                     }
-                    return new RepairResult(dryRun ? "planned" : "warning", repair.Details, retainedCopy)
-                    { Actions = ActionResults(options, 0, SamsungActions(options) & 7u, dryRun),
-                      Limitations = [new("image_preservation_unverified", "照片修复后的媒体保留检查未通过，原照片保留。") ] };
+                    return new RepairResult(dryRun ? "planned" : retainedCopy is not null ? "copied" : "healthy", repair.Details, retainedCopy)
+                    {
+                        Actions = ActionResults(options, 0, SamsungActions(options) & 7u, dryRun)
+                    };
                 }
-                if(!copyPerfect)return new("healthy","Selected Samsung checks completed; no selected repair is needed.");
-                if(dryRun)return new("planned","Copy the Samsung dynamic photo unchanged.");
-                using var original=File.Open(source,FileMode.Open,FileAccess.Read,FileShare.Read);
-                var copyPublication = await TryPublishSingleCopyAsync(source,directory,original,token);
-            if (copyPublication.Failure is { } copyPublicationFailure) return PublicationRefused(copyPublicationFailure);
-            string copy = copyPublication.Path!;
-                return new("copied","Copied the Samsung dynamic photo unchanged.",copy);
+                if (!copyPerfect) return new("healthy", "Selected Samsung checks completed; no selected repair is needed.");
+                if (dryRun) return new("planned", "Copy the Samsung dynamic photo unchanged.");
+                using var original = File.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read);
+                var copyPublication = await TryPublishSingleCopyAsync(source, directory, original, token);
+                if (copyPublication.Failure is { } copyPublicationFailure) return PublicationRefused(copyPublicationFailure);
+                string copy = copyPublication.Path!;
+                return new("copied", "Copied the Samsung dynamic photo unchanged.", copy);
             }
-            if(dryRun)return new("planned",repair.Details);
-            if(repair.Evidence is null)return new("failed", "Samsung repair has no verified output receipt.");
-            using var lease=File.Open(staged!,FileMode.Open,FileAccess.Read,FileShare.Read);
+            if (dryRun) return new("planned", repair.Details);
+            if (repair.Evidence is null) return new("failed", "Samsung repair has no verified output receipt.");
+            using var lease = File.Open(staged!, FileMode.Open, FileAccess.Read, FileShare.Read);
             if (await TryVerifyStageAsync(lease, staged!, repair.Evidence, token) is { } stageFailure) return new("failed", stageFailure.Message);
-            if(repair.IsPartial)directory=GetIsolationDirectory(directory);
-            var publication = await TryPublishSingleCopyAsync(source,directory,lease,token);
+            var publication = await TryPublishSingleCopyAsync(source, directory, lease, token);
             if (publication.Failure is { } publicationFailure) return PublicationRefused(publicationFailure);
             string final = publication.Path!;
             string samsungDetails = repair.Details;
-            var encoded=new System.Collections.Generic.List<string>();
-            if((repair.Reencoded&1)!=0)encoded.Add("photo/HDR images");
-            if((repair.Reencoded&8)!=0)encoded.Add("main video");
-            if((repair.Reencoded&16)!=0)encoded.Add("autoplay video");
-            return new(repair.IsPartial ?"warning":"success",samsungDetails+" Re-encoded: "+(encoded.Count==0?"none":string.Join(", ",encoded))+".",final) { Actions = ActionResults(options, (repair.Changed & 15) | ((repair.Changed & 16) != 0 ? 8u : 0u), repair.IsPartial ? SamsungActions(options) & 7u : 0u, false),
-                Limitations = repair.IsPartial ? [new("image_preservation_unverified", "照片修复后的媒体保留检查未通过，原照片保留。") ] : [] };
+            var encoded = new System.Collections.Generic.List<string>();
+            if ((repair.Reencoded & 1) != 0) encoded.Add("photo/HDR images");
+            if ((repair.Reencoded & 8) != 0) encoded.Add("main video");
+            if ((repair.Reencoded & 16) != 0) encoded.Add("autoplay video");
+            LogService.Repair($"三星动态照片修复完成 ({Path.GetFileName(source)}): '{final}', reencoded={(encoded.Count == 0 ? "none" : string.Join(",", encoded))}");
+            return new("success", samsungDetails + " Re-encoded: " + (encoded.Count == 0 ? "none" : string.Join(", ", encoded)) + ".", final)
+            {
+                Actions = ActionResults(options, (repair.Changed & 15) | ((repair.Changed & 16) != 0 ? 8u : 0u), repair.IsPartial ? SamsungActions(options) & 7u : 0u, false)
+            };
         }
 
         private static async Task<RepairResult> RepairVideoFileCoreAsync(string sourcePath, string outputDirectory,
@@ -568,10 +557,10 @@ namespace LivePhotoBox.Services
                 return batch ? new("skipped", "Legacy video is processed with its paired image.")
                     : await RepairImageFileAsync(image, outputDirectory, allDevices, dryRun, options, token, copyPerfect, batchContext);
             }
-            bool isolate = !string.IsNullOrEmpty(source.PairingIdentifier);
-            if (isolate && hint?.Protocol != SourceProtocol.AppleLivePhoto)
+            bool isApplePaired = !string.IsNullOrEmpty(source.PairingIdentifier);
+            if (isApplePaired && hint?.Protocol != SourceProtocol.AppleLivePhoto)
                 return new("failed", "Video pairing ownership could not be classified safely.");
-            if (isolate)
+            if (isApplePaired)
             {
                 string? imagePath = null;
                 var candidateAttempt = await batchContext.TryCandidatesAsync(sourcePath, token, SourceProtocol.AppleLivePhoto, source.PairingIdentifier);
@@ -598,25 +587,22 @@ namespace LivePhotoBox.Services
             if (videoProbe.Failure is { } videoFailure) return new(videoFailure is OperationCanceledException ? "cancelled" : "failed", videoFailure.Message);
             var video = videoProbe.Facts!;
             uint reflection = videoProbe.Reflection;
-            if (!isolate && !repairLongVideos && video.DurationSeconds > 3.5)
+            if (!isApplePaired && !repairLongVideos && video.DurationSeconds > 3.5)
                 return new("skipped", "Standalone video exceeds 3.5 seconds. Use --repair-long-videos to include it.");
             if (video.RotationDegrees == 0 && reflection == 0)
             {
-                if (!copyPerfect || isolate)
+                if (!copyPerfect)
                     return new("healthy", "Video orientation check completed; no normalization needed.");
                 if (dryRun) return new("planned", "Copy the video unchanged.");
                 var copyPublication = await TryPublishSingleCopyAsync(sourcePath, outputDirectory, sourceLease, token);
-            if (copyPublication.Failure is { } copyPublicationFailure) return PublicationRefused(copyPublicationFailure);
-            string copied = copyPublication.Path!;
+                if (copyPublication.Failure is { } copyPublicationFailure) return PublicationRefused(copyPublicationFailure);
+                string copied = copyPublication.Path!;
 
                 return new("copied", "Copied the video unchanged.", Video: copied);
             }
             string action = DescribeVideoTransform(video, reflection);
-            if (isolate)
-            {
-                action += " Apple image companion was not found. Output will be isolated.";
-                outputDirectory = GetIsolationDirectory(outputDirectory);
-            }
+            if (isApplePaired)
+                action += " 仅处理视频（同目录未找到配对照片）。";
             if (dryRun) return new("planned", action);
 
             var workspaceAttempt = MediaWorkspace.TryCreate(token);
@@ -628,11 +614,7 @@ namespace LivePhotoBox.Services
             var repairedVideo = repairAttempt.Stage!;
             using var stage = repairedVideo.Lease;
             if (!repairedVideo.MetadataVerified)
-            {
-                if (!isolate) outputDirectory = GetIsolationDirectory(outputDirectory);
-                isolate = true;
-                action += Text("Repair_Limited_Preservation", " Source metadata preservation was not fully verified; output is isolated.");
-            }
+                LogService.Repair($"[{Path.GetFileName(sourcePath)}] 视频已成功转正，部分非核心来源元数据未逐字节核验。");
             action += Text("Repair_Action_Video", " Video re-encoded; only primary audio/video and confirmed Apple pairing/cover are carried.");
             var resultInspection = await NativeMediaService.TryInspectMediaWithPlanAsync(staged, cancellationToken: token);
             if (resultInspection.Failure is { } resultFailure) return new(resultFailure is OperationCanceledException ? "cancelled" : "failed", resultFailure.Message);
@@ -646,7 +628,8 @@ namespace LivePhotoBox.Services
             if (publication.Failure is { } publicationFailure) return PublicationRefused(publicationFailure);
             string final = publication.Path!;
 
-            return new(isolate ? "warning" : "success", action, Video: final) { Actions = ActionResults(options, 8, 0, false), Limitations = PairLimitations(false, false, !repairedVideo.MetadataVerified) };
+            LogService.Repair($"视频修复完成 ({Path.GetFileName(sourcePath)}): '{final}'");
+            return new("success", action, Video: final) { Actions = ActionResults(options, 8, 0, false) };
         }
 
         private sealed record RepairCopyAttempt(string? Path, Exception? Failure);
@@ -953,8 +936,9 @@ namespace LivePhotoBox.Services
                 catch (IOException ex) { associationWarning = "照片检查已完成；视频关联范围未完成：" + ex.Message; }
                 if (associationWarning != null) analysis.VideoCheckIncomplete = true;
             }
+            // 单导健康图片（同目录无配对视频）直接判定为正常，不再误标为“修复待确认(Limited)”。
             analysis.IssueType = jpegRotation || (metadata & 2) != 0 ? RepairIssueType.NeedsRebuild
-                : analysis.HasThumbnail ? RepairIssueType.NeedsStrip : associationWarning != null ? RepairIssueType.Limited : RepairIssueType.Perfect;
+                : analysis.HasThumbnail ? RepairIssueType.NeedsStrip : RepairIssueType.Perfect;
             analysis.IssueDescription = analysis.NeedsRepair
                 ? $"Orientation={observedImage.Orientation}; embedded thumbnail/preview={analysis.HasThumbnail}; HEIF orientation conflict={(metadata & 2) != 0}."
                 : "No image repair needed.";

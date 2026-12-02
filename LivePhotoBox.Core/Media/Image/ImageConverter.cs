@@ -49,8 +49,19 @@ public sealed class ImageConverter : IImageConverter
             : ConversionCapability.ImageCodec;
 
         ImageConversionResult Rejected(string message, ConversionFailureStage stage, ConversionFailureCategory category)
-            => new() { Success = false, ErrorMessage = message,
-                ExecutionRecord = FailureRecord(request, requestedOperation, factsOrigin, stage, category, sw.Elapsed) };
+        {
+            if (category != ConversionFailureCategory.Cancelled)
+            {
+                LivePhotoBox.Services.LogService.Warn(
+                    $"图片转换中止 ({Path.GetFileName(request.SourceArtifact.Path)} -> {request.TargetContainer}): [{stage}/{category}] {message}");
+            }
+            return new()
+            {
+                Success = false,
+                ErrorMessage = message,
+                ExecutionRecord = FailureRecord(request, requestedOperation, factsOrigin, stage, category, sw.Elapsed)
+            };
+        }
         if (cancellationToken.IsCancellationRequested)
             return Rejected("Image conversion cancelled.", ConversionFailureStage.Cancelled, ConversionFailureCategory.Cancelled);
 

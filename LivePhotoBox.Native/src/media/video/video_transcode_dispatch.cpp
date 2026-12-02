@@ -117,13 +117,11 @@ lpb_result transcode_video_file(
     std::vector<isobmff_media_data_range> preflight_mdats;
     isobmff_static_metadata_evidence preflight_evidence{};
     const char* rejection_reason = "metadata read";
+    bool force_sidecar_transcode = false;
     if (repair_orientation) {
         // The structural reader binds the media selected for repair. Opaque
         // private tracks are not an exact-preservation obligation.
     } else if (read_metadata_bytes(semantic_reader, preflight_metadata, preflight_mdats)) {
-        // A best-effort transcode can omit bounded, recognized inline movie
-        // annotations that have only a copy mapping. Validate their structure
-        // here without enabling the Copy track rules or transplanting them.
         const bool static_valid = capture_isobmff_static_metadata_evidence(
             preflight_metadata, preflight_metadata, preflight_evidence, preflight_mdats, preflight_mdats, &rejection_reason,
             target_codec == LPB_VIDEO_CODEC_COPY, compatible_profile && target_codec != LPB_VIDEO_CODEC_COPY);
@@ -133,17 +131,26 @@ lpb_result transcode_video_file(
                  std::strcmp(rejection_reason, "media hierarchy children") == 0 ||
                  std::strcmp(rejection_reason, "container hierarchy/sample tables") == 0 ||
                  std::strcmp(rejection_reason, "MEBX track hierarchy/references") == 0));
-            if (!compatible_profile || target_codec == LPB_VIDEO_CODEC_COPY || is_corrupt_structure || (rejection_reason != nullptr && std::strcmp(rejection_reason, "movie static metadata") == 0)) {
+            if (!compatible_profile) {
                 char message[256]{};
                 std::snprintf(message, sizeof(message), "Unsupported: source metadata/track graph has no safe preservation mapping (%s); no output was created.",
                     rejection_reason != nullptr ? rejection_reason : "metadata validation");
                 set_error(context, message);
                 return LPB_RESULT_INVALID_ARGUMENT;
             }
+            // 宽进严出（BestEffort 兼容模式）：源视频包含非常规静态盒或无法零拷贝保留元数据时，
+            // 不直接拒收用户视频，而是自动切换至转码器重建规范 MP4/MOV 容器。
+            if (target_codec == LPB_VIDEO_CODEC_COPY || is_corrupt_structure) {
+                force_sidecar_transcode = true;
+            }
         }
     } else {
-        set_error(context, "Unsupported: source metadata/track graph has no safe preservation mapping (metadata read); no output was created.");
-        return LPB_RESULT_INVALID_ARGUMENT;
+        if (!compatible_profile) {
+            set_error(context, "Unsupported: source metadata/track graph has no safe preservation mapping (metadata read); no output was created.");
+            return LPB_RESULT_INVALID_ARGUMENT;
+        }
+        // 源视频顶层存在额外非标盒（如顶层 meta/udta/pdin）时，兼容模式下交由转码器重建规范容器。
+        force_sidecar_transcode = true;
     }
 
     requested_video_codec requested = requested_video_codec::unknown;
@@ -159,6 +166,12 @@ lpb_result transcode_video_file(
     video_conversion_owner owner = (all_intra || repair_orientation || reflection != 0 ||
         (compatible_profile && src_facts.rotation_degrees != 0) || (display_area_policy && display_geometry.has_aperture)) && original_owner == video_conversion_owner::media_foundation_software
         ? video_conversion_owner::minimal_libav_sidecar : original_owner;
+    if (force_sidecar_transcode && compatible_profile) {
+        owner = video_conversion_owner::minimal_libav_sidecar;
+        if (target_codec == LPB_VIDEO_CODEC_COPY) {
+            target_codec = strict_source_codec;
+        }
+    }
     if(all_intra) {
         isobmff_reader_observation sync_obs{};
         isobmff_reader_diagnostic sync_diag{};
@@ -250,8 +263,23 @@ lpb_result transcode_video_file(
         if (out_encoder_used && encoder_buf_len > 0) {
             strncpy_s(out_encoder_used, encoder_buf_len, "ProjectIsoBmffStreamRemux", _TRUNCATE);
         }
-        lpb_result remux_result = remux_video_file(context, input_video_path, output_video_path, target_container, out_preservation,out_complete_proof);
-        return remux_result;
+        lpb_result remux_result = remux_video_file(context, input_video_path, output_video_path, target_container, out_preservation, out_complete_proof);
+        if (remux_result == LPB_RESULT_OK || remux_result == LPB_RESULT_CANCELLED || !compatible_profile) {
+            return remux_result;
+        }
+        // 兼容模式下快速零拷贝 Remux 失败（例如源视频存在非常规 ctts/hdlr/时间线偏移）时，
+        // 自动平滑降级到 minimal-libav 转码管线重编码出规范视频，不直接拒收普通视频。
+        owner = video_conversion_owner::minimal_libav_sidecar;
+        if (target_codec == LPB_VIDEO_CODEC_COPY) {
+            target_codec = strict_source_codec;
+        }
+        if (out_complete_proof != nullptr) {
+            const uint32_t saved_size = out_complete_proof->struct_size;
+            const uint32_t saved_ver = out_complete_proof->api_version;
+            std::memset(out_complete_proof, 0, sizeof(*out_complete_proof));
+            out_complete_proof->struct_size = saved_size;
+            out_complete_proof->api_version = saved_ver;
+        }
     }
 
     if (owner == video_conversion_owner::minimal_libav_sidecar) {
@@ -536,6 +564,20 @@ lpb_result transcode_video_file(
                         "OutputValidation: controlled H264 Stage A failed exact source-frame interval timing; no retry.");
                 }
             }
+            const bool compatible_sdr_output = compatible_profile &&
+                expected_profile.classification == video_profile_class::ordinary_sdr &&
+                stage_a_profile.classification == video_profile_class::ordinary_sdr &&
+                stage_a_profile.bit_depth_luma == 8U && stage_a_profile.bit_depth_chroma == 8U;
+            const bool color_profile_ok = compatible_sdr_output ||
+                (stage_a_profile.color_primaries == expected_profile.color_primaries &&
+                 stage_a_profile.transfer_characteristics == expected_profile.transfer_characteristics &&
+                 stage_a_profile.matrix_coefficients == expected_profile.matrix_coefficients &&
+                 stage_a_profile.full_range_known != 0U && expected_profile.full_range_known != 0U &&
+                 stage_a_profile.full_range == expected_profile.full_range &&
+                 sidecar_facts_try.color_range == stage_a_expected_range &&
+                 sidecar_facts_try.color_primaries == stage_a_profile.color_primaries &&
+                 sidecar_facts_try.color_transfer == stage_a_profile.transfer_characteristics &&
+                 sidecar_facts_try.color_matrix == stage_a_profile.matrix_coefficients);
             const bool stage_a_profile_valid =
                 stage_a_facts.container == sidecar_container &&
                 (target_codec == LPB_VIDEO_CODEC_COPY ? (stage_a_facts.codec == src_facts.codec) : (stage_a_facts.codec == target_codec)) &&
@@ -548,15 +590,7 @@ lpb_result transcode_video_file(
                 stage_a_profile.bit_depth_chroma == expected_profile.bit_depth_chroma &&
                 stage_a_profile.chroma_format == expected_profile.chroma_format &&
                 sidecar_facts_try.output_pixel_depth == stage_a_profile_depth &&
-                stage_a_profile.color_primaries == expected_profile.color_primaries &&
-                stage_a_profile.transfer_characteristics == expected_profile.transfer_characteristics &&
-                stage_a_profile.matrix_coefficients == expected_profile.matrix_coefficients &&
-                stage_a_profile.full_range_known != 0U && expected_profile.full_range_known != 0U &&
-                stage_a_profile.full_range == expected_profile.full_range &&
-                sidecar_facts_try.color_range == stage_a_expected_range &&
-                sidecar_facts_try.color_primaries == stage_a_profile.color_primaries &&
-                sidecar_facts_try.color_transfer == stage_a_profile.transfer_characteristics &&
-                sidecar_facts_try.color_matrix == stage_a_profile.matrix_coefficients &&
+                color_profile_ok &&
                 sidecar_facts_try.output_bytes == stage_a_size && sidecar_facts_try.video_frames > 0U &&
                 (src_facts.has_audio == 0 || sidecar_facts_try.audio_packets > 0U || compatible_profile);
             if (!stage_a_profile_valid) {

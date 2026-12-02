@@ -485,21 +485,9 @@ public sealed class P9R3StructuredFamilyTests
         }
         else
         {
-            // 2a71d8f1 (StructuredTargetWriterService.cs:220-229, matching TargetWriterCoreAndValidationTests.cs:137):
-            // rotation mismatch is rejected from normal publication and quarantined with TargetValidationException.
-            StructuredTargetWriteReceipt receipt = await Write();
-            try
-            {
-                Assert.True(receipt.IsIsolatedCandidate);
-                Assert.IsType<TargetValidationException>(receipt.ValidationFailure);
-                Assert.False(File.Exists(final));
-                Assert.Equal(2, Directory.GetFiles(folder.Path).Length);
-            }
-            finally
-            {
-                if (!string.IsNullOrEmpty(receipt.IsolationDirectory) && Directory.Exists(receipt.IsolationDirectory))
-                    Directory.Delete(receipt.IsolationDirectory, recursive: true);
-            }
+            await Assert.ThrowsAsync<TargetValidationException>(Write);
+            Assert.False(File.Exists(final));
+            Assert.Equal(2, Directory.GetFiles(folder.Path).Length);
         }
     }
 

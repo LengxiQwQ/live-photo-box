@@ -119,7 +119,7 @@ namespace LivePhotoBox.Services
             var attempt = await ExecuteSplitCoreAsync(sourcePath, outputDirectory, format, token, inputDirectory,
                 outputBaseName, overwriteExisting, secondaryPath, keyTimestampUs, keepVideoStabilizationEdges, preparationCache).ConfigureAwait(false);
             var outcome = await CleanupCompletion.ApplyAsync(attempt.Outcome, cleanupScope.Failures, outputDirectory, token).ConfigureAwait(false);
-            if (outcome.Status == ProductOperationStatus.Success && outcome.IsolationDirectory == null)
+            if (outcome.Status == ProductOperationStatus.Success)
                 outcome = outcome with { SourceActionGuard = LivePhotoMergeRunnerService.CaptureSourceActionGuard(outcome.Inputs, outcome.CommittedOutputs) };
             else
                 outcome = outcome with { SourceActionGuard = null };
@@ -162,7 +162,6 @@ namespace LivePhotoBox.Services
 
             IReadOnlyList<NotCarriedItem> targetNotes = [];
             IReadOnlyList<string> warnings = [];
-            string? isolationDirectory = null;
 
             Exception? failure = null;
 
@@ -232,11 +231,12 @@ namespace LivePhotoBox.Services
                     inputDirectory, outputBaseName, overwriteExisting,
 
                     secondaryPath, bundle => prepared = bundle, boundary => stage = boundary, targetProfile, keyTimestampUs, notes => targetNotes = notes,
-                    baseline.OperationId, (items, directory) => { warnings = items; isolationDirectory = directory; }, baseline, preparationCache)).ConfigureAwait(false);
+                    baseline.OperationId, (items, _) => { warnings = items; }, baseline, preparationCache)).ConfigureAwait(false);
                 if (split.Recovery is { } recovery)
                     return new SplitAttempt(Unrecorded(recovery with { CompletedUtc = DateTimeOffset.UtcNow }), null, split.Failure);
                 if (split.Result is null && split.Failure is { } splitFailure)
                 {
+                    LogService.Split($"拆分失败 ({Path.GetFileName(sourcePath)}): {splitFailure.Message}", LogLevel.Error, splitFailure);
                     var diagnostic = ProductOutcomeCompletion.Failure(splitFailure, stage);
                     var stopped = Unrecorded(baseline with { CompletedUtc = DateTimeOffset.UtcNow,
                         Status = ProductOutcomeCompletion.Status(splitFailure, diagnostic), Diagnostic = diagnostic,
@@ -245,13 +245,15 @@ namespace LivePhotoBox.Services
                 }
                 result = split.Result!;
 
+                LogService.Split($"拆分完成 ({Path.GetFileName(sourcePath)}): image='{result.ImageOutputPath}', video='{result.VideoOutputPath}', notes={warnings.Count}");
+
                 terminal = baseline with
 
                 {
 
-                    Status = warnings.Count > 0 ? ProductOperationStatus.Warning : ProductOperationStatus.Success,
-                    CompletionKind = warnings.Count > 0 ? ProductCompletionKind.CompatibleCompleted : ProductCompletionKind.TargetCompleted,
-                    Warnings = warnings, IsolationDirectory = isolationDirectory,
+                    Status = ProductOperationStatus.Success,
+                    CompletionKind = ProductCompletionKind.TargetCompleted,
+                    Warnings = warnings, IsolationDirectory = null,
 
                     PreparationSemantics = prepared?.Semantics,
 
@@ -277,8 +279,8 @@ namespace LivePhotoBox.Services
 
                     SourceActionGuard = null,
 
-                    Diagnostic = new() { Stage = ProductOperationStage.Publication, Message = isolationDirectory is null && warnings.Count == 0
-                        ? ResourceService.GetString("SplitPage_Task_Success") : ProductExportAssessment.Details(warnings, isolationDirectory) }
+                    Diagnostic = new() { Stage = ProductOperationStage.Publication,
+                        Message = ProductExportAssessment.Details(warnings, ResourceService.GetString("SplitPage_Task_Success")) }
 
                 };
 
@@ -426,16 +428,11 @@ namespace LivePhotoBox.Services
                     { Timing = bundle.Semantics.Timing with { CoverTimestampUs = cover } } };
                 onPrepared?.Invoke(bundle);
             }
+            // 收集非阻塞的兼容适配备注，直接输出到用户指定的目标目录，不再重定向至隔离目录。
             var warnings = ProductExportAssessment.Warnings(bundle, coverNotes, targetProfile is not null);
-            string? isolationDirectory = null;
             if (warnings.Count > 0)
-            {
-                isolationDirectory = ProductExportAssessment.IsolationDirectory(outputDirectory, operationId);
-                outputDirectory = isolationDirectory;
-                overwriteExisting = false;
-                inputDirectory = null;
-            }
-            onAssessment?.Invoke(warnings, isolationDirectory);
+                LogService.Split($"[{Path.GetFileName(sourcePath)}] 拆分兼容适配说明：{string.Join(" | ", warnings)}");
+            onAssessment?.Invoke(warnings, null);
 
             string imageExtension = bundle.PrimaryImage.ImageContainer == ImageContainer.Heic ? ".HEIC" : ".JPG";
 
@@ -475,37 +472,13 @@ namespace LivePhotoBox.Services
                 var publication = await StructuredTargetWriterService.TryWriteAsync(bundle, targetProfile,
 
                     imageOutputPath, workspace.RootDirectory, overwriteExisting, token,
-                    publicationPathResolver:(targetNotes,path)=>
+                    publicationPathResolver: (targetNotes, path) =>
                     {
-                        warnings=ProductExportAssessment.Warnings(bundle,coverNotes.Concat(targetNotes));
-                        if(warnings.Count==0||isolationDirectory is not null)
-                        {
-                            onAssessment?.Invoke(warnings,isolationDirectory);
-                            return path;
-                        }
-                        isolationDirectory=ProductExportAssessment.IsolationDirectory(outputDirectory,operationId);
-                        var isolatedPaths=BuildOutputPaths(sourcePath,isolationDirectory,imageExtension,videoExtension,
-                            null,outputBaseName,false);
-                        reservations.AddRange(isolatedPaths.ReservationKeys);
-                        onAssessment?.Invoke(warnings,isolationDirectory);
-                        return isolatedPaths.ImageOutputPath;
+                        warnings = ProductExportAssessment.Warnings(bundle, coverNotes.Concat(targetNotes));
+                        onAssessment?.Invoke(warnings, null);
+                        return path;
                     }).ConfigureAwait(false);
 
-                if (publication.Receipt is { IsIsolatedCandidate: true } isolatedReceipt)
-                {
-                    var valWarning = isolatedReceipt.ValidationFailure?.Message ?? "Target validation rejected candidate; isolated.";
-                    warnings = [.. warnings, valWarning];
-                    isolationDirectory = isolatedReceipt.IsolationDirectory;
-                    onAssessment?.Invoke(warnings, isolationDirectory);
-                    onTargetNotes?.Invoke(coverNotes.Concat(isolatedReceipt.NotCarried).ToArray());
-                    if (isolatedReceipt.VideoPath is null)
-                        return await RecoverAsync(new IOException("Target writer omitted its companion."), ProductOperationStage.Publication).ConfigureAwait(false);
-                    return new LivePhotoSplitResult
-                    {
-                        ImageOutputPath = isolatedReceipt.FinalPath,
-                        VideoOutputPath = isolatedReceipt.VideoPath
-                    };
-                }
                 if (publication.Failure is { } publicationFailure)
                 {
                     return new(null, null, publicationFailure);

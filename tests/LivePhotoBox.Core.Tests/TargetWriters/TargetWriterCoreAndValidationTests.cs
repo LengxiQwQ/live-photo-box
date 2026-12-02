@@ -130,20 +130,10 @@ public sealed class P9StructuredTargetWriterTests
         bundle = bundle with { Semantics = bundle.Semantics with { Orientation = new NeutralOrientationSemantics
         { PrimaryImage = new NeutralOrientationTransform { ClockwiseRotationDegrees = 90, RotationEvidence = NeutralEvidenceState.Verified } } } };
         string finalPath = Path.Combine(folder.Path, "target.jpg");
-        StructuredTargetWriteReceipt receipt = await StructuredTargetWriterService.WriteAsync(bundle, Profile,
-            finalPath, folder.Path, false, CancellationToken.None);
-        try
-        {
-            Assert.True(receipt.IsIsolatedCandidate, "Orientation mismatch must be rejected from normal publication and quarantined.");
-            Assert.IsType<TargetValidationException>(receipt.ValidationFailure);
-            Assert.False(File.Exists(finalPath));
-            Assert.Equal(2, Directory.GetFiles(folder.Path).Length);
-        }
-        finally
-        {
-            if (!string.IsNullOrEmpty(receipt.IsolationDirectory) && Directory.Exists(receipt.IsolationDirectory))
-                Directory.Delete(receipt.IsolationDirectory, recursive: true);
-        }
+        await Assert.ThrowsAsync<TargetValidationException>(() => StructuredTargetWriterService.WriteAsync(bundle, Profile,
+            finalPath, folder.Path, false, CancellationToken.None));
+        Assert.False(File.Exists(finalPath));
+        Assert.Equal(2, Directory.GetFiles(folder.Path).Length);
     }
 
     [Theory]

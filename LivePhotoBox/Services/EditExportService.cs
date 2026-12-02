@@ -114,47 +114,23 @@ public sealed class EditExportService : IDisposable
         catch (Exception ex) { failure = ex; }
         finally { s_exportWarnings.Value = previousWarnings; }
 
-        var allWarnings = scope.Failures.Concat(warnings).Distinct().ToList();
-        if (buffered.WarningMessage is { } bufferedWarning) allWarnings.Add(bufferedWarning);
+        // 清理失败或非阻塞提示只写日志，不再把已成功导出的成品迁入隔离目录或降级为警告。
+        var allNotices = scope.Failures.Concat(warnings).Distinct().ToList();
+        if (buffered.WarningMessage is { } bufferedWarning) allNotices.Add(bufferedWarning);
         string? outputDirectory = buffered.OutputDirectory;
         var outputs = scope.PublishedOutputs.ToArray();
         outputDirectory ??= outputs.Length > 0 ? Path.GetDirectoryName(outputs[0].Path) : null;
-        bool hasOutputs = outputs.Length > 0;
-        if (allWarnings.Count > 0)
+        if (allNotices.Count > 0)
         {
-            if (outputs.Length > 0 && outputDirectory is not null)
-            {
-                hasOutputs = true;
-                try
-                {
-                    var isolation = await CleanupOutputIsolation.TryIsolateAsync(outputs, inputs, outputDirectory, CancellationToken.None);
-                    hasOutputs = isolation.Outputs.Count > 0;
-                    if (isolation.Failure != null) allWarnings.Add(isolation.Failure.Message);
-                    if (isolation.Directory != null) outputDirectory = isolation.Directory;
-                    if (isolation.Outputs.Count > 0)
-                        allWarnings.Add("实际输出：" + string.Join(", ", isolation.Outputs.Select(x => x.Path)));
-                }
-                catch (Exception ex)
-                {
-                    allWarnings.Add("输出隔离迁移受限：" + ex.Message);
-                    allWarnings.Add("实际输出：" + string.Join(", ", outputs.Select(x => x.Path)));
-                }
-            }
-            else allWarnings.Add("本次未确认生成输出。");
+            LogService.Warn($"编辑导出非阻塞提示（成品保留在原输出目录）：{string.Join(" | ", allNotices)}");
         }
         scope.Dispose();
-        if (allWarnings.Count > 0)
-        {
-            if (failure != null) allWarnings.Insert(0, failure.Message);
-            if (buffered.FailureMessage != null) allWarnings.Insert(0, buffered.FailureMessage);
-            if (!hasOutputs && (failure != null || buffered.FailureMessage != null))
-                progress.NotifyFailure(ResourceService.GetString("EditPage_ExportCurrentFrameFailed"), string.Join(Environment.NewLine, allWarnings));
-            else
-                progress.NotifyWarning(string.Join(Environment.NewLine, allWarnings), outputDirectory);
-        }
-        else if (failure != null)
+        if (failure != null)
             progress.NotifyFailure(ResourceService.GetString("EditPage_ExportCurrentFrameFailed"), failure.Message, outputDirectory);
-        else buffered.Flush();
+        else if (buffered.FailureMessage != null)
+            buffered.Flush();
+        else
+            buffered.Flush();
         progress.NotifyFinalize();
     }
 

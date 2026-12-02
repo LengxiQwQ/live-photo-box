@@ -167,72 +167,61 @@ internal static class StructuredTargetWriterService
                     Reason = "Optional MiCamera camera record omitted from the new dual-file target after its exact source ownership was validated.",
                     Outcome = PreservationOutcome.DiscardedNotApplicable });
         }
-        // Optional assets omitted by this target are known before any final
-        // publication. Product orchestration can redirect the sealed output
-        // to isolation without changing any validator or source authority.
-        if(publicationPathResolver is not null)
+        // 在真正落盘前通知上层编排器收集非阻塞的兼容说明，不再借此将成品重定向到隔离目录。
+        if (publicationPathResolver is not null)
         {
-            string requestedPath=finalPath;
-            finalPath=publicationPathResolver(notCarried,finalPath);
-            if(!string.Equals(Path.GetFullPath(requestedPath),Path.GetFullPath(finalPath),StringComparison.OrdinalIgnoreCase))overwriteExisting=false;
-            if(OutputDirectoryAttempt.Ensure(Path.GetDirectoryName(Path.GetFullPath(finalPath))!) is { } directoryFailure)
-                return new(null,directoryFailure);
-            if(SourceAliasFailure(finalPath,bundle.PrimaryImage) is { } primaryAlias)return new(null,primaryAlias);
-            if(SourceAliasFailure(finalPath,video) is { } motionAlias)return new(null,motionAlias);
+            string requestedPath = finalPath;
+            finalPath = publicationPathResolver(notCarried, finalPath);
+            if (!string.Equals(Path.GetFullPath(requestedPath), Path.GetFullPath(finalPath), StringComparison.OrdinalIgnoreCase))
+                overwriteExisting = false;
+            if (OutputDirectoryAttempt.Ensure(Path.GetDirectoryName(Path.GetFullPath(finalPath))!) is { } directoryFailure)
+                return new(null, directoryFailure);
+            if (SourceAliasFailure(finalPath, bundle.PrimaryImage) is { } primaryAlias) return new(null, primaryAlias);
+            if (SourceAliasFailure(finalPath, video) is { } motionAlias) return new(null, motionAlias);
         }
         if (target is 7 or 8)
         {
             string videoPath = Path.ChangeExtension(finalPath, target == 7 ? ".MOV" : ".MP4");
             if (session.CandidateProof is null && !overwriteExisting && File.Exists(videoPath))
-                return new(null,new IOException("The requested companion target already exists and overwrite was not authorized."));
-            if(SourceAliasFailure(videoPath,bundle.PrimaryImage) is { } imageAliasFailure2) return new(null,imageAliasFailure2);
-            if(SourceAliasFailure(videoPath,video) is { } videoAliasFailure2) return new(null,videoAliasFailure2);
+                return new(null, new IOException("The requested companion target already exists and overwrite was not authorized."));
+            if (SourceAliasFailure(videoPath, bundle.PrimaryImage) is { } imageAliasFailure2) return new(null, imageAliasFailure2);
+            if (SourceAliasFailure(videoPath, video) is { } videoAliasFailure2) return new(null, videoAliasFailure2);
             WindowsSplitOutputPublisher.PublicationAttempt pairPublication;
-            string candidateIsolationDirectory = ResolveCandidateIsolationDirectory(finalPath);
             if (session.CandidateProof is { } candidate)
                 pairPublication = await WindowsSplitOutputPublisher.TryPublishPairCandidateAsync(finalPath, videoPath,
                     (stream, ct) => session.CopyMemberToAttemptAsync(0, stream, ct),
                     (stream, ct) => session.CopyMemberToAttemptAsync(1, stream, ct),
-                    candidate, session.CompleteTransportAttempt, token,
-                    isolationDirectory: candidateIsolationDirectory).ConfigureAwait(false);
+                    candidate, session.CompleteTransportAttempt, token).ConfigureAwait(false);
             else if (session.PairProof is { } pairProof)
                 pairPublication = await WindowsSplitOutputPublisher.TryPublishPairTargetAsync(finalPath, videoPath, overwriteExisting,
                     (stream, ct) => session.CopyMemberToAttemptAsync(0, stream, ct),
                     (stream, ct) => session.CopyMemberToAttemptAsync(1, stream, ct),
-                    pairProof, session.CompleteTransportAttempt, token,
-                    isolationDirectory: candidateIsolationDirectory).ConfigureAwait(false);
+                    pairProof, session.CompleteTransportAttempt, token).ConfigureAwait(false);
             else return new(null, new InvalidDataException("Native did not validate the target pair."));
-            if (pairPublication.IsIsolatedCandidate && pairPublication.Failure is TargetValidationException pairValEx)
+
+            if (pairPublication.Failure is { } pairFailure)
             {
-                return new StructuredTargetWriteReceipt(pairPublication.Receipt!.FinalPath,
-                    pairPublication.Receipt.FileIdentity, pairPublication.Receipt.ByteLength, pairPublication.Receipt.Sha256, notCarried)
-                {
-                    VideoPath = pairPublication.CompanionIsolatedPath,
-                    VideoSha256 = session.MemberHash(1), VideoByteLength = session.MemberLength(1),
-                    IsIsolatedCandidate = true,
-                    IsolationDirectory = pairPublication.IsolationDirectory,
-                    ValidationFailure = pairValEx
-                };
+                LogService.Error($"双文件目标写入/校验失败 ({profile.TargetProtocol}): {pairFailure.Message}", pairFailure);
+                return new(null, pairFailure);
             }
-            if(pairPublication.Failure is { } pairFailure)return new(null,pairFailure);
+            LogService.Debug($"双文件目标写入成功 ({profile.TargetProtocol}): {finalPath} + {videoPath}");
             return new StructuredTargetWriteReceipt(finalPath, WindowsFileIdentity.Capture(finalPath),
-                new FileInfo(finalPath).Length, session.MemberHash(0), notCarried) { VideoPath = videoPath, VideoSha256 = session.MemberHash(1), VideoByteLength = session.MemberLength(1) };
-        }
-        var publication = await WindowsSplitOutputPublisher.TryPublishTargetAsync(finalPath, overwriteExisting,
-            session.CopyToAttemptAsync, expected, token,
-            isolationDirectory: ResolveCandidateIsolationDirectory(finalPath)).ConfigureAwait(false);
-        if (publication.IsIsolatedCandidate && publication.Failure is TargetValidationException targetValEx)
-        {
-            var isolated = publication.Receipt!;
-            return new StructuredTargetWriteReceipt(isolated.FinalPath, isolated.FileIdentity, isolated.ByteLength, isolated.Sha256, notCarried)
+                new FileInfo(finalPath).Length, session.MemberHash(0), notCarried)
             {
-                IsIsolatedCandidate = true,
-                IsolationDirectory = publication.IsolationDirectory,
-                ValidationFailure = targetValEx
+                VideoPath = videoPath,
+                VideoSha256 = session.MemberHash(1),
+                VideoByteLength = session.MemberLength(1)
             };
         }
-        if(publication.Failure is { } publicationFailure) return new(null,publicationFailure);
-        var published=publication.Receipt!;
+        var publication = await WindowsSplitOutputPublisher.TryPublishTargetAsync(finalPath, overwriteExisting,
+            session.CopyToAttemptAsync, expected, token).ConfigureAwait(false);
+        if (publication.Failure is { } publicationFailure)
+        {
+            LogService.Error($"单文件目标写入/校验失败 ({profile.TargetProtocol}): {publicationFailure.Message}", publicationFailure);
+            return new(null, publicationFailure);
+        }
+        var published = publication.Receipt!;
+        LogService.Debug($"单文件目标写入成功 ({profile.TargetProtocol}): {published.FinalPath} ({published.ByteLength} bytes)");
         return new StructuredTargetWriteReceipt(published.FinalPath, published.FileIdentity, published.ByteLength, published.Sha256, notCarried);
     }
 
@@ -649,17 +638,6 @@ internal static class StructuredTargetWriterService
             !string.Equals(matches[0].Sha256, artifact.Sha256, StringComparison.OrdinalIgnoreCase))
             return new InvalidDataException("Prepared artifact does not match its unique Neutral manifest member.");
         return null;
-    }
-
-    private static string ResolveCandidateIsolationDirectory(string finalPath)
-    {
-        string parentDir = Path.GetDirectoryName(Path.GetFullPath(finalPath))!;
-        string folderName = ResourceService.GetString("OutputDir_Quarantined");
-        if (string.IsNullOrWhiteSpace(folderName)) folderName = "Quarantine";
-        string leafName = Path.GetFileName(parentDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        return string.Equals(leafName, folderName, StringComparison.OrdinalIgnoreCase)
-            ? parentDir
-            : ProductExportAssessment.IsolationDirectory(parentDir, Guid.NewGuid());
     }
 
     private static Exception? SourceAliasFailure(string finalPath, MediaArtifact artifact)

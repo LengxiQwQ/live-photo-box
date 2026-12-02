@@ -340,11 +340,11 @@ public sealed class PhoneMediaRecoveryTests
         var repaired = await LivePhotoRepairService.RepairImageFileAsync(source, Path.Combine(folder.RootDirectory, "repair-out"),
             allDevices: true, dryRun: false, new LivePhotoBox.Models.RepairOptions {
                 FixImageRotation = true, StripImageThumbnail = false, FixHeicOrientation = false, FixVideoRotation = false }, default);
-        Assert.Equal("warning", repaired.Status);
-        Assert.Equal("warning", repaired.ImageStatus);
+        // 非 MCU 对齐的普通 JPEG 经高质量 Q92 无裁剪重编码转正后，直接作为成功结果输出至目标目录（不再隔离）。
+        Assert.Equal("success", repaired.Status);
+        Assert.Equal("success", repaired.ImageStatus);
         Assert.NotNull(repaired.Image);
-        Assert.NotEqual(Path.Combine(folder.RootDirectory, "repair-out"), Path.GetDirectoryName(repaired.Image!));
-        Assert.True(Path.GetFullPath(repaired.Image!).StartsWith(
-            Path.GetFullPath(Path.Combine(folder.RootDirectory, "repair-out")) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(Path.GetFullPath(Path.Combine(folder.RootDirectory, "repair-out")),
+            Path.GetFullPath(Path.GetDirectoryName(repaired.Image!)!), StringComparer.OrdinalIgnoreCase);
     }
 }

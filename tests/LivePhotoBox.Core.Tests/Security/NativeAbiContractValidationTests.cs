@@ -264,7 +264,7 @@ public sealed class NativeEdgeValidationTests
     [InlineData(false, 4, 1u, 9u, 0)]     // Little-endian, type 4, value 9 (out of range 1..8) -> fails closed
     [InlineData(true, 4, 1u, 100u, 0)]    // Big-endian, type 4, value 100 -> fails closed
     [InlineData(true, 4, 1u, 0u, 0)]      // Big-endian, type 4, value 0 (unspecified) -> fails closed
-    [InlineData(false, 3, 1u, 0u, 0)]     // Little-endian, type 3, value 0 (unspecified) -> fails closed
+    [InlineData(false, 3, 1u, 0u, 1)]     // Little-endian, type 3 (SHORT), value 0 (unspecified) -> accepted as upright 1
     [InlineData(false, 3, 2u, 1u, 0)]     // Count != 1 -> fails closed
     [InlineData(false, 2, 1u, 1u, 0)]     // Type != 3 or 4 -> fails closed
     public void R3_ExifOrientation_RespectsEndiannessAndRejectsIllegalValues(
@@ -307,7 +307,7 @@ public sealed class NativeEdgeValidationTests
     }
 
     [Fact]
-    public async Task R1_ContentValidationFailure_SafelyIsolatesCandidateToQuarantineWithWarning()
+    public async Task R1_ContentValidationFailure_RejectsCleanlyWithoutDumpingToQuarantine()
     {
         using var workspace = new TestFixtureWorkspace();
         string normalTarget = workspace.AllocateFilePath("test-output", ".jpg");
@@ -335,19 +335,13 @@ public sealed class NativeEdgeValidationTests
             token: CancellationToken.None,
             isolationDirectory: isolationDir);
 
-        // Content validation must NOT publish to normal destination
+        // 内容校验失败应干净回滚并报错，既不写入目标路径，也不把不合规坏包塞进隔离目录。
         Assert.False(File.Exists(normalTarget), "Normal target destination must not exist after validation failure.");
-
-        // Attempt must report isolated candidate
-        Assert.True(attempt.IsIsolatedCandidate, "Attempt must indicate candidate was safely isolated.");
+        Assert.False(attempt.IsIsolatedCandidate);
         Assert.NotNull(attempt.Failure);
         Assert.IsType<TargetValidationException>(attempt.Failure);
-
-        // Receipt must point to the candidate within isolationDir
-        Assert.NotNull(attempt.Receipt);
-        Assert.StartsWith(isolationDir, attempt.Receipt.FinalPath, StringComparison.OrdinalIgnoreCase);
-        Assert.True(File.Exists(attempt.Receipt.FinalPath), "Candidate file must exist in isolation directory.");
-        Assert.Equal(validJpeg.Length, new FileInfo(attempt.Receipt.FinalPath).Length);
+        Assert.Null(attempt.Receipt);
+        Assert.Empty(Directory.GetFiles(isolationDir, "*", SearchOption.AllDirectories));
     }
 
     [Fact]
@@ -445,11 +439,9 @@ public sealed class NativeEdgeValidationTests
     }
 
     [Theory]
-    [InlineData(0)] // Complete pair isolated byte for byte, existing normal files preserved.
-    [InlineData(1)] // Native stage retirement fails before any isolated publication.
-    [InlineData(2)] // Cancel between the two no-replace renames.
-    [InlineData(3)] // IO failure between the two no-replace renames.
-    public async Task CandidatePair_UsesTransactionalPublicationAndPreservesExistingTargets(int fault)
+    [InlineData(0)] // Validation failure rejects cleanly and preserves existing normal files.
+    [InlineData(1)] // Native stage retirement failure is also handled cleanly without creating quarantine files.
+    public async Task CandidatePair_RejectsCleanlyAndPreservesExistingTargets(int fault)
     {
         using var workspace = new TestFixtureWorkspace();
         string image = workspace.AllocateFilePath("normal", ".jpg");
@@ -460,45 +452,20 @@ public sealed class NativeEdgeValidationTests
         var proof = CreateCandidateProof((ulong)img.Length, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(img)),
             (ulong)vid.Length, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(vid)), "Content doubtful");
         string isolation = Path.Combine(workspace.RootDirectory, "isolated");
-        using var cancellation = new CancellationTokenSource();
         int releaseCalls = 0;
-        WindowsSplitOutputPublisher.TestHook.Value = (trace, _) =>
-        {
-            if (trace.Boundary == SplitPublicationBoundary.BeforeMissingTargetPublication &&
-                trace.FinalPath.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
-            {
-                Assert.True(File.Exists(Path.Combine(isolation, Path.GetFileName(image))));
-                if (fault == 2) cancellation.Cancel();
-                if (fault == 3) throw new IOException("Injected second isolated rename failure.");
-            }
-            return Task.CompletedTask;
-        };
-        WindowsSplitOutputPublisher.PublicationAttempt attempt;
-        try
-        {
-            attempt = await WindowsSplitOutputPublisher.TryPublishPairCandidateAsync(image, video,
-                async (stream, ct) => { await stream.WriteAsync(img, ct); return null; },
-                async (stream, ct) => { await stream.WriteAsync(vid, ct); return null; }, proof,
-                () => { releaseCalls++; return fault == 1 ? new IOException("Injected Native retirement failure.") : null; },
-                cancellation.Token, isolation);
-        }
-        finally { WindowsSplitOutputPublisher.TestHook.Value = null; }
+        WindowsSplitOutputPublisher.PublicationAttempt attempt = await WindowsSplitOutputPublisher.TryPublishPairCandidateAsync(image, video,
+            async (stream, ct) => { await stream.WriteAsync(img, ct); return null; },
+            async (stream, ct) => { await stream.WriteAsync(vid, ct); return null; }, proof,
+            () => { releaseCalls++; return fault == 1 ? new IOException("Injected Native retirement failure.") : null; },
+            CancellationToken.None, isolation);
+
         Assert.Equal(1, releaseCalls);
         Assert.Equal(existing, File.ReadAllBytes(image)); Assert.Equal(existing, File.ReadAllBytes(video));
-        if (fault == 0)
-        {
-            Assert.True(attempt.IsIsolatedCandidate);
-            Assert.IsType<TargetValidationException>(attempt.Failure);
-            Assert.Equal(img, File.ReadAllBytes(attempt.Receipt!.FinalPath));
-            Assert.Equal(vid, File.ReadAllBytes(attempt.CompanionIsolatedPath!));
-            Assert.Equal(2, Directory.GetFiles(isolation, "*", SearchOption.AllDirectories).Length);
-        }
-        else
-        {
-            Assert.False(attempt.IsIsolatedCandidate); Assert.NotNull(attempt.Failure);
-            if (Directory.Exists(isolation)) Assert.Empty(Directory.GetFiles(isolation, "*", SearchOption.AllDirectories));
-        }
-        Assert.Equal(2, Directory.GetFiles(workspace.RootDirectory, "*", SearchOption.AllDirectories).Length - (fault == 0 ? 2 : 0));
+        Assert.False(attempt.IsIsolatedCandidate);
+        Assert.NotNull(attempt.Failure);
+        Assert.IsType<TargetValidationException>(attempt.Failure);
+        Assert.False(Directory.Exists(isolation));
+        Assert.Equal(2, Directory.GetFiles(workspace.RootDirectory, "*", SearchOption.AllDirectories).Length);
     }
 
     [Fact]

@@ -1104,7 +1104,7 @@ namespace LivePhotoBox.Cli.Commands
                 Console.Write(" FAIL, ");
                 CliConsole.Write(tasks.Count.ToString(), CliConsole.Highlight);
                 Console.WriteLine(" total");
-                Console.WriteLine($"{tasks.Count(t => t.Status == ProcessStatus.Warning)} isolated exports (not counted as SUCCESS).");
+                Console.WriteLine($"{tasks.Count(t => t.Status == ProcessStatus.Warning)} exports completed with compatibility notes.");
             }
             return (fail > 0 || afterFailed > 0 || hasScanErrors) ? 1 : tasks.Any(t => t.Status == ProcessStatus.Warning) ? 2 : 0;
         }

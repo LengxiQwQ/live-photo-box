@@ -105,12 +105,14 @@ bool parse_exif_orientation_value(
         return false;
     }
 
-    if (orientation_entry->count != 1) return false;
     const uint8_t* value = tiff_data + orientation_entry->absolute_pos + 8;
     if (orientation_entry->type == 3) {
         const uint16_t val16 = is_big_endian
             ? read_be16u(value)
             : static_cast<uint16_t>(value[0] | (static_cast<uint16_t>(value[1]) << 8));
+        // Orientation=0（未指定）在常见相机/修图软件中很普遍，按默认正向 1 兼容处理；
+        // 真正越界非法值（>8）仍诚实上报 Unknown。
+        if (val16 == 0) { out_orientation = 1; return true; }
         if (val16 < 1 || val16 > 8) return false;
         out_orientation = val16;
     } else if (orientation_entry->type == 4) {
@@ -155,15 +157,22 @@ bool parse_jpeg_orientation(
         const size_t payload_size = length - 2;
         if (marker == 0xE1 && payload_size >= 6 &&
             std::memcmp(data.data() + payload_start, "Exif\0\0", 6) == 0) {
-            if (found_exif) return false;
-            found_exif = true;
+            // 兼容包含多个 APP1 Exif 段的修图软件导出照片：
+            // 若后续 APP1 Exif 不含方向标签或方向一致则安全接纳；若多个段给出的方向互相冲突（例如 1 vs 6）则如实判为歧义。
+            std::optional<uint16_t> seg_orientation;
             if (!parse_exif_orientation_value(
                     data.data() + payload_start + 6,
                     payload_size - 6,
-                    exif_orientation)) {
+                    seg_orientation)) {
                 return false;
             }
-            if (exif_orientation && (*exif_orientation < 1 || *exif_orientation > 8)) return false;
+            if (seg_orientation) {
+                if (exif_orientation && *exif_orientation != *seg_orientation) {
+                    return false;
+                }
+                exif_orientation = seg_orientation;
+            }
+            found_exif = true;
         }
         p += length;
     }

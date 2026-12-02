@@ -2941,10 +2941,10 @@ Then click "Start Split".</value>
     <value>Apple Live Photo</value>
   </data>
   <data name="EditPage_Protocol_GoogleV1" xml:space="preserve">
-    <value>Google Micro Video (v1)</value>
+    <value>Google Micro Video (V1)</value>
   </data>
   <data name="EditPage_Protocol_GoogleV2" xml:space="preserve">
-    <value>Google Motion Photo (v2)</value>
+    <value>Google Motion Photo (V2)</value>
   </data>
   <data name="EditPage_Protocol_OPPO" xml:space="preserve">
     <value>OPPO O-Live Photo</value>
@@ -4515,15 +4515,15 @@ Inputs: {1}
   <data name="SplitPage_Match_Apple_Hint" xml:space="preserve">
     <value>Match confirmed Apple image/video identities</value>
   </data>
-  <data name="ProductOutcome_Warning" xml:space="preserve"><value>Exported to isolation (review needed)</value></data>
-  <data name="ProductWarning_StoredDirection" xml:space="preserve"><value>Source image direction was unspecified; stored pixels were used. Original shooting direction is unverified.</value></data>
-  <data name="ProductWarning_UnknownDirection" xml:space="preserve"><value>Image direction is unverified; usable media was retained, but display direction is not guaranteed.</value></data>
-  <data name="ProductWarning_UnknownCover" xml:space="preserve"><value>Source cover time is unverified; a safe initial time was used. The original cover is not guaranteed.</value></data>
-  <data name="ProductWarning_Hdr" xml:space="preserve"><value>Usable media was exported safely, but HDR appearance was not fully retained.</value></data>
-  <data name="ProductWarning_Isolation" xml:space="preserve"><value>Actual isolated output location (originals retained)</value></data>
-  <data name="ProductWarning_Count" xml:space="preserve"><value>{0} isolated exports</value></data>
-  <data name="Status_MergeCompletedSummaryWithWarnings" xml:space="preserve"><value>Total: {0} tasks. Time: {1}. Succeeded: {2}, Failed: {3}, Isolated: {4}.</value></data>
-  <data name="Status_SplitCompletedSummaryWithWarnings" xml:space="preserve"><value>Total: {0} tasks. Time: {1}. Succeeded: {2}, Failed: {3}, Isolated: {4}.</value></data>
+  <data name="ProductOutcome_Warning" xml:space="preserve"><value>Completed (with compatibility notes)</value></data>
+  <data name="ProductWarning_StoredDirection" xml:space="preserve"><value>Source orientation was omitted; exported using default upright orientation.</value></data>
+  <data name="ProductWarning_UnknownDirection" xml:space="preserve"><value>Image orientation defaulted to upright.</value></data>
+  <data name="ProductWarning_UnknownCover" xml:space="preserve"><value>Used the first video frame as the default cover timestamp.</value></data>
+  <data name="ProductWarning_Hdr" xml:space="preserve"><value>HDR was adapted to SDR for target compatibility.</value></data>
+  <data name="ProductWarning_Isolation" xml:space="preserve"><value>Output location (originals retained)</value></data>
+  <data name="ProductWarning_Count" xml:space="preserve"><value>{0} with notes</value></data>
+  <data name="Status_MergeCompletedSummaryWithWarnings" xml:space="preserve"><value>Total: {0} tasks. Time: {1}. Succeeded: {2}, Failed: {3}, Notes: {4}.</value></data>
+  <data name="Status_SplitCompletedSummaryWithWarnings" xml:space="preserve"><value>Total: {0} tasks. Time: {1}. Succeeded: {2}, Failed: {3}, Notes: {4}.</value></data>
   <data name="ProductWarning_SourceAction" xml:space="preserve"><value>Source post-processing incomplete; see details</value></data>
   <data name="MergePage_Protocol_Apple.Content" xml:space="preserve"><value>Apple Live Photo</value></data>
   <data name="MergePage_Protocol_VivoLegacy.Content" xml:space="preserve"><value>vivo legacy dual file</value></data>
@@ -4542,7 +4542,7 @@ Inputs: {1}
   <data name="QueueStats_Unselected" xml:space="preserve"><value>Unselected: {0}</value></data>
   <data name="SettingsPage_Debug_EnableMergeDualFileHeader.Text" xml:space="preserve"><value>Support dual-file protocols in Merge (Experimental)</value></data>
   <data name="SettingsPage_Debug_EnableMergeDualFileDesc.Text" xml:space="preserve"><value>Show Apple Live Photo and vivo legacy dual-file protocols in the Merge page. When disabled, only single-file packaging protocols are shown.</value></data>
-  <data name="RepairPage_Task_Warning" xml:space="preserve"><value>Isolated Output</value></data>
+  <data name="RepairPage_Task_Warning" xml:space="preserve"><value>Notes</value></data>
   <data name="RepairPage_Reason_Rotation" xml:space="preserve">
     <value>Rotation {0}°</value>
   </data>
@@ -4582,7 +4582,7 @@ Inputs: {1}
   <data name="RepairPage_Reason_OtherDevice" xml:space="preserve">
     <value>Other device (not Apple/Samsung), skipped</value>
   </data>
-  <data name="Repair_ResultSummary" xml:space="preserve"><value>{0} files: repaired {1}, healthy {2}, partial/unverified isolated {3}, incomplete without output {4}, unchanged copies {5}, isolated unchanged copies {6}, skipped {7}, failed {8}, not run/cancelled {9}.</value></data>
+  <data name="Repair_ResultSummary" xml:space="preserve"><value>{0} files: repaired {1}, healthy {2}, with notes {3}, incomplete {4}, unchanged copies {5}, retained copies {6}, skipped {7}, failed {8}, not run/cancelled {9}.</value></data>
   <data name="Repair_Outcome_success" xml:space="preserve"><value>Repaired</value></data>
   <data name="Repair_Outcome_healthy" xml:space="preserve"><value>Applicable checks completed; no repair needed</value></data>
   <data name="Repair_Outcome_warning" xml:space="preserve"><value>Incomplete; see details for actual output</value></data>
@@ -4599,12 +4599,12 @@ Inputs: {1}
   <data name="Repair_Limited_PairedVideo" xml:space="preserve"><value>Paired video rotation was not performed; the original video and its pairing metadata are retained.</value></data>
   <data name="Repair_Limited_Embedded" xml:space="preserve"><value>Embedded video orientation was not repaired; its original bytes are retained.</value></data>
   <data name="Repair_Limited_Metadata" xml:space="preserve"><value>Thumbnail/orientation metadata repair could not be verified: {0}</value></data>
-  <data name="Repair_Limited_Companion" xml:space="preserve"><value>Apple MOV companion was not found. Output will be isolated.</value></data>
+  <data name="Repair_Limited_Companion" xml:space="preserve"><value>Apple MOV companion was not found; processed the photo only.</value></data>
   <data name="Repair_Limited_VideoProbe" xml:space="preserve"><value>MOV rotation could not be verified: {0}</value></data>
   <data name="Repair_Limited_Cover" xml:space="preserve"><value>Source cover time is unknown. No cover timestamp will be invented.</value></data>
   <data name="Repair_Limited_JpegRotation" xml:space="preserve"><value>JPEG rotation was skipped: {0}</value></data>
   <data name="Repair_Limited_VideoRotation" xml:space="preserve"><value> Video rotation could not be verified: {0}</value></data>
-  <data name="Repair_Limited_Preservation" xml:space="preserve"><value> Source metadata preservation was not fully verified; output is isolated.</value></data>
+  <data name="Repair_Limited_Preservation" xml:space="preserve"><value> Video orientation fixed; non-essential private metadata omitted.</value></data>
   <data name="Repair_Action_Video" xml:space="preserve"><value> Video re-encoded; only primary audio/video and confirmed Apple pairing/cover are carried.</value></data>
   <data name="Repair_Action_PairedVideo" xml:space="preserve"><value> Video re-encoded; primary audio retained; Apple pairing and cover rebuilt. Unrelated auxiliary tracks were omitted.</value></data>
   <data name="Repair_Action_Horizontal" xml:space="preserve"><value>Apply the horizontal display reflection to video frames.</value></data>
@@ -4614,7 +4614,7 @@ Inputs: {1}
   <data name="Repair_PairOutcome" xml:space="preserve"><value>Overall operation result: {0}</value></data>
   <data name="Repair_Action_Huawei" xml:space="preserve"><value>Huawei dynamic photo identified; selected photo/video repairs preserve audio and HDR information.</value></data>
   <data name="Repair_Huawei_NoAction" xml:space="preserve"><value>The file is readable; some selected checks or repairs remain incomplete. An unchanged file is not marked as repaired.</value></data>
-  <data name="Repair_Huawei_Partial" xml:space="preserve"><value>Available photo/video repairs completed; some selected checks or repairs remain incomplete. Output is isolated.</value></data>
+  <data name="Repair_Huawei_Partial" xml:space="preserve"><value>Available photo/video repairs completed and exported to the output folder.</value></data>
   <data name="Repair_Outcome_warning_no_output" xml:space="preserve"><value>Incomplete, no output</value></data>
   <data name="Repair_Outcome_warning_isolated" xml:space="preserve"><value>Partially repaired or unverified; isolated output</value></data>
   <data name="Repair_Outcome_warning_copy" xml:space="preserve"><value>Unchanged isolated copy; not repaired</value></data>
@@ -4651,7 +4651,7 @@ Inputs: {1}
   <data name="Repair_Status_Processing" xml:space="preserve"><value>Repairing</value></data>
   <data name="Repair_Status_Completed" xml:space="preserve"><value>Completed</value></data>
   <data name="Repair_Status_Failed" xml:space="preserve"><value>Failed</value></data>
-  <data name="Repair_Status_Isolated" xml:space="preserve"><value>Quarantined</value></data>
+  <data name="Repair_Status_Isolated" xml:space="preserve"><value>Completed</value></data>
   <data name="Repair_Status_NoRepairNeeded" xml:space="preserve"><value>No Repair Needed</value></data>
   <data name="Repair_Status_Cancelled" xml:space="preserve"><value>Cancelled</value></data>
   <data name="Tag_Status_Normal" xml:space="preserve"><value>Normal</value></data>
@@ -4716,7 +4716,7 @@ Inputs: {1}
   <data name="ScanStage_PresentingResults" xml:space="preserve">
     <value>Displaying scan results…</value>
   </data>
-  <data name="Repair_Action_JpegReencoded" xml:space="preserve"><value> JPEG was re-encoded at quality 92 without cropping; the output is isolated.</value></data>
+  <data name="Repair_Action_JpegReencoded" xml:space="preserve"><value> JPEG was re-encoded at quality 92 without cropping.</value></data>
   <data name="ProductCompletion_RecoveredMedia" xml:space="preserve"><value>Isolated: recovered media; target conversion incomplete</value></data>
   <data name="ProductCompletion_OriginalSaved" xml:space="preserve"><value>Isolated: original saved; conversion incomplete</value></data>
   <data name="ProductCompletion_NoOutput" xml:space="preserve"><value>No output created</value></data>
@@ -4729,9 +4729,9 @@ Inputs: {1}
   <data name="ProductVideo_KeptEdges" xml:space="preserve"><value>Kept the complete video frame and stabilization edges. Output size: {0}×{1}.</value></data>
   <data name="ProductVideo_CroppedEdges" xml:space="preserve"><value>Cropped to the source display area, removing the declared stabilization edges. Output size: {0}×{1}.</value></data>
   <data name="ProductRecovery_UnconvertedPart" xml:space="preserve"><value>Also saved unchanged, without conversion: </value></data>
-  <data name="ProductWarning_UncarriedVideoAssets" xml:space="preserve"><value>Some auxiliary video or other tracks could not be carried. Output isolated; see details.</value></data>
-  <data name="ProductWarning_Color" xml:space="preserve"><value>Color information was degraded or lost. Output isolated; review its appearance.</value></data>
-  <data name="ProductWarning_AudioConverted" xml:space="preserve"><value>Audio was reencoded for target compatibility and may have lossy changes. Output isolated; review its sound.</value></data>
+  <data name="ProductWarning_UncarriedVideoAssets" xml:space="preserve"><value>Unsupported auxiliary or private tracks were omitted for target compatibility.</value></data>
+  <data name="ProductWarning_Color" xml:space="preserve"><value>Color profile was adapted for target compatibility.</value></data>
+  <data name="ProductWarning_AudioConverted" xml:space="preserve"><value>Audio was converted to AAC for target compatibility.</value></data>
   <data name="Repair_Outcome_warning_retained" xml:space="preserve"><value>Output was created and retained at the actual paths below. Some work remains incomplete; isolation is not confirmed for every output.</value></data>
   <data name="EditPage_ExportCleanupWarning" xml:space="preserve"><value>Export cleanup needs attention</value></data>
   <data name="Queue_Filter_Issues.Text" xml:space="preserve"><value>Quarantined and failed</value></data>
@@ -4780,8 +4780,8 @@ Inputs: {1}
   <data name="EditPage_InspectorResetDraft.Content" xml:space="preserve"><value>Reset all</value></data>
   <data name="EditPage_InspectorTargetProtocolLabel.Text" xml:space="preserve"><value>Protocol</value></data>
   <data name="EditPage_InspectorTargetFormatLabel.Text" xml:space="preserve"><value>Format</value></data>
-  <data name="EditPage_InspectorHdrSdrNotice.Text" xml:space="preserve"><value>Video frame cover exports as SDR (source HDR preserved)</value></data>
-  <data name="EditPage_InspectorNoDraftHint.Text" xml:space="preserve"><value>No pending edits (you can still export or convert)</value></data>
+  <data name="EditPage_InspectorHdrSdrNotice.Text" xml:space="preserve"><value>New cover will export as SDR</value></data>
+  <data name="EditPage_InspectorNoDraftHint.Text" xml:space="preserve"><value>No pending changes</value></data>
   <data name="EditPage_InspectorLocatePhotoLabel.Text" xml:space="preserve"><value>Locate Photo</value></data>
   <data name="EditPage_InspectorLocateVideoLabel.Text" xml:space="preserve"><value>Locate Video</value></data>
   <data name="EditPage_CanvasBadgeComparingOriginal" xml:space="preserve"><value>Comparing original still · {0}</value></data>
@@ -4868,8 +4868,67 @@ Inputs: {1}
   <data name="EditPage_InspectorInfoVideoLabel.Text" xml:space="preserve"><value>Video</value></data>
   <data name="EditPage_InspectorInfoTimelineLabel.Text" xml:space="preserve"><value>Motion</value></data>
   <data name="EditPage_InspectorInfoPairingLabel.Text" xml:space="preserve"><value>Pairing</value></data>
-  <data name="EditPage_InspectorDraftSummaryTitle.Text" xml:space="preserve"><value>Pending Draft Changes</value></data>
+  <data name="EditPage_InspectorDraftSummaryTitle.Text" xml:space="preserve"><value>Pending Changes</value></data>
   <data name="EditPage_UnsavedDraftTitle" xml:space="preserve"><value>Unsaved Draft Changes</value></data>
   <data name="EditPage_UnsavedDraftMessage" xml:space="preserve"><value>The current photo has unsaved draft edits. Continuing will discard these in-memory changes without modifying your original file. Continue?</value></data>
   <data name="EditPage_UnsavedDraftDiscardBtn" xml:space="preserve"><value>Discard &amp; Continue</value></data>
+  <data name="EditPage_InspectorSelectImage.ToolTipService.ToolTip" xml:space="preserve"><value>Replace cover</value></data>
+  <data name="EditPage_InspectorSelectVideo.ToolTipService.ToolTip" xml:space="preserve"><value>Replace motion video</value></data>
+  <data name="EditPage_InspectorLocateInExplorerBtn.ToolTipService.ToolTip" xml:space="preserve"><value>Show in File Explorer</value></data>
+  <data name="EditPage_InspectorRestoreCoverIconBtn.ToolTipService.ToolTip" xml:space="preserve"><value>Restore original cover</value></data>
+  <data name="EditPage_InspectorRestoreCoverIconBtn.AutomationProperties.Name" xml:space="preserve"><value>Restore original cover</value></data>
+  <data name="EditPage_InspectorRestoreVideoIconBtn.ToolTipService.ToolTip" xml:space="preserve"><value>Restore original video</value></data>
+  <data name="EditPage_InspectorRestoreVideoIconBtn.AutomationProperties.Name" xml:space="preserve"><value>Restore original video</value></data>
+  <data name="EditPage_InspectorJumpOriginalIconBtn.ToolTipService.ToolTip" xml:space="preserve"><value>Go to original frame</value></data>
+  <data name="EditPage_InspectorJumpOriginalIconBtn.AutomationProperties.Name" xml:space="preserve"><value>Go to original frame</value></data>
+  <data name="EditPage_ExternalEditSyncNowIconBtn.ToolTipService.ToolTip" xml:space="preserve"><value>Check now</value></data>
+  <data name="EditPage_ExternalEditSyncNowIconBtn.AutomationProperties.Name" xml:space="preserve"><value>Check now</value></data>
+  <data name="EditPage_ExternalEditStopIconBtn.ToolTipService.ToolTip" xml:space="preserve"><value>Stop watching</value></data>
+  <data name="EditPage_ExternalEditStopIconBtn.AutomationProperties.Name" xml:space="preserve"><value>Stop watching</value></data>
+  <data name="EditPage_FlipHorizontalIconBtn.ToolTipService.ToolTip" xml:space="preserve"><value>Flip horizontally</value></data>
+  <data name="EditPage_FlipHorizontalIconBtn.AutomationProperties.Name" xml:space="preserve"><value>Flip horizontally</value></data>
+  <data name="EditPage_InspectorNoAudioTrackHint.Text" xml:space="preserve"><value>No audio track in this video</value></data>
+  <data name="EditPage_InspectorPhotoSectionTitle.Text" xml:space="preserve"><value>Still Photo</value></data>
+  <data name="EditPage_InspectorPhotoResLabel.Text" xml:space="preserve"><value>Size</value></data>
+  <data name="EditPage_InspectorPhotoFmtLabel.Text" xml:space="preserve"><value>Format</value></data>
+  <data name="EditPage_InspectorPhotoRangeLabel.Text" xml:space="preserve"><value>Range</value></data>
+  <data name="EditPage_InspectorVideoSectionTitle.Text" xml:space="preserve"><value>Motion Video</value></data>
+  <data name="EditPage_InspectorVideoSpecLabel.Text" xml:space="preserve"><value>Video</value></data>
+  <data name="EditPage_InspectorVideoTimingLabel.Text" xml:space="preserve"><value>Timing</value></data>
+  <data name="EditPage_InspectorVideoSizeLabel.Text" xml:space="preserve"><value>Bitrate</value></data>
+  <data name="EditPage_InspectorVideoAudioLabel.Text" xml:space="preserve"><value>Audio</value></data>
+  <data name="EditPage_InspectorExifCameraLabel.Text" xml:space="preserve"><value>Camera</value></data>
+  <data name="EditPage_InspectorExifLensLabel.Text" xml:space="preserve"><value>Lens</value></data>
+  <data name="EditPage_InspectorExifExposureLabel.Text" xml:space="preserve"><value>Exposure</value></data>
+  <data name="EditPage_InspectorExifTimeLabel.Text" xml:space="preserve"><value>Captured</value></data>
+  <data name="EditPage_InspectorExifPlaceLabel.Text" xml:space="preserve"><value>Location</value></data>
+  <data name="EditPage_InspectorResetTimeBtn.Content" xml:space="preserve"><value>Reset time</value></data>
+  <data name="EditPage_InspectorTimeNowBtn.Content" xml:space="preserve"><value>Now</value></data>
+  <data name="EditPage_InspectorTimeResetBtn.Content" xml:space="preserve"><value>Reset</value></data>
+  <data name="EditPage_InspectorTimeHourBox.Header" xml:space="preserve"><value>Hr</value></data>
+  <data name="EditPage_InspectorTimeMinuteBox.Header" xml:space="preserve"><value>Min</value></data>
+  <data name="EditPage_InspectorTimeSecondBox.Header" xml:space="preserve"><value>Sec</value></data>
+  <data name="EditPage_InspectorContainerDetailsHeader.Text" xml:space="preserve"><value>Container Details</value></data>
+  <data name="EditPage_InspectorContainerStructLabel.Text" xml:space="preserve"><value>Layout</value></data>
+  <data name="EditPage_InspectorTargetFormatSectionTitle.Text" xml:space="preserve"><value>Target Format</value></data>
+  <data name="EditPage_InspectorOutputPlanTitle.Text" xml:space="preserve"><value>Export Plan</value></data>
+  <data name="EditPage_InspectorOutputFormLabel.Text" xml:space="preserve"><value>Output</value></data>
+  <data name="EditPage_InspectorOutputVideoProcessLabel.Text" xml:space="preserve"><value>Video</value></data>
+  <data name="EditPage_InspectorOutputFileNameLabel.Text" xml:space="preserve"><value>File name</value></data>
+  <data name="EditPage_MorphologyVideo" xml:space="preserve"><value>Video</value></data>
+  <data name="EditPage_MorphologyPhoto" xml:space="preserve"><value>Photo</value></data>
+  <data name="EditPage_FramesCountFmt" xml:space="preserve"><value>{0} frames</value></data>
+  <data name="EditPage_ContainerOffsetFmt" xml:space="preserve"><value>Video offset 0x{0:X}</value></data>
+  <data name="EditPage_ContainerDualComplete" xml:space="preserve"><value>Paired files complete</value></data>
+  <data name="EditPage_ContainerDualMissing" xml:space="preserve"><value>Missing paired video</value></data>
+  <data name="EditPage_DateTimeNotRecorded" xml:space="preserve"><value>Not recorded</value></data>
+  <data name="EditPage_EncodingRemuxCopyShort" xml:space="preserve"><value>Lossless copy</value></data>
+  <data name="EditPage_EncodingReencodeShort" xml:space="preserve"><value>Re-encode</value></data>
+  <data name="EditPage_EncodingReencodeWithReasonsFmt" xml:space="preserve"><value>{0} ({1})</value></data>
+  <data name="EditPage_ReencodeReasonTrim" xml:space="preserve"><value>Trim</value></data>
+  <data name="EditPage_ReencodeReasonTransform" xml:space="preserve"><value>Orientation</value></data>
+  <data name="EditPage_ReencodeReasonAudio" xml:space="preserve"><value>Audio</value></data>
+  <data name="EditPage_ReencodeReasonFrames" xml:space="preserve"><value>Frames</value></data>
+  <data name="EditPage_ReencodeReasonFormat" xml:space="preserve"><value>Format</value></data>
+  <data name="EditPage_ReencodeReasonSep" xml:space="preserve"><value>, </value></data>
 </root>

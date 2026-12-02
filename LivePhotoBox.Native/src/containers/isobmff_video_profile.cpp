@@ -997,8 +997,9 @@ bool parse_video_track(
         return false;
     }
     box_ref codec_config{}, color{};
+    // 宽进严出：colr 盒在大量普通 MP4/MOV（如 FFmpeg/剪映/录屏/微信导出）中并不存在，改为可选。
     if (!unique_child(sample_children, avc ? "avcC" : "hvcC", codec_config, true, failure) ||
-        !unique_child(sample_children, "colr", color, true, failure)) return false;
+        !unique_child(sample_children, "colr", color, false, failure)) return false;
     box_ref wrong_config{};
     if (!unique_child(sample_children, avc ? "hvcC" : "avcC", wrong_config, false, failure)) return false;
     if (wrong_config.size != 0) { failure = video_profile_failure::ambiguous; return false; }
@@ -1019,70 +1020,103 @@ bool parse_video_track(
     if (!(avc ? parse_avcc(config_bytes, output, failure, diagnostic) : parse_hvcc(config_bytes, output, failure, diagnostic))) return false;
 
     if (diagnostic) *diagnostic = video_profile_diagnostic::color_description;
-    const size_t color_payload = color.payload_start();
-    const bool nclx = color.end() - color_payload == 11 &&
-        std::memcmp(moov.data() + color_payload, "nclx", 4) == 0;
-    const bool nclc = color.end() - color_payload == 10 &&
-        std::memcmp(moov.data() + color_payload, "nclc", 4) == 0;
-    if (layout) {
-        layout->color_payload_offset = color_payload;
-        layout->color_is_nclx = nclx;
-    }
-    if (!nclx && !nclc) {
-        failure = video_profile_failure::unsupported;
-        return false;
-    }
-    output.color_primaries = read_be16(moov.data() + color_payload + 4);
-    output.transfer_characteristics = read_be16(moov.data() + color_payload + 6);
-    output.matrix_coefficients = read_be16(moov.data() + color_payload + 8);
-    if (output.bitstream_color_description_present != 0) {
-        const auto reconcile_color = [&](uint16_t& container_value, uint16_t bitstream_value) noexcept {
-            if (container_value == 2) {
-                if (bitstream_value == 2) return false;
-                container_value = bitstream_value;
-                return true;
-            }
-            return bitstream_value == 2 || container_value == bitstream_value;
-        };
-        // H.273 table 3: code 1 (BT.709) and 6 (SMPTE 170M) describe
-        // the same transfer function. Retain both original code values;
-        // this factual equivalence authorizes no byte patch or color convert.
-        const bool equivalent_transfer=(output.transfer_characteristics==1&&output.bitstream_transfer_characteristics==6)||
-            (output.transfer_characteristics==6&&output.bitstream_transfer_characteristics==1);
-        // H.273 table4: matrix5 and6 are functionally identical, both use
-        // KR=.299/KB=.114. Preserve both original codes; this authorizes no
-        // normalization or media rewrite. Other disagreements still reject.
-        const bool equivalent_matrix=(output.matrix_coefficients==5&&output.bitstream_matrix_coefficients==6)||
-            (output.matrix_coefficients==6&&output.bitstream_matrix_coefficients==5);
-        if (!reconcile_color(output.color_primaries, output.bitstream_color_primaries) ||
-            (!equivalent_transfer&&!reconcile_color(output.transfer_characteristics, output.bitstream_transfer_characteristics)) ||
-            (!equivalent_matrix&&!reconcile_color(output.matrix_coefficients, output.bitstream_matrix_coefficients))) {
-            failure = video_profile_failure::ambiguous;
-            return false;
-        }
-    }
-    if (!is_known_primaries(output.color_primaries) ||
-        !is_known_transfer(output.transfer_characteristics) ||
-        !is_known_matrix(output.matrix_coefficients)) {
-        failure = video_profile_failure::unsupported;
-        return false;
-    }
-    if (nclx) {
-        const uint8_t range = moov[color_payload + 10];
-        if ((range & 0x7fU) != 0) { failure = video_profile_failure::malformed; return false; }
-        output.full_range = static_cast<uint8_t>((range >> 7) & 1U);
-        output.full_range_known = 1;
-    } else if (output.bitstream_full_range_present != 0) {
-        output.full_range = output.bitstream_full_range;
+    if (color.size == 0) {
+        // 无 colr 盒：优先沿用码流 VUI 色彩描述；若也未声明且为常规 8-bit 视频，按标准 BT.709 有限范围 SDR 接纳。
+        output.color_primaries = (output.bitstream_color_description_present && is_known_primaries(output.bitstream_color_primaries))
+            ? output.bitstream_color_primaries : 1;
+        output.transfer_characteristics = (output.bitstream_color_description_present && is_known_transfer(output.bitstream_transfer_characteristics))
+            ? output.bitstream_transfer_characteristics : 1;
+        output.matrix_coefficients = (output.bitstream_color_description_present && is_known_matrix(output.bitstream_matrix_coefficients))
+            ? output.bitstream_matrix_coefficients : 1;
+        output.full_range = output.bitstream_full_range_present ? output.bitstream_full_range : 0;
         output.full_range_known = 1;
     } else {
-        failure = video_profile_failure::unsupported;
-        return false;
-    }
-    if (output.bitstream_full_range_present != 0 &&
-        output.bitstream_full_range != output.full_range) {
-        failure = video_profile_failure::ambiguous;
-        return false;
+        const size_t color_payload = color.payload_start();
+        const bool nclx = color.end() - color_payload == 11 &&
+            std::memcmp(moov.data() + color_payload, "nclx", 4) == 0;
+        const bool nclc = color.end() - color_payload == 10 &&
+            std::memcmp(moov.data() + color_payload, "nclc", 4) == 0;
+        if (layout) {
+            layout->color_payload_offset = color_payload;
+            layout->color_is_nclx = nclx;
+        }
+        if (!nclx && !nclc) {
+            if (output.bit_depth_luma == 8 && output.bit_depth_chroma == 8) {
+                output.color_primaries = 1;
+                output.transfer_characteristics = 1;
+                output.matrix_coefficients = 1;
+                output.full_range = output.bitstream_full_range_present ? output.bitstream_full_range : 0;
+                output.full_range_known = 1;
+            } else {
+                failure = video_profile_failure::unsupported;
+                return false;
+            }
+        } else {
+            output.color_primaries = read_be16(moov.data() + color_payload + 4);
+            output.transfer_characteristics = read_be16(moov.data() + color_payload + 6);
+            output.matrix_coefficients = read_be16(moov.data() + color_payload + 8);
+            if (output.bitstream_color_description_present != 0) {
+                const auto is_unspecified = [&](uint16_t v) noexcept {
+                    return v == 2 || (v == 0 && output.bit_depth_luma == 8 && output.bit_depth_chroma == 8);
+                };
+                const auto reconcile_color = [&](uint16_t& container_value, uint16_t bitstream_value) noexcept {
+                    if (is_unspecified(container_value)) {
+                        if (is_unspecified(bitstream_value)) {
+                            if (output.bit_depth_luma == 8 && output.bit_depth_chroma == 8) {
+                                container_value = 1;
+                                return true;
+                            }
+                            return false;
+                        }
+                        container_value = bitstream_value;
+                        return true;
+                    }
+                    return is_unspecified(bitstream_value) || container_value == bitstream_value;
+                };
+                const bool equivalent_transfer = (output.transfer_characteristics == 1 && output.bitstream_transfer_characteristics == 6) ||
+                    (output.transfer_characteristics == 6 && output.bitstream_transfer_characteristics == 1);
+                const bool equivalent_matrix = (output.matrix_coefficients == 5 && output.bitstream_matrix_coefficients == 6) ||
+                    (output.matrix_coefficients == 6 && output.bitstream_matrix_coefficients == 5);
+                if (!reconcile_color(output.color_primaries, output.bitstream_color_primaries) ||
+                    (!equivalent_transfer && !reconcile_color(output.transfer_characteristics, output.bitstream_transfer_characteristics)) ||
+                    (!equivalent_matrix && !reconcile_color(output.matrix_coefficients, output.bitstream_matrix_coefficients))) {
+                    // 容器 colr 与码流 VUI 均显式声明且彼此冲突（例如 BT.601 vs BT.2020）时拒绝，避免输出严重偏色。
+                    failure = video_profile_failure::ambiguous;
+                    return false;
+                }
+            }
+            // 8-bit SDR 若容器标为 0/2（未指定），默认按 BT.709 (1/1/1) 接纳。
+            if (output.bit_depth_luma == 8 && output.bit_depth_chroma == 8) {
+                if (output.color_primaries == 0 || output.color_primaries == 2) output.color_primaries = 1;
+                if (output.transfer_characteristics == 0 || output.transfer_characteristics == 2) output.transfer_characteristics = 1;
+                if (output.matrix_coefficients == 0 || output.matrix_coefficients == 2) output.matrix_coefficients = 1;
+            }
+            if (!is_known_primaries(output.color_primaries) ||
+                !is_known_transfer(output.transfer_characteristics) ||
+                !is_known_matrix(output.matrix_coefficients)) {
+                failure = video_profile_failure::unsupported;
+                return false;
+            }
+            if (nclx) {
+                const uint8_t range = moov[color_payload + 10];
+                if ((range & 0x7fU) != 0) { failure = video_profile_failure::malformed; return false; }
+                output.full_range = static_cast<uint8_t>((range >> 7) & 1U);
+                output.full_range_known = 1;
+            } else if (output.bitstream_full_range_present != 0) {
+                output.full_range = output.bitstream_full_range;
+                output.full_range_known = 1;
+            } else {
+                // nclc 未携带 full_range 标志时按标准有限范围（TV range = 0）处理。
+                output.full_range = 0;
+                output.full_range_known = 1;
+            }
+            if (output.bitstream_full_range_present != 0 &&
+                output.bitstream_full_range != output.full_range &&
+                !(output.bit_depth_luma == 8 && output.bit_depth_chroma == 8)) {
+                failure = video_profile_failure::ambiguous;
+                return false;
+            }
+        }
     }
     const bool hdr_transfer = output.transfer_characteristics == 14 ||
         output.transfer_characteristics == 15 || output.transfer_characteristics == 16 ||

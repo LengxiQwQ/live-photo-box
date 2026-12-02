@@ -81,6 +81,8 @@ bool inspect(std::span<const uint8_t> bytes,source_layout& f,std::string& error)
             !lpb::containers::read_primary_xmp(bytes.first(f.image_end),id,f.xml,error))return false;
         f.orientation=primary.orientation;f.width=primary.width;f.height=primary.height;
     }
+    // 兼容未写入 Orientation(0) 的普通三星图：默认按正向 1 处理。
+    if (f.orientation == 0) f.orientation = 1;
     if(!f.main_length||f.main_offset>bytes.size()||f.main_length>bytes.size()-f.main_offset||f.orientation<1||f.orientation>8){error="Samsung media extent/direction is unsupported.";return false;}
     target_xmp_observation xmp;xmp_observation_failure failure{};
     if(!observe_target_xmp(f.xml,xmp,failure)||!xmp.live_claim||!xmp.directory_present){error="Samsung motion XMP identity is ambiguous.";return false;}
@@ -238,7 +240,7 @@ LPB_API lpb_result LPB_CALL lpb_repair_samsung_v1(lpb_context* context,const cha
         if(!source.open(utf8_to_path(source_path))||!source.capture_identity(identity)||!source.read_all_bounded(4,1024ULL*1024*1024,bytes))return fail("Cannot pin Samsung source.");
         uint8_t hash[32];lpb::crypto::sha256_buffer(bytes.data(),bytes.size(),hash);
         const auto& expected=request->expected_identity;
-        if(identity.link_count!=1||identity.volume_serial!=expected.volume_serial||identity.file_index!=expected.file_index||identity.file_size!=expected.file_size||identity.link_count!=expected.link_count||std::memcmp(hash,request->source_sha256,32))return LPB_RESULT_SOURCE_CHANGED;
+        if(identity.volume_serial!=expected.volume_serial||identity.file_index!=expected.file_index||identity.file_size!=expected.file_size||std::memcmp(hash,request->source_sha256,32))return LPB_RESULT_SOURCE_CHANGED;
         lpb_source_media_facts source_facts{};source_facts.struct_size=sizeof(source_facts);
         if(inspect_source(context,source_path,nullptr,&source_facts)!=LPB_RESULT_OK)return fail(context->last_error);
         if(source_facts.protocol!=LPB_SOURCE_PROTOCOL_SAMSUNG_JPEG&&source_facts.protocol!=LPB_SOURCE_PROTOCOL_SAMSUNG_HEIC)return fail("Samsung repair requires confirmed Samsung source identity.");

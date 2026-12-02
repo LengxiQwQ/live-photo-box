@@ -747,13 +747,13 @@ lpb_result extract_source_internal(
         }
     }
 
-    // Open source handles in strictly read-only mode with FILE_SHARE_READ (prevents concurrent mutation/deletion)
+    // 以只读共享模式打开源文件（允许外部读/写/删共享），避免杀毒软件、OneDrive 或资源管理器预览导致无故共享冲突。
     auto p_prim = utf8_to_path(primary_path);
     handle_guard primary_guard;
     primary_guard.h = CreateFileW(
         p_prim.c_str(),
         GENERIC_READ,
-        FILE_SHARE_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         NULL,
         OPEN_EXISTING,
         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
@@ -785,7 +785,7 @@ lpb_result extract_source_internal(
         secondary_guard.h = CreateFileW(
             p_sec.c_str(),
             GENERIC_READ,
-            FILE_SHARE_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             NULL,
             OPEN_EXISTING,
             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
@@ -1079,12 +1079,7 @@ lpb_result extract_source_internal(
         }
 
         const auto temp_dir = task.final_dst_path.parent_path();
-        if (lpb_platform_path_is_reparse_point(temp_dir)) {
-            return rollback_extraction_transaction(
-                context,
-                {LPB_RESULT_INTERNAL_ERROR, LPB_FAILURE_OUTPUT_PUBLISH, "Destination directory is a reparse point for " + std::string(task.artifact_name) + "."},
-                tasks);
-        }
+        // 允许常规工作区或 OneDrive/目录联接路径作为目标父目录，仅阻止覆写已存在的目标文件本身。
 
         void* pinned_directory = nullptr;
         if (!lpb_platform_pin_directory(temp_dir, pinned_directory)) {

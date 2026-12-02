@@ -264,6 +264,12 @@ public sealed class VideoConverter : IVideoConverter
                 FileIdentity = backendAttempt.OutputEvidence.FileIdentity
             };
 
+            LivePhotoBox.Services.LogService.Info(
+                $"视频处理完成 ({Path.GetFileName(request.SourceArtifact.Path)}): " +
+                $"{sourceFacts.Container}/{sourceFacts.Codec} -> {probed.Container}/{probed.Codec}, " +
+                $"op={actualOperation}, backend={backendDiagnostics.Backend}({backendDiagnostics.SelectedEncoder}), " +
+                $"hwFallback={backendDiagnostics.HardwareFallbackOccurred}, {sw.Elapsed.TotalSeconds:F2}s");
+
             return new VideoConversionResult
             {
                 Success = true,
@@ -369,6 +375,8 @@ public sealed class VideoConverter : IVideoConverter
         VideoConversionResult FailureResult(Exception ex, ConversionFailureCategory? knownCategory = null)
         {
             sw.Stop();
+            LivePhotoBox.Services.LogService.Warn(
+                $"视频处理失败 ({Path.GetFileName(request.SourceArtifact.Path)} -> {request.TargetContainer}/{request.TargetCodec}): {ex.Message}");
             bool cleanupSucceeded = TryDeleteOutput(outPath, backendAttempt?.OutputEvidence);
             NativeMediaService.NativeVideoTranscodeAttempt? failedAttempt =
                 ex is NativeVideoTranscodeAttemptException attemptException

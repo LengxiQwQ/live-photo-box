@@ -190,31 +190,10 @@ internal static partial class WindowsSplitOutputPublisher
         using var transaction = new SplitOutputPublicationTransaction(imagePath, videoPath, overwrite, TestHook.Value);
         try
         {
-            if(await transaction.PreparePairTargetAsync(writeImage,writeVideo,validate,token).ConfigureAwait(false) is { } preparationFailure)
+            if (await transaction.PreparePairTargetAsync(writeImage, writeVideo, validate, token).ConfigureAwait(false) is { } preparationFailure)
             {
-                if (preparationFailure is TargetValidationException targetValidationEx &&
-                    targetValidationEx is not TargetTransportMismatchException &&
-                    !string.IsNullOrWhiteSpace(isolationDirectory))
-                {
-                    string isoDir = isolationDirectory;
-                    string candidateImg = AllocateCandidatePath(isoDir, Path.GetFileName(imagePath));
-                    string candidateVid = AllocateCandidatePath(isoDir, Path.GetFileName(videoPath));
-                    if (completeTransport() is { } isolationReleaseFailure) return await Failed(isolationReleaseFailure).ConfigureAwait(false);
-                    var isoFailure = await transaction.CommitPairIsolatedAsync(candidateImg, candidateVid, token).ConfigureAwait(false);
-                    if (isoFailure is null && transaction.SingleReceipt is { } isolatedReceipt)
-                    {
-                        return new PublicationAttempt(isolatedReceipt, targetValidationEx)
-                        {
-                            IsIsolatedCandidate = true,
-                            IsolationDirectory = isoDir,
-                            CompanionIsolatedPath = candidateVid
-                        };
-                    }
-                    if (isoFailure is not null)
-                    {
-                        return await Failed(new AggregateException("Candidate pair isolation failed.", targetValidationEx, isoFailure)).ConfigureAwait(false);
-                    }
-                }
+                // 目标校验不通过时先清理/回收 Native 暂存句柄再回滚并报错，不再把不合规候选写入 Quarantine 隔离目录。
+                try { _ = completeTransport(); } catch { }
                 return await Failed(preparationFailure).ConfigureAwait(false);
             }
             // Both sealed files have passed validation. Retire Native staging before commit.
@@ -291,28 +270,9 @@ internal static partial class WindowsSplitOutputPublisher
 
         try
         {
-            if(await transaction.PrepareSingleAsync(writeStageAsync, validateStageAsync, token).ConfigureAwait(false) is { } refusal)
+            if (await transaction.PrepareSingleAsync(writeStageAsync, validateStageAsync, token).ConfigureAwait(false) is { } refusal)
             {
-                if (refusal is TargetValidationException targetValidationEx &&
-                    targetValidationEx is not TargetTransportMismatchException &&
-                    !string.IsNullOrWhiteSpace(isolationDirectory))
-                {
-                    string isoDir = isolationDirectory;
-                    string candidatePath = AllocateCandidatePath(isoDir, Path.GetFileName(finalPath));
-                    var isoFailure = await transaction.CommitIsolatedAsync(candidatePath, token).ConfigureAwait(false);
-                    if (isoFailure is null && transaction.SingleReceipt is { } isolatedReceipt)
-                    {
-                        return new PublicationAttempt(isolatedReceipt, targetValidationEx)
-                        {
-                            IsIsolatedCandidate = true,
-                            IsolationDirectory = isoDir
-                        };
-                    }
-                    if (isoFailure is not null)
-                    {
-                        return await Failed(new AggregateException("Candidate isolation failed.", targetValidationEx, isoFailure)).ConfigureAwait(false);
-                    }
-                }
+                // 目标校验不通过时直接回滚并报错，不再把不合规候选写入 Quarantine 隔离目录。
                 return await Failed(refusal).ConfigureAwait(false);
             }
             if(await transaction.CommitAsync(token).ConfigureAwait(false) is { } commitFailure)return await Failed(commitFailure).ConfigureAwait(false);

@@ -129,7 +129,11 @@ internal static class ConvertCommand
             }
 
             var inspection = await NativeMediaService.TryInspectMediaWithPlanAsync(sourcePath, cancellationToken: cancellationToken).ConfigureAwait(false);
-            if (inspection.Failure is { } inspectionFailure) return await SaveUnconvertedAsync(sourcePath, outputPath, inspectionFailure, cancellationToken).ConfigureAwait(false);
+            if (inspection.Failure is { } inspectionFailure)
+            {
+                CliConsole.WriteErrorLine($"Error: {inspectionFailure.Message}");
+                return inspectionFailure is OperationCanceledException ? 130 : 1;
+            }
             using var inspected = inspection.Source!;
             SourceMediaFacts facts = inspected.Facts;
             if (!facts.PrimaryImage.IsPresent)
@@ -157,20 +161,13 @@ internal static class ConvertCommand
 
             if (!result.Success || result.OutputArtifact == null)
             {
-                return await SaveUnconvertedAsync(sourcePath, outputPath, new InvalidDataException(result.ErrorMessage ?? "Native image conversion did not complete."), cancellationToken).ConfigureAwait(false);
+                CliConsole.WriteErrorLine($"Error: {result.ErrorMessage ?? "Native image conversion did not complete."}");
+                return cancellationToken.IsCancellationRequested ? 130 : 1;
             }
 
-            bool isolated = result.ExecutionRecord.Truth.HdrGainMap is ConversionComponentOutcome.Degraded or ConversionComponentOutcome.Lost ||
-                result.ExecutionRecord.Truth.ColorIcc is ConversionComponentOutcome.Degraded or ConversionComponentOutcome.Lost ||
-                result.ExecutionRecord.Truth.Audio is ConversionComponentOutcome.Reencoded or ConversionComponentOutcome.Degraded or ConversionComponentOutcome.Lost;
-            string actualPath = isolated ? IsolatedPath(outputPath) : outputPath;
-            if (OutputDirectoryAttempt.Ensure(Path.GetDirectoryName(actualPath)!) is { } destinationFailure)
-            { CliConsole.WriteErrorLine(destinationFailure.Message); return 1; }
-            var publicationFailure = await TryPublishConvertedArtifactAsync(outputPath, actualPath, !isolated && overwrite,
+            var publicationFailure = await TryPublishConvertedArtifactAsync(outputPath, outputPath, overwrite,
                 result.OutputArtifact, null, cancellationToken).ConfigureAwait(false);
             if (publicationFailure is { } failure) { CliConsole.WriteErrorLine(failure.Message); return failure is OperationCanceledException ? 130 : 1; }
-            if (isolated)
-            { CliConsole.WriteLine($"Compatibility output isolated: {actualPath}. HDR, color or audio changed; review conversion details.", CliConsole.Highlight); return 2; }
             CliConsole.WriteLine($"Converted image: {outputPath}", CliConsole.Success);
             return 0;
         }
@@ -189,7 +186,11 @@ internal static class ConvertCommand
 
             var converter = new VideoConverter();
             var probe = await NativeMediaService.TryProbeVideoAsync(sourcePath, cancellationToken).ConfigureAwait(false);
-            if (!probe.Succeeded) return await SaveUnconvertedAsync(sourcePath, outputPath, new InvalidDataException(probe.Diagnostic ?? "Video inspection did not complete."), cancellationToken).ConfigureAwait(false);
+            if (!probe.Succeeded)
+            {
+                CliConsole.WriteErrorLine($"Error: {probe.Diagnostic ?? "Video inspection did not complete."}");
+                return probe.Result == NativeResult.Cancelled ? 130 : 1;
+            }
             VideoFacts facts = probe.Facts!;
             var result = await converter.TryConvertAsync(new VideoConversionRequest
             {
@@ -223,20 +224,13 @@ internal static class ConvertCommand
 
             if (!result.Success || result.OutputArtifact == null)
             {
-                return await SaveUnconvertedAsync(sourcePath, outputPath, new InvalidDataException(result.ErrorMessage ?? "Native video conversion did not complete."), cancellationToken).ConfigureAwait(false);
+                CliConsole.WriteErrorLine($"Error: {result.ErrorMessage ?? "Native video conversion did not complete."}");
+                return cancellationToken.IsCancellationRequested ? 130 : 1;
             }
 
-            bool isolated = result.ExecutionRecord.Truth.HdrGainMap is ConversionComponentOutcome.Degraded or ConversionComponentOutcome.Lost ||
-                result.ExecutionRecord.Truth.ColorIcc is ConversionComponentOutcome.Degraded or ConversionComponentOutcome.Lost ||
-                result.ExecutionRecord.Truth.Audio is ConversionComponentOutcome.Reencoded or ConversionComponentOutcome.Degraded or ConversionComponentOutcome.Lost;
-            string actualPath = isolated ? IsolatedPath(outputPath) : outputPath;
-            if (OutputDirectoryAttempt.Ensure(Path.GetDirectoryName(actualPath)!) is { } destinationFailure)
-            { CliConsole.WriteErrorLine(destinationFailure.Message); return 1; }
-            var publicationFailure = await TryPublishConvertedArtifactAsync(outputPath, actualPath, !isolated && overwrite,
+            var publicationFailure = await TryPublishConvertedArtifactAsync(outputPath, outputPath, overwrite,
                 result.OutputArtifact, null, cancellationToken).ConfigureAwait(false);
             if (publicationFailure is { } failure) { CliConsole.WriteErrorLine(failure.Message); return failure is OperationCanceledException ? 130 : 1; }
-            if (isolated)
-            { CliConsole.WriteLine($"Compatibility output isolated: {actualPath}. HDR, color or audio changed; review conversion details.", CliConsole.Highlight); return 2; }
             CliConsole.WriteLine(
                 $"Converted video: {outputPath} ({result.ExecutionRecord.InputCodec} -> {result.ExecutionRecord.OutputCodec}, " +
                 $"{result.ExecutionRecord.Truth.ActualOperationKind})",
@@ -246,29 +240,6 @@ internal static class ConvertCommand
 
         CliConsole.WriteErrorLine("Error: Output extension must be .jpg, .jpeg, .heic, .heif, .mp4, or .mov.");
         return 1;
-    }
-
-    private static string IsolatedPath(string requested)
-    {
-        string directory = ProductExportAssessment.IsolationDirectory(Path.GetDirectoryName(Path.GetFullPath(requested))!, Guid.NewGuid());
-        string name = Path.GetFileNameWithoutExtension(requested), extension = Path.GetExtension(requested);
-        string path = Path.Combine(directory, Path.GetFileName(requested));
-        for (int index = 1; File.Exists(path) || Directory.Exists(path); index++) path = Path.Combine(directory, $"{name}_{index}{extension}");
-        return path;
-    }
-
-    private static async Task<int> SaveUnconvertedAsync(string source, string requested, Exception failure, CancellationToken token)
-    {
-        if (token.IsCancellationRequested || failure is OperationCanceledException) return 130;
-        string desired = Path.Combine(Path.GetDirectoryName(requested)!, Path.GetFileName(source));
-        string isolated = IsolatedPath(desired);
-        if (OutputDirectoryAttempt.Ensure(Path.GetDirectoryName(isolated)!) is { } directoryFailure)
-        { CliConsole.WriteErrorLine(directoryFailure.Message); return 1; }
-        var artifact = new MediaArtifact { Path = source, Kind = TryGetVideoContainer(Path.GetExtension(source), out _) ? MediaArtifactKind.MotionVideo : MediaArtifactKind.PrimaryImage };
-        var saved = await WindowsOutputArtifactPublisher.TryPublishCopyAsync(artifact, isolated, false, token).ConfigureAwait(false);
-        if (saved.Failure is { } saveFailure) { CliConsole.WriteErrorLine(saveFailure.Message); return saveFailure is OperationCanceledException ? 130 : 1; }
-        CliConsole.WriteLine($"Saved unchanged, conversion not completed: {isolated}. Reason: {failure.Message}", CliConsole.Highlight);
-        return 2;
     }
 
     // Strict compatibility wrapper retained for callers/tests requesting exceptions.

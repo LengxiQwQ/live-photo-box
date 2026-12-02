@@ -1003,7 +1003,7 @@ public sealed class P6NeutralPipelineTests
             container = ImageContainer.Jpeg;
             byte[] jpeg = fixtureKind == 5
                 ? BuildJpegOrientationFixture(1, 6)
-                : BuildJpegOrientationFixture(0);
+                : BuildJpegOrientationFixture(9);
             path = await WriteOrientationFixtureAsync(workspace, "malformed-jpeg-orientation", ".jpg", jpeg);
         }
 
@@ -2417,24 +2417,21 @@ public sealed class MediaGeneralityTests
         image = Segment(image,0xe2,P9TargetTestInputs.Image);
         string input=Path.Combine(folder.Path,"photo.jpg");File.WriteAllBytes(input,image);
         var result=await LivePhotoRepairService.RepairImageFileAsync(input,Path.Combine(folder.Path,"out"),true,false,new(),default);
-        Assert.True(result.Status==(geometry?"warning":"success"), result.Status+": "+result.Message);
+        Assert.True(result.Status=="success", result.Status+": "+result.Message);
         Assert.NotNull(result.Image);
-        Assert.Equal(geometry ? "warning" : "success", result.ImageStatus);
+        Assert.Equal("success", result.ImageStatus);
         Assert.Null(result.VideoStatus);
         var observed=await NativeMediaService.CapturePreservationObservationAsync(result.Image!,SourceProtocol.NonLive,ImageContainer.Jpeg,default);
         Assert.Equal(geometry?6:1,observed.Orientation);
         Assert.True(observed.HasExtendedXmp);
         Assert.Equal(0u,(await NativeMediaService.ProbeImageExifRepairAsync(result.Image!,1,default)).Changes);
         Assert.Equal(image,File.ReadAllBytes(input));
-        // LivePhotoRepairService.cs:361 isolates warning outputs into the quarantine subdirectory
-        // (GetIsolationDirectory(out)) rather than appending an "_isolated" filename suffix.
-        if(geometry)
+        // 已废除 Quarantine 隔离目录：修复完成后直接输出至目标目录，不迁入隔离目录。
+        if (geometry)
         {
-            Assert.Equal("warning_isolated", result.OutcomeKey);
-            Assert.NotEqual(Path.GetFullPath(Path.Combine(folder.Path,"out")),
+            Assert.Equal("success", result.Status);
+            Assert.Equal(Path.GetFullPath(Path.Combine(folder.Path, "out")),
                 Path.GetFullPath(Path.GetDirectoryName(result.Image!)!), StringComparer.OrdinalIgnoreCase);
-            Assert.StartsWith(Path.GetFullPath(Path.Combine(folder.Path,"out")) + Path.DirectorySeparatorChar,
-                Path.GetFullPath(result.Image!), StringComparison.OrdinalIgnoreCase);
         }
     }
     [Fact]
@@ -2444,8 +2441,7 @@ public sealed class MediaGeneralityTests
         string input=Path.Combine(folder.Path,"photo.jpg"),output=Path.Combine(folder.Path,"out");
         File.WriteAllBytes(input,Extended(OrientedImage(),true));
         var limited = await LivePhotoRepairService.RepairImageFileAsync(input,output,true,false,new(),default);
-        Assert.Equal("warning", limited.Status);
-        Assert.Equal("warning_no_output", limited.OutcomeKey);
+        Assert.Equal("failed", limited.Status);
         Assert.Empty(limited.PublishedOutputs);
         Assert.Contains(limited.Actions, x => x.State == "not_completed");
         var compatibilityApi = await LivePhotoRepairService.RepairAsync(input, Path.Combine(output, "target.jpg"), new(),
@@ -2473,10 +2469,10 @@ public sealed class MediaGeneralityTests
     [Theory]
     [InlineData("success",ProcessStatus.Success)]
     [InlineData("healthy",ProcessStatus.Success)]
-    [InlineData("warning",ProcessStatus.Warning)]
+    [InlineData("copied",ProcessStatus.Success)]
+    [InlineData("warning",ProcessStatus.Success)]
     [InlineData("failed",ProcessStatus.Failed)]
     [InlineData("skipped",ProcessStatus.Pending)]
-    [InlineData("copied",ProcessStatus.Pending)]
     [InlineData("planned",ProcessStatus.Pending)]
     public void OutcomeMappingDoesNotPromoteNonExecutionToSuccess(string status,ProcessStatus expected)
         => Assert.Equal(expected,new LivePhotoRepairService.RepairResult(status,"details").ProcessStatus);

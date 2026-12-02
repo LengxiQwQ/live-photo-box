@@ -83,6 +83,11 @@ public sealed partial class NeutralMediaService : INeutralMediaService
         var recoveryMedia = new List<MediaArtifact>();
         NeutralPreparationAttempt Refused(Exception failure)
         {
+            if (failure is not OperationCanceledException)
+            {
+                LivePhotoBox.Services.LogService.Warn(
+                    $"中性管线在阶段 {diagnosticStage} 中止 ({Path.GetFileName(primaryPath)}): {failure.Message}");
+            }
             var execution = SnapshotExecution();
             NeutralPreparationDiagnostics.Attach(failure, diagnosticStage, execution);
             return new(null, failure, diagnosticStage, execution) { RecoveryMedia = recoveryMedia.ToArray() };
@@ -756,6 +761,10 @@ public sealed partial class NeutralMediaService : INeutralMediaService
             videoWasConverted,
             gainMapRep,physicalImageMapping);
 
+
+        LivePhotoBox.Services.LogService.Debug(
+            $"中性管线完成 ({Path.GetFileName(primaryPath)}): protocol={facts.Protocol}, img={finalImage.ImageContainer}, " +
+            $"vid={finalVideo?.VideoContainer.ToString() ?? "None"}/{finalVideo?.VideoCodec.ToString() ?? "None"}, timing={finalTiming.EvidenceState}");
 
         return new NeutralMediaBundle
         {

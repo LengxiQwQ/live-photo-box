@@ -1691,14 +1691,7 @@ public sealed class P9R8OrdinaryMetadataTargetTests
         using var folder=new TestFixtureWorkspace();
         var result=await LivePhotoMergeRunnerService.ProcessSinglePairWithOutcomeAsync(source,"","target",1,new LivePhotoMergeRunOptions
         {OutputDirectory=folder.RootDirectory,OutputProfile=OutputProfile.Create(TargetProtocol.GoogleMotionPhotoV2,OutputMediaFormat.JpegMp4),StructuredOptions=new(){PreservationPolicy=PreservationPolicy.Strict}},CancellationToken.None);
-        if (defect == "missing-capsule")
-        {
-            Assert.Equal(ProductCompletionKind.CompatibleCompleted, result.CompletionKind);
-            Assert.Equal(ProductOperationStatus.Warning, result.Status);
-            Assert.Null(result.SourceActionGuard);
-            Assert.NotEmpty(result.Warnings);
-        }
-        else Assert.True(result.IsSuccess,result.Details);
+        Assert.True(result.IsSuccess,result.Details);
         string path=Assert.Single(result.CommittedOutputs).Path;
         var semantics=Assert.IsType<NeutralMediaSemantics>(result.PreparationSemantics);
         var row=result.PreparationManifest.SingleOrDefault(x=>x.Role=="OrdinaryMetadata");

@@ -432,12 +432,9 @@ namespace LivePhotoBox.Services
 
                 token).ConfigureAwait(false);
 
-            if (outcome.Status == ProductOperationStatus.Success && outcome.IsolationDirectory == null)
-
+            if (outcome.Status == ProductOperationStatus.Success)
                 outcome = outcome with { SourceActionGuard = CaptureSourceActionGuard(outcome.Inputs, outcome.CommittedOutputs) };
-
             else
-
                 outcome = outcome with { SourceActionGuard = null };
 
             return ProductOutcomeCompletion.Record(outcome with { CompletedUtc = DateTimeOffset.UtcNow });
@@ -521,8 +518,6 @@ namespace LivePhotoBox.Services
             var notCarried = new List<NotCarriedItem>();
 
             IReadOnlyList<string> warnings = [];
-
-            string? isolationDirectory = null;
 
             ProductOperationStage stage = ProductOperationStage.Selection;
 
@@ -768,34 +763,21 @@ namespace LivePhotoBox.Services
 
                 } };
 
+                // 收集非阻塞的兼容性备注（如音频转 AAC、HDR 适配为 SDR 等），仅用于详情展示与日志记录，
+                // 绝不将正常成品重定向至隔离目录或降级为警告状态。
                 warnings = ProductExportAssessment.Warnings(bundle, notCarried);
-
                 if (warnings.Count > 0)
-
-                    isolationDirectory = ProductExportAssessment.IsolationDirectory(
-
-                        options.OutputFilePath is { } explicitPath ? Path.GetDirectoryName(Path.GetFullPath(explicitPath))! : options.OutputDirectory,
-
-                        baseline.OperationId);
-
-
+                    LogService.Merge($"[{baseName}] 兼容适配说明：{string.Join(" | ", warnings)}");
 
                 stage = ProductOperationStage.Selection;
 
                 string outputName = LivePhotoMergeService.CreateOutputFileName(
-
                     baseName,
-
                     ProductSelectionAdapter.WriterProtocol(options.OutputProfile.TargetProtocol),
-
                     bundle.PrimaryImage.Path,
-
                     ProductSelectionAdapter.WriterFormat(options.OutputProfile.Format),
-
                     options.NamingRuleIndex,
-
                     customPattern: options.NamingRuleIndex == 2 ? options.CustomNamingPattern : null,
-
                     taskIndex: options.NamingRuleIndex == 2 ? taskIndex : null);
 
                 string requestedOutputDirectory = options.OutputDirectory;
@@ -810,7 +792,7 @@ namespace LivePhotoBox.Services
                     ? Path.GetFullPath(requestedExplicitPath)
                     : Path.GetFullPath(Path.Combine(requestedOutputDirectory, outputName));
 
-                // Protect original sources (including NTFS hard links / symlinks) BEFORE any quarantine redirection.
+                // 绝不覆盖用户原文件（包含 NTFS 硬链接/符号链接同体检查）。
                 if (MatchesOriginalSourceInput(requestedOutputPath, imagePath, imageLease, videoPath, videoLease))
                     return Unrecorded(baseline with { CompletedUtc = DateTimeOffset.UtcNow,
                         Status = ProductOperationStatus.Failed, CompletionKind = ProductCompletionKind.NoOutput,
@@ -818,305 +800,118 @@ namespace LivePhotoBox.Services
                         Diagnostic = new() { Stage = ProductOperationStage.Publication, Category = ProductFailureCategory.Io,
                             Message = "Target publication cannot overwrite an original input." } });
 
-                // An explicit destination that is actively share-locked cannot be bypassed by quarantine redirection.
-                if (options.OutputFilePath is not null && isolationDirectory is not null &&
-                    options.OverwriteExisting && File.Exists(requestedOutputPath))
+                if (options.OutputFilePath != null)
                 {
-                    using var destinationLockProbe = SourceReadAttempt.Open(requestedOutputPath, share: 0, access: 0x40000000u | 0x00010000u);
-                    if (!destinationLockProbe.Succeeded)
+                    finalOutputPath = options.OutputFilePath;
+                    if (OutputDirectoryAttempt.Ensure(Path.GetDirectoryName(finalOutputPath)!) is { } directoryFailure)
                         return Unrecorded(baseline with { CompletedUtc = DateTimeOffset.UtcNow,
                             Status = ProductOperationStatus.Failed, CompletionKind = ProductCompletionKind.NoOutput,
-                            CommittedOutputs = [],
-                            Diagnostic = new() { Stage = ProductOperationStage.Publication, Category = ProductFailureCategory.Io,
-                                Message = $"Target destination is locked or unwritable (system error {destinationLockProbe.Error})." } });
+                            PreparationExecution = prepared?.PreparationExecution,
+                            Diagnostic = ProductOutcomeCompletion.Failure(directoryFailure, ProductOperationStage.Publication) });
                 }
-
-                if (isolationDirectory is not null)
-
-                {
-
-                    if (OutputDirectoryAttempt.Ensure(isolationDirectory) is { } directoryFailure)
-
-                    return Unrecorded(baseline with { CompletedUtc=DateTimeOffset.UtcNow,
-
-                        Status=ProductOperationStatus.Failed, CompletionKind=ProductCompletionKind.NoOutput,
-
-                        PreparationExecution=prepared?.PreparationExecution,
-
-                        Diagnostic=ProductOutcomeCompletion.Failure(directoryFailure,ProductOperationStage.Publication) });
-
-                    if (options.OutputFilePath is { } requestedFile)
-
-                        finalOutputPath = Path.Combine(isolationDirectory,Path.GetFileName(requestedFile));
-
-                    else
-
-                        (finalOutputPath,candidateReservationKey) = AllocateUniqueOutputPathCandidate(isolationDirectory,outputName);
-
-                }
-
-                else if (options.OutputFilePath != null)
-
-                {
-
-                    finalOutputPath = options.OutputFilePath;
-
-                    if (OutputDirectoryAttempt.Ensure(Path.GetDirectoryName(finalOutputPath)!) is { } directoryFailure)
-
-                    return Unrecorded(baseline with { CompletedUtc=DateTimeOffset.UtcNow,
-
-                        Status=ProductOperationStatus.Failed, CompletionKind=ProductCompletionKind.NoOutput,
-
-                        PreparationExecution=prepared?.PreparationExecution,
-
-                        Diagnostic=ProductOutcomeCompletion.Failure(directoryFailure,ProductOperationStage.Publication) });
-
-                }
-
                 else
-
                 {
-
                     string outputDirectory = requestedOutputDirectory;
-
                     if (OutputDirectoryAttempt.Ensure(outputDirectory) is { } directoryFailure)
-
-                    return Unrecorded(baseline with { CompletedUtc=DateTimeOffset.UtcNow,
-
-                        Status=ProductOperationStatus.Failed, CompletionKind=ProductCompletionKind.NoOutput,
-
-                        PreparationExecution=prepared?.PreparationExecution,
-
-                        Diagnostic=ProductOutcomeCompletion.Failure(directoryFailure,ProductOperationStage.Publication) });
+                        return Unrecorded(baseline with { CompletedUtc = DateTimeOffset.UtcNow,
+                            Status = ProductOperationStatus.Failed, CompletionKind = ProductCompletionKind.NoOutput,
+                            PreparationExecution = prepared?.PreparationExecution,
+                            Diagnostic = ProductOutcomeCompletion.Failure(directoryFailure, ProductOperationStage.Publication) });
 
                     finalOutputPath = Path.Combine(outputDirectory, outputName);
-
                     if (!options.OverwriteExisting)
-
                     {
-
                         (finalOutputPath, candidateReservationKey) = AllocateUniqueOutputPathCandidate(
-
                             outputDirectory,
-
                             outputName);
-
                     }
-
                 }
 
-
-
                 if (MatchesOriginalSourceInput(finalOutputPath, imagePath, imageLease, videoPath, videoLease))
-
                     return Unrecorded(baseline with { CompletedUtc = DateTimeOffset.UtcNow,
-
                         Status = ProductOperationStatus.Failed, CompletionKind = ProductCompletionKind.NoOutput,
-
                         CommittedOutputs = [],
-
                         Diagnostic = new() { Stage = ProductOperationStage.Publication, Category = ProductFailureCategory.Io,
-
                             Message = "Target publication cannot overwrite an original input." } });
 
-
-
                 stage = ProductOperationStage.Writer;
+                LogService.Merge($"[{baseName}] 开始写入目标实况：protocol={options.OutputProfile.TargetProtocol}, format={options.OutputProfile.Format}, output='{finalOutputPath}'");
 
                 var publication = await StructuredTargetWriterService.TryWriteAsync(
-
                     bundle, options.OutputProfile, finalOutputPath, workspace.RootDirectory,
-
-                    isolationDirectory is null && options.OverwriteExisting, token,
-
+                    options.OverwriteExisting, token,
                     preservationPolicy: options.StructuredOptions.PreservationPolicy,
-
                     huaweiVariant: options.StructuredOptions.HuaweiVariant,
-
                     samsungVariant: options.StructuredOptions.SamsungVariant,
-
                     oppoInitialCoverPolicy: options.OutputProfile.TargetProtocol == TargetProtocol.OppoLivePhoto
-
                         ? OppoInitialCoverPolicy.InitializeNewTargetAtCurrentCover
-
                         : OppoInitialCoverPolicy.RequireKnownOriginal,
-
-                    publicationPathResolver: (targetNotes,path) =>
-
+                    publicationPathResolver: (targetNotes, path) =>
                     {
-
-                        var assessed=ProductExportAssessment.Warnings(bundle,notCarried.Concat(targetNotes));
-
-                        warnings=assessed;
-
-                        if(assessed.Count==0||isolationDirectory is not null)return path;
-
-                        isolationDirectory=ProductExportAssessment.IsolationDirectory(
-
-                            options.OutputFilePath is { } requested ? Path.GetDirectoryName(Path.GetFullPath(requested))! : options.OutputDirectory,baseline.OperationId);
-
-                        if(candidateReservationKey is { } oldKey)s_outputPathCandidates.TryRemove(oldKey,out _);
-
-                        (string chosen,string? key)=AllocateUniqueOutputPathCandidate(isolationDirectory,Path.GetFileName(path));
-
-                        candidateReservationKey=key;finalOutputPath=chosen;return chosen;
-
+                        warnings = ProductExportAssessment.Warnings(bundle, notCarried.Concat(targetNotes));
+                        return path;
                     }).ConfigureAwait(false);
 
-
-
                 if (publication.Failure is { } publicationFailure)
-
                 {
-
+                    LogService.Merge($"[{baseName}] 目标写入失败：{publicationFailure.Message}", LogLevel.Error, publicationFailure);
                     var diagnostic = ProductOutcomeCompletion.Failure(publicationFailure, ProductOperationStage.Writer);
-
                     return Unrecorded(baseline with
-
                     {
-
                         CompletedUtc = DateTimeOffset.UtcNow,
-
                         Status = token.IsCancellationRequested ? ProductOperationStatus.Cancelled : ProductOperationStatus.Failed,
-
                         CompletionKind = token.IsCancellationRequested ? ProductCompletionKind.Cancelled : ProductCompletionKind.NoOutput,
-
                         PreparationSemantics = bundle.Semantics,
-
                         PreparationManifest = bundle.Manifest,
-
                         PreparationExecution = bundle.PreparationExecution,
-
                         CommittedOutputs = [],
-
                         Diagnostic = diagnostic
-
                     });
-
                 }
 
                 var published = publication.Receipt!;
-
                 committedOutputs = published.VideoPath is null
-
                     ? [new ProductCommittedArtifact { Role = "TargetLivePhoto", Path = published.FinalPath,
-
                         Sha256 = published.Sha256, ByteLength = published.ByteLength }]
-
                     : [new ProductCommittedArtifact { Role = "PrimaryImage", Path = published.FinalPath,
-
                         Sha256 = published.Sha256, ByteLength = published.ByteLength },
-
                        new ProductCommittedArtifact { Role = "MotionVideo", Path = published.VideoPath,
                            Sha256 = published.VideoSha256, ByteLength = published.VideoByteLength }];
 
                 notCarried.AddRange(published.NotCarried);
-
-                if (bundle.PreparationExecution is { } prepExec)
-
+                if (bundle.PreparationExecution is { } prepExec &&
+                    prepExec.Image?.Truth.HdrGainMap == ConversionComponentOutcome.Degraded &&
+                    !notCarried.Any(x => x.Item == "GainMap"))
                 {
-
-                    if (prepExec.Image?.Truth.HdrGainMap == ConversionComponentOutcome.Degraded)
-
+                    notCarried.Add(new NotCarriedItem
                     {
-
-                        if (!notCarried.Any(x => x.Item == "GainMap"))
-
-                            notCarried.Add(new NotCarriedItem { Item = "GainMap", Reason = "Image HDR GainMap degraded to SDR during neutral preparation", Outcome = PreservationOutcome.DegradedToSdr });
-
-                    }
-
+                        Item = "GainMap",
+                        Reason = "Image HDR GainMap degraded to SDR during neutral preparation",
+                        Outcome = PreservationOutcome.DegradedToSdr
+                    });
                 }
-
-
 
                 stopwatch.Stop();
+                LogService.Merge($"[{baseName}] 合成完成：{published.FinalPath} ({stopwatch.Elapsed.TotalSeconds:F2}s, notes={warnings.Count})");
 
-                LogService.Merge($"Rebuilt merge completed for {baseName}: {finalOutputPath} ({stopwatch.Elapsed.TotalSeconds:F2}s)");
-
-                if (published.IsIsolatedCandidate)
-
+                terminal = baseline with
                 {
-
-                    var validationWarning = published.ValidationFailure?.Message ?? "Target validation rejected candidate; isolated.";
-
-                    warnings = [.. warnings, validationWarning];
-
-                    isolationDirectory = published.IsolationDirectory;
-
-                    terminal = baseline with
-
+                    Status = ProductOperationStatus.Success,
+                    CompletionKind = ProductCompletionKind.TargetCompleted,
+                    Warnings = warnings,
+                    IsolationDirectory = null,
+                    PreparationSemantics = bundle.Semantics,
+                    PreparationManifest = bundle.Manifest,
+                    PreparationExecution = bundle.PreparationExecution,
+                    CommittedOutputs = committedOutputs,
+                    SourceActionGuard = null,
+                    NotCarried = notCarried,
+                    Diagnostic = new()
                     {
-
-                        Status = ProductOperationStatus.Warning,
-
-                        CompletionKind = ProductCompletionKind.CompatibleCompleted,
-
-                        Warnings = warnings,
-
-                        IsolationDirectory = isolationDirectory,
-
-                        PreparationSemantics = bundle.Semantics,
-
-                        PreparationManifest = bundle.Manifest,
-
-                        PreparationExecution = bundle.PreparationExecution,
-
-                        CommittedOutputs = committedOutputs,
-
-                        SourceActionGuard = null,
-
-                        NotCarried = notCarried,
-
-                        Diagnostic = new()
-
-                        {
-
-                            Stage = ProductOperationStage.Publication,
-
-                            Category = ProductFailureCategory.Inspection,
-
-                            Message = ProductExportAssessment.Details(warnings, isolationDirectory)
-
-                        }
-
-                    };
-
-                }
-
-                else
-
-                {
-
-                    terminal = baseline with
-
-                    {
-
-                        Status = warnings.Count > 0 ? ProductOperationStatus.Warning : ProductOperationStatus.Success,
-
-                        CompletionKind = warnings.Count > 0 ? ProductCompletionKind.CompatibleCompleted : ProductCompletionKind.TargetCompleted,
-
-                        Warnings = warnings, IsolationDirectory = isolationDirectory,
-
-                        PreparationSemantics = bundle.Semantics,
-
-                        PreparationManifest = bundle.Manifest,
-
-                        PreparationExecution = bundle.PreparationExecution,
-
-                        CommittedOutputs = committedOutputs,
-
-                        SourceActionGuard = null,
-
-                        NotCarried = notCarried,
-
-                        Diagnostic = new() { Stage = ProductOperationStage.Publication, Message = isolationDirectory is null && warnings.Count == 0
-
-                            ? ResourceService.GetString("Task_Success") : ProductExportAssessment.Details(warnings, isolationDirectory) }
-
-                    };
-
-                }
+                        Stage = ProductOperationStage.Publication,
+                        Message = ProductExportAssessment.Details(warnings, ResourceService.GetString("Task_Success"))
+                    }
+                };
 
             }
 

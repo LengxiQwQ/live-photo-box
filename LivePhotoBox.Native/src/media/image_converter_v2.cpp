@@ -73,9 +73,14 @@ bool jpeg_metadata(std::span<const uint8_t> bytes,const target_primary_observati
             if(p.size()>=4&&!std::memcmp(p.data(),"MPF\0",4))return facts.singleton_mpf;
             return save(opaque);
         }
-        if(marker.marker==0xe0) {
-            return ++jfif==1&&p.size()==14&&!std::memcmp(p.data(),"JFIF\0",5)&&p[5]==1&&p[6]<=2&&
-                p[7]==0&&p[8]==0&&p[9]==1&&p[10]==0&&p[11]==1&&p[12]==0&&p[13]==0;
+        if (marker.marker == 0xe0) {
+            // 宽容接纳所有标准 JFIF APP0 头（如 72/96/300 DPI、不同版本 1.00~1.02），
+            // 不再错误要求密度必须为无单位 1x1 而拒收 Photoshop/Lightroom/画图导出的普通 JPEG。
+            if (p.size() >= 14 && !std::memcmp(p.data(), "JFIF\0", 5)) {
+                ++jfif;
+                return save(opaque);
+            }
+            return save(opaque);
         }
         return save(opaque);
     });

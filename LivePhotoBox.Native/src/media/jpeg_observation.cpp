@@ -66,12 +66,16 @@ bool observe_exif(std::span<const uint8_t> bytes,uint32_t& orientation,exif_obse
      if(!image_ifds.count(offset))return false;
      if((entry.type!=3&&entry.type!=4)||entry.count!=1){
       if(!allow_unknown_orientation)return false;
-      if(offset==out.ifd0_offset)orientation=0;
+      if(offset==out.ifd0_offset)orientation=1;
      }else{
       const uint32_t value=entry.type==4?u32(entry.absolute_pos+8):u16(entry.absolute_pos+8);
-      if(value<1||value>8){
+      if(value==0){
+       // 常见相机/编辑器会将未指定方向写成 0，在允许宽松方向解析时按默认正向 1 兼容处理。
+       if(offset==out.ifd0_offset)orientation=allow_unknown_orientation?1u:0u;
        if(!allow_unknown_orientation)return false;
-       if(offset==out.ifd0_offset)orientation=0;
+      }else if(value<1||value>8){
+       if(!allow_unknown_orientation)return false;
+       if(offset==out.ifd0_offset)orientation=1;
       }else if(offset==out.ifd0_offset)orientation=value;
      }
     }
@@ -164,9 +168,11 @@ bool observe_jpeg(const lpb::random_access_reader& source,jpeg_observation& out,
       chunks.push_back({{m.start,m.payload+head+40,offset,static_cast<uint32_t>(length)},std::vector<uint8_t>(payload.begin()+head+40,payload.end())});
      }
     }else if(payload.size()>=6&&!std::memcmp(payload.data(),"Exif\0\0",6)){
-     if(++exif!=1||!observe_exif(payload,out.orientation,out.exif,failure,options.allow_opaque_exif,options.allow_unknown_orientation))return false;
-     failure=jpeg_observation_failure::malformed;
-     out.exif_payload=payload;out.exif_marker_start=m.start;out.exif_segment_end=m.payload+m.length;
+     if(++exif==1) {
+      if(!observe_exif(payload,out.orientation,out.exif,failure,options.allow_opaque_exif,options.allow_unknown_orientation))return false;
+      failure=jpeg_observation_failure::malformed;
+      out.exif_payload=payload;out.exif_marker_start=m.start;out.exif_segment_end=m.payload+m.length;
+     }
     }
    }
    if(m.marker==0xe2&&payload.size()>=3&&!std::memcmp(payload.data(),"MPF",3)){

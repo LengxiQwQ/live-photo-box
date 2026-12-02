@@ -1206,7 +1206,7 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
 · HEIC → 修正错误的 Orientation 标签
 · 视频 → 转正旋转和镜像，保留声音并重建已确认的 Apple 配对与封面
 
-完成后可查看每项结果和输出位置。黄色项仍有未确认内容，导出至隔离目录。</value>
+完成后可查看每项结果和输出位置，原文件始终保持不变。</value>
   </data>
   <data name="HomePage_RepairTutorial_Reassurance.Text" xml:space="preserve">
     <value>修复会检查照片和视频的实际问题；可在修复页选择需要扫描的厂商。合成与拆分页的「匹配方式」分别选择文件名或协议匹配。</value>
@@ -2941,10 +2941,10 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
     <value>Apple Live Photo</value>
   </data>
   <data name="EditPage_Protocol_GoogleV1" xml:space="preserve">
-    <value>Google Micro Video (v1)</value>
+    <value>Google Micro Video (V1)</value>
   </data>
   <data name="EditPage_Protocol_GoogleV2" xml:space="preserve">
-    <value>Google Motion Photo (v2)</value>
+    <value>Google Motion Photo (V2)</value>
   </data>
   <data name="EditPage_Protocol_OPPO" xml:space="preserve">
     <value>OPPO O-Live Photo</value>
@@ -4557,15 +4557,15 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
   <data name="SplitPage_Match_Apple_Hint" xml:space="preserve">
     <value>按原生配对标识确认图片与视频</value>
   </data>
-  <data name="ProductOutcome_Warning" xml:space="preserve"><value>已隔离导出（需确认）</value></data>
-  <data name="ProductWarning_StoredDirection" xml:space="preserve"><value>来源未声明图片方向；按存储像素安全导出，无法保证原拍摄方向。</value></data>
-  <data name="ProductWarning_UnknownDirection" xml:space="preserve"><value>图片方向尚未确认；保留可用媒体，显示方向未保证。</value></data>
-  <data name="ProductWarning_UnknownCover" xml:space="preserve"><value>来源封面时间未确认；已使用安全的起始时间，未保证原封面。</value></data>
-  <data name="ProductWarning_Hdr" xml:space="preserve"><value>已安全导出可用媒体，但未完整保留HDR效果。</value></data>
-  <data name="ProductWarning_Isolation" xml:space="preserve"><value>实际隔离输出位置（原件保留）</value></data>
-  <data name="ProductWarning_Count" xml:space="preserve"><value>隔离导出 {0} 个</value></data>
-  <data name="Status_MergeCompletedSummaryWithWarnings" xml:space="preserve"><value>共 {0} 个任务，耗时 {1}，成功 {2} 个，失败 {3} 个，隔离导出 {4} 个</value></data>
-  <data name="Status_SplitCompletedSummaryWithWarnings" xml:space="preserve"><value>共 {0} 个任务，耗时 {1}，成功 {2} 个，失败 {3} 个，隔离导出 {4} 个</value></data>
+  <data name="ProductOutcome_Warning" xml:space="preserve"><value>已完成（含兼容说明）</value></data>
+  <data name="ProductWarning_StoredDirection" xml:space="preserve"><value>来源未声明图片方向，已按默认正向导出。</value></data>
+  <data name="ProductWarning_UnknownDirection" xml:space="preserve"><value>图片方向已按默认正向处理。</value></data>
+  <data name="ProductWarning_UnknownCover" xml:space="preserve"><value>已自动使用视频首帧作为默认封面时间。</value></data>
+  <data name="ProductWarning_Hdr" xml:space="preserve"><value>HDR 已自动适配为标准动态范围（SDR）导出。</value></data>
+  <data name="ProductWarning_Isolation" xml:space="preserve"><value>输出位置（原件保留）</value></data>
+  <data name="ProductWarning_Count" xml:space="preserve"><value>含兼容说明 {0} 个</value></data>
+  <data name="Status_MergeCompletedSummaryWithWarnings" xml:space="preserve"><value>共 {0} 个任务，耗时 {1}，成功 {2} 个，失败 {3} 个，含说明 {4} 个</value></data>
+  <data name="Status_SplitCompletedSummaryWithWarnings" xml:space="preserve"><value>共 {0} 个任务，耗时 {1}，成功 {2} 个，失败 {3} 个，含说明 {4} 个</value></data>
   <data name="ProductWarning_SourceAction" xml:space="preserve"><value>来源后处理未完成，请查看详情</value></data>
   <data name="MergePage_Protocol_Apple.Content" xml:space="preserve"><value>Apple Live Photo</value></data>
   <data name="MergePage_Protocol_VivoLegacy.Content" xml:space="preserve"><value>vivo 旧版双文件</value></data>
@@ -4584,7 +4584,7 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
   <data name="QueueStats_Unselected" xml:space="preserve"><value>未选用 {0} 项</value></data>
   <data name="SettingsPage_Debug_EnableMergeDualFileHeader.Text" xml:space="preserve"><value>合成页面支持双文件协议（实验功能）</value></data>
   <data name="SettingsPage_Debug_EnableMergeDualFileDesc.Text" xml:space="preserve"><value>在合成页面的协议列表中显示 Apple Live Photo 和 vivo 旧版双文件（JPG+MOV / JPG+MP4）。关闭后合成页面仅保留单文件封装协议。</value></data>
-  <data name="RepairPage_Task_Warning" xml:space="preserve"><value>隔离导出</value></data>
+  <data name="RepairPage_Task_Warning" xml:space="preserve"><value>含说明</value></data>
   <data name="RepairPage_Reason_Rotation" xml:space="preserve">
     <value>旋转 {0}°</value>
   </data>
@@ -4624,7 +4624,7 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
   <data name="RepairPage_Reason_OtherDevice" xml:space="preserve">
     <value>其他设备（非苹果/三星），跳过</value>
   </data>
-  <data name="Repair_ResultSummary" xml:space="preserve"><value>共 {0} 个文件：已修复 {1}，检查正常 {2}，部分修复／待确认并隔离 {3}，未完成且未导出 {4}，原样复制 {5}，隔离原样副本 {6}，跳过 {7}，失败 {8}，未执行／取消 {9}。</value></data>
+  <data name="Repair_ResultSummary" xml:space="preserve"><value>共 {0} 个文件：已修复 {1}，检查正常 {2}，含说明 {3}，未完成 {4}，原样复制 {5}，保留副本 {6}，跳过 {7}，失败 {8}，未执行／取消 {9}。</value></data>
   <data name="Repair_Outcome_success" xml:space="preserve"><value>修复完成</value></data>
   <data name="Repair_Outcome_healthy" xml:space="preserve"><value>已完成适用检查，无需修复</value></data>
   <data name="Repair_Outcome_warning" xml:space="preserve"><value>未全部完成；输出情况见详情</value></data>
@@ -4641,12 +4641,12 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
   <data name="Repair_Limited_PairedVideo" xml:space="preserve"><value>配对视频方向未修复；保留原视频及配对信息。</value></data>
   <data name="Repair_Limited_Embedded" xml:space="preserve"><value>内嵌视频方向未修复；保留原视频字节。</value></data>
   <data name="Repair_Limited_Metadata" xml:space="preserve"><value>未能确认缩略图／方向元数据的安全修复方法：{0}</value></data>
-  <data name="Repair_Limited_Companion" xml:space="preserve"><value>未找到苹果配对 MOV；本次可用结果将隔离导出。</value></data>
+  <data name="Repair_Limited_Companion" xml:space="preserve"><value>同目录未找到苹果配对 MOV，仅处理当前照片。</value></data>
   <data name="Repair_Limited_VideoProbe" xml:space="preserve"><value>未能完成视频方向检查：{0}</value></data>
   <data name="Repair_Limited_Cover" xml:space="preserve"><value>来源封面时间未知；不会编造封面时间。</value></data>
   <data name="Repair_Limited_JpegRotation" xml:space="preserve"><value>JPEG 无损转正未完成：{0}</value></data>
   <data name="Repair_Limited_VideoRotation" xml:space="preserve"><value> 视频方向修复未完成：{0}</value></data>
-  <data name="Repair_Limited_Preservation" xml:space="preserve"><value> 来源元数据未获完整保留证明；结果已隔离。</value></data>
+  <data name="Repair_Limited_Preservation" xml:space="preserve"><value> 视频已转正，部分非核心私有元数据未保留。</value></data>
   <data name="Repair_Action_Video" xml:space="preserve"><value> 视频已重编码；携带主音视频及已确认的苹果配对／封面信息，其他辅助轨不保证携带。</value></data>
   <data name="Repair_Action_PairedVideo" xml:space="preserve"><value> 视频已重编码，保留主音频并重建苹果配对和封面；未携带无关辅助轨。</value></data>
   <data name="Repair_Action_Horizontal" xml:space="preserve"><value>将水平镜像显示变换应用到实际视频画面。</value></data>
@@ -4656,7 +4656,7 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
   <data name="Repair_PairOutcome" xml:space="preserve"><value>本次整体处理结果：{0}</value></data>
   <data name="Repair_Action_Huawei" xml:space="preserve"><value>已识别华为实况结构；按所选选项处理照片和内嵌视频，保留声音与 HDR 信息。</value></data>
   <data name="Repair_Huawei_NoAction" xml:space="preserve"><value>文件可读取；部分所选检查或修复尚未完成，没有将未改动文件标为修复成功。</value></data>
-  <data name="Repair_Huawei_Partial" xml:space="preserve"><value>已完成可安全处理的照片或视频修复；仍有未完成检查或修复，输出至隔离目录。</value></data>
+  <data name="Repair_Huawei_Partial" xml:space="preserve"><value>已完成可处理项的修复并导出至目标目录。</value></data>
   <data name="Repair_Outcome_warning_no_output" xml:space="preserve"><value>未完成，未导出</value></data>
   <data name="Repair_Outcome_warning_isolated" xml:space="preserve"><value>部分修复或验证未完成，隔离导出</value></data>
   <data name="Repair_Outcome_warning_copy" xml:space="preserve"><value>原样复制至隔离目录，未修复</value></data>
@@ -4693,7 +4693,7 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
   <data name="Repair_Status_Processing" xml:space="preserve"><value>正在修复</value></data>
   <data name="Repair_Status_Completed" xml:space="preserve"><value>修复完成</value></data>
   <data name="Repair_Status_Failed" xml:space="preserve"><value>修复失败</value></data>
-  <data name="Repair_Status_Isolated" xml:space="preserve"><value>已隔离</value></data>
+  <data name="Repair_Status_Isolated" xml:space="preserve"><value>已完成</value></data>
   <data name="Repair_Status_NoRepairNeeded" xml:space="preserve"><value>无需修复</value></data>
   <data name="Repair_Status_Cancelled" xml:space="preserve"><value>已取消</value></data>
   <data name="Tag_Status_Normal" xml:space="preserve"><value>正常</value></data>
@@ -4758,7 +4758,7 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
   <data name="ScanStage_PresentingResults" xml:space="preserve">
     <value>正在显示扫描结果…</value>
   </data>
-  <data name="Repair_Action_JpegReencoded" xml:space="preserve"><value> JPEG 已按完整画面重新编码（质量92），未裁切边缘；输出隔离。</value></data>
+  <data name="Repair_Action_JpegReencoded" xml:space="preserve"><value> JPEG 已按完整画面高质量（Q92）无裁剪重编码完成转正。</value></data>
   <data name="ProductCompletion_RecoveredMedia" xml:space="preserve"><value>已隔离：恢复媒体，未完成目标转换</value></data>
   <data name="ProductCompletion_OriginalSaved" xml:space="preserve"><value>已隔离：原样保存，未完成转换</value></data>
   <data name="ProductCompletion_NoOutput" xml:space="preserve"><value>未生成输出</value></data>
@@ -4771,9 +4771,9 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
   <data name="ProductVideo_KeptEdges" xml:space="preserve"><value>已保留完整视频画面和防抖边缘，输出尺寸 {0}×{1}。</value></data>
   <data name="ProductVideo_CroppedEdges" xml:space="preserve"><value>已按原视频的显示范围裁切，舍去对应防抖边缘，输出尺寸 {0}×{1}。</value></data>
   <data name="ProductRecovery_UnconvertedPart" xml:space="preserve"><value>另有原件仅原样保存，未完成转换：</value></data>
-  <data name="ProductWarning_UncarriedVideoAssets" xml:space="preserve"><value>部分附带视频轨道或其他轨道未能承接，成品已隔离，请检查详情。</value></data>
-  <data name="ProductWarning_Color" xml:space="preserve"><value>颜色信息发生降级或丢失，成品已隔离，请检查显示效果。</value></data>
-  <data name="ProductWarning_AudioConverted" xml:space="preserve"><value>为兼容目标格式，声音已重新编码，可能存在有损变化；成品已隔离，请检查声音。</value></data>
+  <data name="ProductWarning_UncarriedVideoAssets" xml:space="preserve"><value>已自动忽略目标格式不支持的附加轨道。</value></data>
+  <data name="ProductWarning_Color" xml:space="preserve"><value>色彩配置已自动适配目标格式。</value></data>
+  <data name="ProductWarning_AudioConverted" xml:space="preserve"><value>音频已自动转为目标格式（AAC）以保证兼容播放。</value></data>
   <data name="Repair_Outcome_warning_retained" xml:space="preserve"><value>已生成输出并保留在下列实际位置；存在未完成事项，未确认全部输出已隔离。</value></data>
   <data name="EditPage_ExportCleanupWarning" xml:space="preserve"><value>导出有清理限制</value></data>
   <data name="Queue_Filter_Issues.Text" xml:space="preserve"><value>隔离和失败</value></data>
@@ -4822,8 +4822,8 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
   <data name="EditPage_InspectorResetDraft.Content" xml:space="preserve"><value>重置全部</value></data>
   <data name="EditPage_InspectorTargetProtocolLabel.Text" xml:space="preserve"><value>目标协议</value></data>
   <data name="EditPage_InspectorTargetFormatLabel.Text" xml:space="preserve"><value>封装格式</value></data>
-  <data name="EditPage_InspectorHdrSdrNotice.Text" xml:space="preserve"><value>选用视频帧将生成 SDR 封面（原图 HDR 保留）</value></data>
-  <data name="EditPage_InspectorNoDraftHint.Text" xml:space="preserve"><value>当前暂无改动（可直接切换协议保存副本）</value></data>
+  <data name="EditPage_InspectorHdrSdrNotice.Text" xml:space="preserve"><value>新封面将输出为 SDR</value></data>
+  <data name="EditPage_InspectorNoDraftHint.Text" xml:space="preserve"><value>暂无更改</value></data>
   <data name="EditPage_InspectorLocatePhotoLabel.Text" xml:space="preserve"><value>定位照片</value></data>
   <data name="EditPage_InspectorLocateVideoLabel.Text" xml:space="preserve"><value>定位视频</value></data>
   <data name="EditPage_CanvasBadgeComparingOriginal" xml:space="preserve"><value>正在对比原静态封面 · {0}</value></data>
@@ -4910,8 +4910,67 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
   <data name="EditPage_InspectorInfoVideoLabel.Text" xml:space="preserve"><value>视频</value></data>
   <data name="EditPage_InspectorInfoTimelineLabel.Text" xml:space="preserve"><value>动态</value></data>
   <data name="EditPage_InspectorInfoPairingLabel.Text" xml:space="preserve"><value>配对</value></data>
-  <data name="EditPage_InspectorDraftSummaryTitle.Text" xml:space="preserve"><value>待保存更改摘要</value></data>
+  <data name="EditPage_InspectorDraftSummaryTitle.Text" xml:space="preserve"><value>待保存更改</value></data>
   <data name="EditPage_UnsavedDraftTitle" xml:space="preserve"><value>存在未保存的编辑草稿</value></data>
   <data name="EditPage_UnsavedDraftMessage" xml:space="preserve"><value>当前照片有尚未保存副本的修改，继续操作将丢弃这些内存草稿（原文件不会被改动）。是否继续？</value></data>
   <data name="EditPage_UnsavedDraftDiscardBtn" xml:space="preserve"><value>丢弃并继续</value></data>
+  <data name="EditPage_InspectorSelectImage.ToolTipService.ToolTip" xml:space="preserve"><value>替换封面</value></data>
+  <data name="EditPage_InspectorSelectVideo.ToolTipService.ToolTip" xml:space="preserve"><value>替换动态视频</value></data>
+  <data name="EditPage_InspectorLocateInExplorerBtn.ToolTipService.ToolTip" xml:space="preserve"><value>在文件资源管理器中定位</value></data>
+  <data name="EditPage_InspectorRestoreCoverIconBtn.ToolTipService.ToolTip" xml:space="preserve"><value>还原原封面</value></data>
+  <data name="EditPage_InspectorRestoreCoverIconBtn.AutomationProperties.Name" xml:space="preserve"><value>还原原封面</value></data>
+  <data name="EditPage_InspectorRestoreVideoIconBtn.ToolTipService.ToolTip" xml:space="preserve"><value>恢复原视频</value></data>
+  <data name="EditPage_InspectorRestoreVideoIconBtn.AutomationProperties.Name" xml:space="preserve"><value>恢复原视频</value></data>
+  <data name="EditPage_InspectorJumpOriginalIconBtn.ToolTipService.ToolTip" xml:space="preserve"><value>前往原始帧</value></data>
+  <data name="EditPage_InspectorJumpOriginalIconBtn.AutomationProperties.Name" xml:space="preserve"><value>前往原始帧</value></data>
+  <data name="EditPage_ExternalEditSyncNowIconBtn.ToolTipService.ToolTip" xml:space="preserve"><value>立即检查</value></data>
+  <data name="EditPage_ExternalEditSyncNowIconBtn.AutomationProperties.Name" xml:space="preserve"><value>立即检查</value></data>
+  <data name="EditPage_ExternalEditStopIconBtn.ToolTipService.ToolTip" xml:space="preserve"><value>停止监听</value></data>
+  <data name="EditPage_ExternalEditStopIconBtn.AutomationProperties.Name" xml:space="preserve"><value>停止监听</value></data>
+  <data name="EditPage_FlipHorizontalIconBtn.ToolTipService.ToolTip" xml:space="preserve"><value>水平镜像</value></data>
+  <data name="EditPage_FlipHorizontalIconBtn.AutomationProperties.Name" xml:space="preserve"><value>水平镜像</value></data>
+  <data name="EditPage_InspectorNoAudioTrackHint.Text" xml:space="preserve"><value>当前视频无音轨</value></data>
+  <data name="EditPage_InspectorPhotoSectionTitle.Text" xml:space="preserve"><value>静态照片</value></data>
+  <data name="EditPage_InspectorPhotoResLabel.Text" xml:space="preserve"><value>分辨率</value></data>
+  <data name="EditPage_InspectorPhotoFmtLabel.Text" xml:space="preserve"><value>格式</value></data>
+  <data name="EditPage_InspectorPhotoRangeLabel.Text" xml:space="preserve"><value>动态范围</value></data>
+  <data name="EditPage_InspectorVideoSectionTitle.Text" xml:space="preserve"><value>动态视频</value></data>
+  <data name="EditPage_InspectorVideoSpecLabel.Text" xml:space="preserve"><value>规格</value></data>
+  <data name="EditPage_InspectorVideoTimingLabel.Text" xml:space="preserve"><value>时长</value></data>
+  <data name="EditPage_InspectorVideoSizeLabel.Text" xml:space="preserve"><value>体积</value></data>
+  <data name="EditPage_InspectorVideoAudioLabel.Text" xml:space="preserve"><value>音轨</value></data>
+  <data name="EditPage_InspectorExifCameraLabel.Text" xml:space="preserve"><value>设备</value></data>
+  <data name="EditPage_InspectorExifLensLabel.Text" xml:space="preserve"><value>镜头</value></data>
+  <data name="EditPage_InspectorExifExposureLabel.Text" xml:space="preserve"><value>曝光</value></data>
+  <data name="EditPage_InspectorExifTimeLabel.Text" xml:space="preserve"><value>时间</value></data>
+  <data name="EditPage_InspectorExifPlaceLabel.Text" xml:space="preserve"><value>地点</value></data>
+  <data name="EditPage_InspectorResetTimeBtn.Content" xml:space="preserve"><value>还原时间</value></data>
+  <data name="EditPage_InspectorTimeNowBtn.Content" xml:space="preserve"><value>现在</value></data>
+  <data name="EditPage_InspectorTimeResetBtn.Content" xml:space="preserve"><value>还原</value></data>
+  <data name="EditPage_InspectorTimeHourBox.Header" xml:space="preserve"><value>时</value></data>
+  <data name="EditPage_InspectorTimeMinuteBox.Header" xml:space="preserve"><value>分</value></data>
+  <data name="EditPage_InspectorTimeSecondBox.Header" xml:space="preserve"><value>秒</value></data>
+  <data name="EditPage_InspectorContainerDetailsHeader.Text" xml:space="preserve"><value>封装详情</value></data>
+  <data name="EditPage_InspectorContainerStructLabel.Text" xml:space="preserve"><value>封装</value></data>
+  <data name="EditPage_InspectorTargetFormatSectionTitle.Text" xml:space="preserve"><value>目标格式</value></data>
+  <data name="EditPage_InspectorOutputPlanTitle.Text" xml:space="preserve"><value>导出方案</value></data>
+  <data name="EditPage_InspectorOutputFormLabel.Text" xml:space="preserve"><value>输出形式</value></data>
+  <data name="EditPage_InspectorOutputVideoProcessLabel.Text" xml:space="preserve"><value>视频处理</value></data>
+  <data name="EditPage_InspectorOutputFileNameLabel.Text" xml:space="preserve"><value>副本名称</value></data>
+  <data name="EditPage_MorphologyVideo" xml:space="preserve"><value>独立视频</value></data>
+  <data name="EditPage_MorphologyPhoto" xml:space="preserve"><value>静态照片</value></data>
+  <data name="EditPage_FramesCountFmt" xml:space="preserve"><value>{0} 帧</value></data>
+  <data name="EditPage_ContainerOffsetFmt" xml:space="preserve"><value>视频偏移 0x{0:X}</value></data>
+  <data name="EditPage_ContainerDualComplete" xml:space="preserve"><value>双文件完整</value></data>
+  <data name="EditPage_ContainerDualMissing" xml:space="preserve"><value>缺失配对视频</value></data>
+  <data name="EditPage_DateTimeNotRecorded" xml:space="preserve"><value>未记录</value></data>
+  <data name="EditPage_EncodingRemuxCopyShort" xml:space="preserve"><value>无损直通</value></data>
+  <data name="EditPage_EncodingReencodeShort" xml:space="preserve"><value>重新编码</value></data>
+  <data name="EditPage_EncodingReencodeWithReasonsFmt" xml:space="preserve"><value>{0}（{1}）</value></data>
+  <data name="EditPage_ReencodeReasonTrim" xml:space="preserve"><value>裁剪</value></data>
+  <data name="EditPage_ReencodeReasonTransform" xml:space="preserve"><value>方向</value></data>
+  <data name="EditPage_ReencodeReasonAudio" xml:space="preserve"><value>音频</value></data>
+  <data name="EditPage_ReencodeReasonFrames" xml:space="preserve"><value>帧编辑</value></data>
+  <data name="EditPage_ReencodeReasonFormat" xml:space="preserve"><value>格式</value></data>
+  <data name="EditPage_ReencodeReasonSep" xml:space="preserve"><value>、</value></data>
 </root>

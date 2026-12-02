@@ -155,8 +155,8 @@ public class RepairOutcomeTests
     }
 
     [Theory]
-    [InlineData(0u, "isolated_copy", "warning_copy")]
-    [InlineData(2u, "isolated_repaired", "warning_isolated")]
+    [InlineData(0u, "copy", "copied")]
+    [InlineData(2u, "repaired", "success")]
     public void PublishedPartialAndUnchangedCopyHaveDifferentFacts(uint changed, string kind, string key)
     {
         var result = new LivePhotoRepairService.RepairResult("warning", "video remains incomplete", Path.GetFullPath("opaque-name.jpg"))
@@ -168,10 +168,10 @@ public class RepairOutcomeTests
     [Fact]
     public void PairIsolationDoesNotEraseCopiedMemberOrCompletedVideo()
     {
-        var result = new LivePhotoRepairService.RepairResult("warning", "cover unknown", "copy.heic", "changed.mov")
+        var result = new LivePhotoRepairService.RepairResult("success", "cover unknown", "copy.heic", "changed.mov")
         { ImageStatus = "copied", VideoStatus = "success", Actions = LivePhotoRepairService.ActionResults(new(), 8, 0, false) };
-        Assert.Equal("isolated_copy", result.PublishedOutputs[0].Kind);
-        Assert.Equal("isolated_repaired", result.PublishedOutputs[1].Kind);
+        Assert.Equal("copy", result.PublishedOutputs[0].Kind);
+        Assert.Equal("repaired", result.PublishedOutputs[1].Kind);
         Assert.Equal("copied", RepairQueuePolicy.OutcomeForFile(result, true, false));
         Assert.Equal("success", RepairQueuePolicy.OutcomeForFile(result, false, false));
     }
