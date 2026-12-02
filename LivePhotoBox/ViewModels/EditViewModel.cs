@@ -119,7 +119,10 @@ namespace LivePhotoBox.ViewModels
                 OnPropertyChanged(nameof(CanNavigatePreviousFrame));
                 OnPropertyChanged(nameof(CanNavigateNextFrame));
                 OnPropertyChanged(nameof(HasSelectedTimelineFrame));
+                OnPropertyChanged(nameof(CanMarkSelectedFrameAsCover));
             };
+
+            InitializeDraftSupport();
         }
 
         public override string? PageStatusTag => null;
@@ -412,6 +415,9 @@ namespace LivePhotoBox.ViewModels
             OnPropertyChanged(nameof(ExifLensParams));
             OnPropertyChanged(nameof(ExifShootingParams));
             OnPropertyChanged(nameof(ExifPlaceName));
+
+            SyncDraftForDocument(value);
+            StartDocumentDiagnostic(value);
         }
 
         partial void OnSessionStateChanged(EditSessionState value)
@@ -426,6 +432,7 @@ namespace LivePhotoBox.ViewModels
             OnPropertyChanged(nameof(ExifLensParams));
             OnPropertyChanged(nameof(ExifShootingParams));
             OnPropertyChanged(nameof(ExifPlaceName));
+            RefreshAllDraftBindings();
         }
 
         // ══════════════════════════════════════════════════════════════
@@ -539,18 +546,33 @@ namespace LivePhotoBox.ViewModels
                 : string.Empty;
 
         /// <summary>EXIF 相机/设备型号</summary>
-        public string ExifCamera =>
-            CurrentDocument != null && SessionState == EditSessionState.Ready
-                ? (!string.IsNullOrEmpty(CurrentDocument.Metadata.CameraModel)
+        public string ExifCamera
+        {
+            get
+            {
+                if (CurrentDocument == null || SessionState != EditSessionState.Ready)
+                    return string.Empty;
+                if (CurrentDraft.StripCameraModel)
+                    return ResourceService.GetString("EditPage_UnknownDevice");
+                return !string.IsNullOrEmpty(CurrentDocument.Metadata.CameraModel)
                     ? CurrentDocument.Metadata.CameraModel
-                    : ResourceService.GetString("EditPage_UnknownDevice"))
-                : string.Empty;
+                    : ResourceService.GetString("EditPage_UnknownDevice");
+            }
+        }
 
         /// <summary>设备名后的日期后缀（如 " — 2025/12/12 16:44"），与 ExifCamera 同行显示</summary>
-        public string ExifCameraDateSuffix =>
-            CurrentDocument != null && SessionState == EditSessionState.Ready && CurrentDocument.Metadata.DateTaken.HasValue
-                ? $" — {CurrentDocument.Metadata.DateTaken.Value:yyyy/MM/dd HH:mm}"
-                : string.Empty;
+        public string ExifCameraDateSuffix
+        {
+            get
+            {
+                if (CurrentDocument == null || SessionState != EditSessionState.Ready)
+                    return string.Empty;
+                DateTime? effectiveDate = CurrentDraft.CaptureDateTimeOverride ?? CurrentDocument.Metadata.DateTaken;
+                return effectiveDate.HasValue
+                    ? $" — {effectiveDate.Value:yyyy/MM/dd HH:mm}"
+                    : string.Empty;
+            }
+        }
 
         /// <summary>EXIF 镜头参数</summary>
         public string ExifLensParams =>
@@ -566,7 +588,7 @@ namespace LivePhotoBox.ViewModels
 
         /// <summary>EXIF 地理位置城市名</summary>
         public string ExifPlaceName =>
-            CurrentDocument != null && SessionState == EditSessionState.Ready
+            CurrentDocument != null && SessionState == EditSessionState.Ready && !CurrentDraft.StripGpsLocation
                 ? CurrentDocument.Metadata.PlaceName
                 : string.Empty;
 
@@ -757,8 +779,11 @@ namespace LivePhotoBox.ViewModels
         [ObservableProperty]
         private double _exportProgressPercent = 0.0;
 
-        /// <summary>未在导出中（XAML 绑定用，导出时禁用按钮）</summary>
-        public bool IsNotExporting => !IsExporting;
+        /// <summary>仅当保存或导出任务真正执行中为 true（完成后/失败后展示状态条时解除操作锁）</summary>
+        public bool IsExportInProgress => IsSpinnerVisible;
+
+        /// <summary>未在执行导出/保存（XAML 绑定用，仅执行期间禁用操作）</summary>
+        public bool IsNotExporting => !IsExportInProgress;
 
         /// <summary>上次导出/保存的输出目录（📂 按钮用）</summary>
         [ObservableProperty]
@@ -779,7 +804,7 @@ namespace LivePhotoBox.ViewModels
         {
             OnPropertyChanged(nameof(IsCompletionWithError));
             OnPropertyChanged(nameof(IsCompletionWithOutputDir));
-            OnPropertyChanged(nameof(IsSpinnerVisible));
+            NotifyExportRunningStateChanged();
         }
 
         /// <summary>完成或失败 + 有输出目录 → 显示 📂 按钮</summary>
@@ -790,7 +815,7 @@ namespace LivePhotoBox.ViewModels
         {
             OnPropertyChanged(nameof(IsCompletionWithError));
             OnPropertyChanged(nameof(IsCompletionWithOutputDir));
-            OnPropertyChanged(nameof(IsSpinnerVisible));
+            NotifyExportRunningStateChanged();
         }
 
         /// <summary>失败态 + 有错误详情 → 显示 ⚠️ 按钮</summary>
@@ -803,11 +828,23 @@ namespace LivePhotoBox.ViewModels
         partial void OnIsShowingSaveCompleteChanged(bool value)
         {
             OnPropertyChanged(nameof(IsCompletionWithOutputDir));
-            OnPropertyChanged(nameof(IsSpinnerVisible));
+            NotifyExportRunningStateChanged();
         }
 
         partial void OnIsExportingChanged(bool value)
-            => OnPropertyChanged(nameof(IsSpinnerVisible));
+        {
+            NotifyExportRunningStateChanged();
+        }
+
+        private void NotifyExportRunningStateChanged()
+        {
+            OnPropertyChanged(nameof(IsSpinnerVisible));
+            OnPropertyChanged(nameof(IsExportInProgress));
+            OnPropertyChanged(nameof(IsNotExporting));
+            OnPropertyChanged(nameof(CanUndo));
+            OnPropertyChanged(nameof(CanRedo));
+            OnPropertyChanged(nameof(CanSaveCopy));
+        }
 
         partial void OnLastExportOutputDirChanged(string? value)
             => OnPropertyChanged(nameof(IsCompletionWithOutputDir));
@@ -913,7 +950,7 @@ namespace LivePhotoBox.ViewModels
             }
         }
 
-        /// <summary>应用属性修改（更新内存中 Exif 显示，预留底层持久化对接）</summary>
+        /// <summary>应用属性修改（提交拍摄日期时间与隐私抹除至编辑草稿，支持撤销与保存副本写入 EXIF）</summary>
         [RelayCommand]
         private async Task ApplyPropertyModificationsAsync()
         {
@@ -921,27 +958,18 @@ namespace LivePhotoBox.ViewModels
 
             try
             {
-                var currentMeta = CurrentDocument.Metadata;
-                var newDateTaken = EditCaptureDate.Date + EditCaptureTime;
-                var newCamera = StripCameraModel ? string.Empty : currentMeta.CameraModel;
-                var newPlace = StripGpsLocation ? string.Empty : currentMeta.PlaceName;
+                DateTime? newDateTaken = EditCaptureDate.Date + EditCaptureTime;
+                if (CurrentDocument.Metadata.DateTaken is DateTime sourceDt && newDateTaken == sourceDt)
+                    newDateTaken = null;
 
                 LogService.FileOp(
-                    $"Applying property modifications for '{CurrentDocument.PrimaryPath}': Date={newDateTaken:yyyy/MM/dd HH:mm:ss}, StripGps={StripGpsLocation}, StripCamera={StripCameraModel}",
+                    $"Applying property modifications to draft for '{CurrentDocument.PrimaryPath}': Date={EditCaptureDate.Date + EditCaptureTime:yyyy/MM/dd HH:mm:ss}, StripGps={StripGpsLocation}, StripCamera={StripCameraModel}",
                     LogLevel.Info);
 
-                var updatedMeta = currentMeta with
-                {
-                    DateTaken = newDateTaken,
-                    CameraModel = newCamera,
-                    PlaceName = newPlace
-                };
-
-                CurrentDocument = CurrentDocument with { Metadata = updatedMeta };
-
-                OnPropertyChanged(nameof(ExifCamera));
-                OnPropertyChanged(nameof(ExifCameraDateSuffix));
-                OnPropertyChanged(nameof(ExifPlaceName));
+                _historyStack.Commit(CurrentDraft.WithMetadataChanges(
+                    newDateTaken,
+                    StripGpsLocation,
+                    StripCameraModel));
 
                 await Task.CompletedTask;
             }
@@ -1146,6 +1174,8 @@ namespace LivePhotoBox.ViewModels
             OnPropertyChanged(nameof(CanNavigatePreviousFrame));
             OnPropertyChanged(nameof(CanNavigateNextFrame));
             OnPropertyChanged(nameof(HasSelectedTimelineFrame));
+            OnPropertyChanged(nameof(CanMarkSelectedFrameAsCover));
+            RefreshTimelineAndCanvasBindings();
 
             // 更新帧位置文本
             if (value != null)
@@ -1385,45 +1415,53 @@ namespace LivePhotoBox.ViewModels
         [RelayCommand] private void GoBack() { }
         [RelayCommand] private void Restore() { }
         /// <summary>
-        /// "设为封面并保存为副本"：将时间轴当前选中的帧设为新的封面，
-        /// 保留原视频段 + EXIF 信息 + 实况照片协议信息，输出到源目录副本路径。
+        /// "保存副本"：将当前非破坏性编辑草稿通过统一管线导出为新的实况照片副本，
+        /// 绝不覆写源文件。
         /// </summary>
         [RelayCommand]
         private async Task Save()
         {
             var doc = CurrentDocument;
-            var selectedFrame = SelectedTimelineFrame;
-            if (doc is not { MediaKind: EditMediaKind.LivePhoto } || selectedFrame == null)
+            if (doc == null || !CanSaveCopy)
             {
-                LogService.FileOp("Save cover skipped: no live photo document or timeline frame selected", LogLevel.Warning);
+                LogService.FileOp("Save copy skipped: no valid editable document or draft", LogLevel.Warning);
                 return;
             }
 
             if (string.IsNullOrEmpty(doc.PrimaryPath) || !File.Exists(doc.PrimaryPath))
             {
-                LogService.FileOp("Save cover skipped: source file not found", LogLevel.Warning);
+                LogService.FileOp("Save copy skipped: source file not found", LogLevel.Warning);
                 return;
             }
 
             string sourceDir = Path.GetDirectoryName(doc.PrimaryPath)!;
             string stem = Path.GetFileNameWithoutExtension(doc.PrimaryPath);
-            string ext = Path.GetExtension(doc.PrimaryPath);
-            if (string.Equals(ext, ".heif", StringComparison.OrdinalIgnoreCase))
-                ext = ".heic";
-            string outputPath = PathHelper.GetUniqueFilePath(sourceDir, $"{stem}_cover{ext}");
 
-            BeginExportProgress(ResourceService.GetString("EditPage_SaveKeyPhotoInProgress"));
+            OutputProfile targetProfile = EditSavePipeline.ResolveOutputProfile(
+                doc.SourceProtocol,
+                doc.ImageContainer,
+                doc.VideoContainer,
+                CurrentDraft.TargetProtocol,
+                CurrentDraft.TargetMediaFormat);
+
+            string ext = EditSavePipeline.GetRecommendedOutputExtension(targetProfile);
+            string suffix = DraftEvaluation.HasCoverChange ? "_cover" : "_edited";
+            string? companionVideoExt = targetProfile.TargetProtocol is TargetProtocol.AppleLivePhoto or TargetProtocol.VivoLegacyDualFile
+                ? (targetProfile.MediaRequirement.VideoContainer == VideoContainer.Mov ? ".mov" : ".mp4")
+                : null;
+            string outputPath = PathHelper.FindAvailableFilePath(
+                sourceDir,
+                $"{stem}{suffix}{ext}",
+                companionExtension: companionVideoExt);
+
+            BeginExportProgress(ResourceService.GetString("EditPage_SaveCopyInProgress"));
 
             try
             {
-                var result = await CoverChangeService.ChangeCoverWithOutcomeAsync(new CoverChangeRequest
+                var result = await EditSavePipeline.SaveCopyAsync(new EditSaveRequest
                 {
-                    ImagePath = doc.PrimaryPath,
-                    VideoPath = doc.MotionPath,
-                    LivePhotoType = doc.LivePhotoType,
-                    Protocol = doc.Protocol,
-                    FrameIndex = selectedFrame.FrameIndex >= 0 ? selectedFrame.FrameIndex : null,
-                    TimestampUs = selectedFrame.Timestamp.Ticks / 10L,
+                    Document = doc,
+                    Draft = CurrentDraft,
                     OutputImagePath = outputPath,
                     OverwriteExisting = false
                 }, CancellationToken.None);
@@ -1432,17 +1470,28 @@ namespace LivePhotoBox.ViewModels
                 if (!string.IsNullOrEmpty(result.OutputVideoPath))
                     NotifyShellFileCreated(result.OutputVideoPath);
 
-                LogService.FileOp($"Save cover completed: '{doc.PrimaryPath}' -> '{result.OutputImagePath}'", LogLevel.Info);
+                LogService.FileOp($"Save copy completed: '{doc.PrimaryPath}' -> '{result.OutputImagePath}'", LogLevel.Info);
 
-                CompleteExportProgress(
-                    ResourceService.GetString("EditPage_SaveKeyPhotoComplete"),
-                    Path.GetDirectoryName(result.OutputImagePath));
+                if (result.IsWarning)
+                {
+                    ((IEditExportProgressNotifier)this).NotifyWarning(
+                        string.IsNullOrWhiteSpace(result.Details)
+                            ? ResourceService.GetString("EditPage_ExportCleanupWarning")
+                            : result.Details,
+                        Path.GetDirectoryName(result.OutputImagePath));
+                }
+                else
+                {
+                    CompleteExportProgress(
+                        ResourceService.GetString("EditPage_SaveCopyComplete"),
+                        Path.GetDirectoryName(result.OutputImagePath));
+                }
             }
             catch (Exception ex)
             {
-                LogService.FileOp($"Save cover FAILED: {ex.GetType().Name}: {ex.Message}", LogLevel.Error, ex);
+                LogService.FileOp($"Save copy FAILED: {ex.GetType().Name}: {ex.Message}", LogLevel.Error, ex);
                 FailExportProgress(
-                    ResourceService.GetString("EditPage_SaveKeyPhotoFailed"),
+                    ResourceService.GetString("EditPage_SaveCopyFailed"),
                     ex.Message, sourceDir);
             }
             finally
@@ -1573,7 +1622,7 @@ namespace LivePhotoBox.ViewModels
         [RelayCommand]
         private async Task ExportAllFrames()
         {
-            if (IsExporting && !IsShowingSaveComplete)
+            if (IsExportInProgress)
             {
                 LogService.FileOp("ExportAllFrames: already exporting", LogLevel.Warning);
                 return;
@@ -1590,7 +1639,7 @@ namespace LivePhotoBox.ViewModels
         [RelayCommand]
         private async Task ExportVideo()
         {
-            if (IsExporting && !IsShowingSaveComplete) return;
+            if (IsExportInProgress) return;
 
             bool isLivePhoto;
             string primaryPath;
@@ -1626,7 +1675,7 @@ namespace LivePhotoBox.ViewModels
         [RelayCommand]
         private Task ExportGif()
         {
-            if (IsExporting && !IsShowingSaveComplete) return Task.CompletedTask;
+            if (IsExportInProgress) return Task.CompletedTask;
 
             return _exportService.ExportGifAsync(this);
         }
@@ -1649,21 +1698,22 @@ namespace LivePhotoBox.ViewModels
         }
 
         /// <summary>
-        /// 前往原始封面 🖼：滚动到原始封面帧（IsOriginalPhoto=true）。
-        /// 仅在 OPPO 换过封面（存在原始帧）时可见。
+        /// 前往原始封面 🖼：优先滚动到 OPPO 历史原始封面帧，否则回到源文档原始静态封面帧。
         /// </summary>
         [RelayCommand]
         private void GoToOriginalPhoto()
         {
-            var origFrame = TimelineFrames.FirstOrDefault(f => f.IsOriginalPhoto);
+            var origFrame = TimelineFrames.FirstOrDefault(f => f.IsOriginalPhoto)
+                ?? TimelineFrames.FirstOrDefault(f => f.IsSourceStillFrame);
             if (origFrame != null)
             {
                 SelectTimelineFrameProgrammatically(origFrame);
             }
         }
 
-        /// <summary>时间轴中是否存在原始封面帧 🖼（OPPO 换过封面时）</summary>
-        public bool HasOriginalPhotoFrame => TimelineFrames.Any(f => f.IsOriginalPhoto);
+        /// <summary>时间轴中是否存在原始封面帧 🖼（含历史原图或源静态封面帧）</summary>
+        public bool HasOriginalPhotoFrame =>
+            TimelineFrames.Any(f => f.IsOriginalPhoto || f.IsSourceStillFrame);
 
 
         // ══════════════════════════════════════════════════════════════
@@ -1800,6 +1850,12 @@ namespace LivePhotoBox.ViewModels
             var doc = CurrentDocument;
             if (doc == null) return null;
 
+            if (!string.IsNullOrWhiteSpace(CurrentDraft.ReplacedVideoPath) &&
+                File.Exists(CurrentDraft.ReplacedVideoPath))
+            {
+                return CurrentDraft.ReplacedVideoPath;
+            }
+
             // 1. 独立视频：直接播放原文件，无需复制或转码
             if (doc.MediaKind == EditMediaKind.Video)
             {
@@ -1906,6 +1962,7 @@ namespace LivePhotoBox.ViewModels
             TimelineState = TimelineState.NotLoaded;
             SelectedTimelineFrame = null;
             CleanupPlayableTempVideo();
+            ResetPlaybackAndCompareStateOnClose();
 
             CurrentDocument = null;
             SessionState = EditSessionState.Closed;
@@ -1914,6 +1971,7 @@ namespace LivePhotoBox.ViewModels
             StripCameraModel = false;
             EditCaptureDate = DateTimeOffset.Now;
             EditCaptureTime = DateTime.Now.TimeOfDay;
+            ResetDraftOnClose();
         }
 
         // ══════════════════════════════════════════════════════════════
@@ -2137,9 +2195,12 @@ namespace LivePhotoBox.ViewModels
                 TimelineState = TimelineState.Ready;
                 IsTimelineLoading = false;
 
-                // 优先选择封面帧（IsStillPhoto），如果没有则选择第一帧
+                // 优先选择当前草稿/文档封面帧，如果没有则选择第一帧
+                SyncTimelineCoverMarkersFromDraft();
                 var cover = frames.FirstOrDefault(f => f.IsStillPhoto) ?? frames[0];
                 SelectTimelineFrameProgrammatically(cover);
+                RefreshTimelineAndCanvasBindings();
+                _ = LoadAudioWaveformForCurrentDocumentAsync();
             }
             else
             {
@@ -2147,6 +2208,9 @@ namespace LivePhotoBox.ViewModels
                 TimelineState = TimelineState.NotLoaded;
                 IsTimelineLoading = false;
                 SelectedTimelineFrame = null;
+                ResetAudioWaveform();
+                RefreshAllDraftBindings();
+                RefreshTimelineAndCanvasBindings();
             }
         }
 
@@ -2259,7 +2323,19 @@ namespace LivePhotoBox.ViewModels
         {
             string? imagePath = null;
 
-            if (frame.IsStillPhoto)
+            if (CurrentDraft.ExternallyEditedFrames.TryGetValue(frame.FrameIndex, out var externalFramePath) &&
+                !string.IsNullOrWhiteSpace(externalFramePath) &&
+                File.Exists(externalFramePath))
+            {
+                imagePath = externalFramePath;
+            }
+            else if (frame.IsStillPhoto &&
+                !string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath) &&
+                File.Exists(CurrentDraft.ReplacedCoverPath))
+            {
+                imagePath = CurrentDraft.ReplacedCoverPath;
+            }
+            else if (frame.IsSourceStillFrame && !DraftEvaluation.HasCoverChange)
             {
                 // 静态照片帧 ⭐：使用原始照片文件（Primary item）
                 imagePath = CurrentDocument?.PrimaryPath ?? SelectedFilePath;

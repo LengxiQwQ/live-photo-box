@@ -860,4 +860,369 @@ public static partial class NativeMediaService
             }
         }, CancellationToken.None);
     }
+
+    public static Task<float[]> TryExtractAudioWaveformAsync(
+        string videoPath,
+        int bucketCount = 72,
+        CancellationToken token = default)
+    {
+        if (string.IsNullOrWhiteSpace(videoPath) || !File.Exists(videoPath) || token.IsCancellationRequested)
+            return Task.FromResult(Array.Empty<float>());
+
+        uint safeBuckets = (uint)Math.Clamp(bucketCount, 1, 512);
+        return Task.Run(() =>
+        {
+            if (token.IsCancellationRequested)
+                return Array.Empty<float>();
+
+            try
+            {
+                using var context = NativeContext.Create(token);
+                var peaks = new float[safeBuckets];
+                uint outCount = 0;
+                NativeResult res;
+                unsafe
+                {
+                    fixed (float* ptr = peaks)
+                    {
+                        res = NativeMethods.ExtractAudioWaveformV1(
+                            context.Handle,
+                            videoPath,
+                            safeBuckets,
+                            ptr,
+                            safeBuckets,
+                            out outCount);
+                    }
+                }
+
+                if (res != NativeResult.Ok || outCount == 0)
+                    return Array.Empty<float>();
+
+                int actualCount = checked((int)Math.Min(outCount, safeBuckets));
+                if (actualCount == peaks.Length)
+                    return peaks;
+
+                var trimmed = new float[actualCount];
+                Array.Copy(peaks, trimmed, actualCount);
+                return trimmed;
+            }
+            catch
+            {
+                return Array.Empty<float>();
+            }
+        }, CancellationToken.None);
+    }
+
+    internal sealed record EditVideoOptions
+    {
+        public VideoContainer TargetContainer { get; init; } = VideoContainer.Mp4;
+        public VideoCodec TargetCodec { get; init; } = VideoCodec.Unknown;
+        public int Crf { get; init; } = 18;
+        public int RotationDegrees { get; init; }
+        public bool FlipHorizontal { get; init; }
+        public bool RemoveAudio { get; init; }
+        public int VolumePercent { get; init; } = 100;
+        public bool PreferHardware { get; init; } = true;
+        public long TrimStartUs { get; init; }
+        public long TrimEndUs { get; init; }
+    }
+
+    internal sealed record EditVideoResult(
+        uint Width,
+        uint Height,
+        bool HasAudio,
+        bool UsedHardware,
+        ulong VideoFrames,
+        ulong DurationUs,
+        string EncoderName);
+
+    internal sealed record EditVideoAttempt(
+        NativeResult Result,
+        EditVideoResult? Output,
+        string? Diagnostic,
+        Exception? Failure)
+    {
+        public bool Succeeded => Result == NativeResult.Ok && Output is not null;
+    }
+
+    internal static Task<EditVideoAttempt> TryEditVideoAsync(
+        string inputVideoPath,
+        string outputVideoPath,
+        EditVideoOptions options,
+        CancellationToken token = default)
+    {
+        if (string.IsNullOrWhiteSpace(inputVideoPath))
+            throw new ArgumentException("Input video path cannot be empty.", nameof(inputVideoPath));
+        if (string.IsNullOrWhiteSpace(outputVideoPath))
+            throw new ArgumentException("Output video path cannot be empty.", nameof(outputVideoPath));
+        ArgumentNullException.ThrowIfNull(options);
+
+        return Task.Run(() =>
+        {
+            if (token.IsCancellationRequested)
+                return new EditVideoAttempt(
+                    NativeResult.Cancelled, null, "Video edit cancelled.", new OperationCanceledException(token));
+
+            using var context = NativeContext.Create(token);
+            unsafe
+            {
+                if (sizeof(NativeEditVideoRequestV1) != 56 || sizeof(NativeEditVideoResultV1) != 104)
+                    throw new InvalidDataException("EditVideo ABI struct layout mismatch.");
+
+                int normalizedRotation = ((options.RotationDegrees % 360) + 360) % 360;
+                var req = new NativeEditVideoRequestV1
+                {
+                    StructSize = (uint)sizeof(NativeEditVideoRequestV1),
+                    ApiVersion = 1,
+                    TargetContainer = (int)options.TargetContainer,
+                    TargetCodec = (int)(options.TargetCodec == VideoCodec.Copy ? VideoCodec.Unknown : options.TargetCodec),
+                    Crf = options.Crf,
+                    RotationDegrees = normalizedRotation,
+                    FlipHorizontal = options.FlipHorizontal ? 1u : 0u,
+                    RemoveAudio = options.RemoveAudio ? 1u : 0u,
+                    VolumePercent = (uint)Math.Clamp(options.VolumePercent, 0, 200),
+                    PreferHardware = options.PreferHardware ? 1u : 0u,
+                    TrimStartUs = Math.Max(0L, options.TrimStartUs),
+                    TrimEndUs = Math.Max(0L, options.TrimEndUs)
+                };
+                var nativeResult = new NativeEditVideoResultV1
+                {
+                    StructSize = (uint)sizeof(NativeEditVideoResultV1),
+                    ApiVersion = 1
+                };
+
+                NativeResult res = NativeMethods.EditVideoV1(
+                    context.Handle,
+                    inputVideoPath,
+                    outputVideoPath,
+                    ref req,
+                    ref nativeResult);
+
+                if (res != NativeResult.Ok)
+                    return new EditVideoAttempt(
+                        res, null, context.GetLastError(), context.CreateFailure(res));
+
+                var output = new EditVideoResult(
+                    nativeResult.Width,
+                    nativeResult.Height,
+                    nativeResult.HasAudio != 0,
+                    nativeResult.UsedHardware != 0,
+                    nativeResult.VideoFrames,
+                    nativeResult.DurationUs,
+                    nativeResult.GetEncoderName());
+                return new EditVideoAttempt(res, output, null, null);
+            }
+        }, CancellationToken.None);
+    }
+
+    internal sealed record EditImageOptions
+    {
+        public int RotationDegrees { get; init; }
+        public bool FlipHorizontal { get; init; }
+        public bool StripGps { get; init; }
+        public bool StripCameraModel { get; init; }
+        public int Quality { get; init; } = 95;
+        public string? CaptureDateTimeExif { get; init; }
+    }
+
+    internal sealed record EditImageAttempt(
+        NativeResult Result,
+        string? Diagnostic,
+        Exception? Failure)
+    {
+        public bool Succeeded => Result == NativeResult.Ok;
+    }
+
+    internal static Task<EditImageAttempt> TryEditImageAsync(
+        string inputImagePath,
+        string outputImagePath,
+        EditImageOptions options,
+        CancellationToken token = default)
+    {
+        if (string.IsNullOrWhiteSpace(inputImagePath))
+            throw new ArgumentException("Input image path cannot be empty.", nameof(inputImagePath));
+        if (string.IsNullOrWhiteSpace(outputImagePath))
+            throw new ArgumentException("Output image path cannot be empty.", nameof(outputImagePath));
+        ArgumentNullException.ThrowIfNull(options);
+
+        return Task.Run(() =>
+        {
+            if (token.IsCancellationRequested)
+                return new EditImageAttempt(
+                    NativeResult.Cancelled, "Image edit cancelled.", new OperationCanceledException(token));
+
+            using var context = NativeContext.Create(token);
+            unsafe
+            {
+                if (sizeof(NativeEditImageRequestV1) != 56)
+                    throw new InvalidDataException("EditImage ABI struct layout mismatch.");
+
+                int normalizedRotation = ((options.RotationDegrees % 360) + 360) % 360;
+                var req = new NativeEditImageRequestV1
+                {
+                    StructSize = (uint)sizeof(NativeEditImageRequestV1),
+                    ApiVersion = 1,
+                    RotationDegrees = normalizedRotation,
+                    FlipHorizontal = options.FlipHorizontal ? 1u : 0u,
+                    StripGps = options.StripGps ? 1u : 0u,
+                    StripCameraModel = options.StripCameraModel ? 1u : 0u,
+                    Quality = Math.Clamp(options.Quality, 1, 100),
+                    Reserved = 0
+                };
+
+                if (!string.IsNullOrWhiteSpace(options.CaptureDateTimeExif))
+                {
+                    byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(options.CaptureDateTimeExif.Trim());
+                    int copyLen = Math.Min(utf8.Length, 23);
+                    for (int i = 0; i < copyLen; i++)
+                        req.CaptureDateTimeExif[i] = utf8[i];
+                    req.CaptureDateTimeExif[copyLen] = 0;
+                }
+
+                NativeResult res = NativeMethods.EditImageV1(
+                    context.Handle,
+                    inputImagePath,
+                    outputImagePath,
+                    ref req);
+
+                if (res != NativeResult.Ok)
+                    return new EditImageAttempt(res, context.GetLastError(), context.CreateFailure(res));
+
+                return new EditImageAttempt(res, null, null);
+            }
+        }, CancellationToken.None);
+    }
+
+    internal enum EditVideoFrameOpKind : uint
+    {
+        Delete = 1,
+        ReplaceImage = 2,
+        InsertImage = 3,
+        FreezeCopy = 4
+    }
+
+    internal sealed record EditVideoFrameOp(
+        EditVideoFrameOpKind Kind,
+        int FrameIndex,
+        long DurationUs = 0,
+        string? ImagePath = null);
+
+    internal static Task<EditVideoAttempt> TryEditVideoFramesAsync(
+        string inputVideoPath,
+        string outputVideoPath,
+        EditVideoOptions options,
+        IReadOnlyList<EditVideoFrameOp> frameOps,
+        CancellationToken token = default)
+    {
+        if (string.IsNullOrWhiteSpace(inputVideoPath))
+            throw new ArgumentException("Input video path cannot be empty.", nameof(inputVideoPath));
+        if (string.IsNullOrWhiteSpace(outputVideoPath))
+            throw new ArgumentException("Output video path cannot be empty.", nameof(outputVideoPath));
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(frameOps);
+
+        if (frameOps.Count == 0)
+            return TryEditVideoAsync(inputVideoPath, outputVideoPath, options, token);
+
+        return Task.Run(() =>
+        {
+            if (token.IsCancellationRequested)
+                return new EditVideoAttempt(
+                    NativeResult.Cancelled, null, "Frame-level video edit cancelled.", new OperationCanceledException(token));
+
+            using var context = NativeContext.Create(token);
+            var allocatedStrings = new List<nint>(frameOps.Count);
+            try
+            {
+                unsafe
+                {
+                    if (sizeof(NativeEditVideoRequestV1) != 56 ||
+                        sizeof(NativeEditVideoResultV1) != 104 ||
+                        sizeof(NativeEditVideoFrameOpV1) != 32)
+                    {
+                        throw new InvalidDataException("EditVideoFrames ABI struct layout mismatch.");
+                    }
+
+                    var nativeOps = new NativeEditVideoFrameOpV1[frameOps.Count];
+                    for (int i = 0; i < frameOps.Count; i++)
+                    {
+                        EditVideoFrameOp op = frameOps[i];
+                        nint pathPtr = nint.Zero;
+                        if (!string.IsNullOrWhiteSpace(op.ImagePath))
+                        {
+                            pathPtr = Marshal.StringToCoTaskMemUTF8(op.ImagePath);
+                            allocatedStrings.Add(pathPtr);
+                        }
+
+                        nativeOps[i] = new NativeEditVideoFrameOpV1
+                        {
+                            StructSize = (uint)sizeof(NativeEditVideoFrameOpV1),
+                            Kind = (uint)op.Kind,
+                            FrameIndex = op.FrameIndex,
+                            Reserved = 0,
+                            DurationUs = op.DurationUs,
+                            ImagePathUtf8 = pathPtr
+                        };
+                    }
+
+                    int normalizedRotation = ((options.RotationDegrees % 360) + 360) % 360;
+                    var req = new NativeEditVideoRequestV1
+                    {
+                        StructSize = (uint)sizeof(NativeEditVideoRequestV1),
+                        ApiVersion = 1,
+                        TargetContainer = (int)options.TargetContainer,
+                        TargetCodec = (int)(options.TargetCodec == VideoCodec.Copy ? VideoCodec.Unknown : options.TargetCodec),
+                        Crf = options.Crf,
+                        RotationDegrees = normalizedRotation,
+                        FlipHorizontal = options.FlipHorizontal ? 1u : 0u,
+                        RemoveAudio = options.RemoveAudio ? 1u : 0u,
+                        VolumePercent = (uint)Math.Clamp(options.VolumePercent, 0, 200),
+                        PreferHardware = options.PreferHardware ? 1u : 0u,
+                        TrimStartUs = Math.Max(0L, options.TrimStartUs),
+                        TrimEndUs = Math.Max(0L, options.TrimEndUs)
+                    };
+                    var nativeResult = new NativeEditVideoResultV1
+                    {
+                        StructSize = (uint)sizeof(NativeEditVideoResultV1),
+                        ApiVersion = 1
+                    };
+
+                    NativeResult res;
+                    fixed (NativeEditVideoFrameOpV1* opsPtr = nativeOps)
+                    {
+                        res = NativeMethods.EditVideoFramesV1(
+                            context.Handle,
+                            inputVideoPath,
+                            outputVideoPath,
+                            ref req,
+                            opsPtr,
+                            (uint)nativeOps.Length,
+                            ref nativeResult);
+                    }
+
+                    if (res != NativeResult.Ok)
+                        return new EditVideoAttempt(
+                            res, null, context.GetLastError(), context.CreateFailure(res));
+
+                    var output = new EditVideoResult(
+                        nativeResult.Width,
+                        nativeResult.Height,
+                        nativeResult.HasAudio != 0,
+                        nativeResult.UsedHardware != 0,
+                        nativeResult.VideoFrames,
+                        nativeResult.DurationUs,
+                        nativeResult.GetEncoderName());
+                    return new EditVideoAttempt(res, output, null, null);
+                }
+            }
+            finally
+            {
+                foreach (nint ptr in allocatedStrings)
+                {
+                    if (ptr != nint.Zero)
+                        Marshal.FreeCoTaskMem(ptr);
+                }
+            }
+        }, CancellationToken.None);
+    }
 }

@@ -80,4 +80,34 @@ lpb_result extract_video_timeline_frames(
     uint32_t entries_capacity,
     uint32_t* out_count) noexcept;
 
+lpb_result extract_audio_waveform(
+    lpb_context* context,
+    const char* input_video_path,
+    uint32_t bucket_count,
+    float* out_peaks,
+    uint32_t peaks_capacity,
+    uint32_t* out_count) noexcept;
+
+lpb_result edit_video(
+    lpb_context* context,
+    const char* input_video_path,
+    const char* output_video_path,
+    const lpb_edit_video_request_v1* request,
+    lpb_edit_video_result_v1* out_result) noexcept;
+
+lpb_result edit_image(
+    lpb_context* context,
+    const char* input_image_path,
+    const char* output_image_path,
+    const lpb_edit_image_request_v1* request) noexcept;
+
+lpb_result edit_video_frames(
+    lpb_context* context,
+    const char* input_video_path,
+    const char* output_video_path,
+    const lpb_edit_video_request_v1* request,
+    const lpb_edit_video_frame_op_v1* ops,
+    uint32_t op_count,
+    lpb_edit_video_result_v1* out_result) noexcept;
+
 } // namespace lpb::media

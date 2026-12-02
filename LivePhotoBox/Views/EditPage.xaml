@@ -295,13 +295,15 @@
                         HorizontalAlignment="Stretch" IsDynamicOverflowEnabled="False"
                         Background="Transparent">
                 <AppBarButton x:Uid="EditPage_Undo"
-                              IsEnabled="False">
+                              Command="{x:Bind ViewModel.UndoCommand}"
+                              IsEnabled="{x:Bind ViewModel.CanUndo, Mode=OneWay}">
                     <AppBarButton.Icon>
                         <ic:SymbolIcon Symbol="ArrowUndo" FontSize="14"/>
                     </AppBarButton.Icon>
                 </AppBarButton>
                 <AppBarButton x:Uid="EditPage_Redo"
-                              IsEnabled="False">
+                              Command="{x:Bind ViewModel.RedoCommand}"
+                              IsEnabled="{x:Bind ViewModel.CanRedo, Mode=OneWay}">
                     <AppBarButton.Icon>
                         <ic:SymbolIcon Symbol="ArrowRedo" FontSize="14"/>
                     </AppBarButton.Icon>
@@ -352,7 +354,7 @@
                     </AppBarButton.Flyout>
                 </AppBarButton>
                 <AppBarButton x:Uid="EditPage_Save" Command="{x:Bind ViewModel.SaveCommand}"
-                              IsEnabled="{x:Bind ViewModel.IsSetKeyPhotoEnabled, Mode=OneWay}">
+                              IsEnabled="{x:Bind ViewModel.CanSaveCopy, Mode=OneWay}">
                     <AppBarButton.Icon><FontIcon Glyph="&#xE74E;" FontSize="14"/></AppBarButton.Icon>
                 </AppBarButton>
                 <AppBarSeparator Visibility="{x:Bind ViewModel.HasDocument, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"/>
@@ -361,25 +363,62 @@
                               Click="CloseFileButton_Click">
                     <AppBarButton.Icon><ic:SymbolIcon Symbol="Dismiss" FontSize="14"/></AppBarButton.Icon>
                 </AppBarButton>
+                <AppBarButton x:Name="ToggleInspectorButton" x:Uid="EditPage_ToggleInspector"
+                              Click="ToggleInspectorButton_Click">
+                    <AppBarButton.Icon><FontIcon Glyph="&#xE8A0;" FontSize="14"/></AppBarButton.Icon>
+                </AppBarButton>
             </CommandBar>
 
-            <!-- 标题 + 导出进度（标题栏左侧，贴着标题） -->
+            <!-- 队列开关 + 标题 + 草稿徽标 + 导出进度 -->
             <StackPanel Orientation="Horizontal"
                         VerticalAlignment="Center" HorizontalAlignment="Left"
-                        Margin="8,0,0,0">
+                        Margin="8,0,0,0" Spacing="8">
+                <Button x:Name="ToggleQueueButton" x:Uid="EditPage_ToggleQueueButton"
+                        Height="28" Padding="8,0" CornerRadius="5"
+                        Background="{ThemeResource ControlFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                        Click="ToggleQueueButton_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE838;" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock x:Uid="EditPage_QueueToggleLabel" FontSize="12" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
                 <TextBlock x:Uid="EditPage_PageTitle"
                            FontSize="16" FontWeight="SemiBold"
-                           VerticalAlignment="Center" Margin="8,0,0,0"
+                           VerticalAlignment="Center" Margin="2,0,0,0"
                            IsHitTestVisible="False"
                            Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+
+                <Border Visibility="{x:Bind ViewModel.HasDocument, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1" CornerRadius="5" Padding="8,3"
+                        VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Ellipse Width="6" Height="6"
+                                 Fill="{ThemeResource AccentFillColorDefaultBrush}"
+                                 Visibility="{x:Bind ViewModel.IsDraftDirty, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"/>
+                        <TextBlock Text="{x:Bind ViewModel.PhotoFileName, Mode=OneWay}"
+                                   FontSize="12" MaxWidth="190" TextTrimming="CharacterEllipsis"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <Border Visibility="{x:Bind ViewModel.IsDraftDirty, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"
+                                Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                CornerRadius="3" Padding="5,1">
+                            <TextBlock Text="{x:Bind ViewModel.HeaderDraftBadgeText, Mode=OneWay}"
+                                       FontSize="10" FontWeight="SemiBold"
+                                       Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"/>
+                        </Border>
+                    </StackPanel>
+                </Border>
 
                 <StackPanel x:Name="ExportProgressPanel"
                             Visibility="{x:Bind ViewModel.IsExporting, Converter={StaticResource VisibilityConverter}, Mode=OneWay}"
                             Orientation="Horizontal" Spacing="6"
-                            Margin="16,0,0,0"
+                            Margin="6,0,0,0"
                             VerticalAlignment="Center">
                     <Grid Width="20" Height="20" IsHitTestVisible="False">
-                        <ProgressRing IsActive="{x:Bind ViewModel.IsExporting, Mode=OneWay}"
+                        <ProgressRing IsActive="{x:Bind ViewModel.IsExportInProgress, Mode=OneWay}"
                                       Width="20" Height="20"
                                       Visibility="{x:Bind ViewModel.IsSpinnerVisible, Converter={StaticResource VisibilityConverter}, Mode=OneWay}"/>
                         <FontIcon Glyph="&#xE8FB;" FontSize="14"
@@ -835,25 +874,75 @@
                         </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" MinWidth="260"/>
-                            <ColumnDefinition x:Name="InspectorColumn" Width="300" MinWidth="260" MaxWidth="360"/>
+                            <ColumnDefinition x:Name="InspectorColumn" Width="316" MinWidth="276" MaxWidth="360"/>
                         </Grid.ColumnDefinitions>
 
                 <!-- ── 图片预览（PhotoViewer：高性能 Image+CompositeTransform 架构）── -->
                 <Border x:Name="PreviewBorder" Grid.Row="0" Grid.Column="0"
                         Style="{StaticResource CardBorderStyle}"
                         Padding="0" Margin="0,0,4,2">
-                    <Grid>
-                        <!-- 大图查看器：占满整个预览区 -->
-                        <controls:PhotoViewer x:Name="PhotoViewer"
-                                              ImageSource="{x:Bind ViewModel.PreviewImageSource, Mode=OneWay}"
-                                              HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+                    <Grid RowDefinitions="Auto,*">
+                        <!-- 条件式诊断提示条：仅检测到兼容或方向隐患时显现，健康照片 0px 折叠 -->
+                        <InfoBar x:Name="DiagnosticInfoBar" Grid.Row="0"
+                                 IsOpen="{x:Bind ViewModel.IsDiagnosticInfoBarVisible, Mode=OneWay}"
+                                 Severity="{x:Bind ViewModel.DiagnosticInfoBarSeverity, Mode=OneWay}"
+                                 Title="{x:Bind ViewModel.DiagnosticInfoBarTitle, Mode=OneWay}"
+                                 Message="{x:Bind ViewModel.DiagnosticInfoBarMessage, Mode=OneWay}"
+                                 IsClosable="True"
+                                 CloseButtonClick="DiagnosticInfoBar_CloseButtonClick"
+                                 Margin="8,8,8,0"
+                                 Visibility="{x:Bind ViewModel.IsDiagnosticInfoBarVisible, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                            <InfoBar.ActionButton>
+                                <Button x:Uid="EditPage_DiagnosticRepairBtn"
+                                        Command="{x:Bind ViewModel.RunQuickDiagnosticRepairCommand}"
+                                        Visibility="{x:Bind ViewModel.CanQuickDiagnosticRepair, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"
+                                        IsEnabled="{x:Bind ViewModel.IsQuickDiagnosticRepairRunning, Mode=OneWay, Converter={StaticResource InverseBoolConverter}}"/>
+                            </InfoBar.ActionButton>
+                        </InfoBar>
 
-                        <!-- ── PureMediaViewer 视频叠加层（盖在 PhotoViewer 上面，默认隐藏）── -->
-                        <controls:PureMediaViewer x:Name="PureMediaViewer"
-                                                  Visibility="Collapsed"
-                                                  CloseRequested="PureMediaViewer_CloseRequested"
-                                                  HorizontalAlignment="Stretch"
-                                                  VerticalAlignment="Stretch"/>
+                        <Grid Grid.Row="1">
+                            <!-- 实时画面变换宿主：严格遵循先顺时针旋转后水平镜像 (FlipH o RotCW) -->
+                            <Grid x:Name="CanvasTransformHost" RenderTransformOrigin="0.5,0.5">
+                                <Grid.RenderTransform>
+                                    <TransformGroup>
+                                        <RotateTransform Angle="{x:Bind ViewModel.CanvasRotationAngle, Mode=OneWay}"/>
+                                        <ScaleTransform ScaleX="{x:Bind ViewModel.CanvasScaleX, Mode=OneWay}"/>
+                                    </TransformGroup>
+                                </Grid.RenderTransform>
+                                <!-- 大图查看器：占满整个预览区 -->
+                                <controls:PhotoViewer x:Name="PhotoViewer"
+                                                      ImageSource="{x:Bind ViewModel.PreviewImageSource, Mode=OneWay}"
+                                                      HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+
+                                <!-- ── PureMediaViewer 视频叠加层（盖在 PhotoViewer 上面，默认隐藏）── -->
+                                <controls:PureMediaViewer x:Name="PureMediaViewer"
+                                                          Visibility="Collapsed"
+                                                          CloseRequested="PureMediaViewer_CloseRequested"
+                                                          HorizontalAlignment="Stretch"
+                                                          VerticalAlignment="Stretch"/>
+                            </Grid>
+
+                        <!-- 画布左上角语境/分辨率差异胶囊（点击穿透） -->
+                        <Border x:Name="CanvasContextBadge"
+                                HorizontalAlignment="Left" VerticalAlignment="Top"
+                                Margin="8,8,0,0" Padding="8,4" CornerRadius="5"
+                                Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                IsHitTestVisible="False"
+                                Visibility="{x:Bind ViewModel.ShowCanvasPreviewBadge, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Ellipse x:Name="CanvasContextDot" Width="6" Height="6"
+                                         Fill="{ThemeResource TextFillColorTertiaryBrush}"
+                                         VerticalAlignment="Center"/>
+                                <TextBlock Text="{x:Bind ViewModel.CanvasPreviewBadgeText, Mode=OneWay}"
+                                           FontSize="11"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis"
+                                           MaxWidth="420"/>
+                            </StackPanel>
+                        </Border>
 
                         <!-- 实况照片控制按钮组（浮动在左上角）
                              LIVE 播放 + 静音切换，两按钮同显同隐 -->
@@ -906,12 +995,31 @@
                             </Button>
                         </StackPanel>
 
-                        <!-- 缩放控件 + 最大化（浮动在右上角，有文件选中时才显示） -->
+                        <!-- 对比原图 + 缩放控件 + 最大化（浮动在右上角，有文件选中时才显示） -->
                         <StackPanel x:Name="ZoomControlsPanel"
                                     Orientation="Horizontal" Spacing="4"
                                     HorizontalAlignment="Right" VerticalAlignment="Top"
                                     Margin="6,6,6,0"
                                     Visibility="{x:Bind ViewModel.HasSelectedFile, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                            <Button x:Name="CompareOriginalButton"
+                                    x:Uid="EditPage_CompareOriginalBtn"
+                                    Height="28" Padding="8,0" CornerRadius="5"
+                                    Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                                    Visibility="{x:Bind ViewModel.CanCompareOriginalCover, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE890;" FontSize="11"
+                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                    <TextBlock x:Uid="EditPage_CompareOriginalLabel"
+                                               FontSize="11"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Border Width="1" Height="16"
+                                    Background="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    VerticalAlignment="Center" Margin="2,0"
+                                    Visibility="{x:Bind ViewModel.CanCompareOriginalCover, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"/>
                             <Button x:Uid="EditPage_ZoomOutBtn"
                                     Width="28" Height="28" Padding="0" CornerRadius="5"
                                     Background="{ThemeResource ControlFillColorDefaultBrush}"
@@ -1010,6 +1118,7 @@
                                 </Button>
                             </StackPanel>
                         </Grid>
+                        </Grid>
                     </Grid>
                 </Border>
 
@@ -1044,161 +1153,406 @@
                                           VerticalScrollMode="Auto"
                                           HorizontalScrollBarVisibility="Disabled"
                                           HorizontalScrollMode="Disabled">
-                                <StackPanel Spacing="9" Margin="12,4,22,14">
-                                    <!-- ── 封面与媒体替换（当前封面、原始封面、替换动态视频样式统一并排布在一起）── -->
-                                    <!-- 1. 当前封面 -->
-                                    <Grid ColumnSpacing="10">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="72"/>
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Top">
-                                            <TextBlock x:Uid="EditPage_InspectorCurrentCoverLabel"
-                                                       FontSize="12" FontWeight="SemiBold"
-                                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
-                                            <TextBlock Text="{x:Bind ViewModel.CurrentFramePositionText, Mode=OneWay}"
-                                                       FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                       TextWrapping="Wrap"/>
-                                            <!-- 次级操作入口：在其他应用中编辑（UI 入口占位，保持 IsEnabled="False"） -->
-                                            <HyperlinkButton x:Uid="EditPage_InspectorEditCoverInAnotherApp"
-                                                             Padding="0" Margin="0,2,0,0" MinWidth="0" MinHeight="0"
-                                                             IsEnabled="False">
-                                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                                    <FontIcon Glyph="&#xE7AC;" FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                                                    <TextBlock x:Uid="EditPage_InspectorEditInAnotherAppText"
-                                                               FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                                <StackPanel Spacing="10" Margin="12,4,22,14">
+                                    <!-- 卡片 1：媒体素材（当前封面、OPPO 原始基准、动态视频 + 真实缩略图） -->
+                                    <Border Style="{StaticResource InfoCardBorderStyle}">
+                                        <StackPanel Spacing="9">
+                                            <Grid>
+                                                <TextBlock x:Uid="EditPage_InspectorMediaCardTitle" Style="{StaticResource CardTitleStyle}"/>
+                                                <TextBlock x:Uid="EditPage_InspectorMediaCardHint"
+                                                           HorizontalAlignment="Right"
+                                                           FontSize="10"
+                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                           VerticalAlignment="Center"/>
+                                            </Grid>
+
+                                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+
+                                            <!-- 1. 当前封面 -->
+                                            <Grid ColumnSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="60"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Top">
+                                                    <TextBlock x:Uid="EditPage_InspectorCurrentCoverLabel"
+                                                               FontSize="12" FontWeight="SemiBold"
+                                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+                                                    <TextBlock Text="{x:Bind ViewModel.CurrentCoverStatusText, Mode=OneWay}"
+                                                               FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                               TextWrapping="Wrap"/>
+                                                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
+                                                        <HyperlinkButton x:Uid="EditPage_EditCoverExternalBtn"
+                                                                         Padding="0" MinWidth="0" MinHeight="0"
+                                                                         FontSize="11"
+                                                                         IsEnabled="{x:Bind ViewModel.CanEditCoverExternal, Mode=OneWay}"
+                                                                         Command="{x:Bind ViewModel.EditCoverInExternalAppCommand}"/>
+                                                        <HyperlinkButton x:Uid="EditPage_InspectorRestoreCover"
+                                                                         Padding="0" MinWidth="0" MinHeight="0"
+                                                                         FontSize="11"
+                                                                         Visibility="{x:Bind ViewModel.DraftEvaluation.HasCoverChange, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"
+                                                                         Command="{x:Bind ViewModel.RestoreOriginalCoverInDraftCommand}"/>
+                                                    </StackPanel>
+                                                    <StackPanel Spacing="2" Margin="0,2,0,0"
+                                                                Visibility="{x:Bind ViewModel.IsCoverExternalEditing, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                                            <Ellipse Width="6" Height="6"
+                                                                     Fill="{ThemeResource AccentFillColorDefaultBrush}"
+                                                                     VerticalAlignment="Center"/>
+                                                            <TextBlock Text="{x:Bind ViewModel.CoverExternalEditStatusText, Mode=OneWay}"
+                                                                       FontSize="10"
+                                                                       Foreground="{ThemeResource AccentFillColorDefaultBrush}"
+                                                                       TextWrapping="Wrap"/>
+                                                        </StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                                            <HyperlinkButton x:Uid="EditPage_ExternalEditSyncNowBtn"
+                                                                             Padding="0" MinWidth="0" MinHeight="0"
+                                                                             FontSize="10"
+                                                                             Command="{x:Bind ViewModel.SyncExternalCoverNowCommand}"/>
+                                                            <HyperlinkButton x:Uid="EditPage_ExternalEditStopBtn"
+                                                                             Padding="0" MinWidth="0" MinHeight="0"
+                                                                             FontSize="10"
+                                                                             Command="{x:Bind ViewModel.StopExternalCoverEditCommand}"/>
+                                                        </StackPanel>
+                                                    </StackPanel>
                                                 </StackPanel>
-                                            </HyperlinkButton>
+                                                <Button x:Uid="EditPage_InspectorCurrentCover"
+                                                        Grid.Column="1"
+                                                        Width="60" Height="60" Padding="0"
+                                                        HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                                                        CornerRadius="5"
+                                                        IsEnabled="{x:Bind ViewModel.HasDocument, Mode=OneWay}"
+                                                        Command="{x:Bind ViewModel.ReplaceCoverImageCommand}">
+                                                    <Grid>
+                                                        <Image Source="{x:Bind ViewModel.CurrentCoverThumbnail, Mode=OneWay}" Stretch="UniformToFill"/>
+                                                        <FontIcon Glyph="&#xE722;" FontSize="16"
+                                                                  Visibility="{x:Bind ViewModel.CurrentCoverThumbnailPlaceholderVisibility, Mode=OneWay}"
+                                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Grid>
+                                                </Button>
+                                            </Grid>
+
+                                            <!-- 2. 原始封面（仅 OPPO 协议展示历史基准） -->
+                                            <StackPanel Visibility="{x:Bind ViewModel.IsOriginalCoverAvailable, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"
+                                                        Spacing="9">
+                                                <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+                                                <Grid ColumnSpacing="10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="60"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Top">
+                                                        <TextBlock x:Uid="EditPage_InspectorOriginalCoverLabel"
+                                                                   FontSize="12" FontWeight="SemiBold"
+                                                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+                                                        <TextBlock Text="{x:Bind ViewModel.TimelineInfo, Mode=OneWay}"
+                                                                   FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                   TextWrapping="Wrap"/>
+                                                        <HyperlinkButton x:Uid="EditPage_InspectorJumpOriginalBtn"
+                                                                         Padding="0" Margin="0,2,0,0" MinWidth="0" MinHeight="0"
+                                                                         FontSize="11"
+                                                                         Command="{x:Bind ViewModel.GoToOriginalPhotoCommand}"/>
+                                                    </StackPanel>
+                                                    <Border Grid.Column="1"
+                                                            Width="60" Height="60"
+                                                            HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                            Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                            BorderThickness="1" CornerRadius="5">
+                                                        <Grid>
+                                                            <Image Source="{x:Bind ViewModel.OriginalCoverThumbnail, Mode=OneWay}" Stretch="UniformToFill"/>
+                                                            <FontIcon Glyph="&#xE722;" FontSize="16"
+                                                                      Visibility="{x:Bind ViewModel.OriginalCoverThumbnailPlaceholderVisibility, Mode=OneWay}"
+                                                                      Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        </Grid>
+                                                    </Border>
+                                                </Grid>
+                                            </StackPanel>
+
+                                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+
+                                            <!-- 3. 动态视频 -->
+                                            <Grid ColumnSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="60"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Top">
+                                                    <TextBlock x:Uid="EditPage_InspectorReplaceVideo"
+                                                               FontSize="12" FontWeight="SemiBold"
+                                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+                                                    <TextBlock Text="{x:Bind ViewModel.CurrentVideoStatusText, Mode=OneWay}"
+                                                               FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                               TextWrapping="Wrap"/>
+                                                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
+                                                        <HyperlinkButton x:Uid="EditPage_EditVideoExternalBtn"
+                                                                         Padding="0" MinWidth="0" MinHeight="0"
+                                                                         FontSize="11"
+                                                                         IsEnabled="{x:Bind ViewModel.CanEditVideoExternal, Mode=OneWay}"
+                                                                         Command="{x:Bind ViewModel.EditVideoInExternalAppCommand}"/>
+                                                        <HyperlinkButton x:Uid="EditPage_InspectorRestoreVideo"
+                                                                         Padding="0" MinWidth="0" MinHeight="0"
+                                                                         FontSize="11"
+                                                                         Visibility="{x:Bind ViewModel.DraftEvaluation.HasVideoAssetChange, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"
+                                                                         Command="{x:Bind ViewModel.RestoreOriginalVideoInDraftCommand}"/>
+                                                    </StackPanel>
+                                                    <StackPanel Spacing="2" Margin="0,2,0,0"
+                                                                Visibility="{x:Bind ViewModel.IsVideoExternalEditing, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                                            <Ellipse Width="6" Height="6"
+                                                                     Fill="{ThemeResource AccentFillColorDefaultBrush}"
+                                                                     VerticalAlignment="Center"/>
+                                                            <TextBlock Text="{x:Bind ViewModel.VideoExternalEditStatusText, Mode=OneWay}"
+                                                                       FontSize="10"
+                                                                       Foreground="{ThemeResource AccentFillColorDefaultBrush}"
+                                                                       TextWrapping="Wrap"/>
+                                                        </StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                                            <HyperlinkButton x:Uid="EditPage_ExternalEditSyncNowBtn"
+                                                                             Padding="0" MinWidth="0" MinHeight="0"
+                                                                             FontSize="10"
+                                                                             Command="{x:Bind ViewModel.SyncExternalVideoNowCommand}"/>
+                                                            <HyperlinkButton x:Uid="EditPage_ExternalEditStopBtn"
+                                                                             Padding="0" MinWidth="0" MinHeight="0"
+                                                                             FontSize="10"
+                                                                             Command="{x:Bind ViewModel.StopExternalVideoEditCommand}"/>
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                                <Button x:Uid="EditPage_InspectorSelectVideo"
+                                                        Grid.Column="1"
+                                                        Width="60" Height="60" Padding="0"
+                                                        HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                                                        CornerRadius="5"
+                                                        IsEnabled="{x:Bind ViewModel.HasDocument, Mode=OneWay}"
+                                                        Command="{x:Bind ViewModel.ReplaceMotionVideoCommand}">
+                                                    <Grid>
+                                                        <Image Source="{x:Bind ViewModel.CurrentVideoThumbnail, Mode=OneWay}" Stretch="UniformToFill"/>
+                                                        <FontIcon Glyph="&#xE714;" FontSize="16"
+                                                                  Visibility="{x:Bind ViewModel.CurrentVideoThumbnailPlaceholderVisibility, Mode=OneWay}"
+                                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Grid>
+                                                </Button>
+                                            </Grid>
                                         </StackPanel>
-                                        <Button x:Uid="EditPage_InspectorCurrentCover"
-                                                Grid.Column="1"
-                                                Width="72" Height="72" Padding="4"
-                                                HorizontalAlignment="Right"
-                                                VerticalAlignment="Top"
-                                                HorizontalContentAlignment="Center"
-                                                VerticalContentAlignment="Center"
-                                                CornerRadius="5">
-                                            <StackPanel Spacing="5" HorizontalAlignment="Center">
-                                                <FontIcon Glyph="&#xE722;" FontSize="18"
-                                                          HorizontalAlignment="Center"/>
-                                                <TextBlock x:Uid="EditPage_InspectorSelectImageLabel"
-                                                           FontSize="10" TextAlignment="Center"
-                                                           TextWrapping="Wrap"/>
-                                            </StackPanel>
-                                        </Button>
-                                    </Grid>
+                                    </Border>
 
-                                    <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+                                    <!-- 卡片 2：输出与更改摘要 -->
+                                    <Border Style="{StaticResource InfoCardBorderStyle}">
+                                        <StackPanel Spacing="8">
+                                            <Grid>
+                                                <TextBlock x:Uid="EditPage_InspectorOutputCardTitle" Style="{StaticResource CardTitleStyle}"/>
+                                                <HyperlinkButton x:Uid="EditPage_InspectorResetDraft"
+                                                                 HorizontalAlignment="Right"
+                                                                 Padding="0" MinWidth="0" MinHeight="0"
+                                                                 FontSize="11"
+                                                                 Visibility="{x:Bind ViewModel.IsDraftDirty, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"
+                                                                 Command="{x:Bind ViewModel.ResetAllDraftChangesCommand}"/>
+                                            </Grid>
 
-                                    <!-- 2. 原始封面（仅 OPPO 实况照片协议展示历史基准；其余厂商和普通媒体隐藏） -->
-                                    <StackPanel Visibility="{x:Bind ViewModel.IsOriginalCoverAvailable, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"
-                                                Spacing="9">
-                                        <Grid ColumnSpacing="10">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="72"/>
-                                            </Grid.ColumnDefinitions>
-                                            <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Top">
-                                                <TextBlock x:Uid="EditPage_InspectorOriginalCoverLabel"
-                                                           FontSize="12" FontWeight="SemiBold"
-                                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
-                                                <TextBlock Text="{x:Bind ViewModel.TimelineInfo, Mode=OneWay}"
-                                                           FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                           TextWrapping="Wrap"/>
-                                            </StackPanel>
-                                            <!-- 右侧只读卡片/原始标签，不提供文件替换选择器与外部编辑入口 -->
-                                            <Border Grid.Column="1"
-                                                    Width="72" Height="72" Padding="4"
-                                                    HorizontalAlignment="Right"
-                                                    VerticalAlignment="Top"
-                                                    Background="{ThemeResource ControlFillColorDefaultBrush}"
-                                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                                    BorderThickness="1"
-                                                    CornerRadius="5">
-                                                <StackPanel Spacing="5" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                                    <FontIcon Glyph="&#xE722;" FontSize="18"
-                                                              HorizontalAlignment="Center"
-                                                              Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                                                    <TextBlock x:Uid="EditPage_InspectorOriginalCoverTag"
-                                                               FontSize="10" TextAlignment="Center"
-                                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="64"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock x:Uid="EditPage_InspectorTargetProtocolLabel"
+                                                           FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                           VerticalAlignment="Center"/>
+                                                <ComboBox Grid.Column="1" HorizontalAlignment="Stretch"
+                                                          FontSize="12" MinHeight="28" Height="28"
+                                                          ItemsSource="{x:Bind ViewModel.TargetProtocolDisplayNames}"
+                                                          SelectedIndex="{x:Bind ViewModel.SelectedTargetProtocolIndex, Mode=TwoWay}"
+                                                          IsEnabled="{x:Bind ViewModel.CanSaveCopy, Mode=OneWay}"/>
+                                            </Grid>
+
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="64"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock x:Uid="EditPage_InspectorTargetFormatLabel"
+                                                           FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                           VerticalAlignment="Center"/>
+                                                <ComboBox Grid.Column="1" HorizontalAlignment="Stretch"
+                                                          FontSize="12" MinHeight="28" Height="28"
+                                                          ItemsSource="{x:Bind ViewModel.TargetFormatDisplayNames}"
+                                                          SelectedIndex="{x:Bind ViewModel.SelectedTargetFormatIndex, Mode=TwoWay}"
+                                                          IsEnabled="{x:Bind ViewModel.CanSaveCopy, Mode=OneWay}"/>
+                                            </Grid>
+
+                                            <!-- 编码模式与 HDR 语义提示 -->
+                                            <StackPanel Spacing="4" Padding="0,2,0,0">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <Ellipse Width="6" Height="6"
+                                                             Fill="{ThemeResource SystemFillColorSuccessBrush}"
+                                                             Visibility="{x:Bind ViewModel.IsVideoReencodeRequired, Mode=OneWay, Converter={StaticResource InverseVisibilityConverter}}"/>
+                                                    <Ellipse Width="6" Height="6"
+                                                             Fill="{ThemeResource AccentFillColorDefaultBrush}"
+                                                             Visibility="{x:Bind ViewModel.IsVideoReencodeRequired, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"/>
+                                                    <TextBlock Text="{x:Bind ViewModel.EncodingStrategyText, Mode=OneWay}"
+                                                               FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                               TextWrapping="Wrap"/>
                                                 </StackPanel>
-                                            </Border>
-                                        </Grid>
 
-                                        <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
-                                    </StackPanel>
+                                                <StackPanel Orientation="Horizontal" Spacing="6"
+                                                            Visibility="{x:Bind ViewModel.ShowHdrSdrCoverWarning, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                                                    <Ellipse Width="6" Height="6" Fill="{ThemeResource SystemFillColorCautionBrush}"/>
+                                                    <TextBlock x:Uid="EditPage_InspectorHdrSdrNotice"
+                                                               FontSize="11" Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                                               TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                            </StackPanel>
 
-                                    <!-- 3. 动态视频（移至两封面正下方，样式统一） -->
-                                    <Grid ColumnSpacing="10">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="72"/>
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Top">
-                                            <TextBlock x:Uid="EditPage_InspectorReplaceVideo"
-                                                       FontSize="12" FontWeight="SemiBold"
-                                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
-                                            <TextBlock x:Uid="EditPage_InspectorCurrentVideo"
+                                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+
+                                            <ItemsControl ItemsSource="{x:Bind ViewModel.DraftChangePills}"
+                                                          Visibility="{x:Bind ViewModel.HasDraftChangePills, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <ctk:WrapPanel HorizontalSpacing="4" VerticalSpacing="4"/>
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="x:String">
+                                                        <Border CornerRadius="4" Padding="6,2"
+                                                                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                                BorderThickness="1">
+                                                            <TextBlock Text="{x:Bind}" FontSize="11"
+                                                                       Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+
+                                            <TextBlock x:Uid="EditPage_InspectorNoDraftHint"
                                                        FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                       TextWrapping="Wrap"/>
-                                            <!-- 次级操作入口：在其他应用中编辑（UI 入口占位，保持 IsEnabled="False"） -->
-                                            <HyperlinkButton x:Uid="EditPage_InspectorEditVideoInAnotherApp"
-                                                             Padding="0" Margin="0,2,0,0" MinWidth="0" MinHeight="0"
-                                                             IsEnabled="False">
-                                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                                    <FontIcon Glyph="&#xE7AC;" FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                                                    <TextBlock x:Uid="EditPage_InspectorEditInAnotherAppText"
-                                                               FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
-                                                </StackPanel>
-                                            </HyperlinkButton>
+                                                       TextWrapping="Wrap"
+                                                       Visibility="{x:Bind ViewModel.IsDraftDirty, Mode=OneWay, Converter={StaticResource InverseVisibilityConverter}}"/>
                                         </StackPanel>
-                                        <Button x:Uid="EditPage_InspectorSelectVideo"
-                                                Grid.Column="1"
-                                                Width="72" Height="72" Padding="4"
-                                                HorizontalAlignment="Right"
-                                                VerticalAlignment="Top"
-                                                HorizontalContentAlignment="Center"
-                                                VerticalContentAlignment="Center"
-                                                CornerRadius="5">
-                                            <StackPanel Spacing="5" HorizontalAlignment="Center">
-                                                <FontIcon Glyph="&#xE714;" FontSize="18"
-                                                          HorizontalAlignment="Center"/>
-                                                <TextBlock x:Uid="EditPage_InspectorSelectVideoLabel"
-                                                           FontSize="10" TextAlignment="Center"
-                                                           TextWrapping="Wrap"/>
-                                            </StackPanel>
-                                        </Button>
-                                    </Grid>
+                                    </Border>
 
-                                    <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+                                    <!-- 卡片 2.5：画面与片段（旋转/镜像 + 视频裁切区间） -->
+                                    <Border Style="{StaticResource InfoCardBorderStyle}">
+                                        <StackPanel Spacing="8">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock x:Uid="EditPage_InspectorTransformTrimTitle" Style="{StaticResource CardTitleStyle}"/>
+                                                <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.DraftTransformSummaryText, Mode=OneWay}"
+                                                           FontSize="10" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                           VerticalAlignment="Center"/>
+                                            </Grid>
+                                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+                                            <Grid ColumnSpacing="4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Button Grid.Column="0" x:Uid="EditPage_RotateLeftBtn"
+                                                        Padding="8,4" MinWidth="32"
+                                                        IsEnabled="{x:Bind ViewModel.CanEditTransform, Mode=OneWay}"
+                                                        Command="{x:Bind ViewModel.RotateLeftCommand}">
+                                                    <FontIcon Glyph="&#xE7A7;" FontSize="12"/>
+                                                </Button>
+                                                <Button Grid.Column="1" x:Uid="EditPage_RotateRightBtn"
+                                                        Padding="8,4" MinWidth="32"
+                                                        IsEnabled="{x:Bind ViewModel.CanEditTransform, Mode=OneWay}"
+                                                        Command="{x:Bind ViewModel.RotateRightCommand}">
+                                                    <FontIcon Glyph="&#xE7A6;" FontSize="12"/>
+                                                </Button>
+                                                <Button Grid.Column="2" x:Uid="EditPage_FlipHorizontalBtn"
+                                                        HorizontalAlignment="Stretch" Padding="6,4" FontSize="11"
+                                                        IsEnabled="{x:Bind ViewModel.CanEditTransform, Mode=OneWay}"
+                                                        Command="{x:Bind ViewModel.ToggleFlipHorizontalCommand}"/>
+                                                <Button Grid.Column="3" x:Uid="EditPage_ResetTransformBtn"
+                                                        Padding="8,4" FontSize="11"
+                                                        IsEnabled="{x:Bind ViewModel.HasTransformDraft, Mode=OneWay}"
+                                                        Command="{x:Bind ViewModel.ResetTransformCommand}"/>
+                                            </Grid>
 
-                                    <!-- 音频：间距舒展，移除音轨 CheckBox 内置文本间距恢复 -->
-                                    <StackPanel Spacing="10">
-                                        <TextBlock x:Uid="EditPage_InspectorAudio"
-                                                   FontSize="12" FontWeight="SemiBold"
-                                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
-                                        <Grid ColumnSpacing="8">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="36"/>
-                                            </Grid.ColumnDefinitions>
-                                            <ic:SymbolIcon Grid.Column="0" Symbol="Speaker2" FontSize="14"
+                                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock x:Uid="EditPage_TrimLabel" FontSize="11"
                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                            VerticalAlignment="Center"/>
-                                            <Slider Grid.Column="1" Minimum="0" Maximum="100" Value="100"
-                                                    StepFrequency="1" VerticalAlignment="Center"/>
-                                            <TextBlock Grid.Column="2" x:Uid="EditPage_InspectorVolumeValue"
-                                                       FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                       VerticalAlignment="Center" TextAlignment="Right"/>
-                                        </Grid>
-                                        <CheckBox x:Uid="EditPage_InspectorRemoveTrack"
-                                                  FontSize="12" MinHeight="32"
-                                                  Padding="8,0,0,0" Margin="0,4,0,0"
-                                                  HorizontalAlignment="Left"
-                                                  VerticalContentAlignment="Center"/>
-                                    </StackPanel>
+                                                <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.TrimSummaryText, Mode=OneWay}"
+                                                           FontSize="11" Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                           VerticalAlignment="Center"/>
+                                            </Grid>
+                                            <Grid ColumnSpacing="4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Button Grid.Column="0" x:Uid="EditPage_TrimSetStartBtn"
+                                                        HorizontalAlignment="Stretch" Padding="6,4" FontSize="11"
+                                                        IsEnabled="{x:Bind ViewModel.CanEditTrim, Mode=OneWay}"
+                                                        Command="{x:Bind ViewModel.SetTrimStartAtCurrentFrameCommand}"/>
+                                                <Button Grid.Column="1" x:Uid="EditPage_TrimSetEndBtn"
+                                                        HorizontalAlignment="Stretch" Padding="6,4" FontSize="11"
+                                                        IsEnabled="{x:Bind ViewModel.CanEditTrim, Mode=OneWay}"
+                                                        Command="{x:Bind ViewModel.SetTrimEndAtCurrentFrameCommand}"/>
+                                                <Button Grid.Column="2" x:Uid="EditPage_TrimResetBtn"
+                                                        Padding="8,4" FontSize="11"
+                                                        IsEnabled="{x:Bind ViewModel.HasTrimDraft, Mode=OneWay}"
+                                                        Command="{x:Bind ViewModel.ResetTrimRangeCommand}"/>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- 卡片 3：导出音频（0-200% 音量调节 + 移除音轨） -->
+                                    <Border Style="{StaticResource InfoCardBorderStyle}">
+                                        <StackPanel Spacing="8">
+                                            <TextBlock x:Uid="EditPage_InspectorAudio" Style="{StaticResource CardTitleStyle}"/>
+                                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="42"/>
+                                                </Grid.ColumnDefinitions>
+                                                <ic:SymbolIcon Grid.Column="0" Symbol="Speaker2" FontSize="14"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                               VerticalAlignment="Center"/>
+                                                <Slider x:Name="ExportVolumeSlider" Grid.Column="1"
+                                                        Minimum="0" Maximum="200" Value="100"
+                                                        IsEnabled="{x:Bind ViewModel.CanAdjustExportVolume, Mode=OneWay}"
+                                                        StepFrequency="1" VerticalAlignment="Center"
+                                                        ValueChanged="ExportVolumeSlider_ValueChanged"
+                                                        PointerReleased="ExportVolumeSlider_CommitInteraction"
+                                                        PointerCaptureLost="ExportVolumeSlider_CommitInteraction"
+                                                        KeyUp="ExportVolumeSlider_KeyUp"/>
+                                                <TextBlock Grid.Column="2" Text="{x:Bind ViewModel.DraftVolumePercentText, Mode=OneWay}"
+                                                           FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                           VerticalAlignment="Center" TextAlignment="Right"/>
+                                            </Grid>
+                                            <CheckBox x:Uid="EditPage_InspectorRemoveTrack"
+                                                      IsChecked="{x:Bind ViewModel.DraftRemoveAudio, Mode=TwoWay}"
+                                                      IsEnabled="{x:Bind ViewModel.CanEditExportAudio, Mode=OneWay}"
+                                                      FontSize="11" MinHeight="28"
+                                                      Padding="6,0,0,0"
+                                                      HorizontalAlignment="Left"
+                                                      VerticalContentAlignment="Center"/>
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
                             </ScrollViewer>
 
@@ -1261,7 +1615,7 @@
                                                            Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap"/>
                                             </Grid>
 
-                                            <!-- 动态/时间轴规格（时长、帧率） -->
+                                            <!-- 动态/时间轴规格（时长、帧率） + HDR / 音频徽标 -->
                                             <StackPanel Orientation="Horizontal" Spacing="8"
                                                         Visibility="{x:Bind ViewModel.IsSelectedLivePhoto, Mode=OneWay}">
                                                 <StackPanel Orientation="Horizontal" Spacing="4">
@@ -1274,10 +1628,31 @@
                                                 </StackPanel>
                                             </StackPanel>
 
-                                            <!-- 在文件资源管理器中定位按钮 -->
+                                            <StackPanel Orientation="Horizontal" Spacing="6"
+                                                        Visibility="{x:Bind ViewModel.HasDocument, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                                                <Border CornerRadius="3" Padding="6,2"
+                                                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                                    <TextBlock Text="{x:Bind ViewModel.HdrBadgeText, Mode=OneWay}" FontSize="10"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                                </Border>
+                                                <Border CornerRadius="3" Padding="6,2"
+                                                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                                    <TextBlock Text="{x:Bind ViewModel.AudioBadgeText, Mode=OneWay}" FontSize="10"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                                </Border>
+                                            </StackPanel>
+
+                                            <TextBlock Text="{x:Bind ViewModel.PairingSpecLine, Mode=OneWay}"
+                                                       Visibility="{x:Bind ViewModel.PairingSpecLine, Mode=OneWay, Converter={StaticResource StringNotEmptyConverter}}"
+                                                       Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap"/>
+
+                                            <!-- 单文件定位按钮 -->
                                             <Button x:Uid="EditPage_InspectorLocateInExplorerBtn"
                                                     HorizontalAlignment="Stretch"
                                                     Margin="0,4,0,0" Padding="0,5"
+                                                    Visibility="{x:Bind ViewModel.IsDualFileDocument, Mode=OneWay, Converter={StaticResource InverseVisibilityConverter}}"
                                                     IsEnabled="{x:Bind ViewModel.HasSelectedFile, Mode=OneWay}"
                                                     Command="{x:Bind ViewModel.LocateCurrentFileInExplorerCommand}">
                                                 <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
@@ -1285,6 +1660,31 @@
                                                     <TextBlock x:Uid="EditPage_InspectorLocateInExplorerLabel" FontSize="11"/>
                                                 </StackPanel>
                                             </Button>
+
+                                            <!-- 双文件分别定位按钮 -->
+                                            <Grid ColumnSpacing="6" Margin="0,4,0,0"
+                                                  Visibility="{x:Bind ViewModel.IsDualFileDocument, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Button Grid.Column="0" HorizontalAlignment="Stretch" Padding="0,5"
+                                                        IsEnabled="{x:Bind ViewModel.HasSelectedFile, Mode=OneWay}"
+                                                        Command="{x:Bind ViewModel.LocateCurrentFileInExplorerCommand}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Center">
+                                                        <FontIcon Glyph="&#xE722;" FontSize="11"/>
+                                                        <TextBlock x:Uid="EditPage_InspectorLocatePhotoLabel" FontSize="11"/>
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button Grid.Column="1" HorizontalAlignment="Stretch" Padding="0,5"
+                                                        IsEnabled="{x:Bind ViewModel.HasSelectedFile, Mode=OneWay}"
+                                                        Command="{x:Bind ViewModel.LocateVideoInExplorerCommand}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Center">
+                                                        <FontIcon Glyph="&#xE714;" FontSize="11"/>
+                                                        <TextBlock x:Uid="EditPage_InspectorLocateVideoLabel" FontSize="11"/>
+                                                    </StackPanel>
+                                                </Button>
+                                            </Grid>
                                         </StackPanel>
                                     </Border>
 
@@ -1531,8 +1931,36 @@
                             <!--  实况照片帧面板（时间轴：双模式 ListView / 胶片）  -->
                             <!-- ──────────────────────────────────────────────── -->
                             <Grid Visibility="Visible"
-                                  Height="164">
-                                <StackPanel Spacing="0">
+                                  MinHeight="164">
+                                <StackPanel Spacing="4">
+                                    <!-- 单帧外部编辑监听状态条 -->
+                                    <Border CornerRadius="4"
+                                            Padding="8,4"
+                                            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                            BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            Visibility="{x:Bind ViewModel.IsSingleFrameExternalEditing, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{x:Bind ViewModel.SingleFrameExternalEditStatusText, Mode=OneWay}"
+                                                       FontSize="11"
+                                                       Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                       VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                            <Button Grid.Column="1"
+                                                    x:Uid="EditPage_ExternalEditSyncNowBtn"
+                                                    Command="{x:Bind ViewModel.SyncExternalFrameNowCommand}"
+                                                    Height="22" Padding="8,0" FontSize="11"/>
+                                            <Button Grid.Column="2"
+                                                    x:Uid="EditPage_ExternalEditStopBtn"
+                                                    Command="{x:Bind ViewModel.StopExternalFrameEditCommand}"
+                                                    Height="22" Padding="8,0" FontSize="11"/>
+                                        </Grid>
+                                    </Border>
                                     <!-- 时间轴（双模式：经典 ListView / 胶片） -->
                                     <Grid RowSpacing="3">
                                         <Grid.RowDefinitions>
@@ -1580,7 +2008,7 @@
                                                            FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                             </StackPanel>
-                                            <!-- 正中心：上一帧、播放/暂停、下一帧控制组（统一 28x28 方框卡片样式） -->
+                                            <!-- 正中心：上一帧、播放/暂停、下一帧 + 试听静音 & 循环开关 -->
                                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4"
                                                         HorizontalAlignment="Center" VerticalAlignment="Center">
                                                 <!-- 上一帧 -->
@@ -1597,14 +2025,16 @@
                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                 </Button>
-                                                <!-- 播放 / 暂停（统一 28x28 方框圆角样式，待后续接入 ViewModel） -->
+                                                <!-- 播放 / 暂停 -->
                                                 <Button x:Name="TimelinePlayButton"
                                                         x:Uid="EditPage_TimelinePlay"
                                                         Width="28" Height="28" Padding="0"
                                                         CornerRadius="{ThemeResource ControlCornerRadius}"
                                                         Background="{ThemeResource ControlFillColorDefaultBrush}"
                                                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                                        BorderThickness="1">
+                                                        BorderThickness="1"
+                                                        IsEnabled="{x:Bind ViewModel.CanPlayLivePhoto, Mode=OneWay}"
+                                                        Click="TimelinePlayButton_Click">
                                                     <FontIcon x:Name="TimelinePlayIcon" Glyph="&#xE768;" FontSize="12"
                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                               HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -1624,6 +2054,42 @@
                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                 </Button>
+                                                <Border Width="1" Height="16"
+                                                        Background="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                        VerticalAlignment="Center" Margin="2,0"/>
+                                                <!-- 预览静音（仅试听） -->
+                                                <Button x:Name="TimelinePreviewMuteButton"
+                                                        x:Uid="EditPage_TimelinePreviewMute"
+                                                        Width="28" Height="28" Padding="0"
+                                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                        Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                        BorderThickness="1"
+                                                        IsEnabled="{x:Bind ViewModel.CanPlayLivePhoto, Mode=OneWay}"
+                                                        Click="MuteButton_Click">
+                                                    <Grid Width="13" Height="13">
+                                                        <ic:SymbolIcon Symbol="Speaker2" FontSize="13"
+                                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                       Visibility="{x:Bind ViewModel.IsMuted, Mode=OneWay, Converter={StaticResource InverseVisibilityConverter}}"/>
+                                                        <ic:SymbolIcon Symbol="SpeakerMute" FontSize="13"
+                                                                       Foreground="{ThemeResource AccentFillColorDefaultBrush}"
+                                                                       Visibility="{x:Bind ViewModel.IsMuted, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"/>
+                                                    </Grid>
+                                                </Button>
+                                                <!-- 循环播放开关 -->
+                                                <Button x:Name="TimelineLoopButton"
+                                                        x:Uid="EditPage_TimelineLoop"
+                                                        Width="28" Height="28" Padding="0"
+                                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                        Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                        BorderThickness="1"
+                                                        IsEnabled="{x:Bind ViewModel.CanPlayLivePhoto, Mode=OneWay}"
+                                                        Click="TimelineLoopButton_Click">
+                                                    <FontIcon x:Name="TimelineLoopIcon" Glyph="&#xE8EE;" FontSize="12"
+                                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Button>
                                             </StackPanel>
                                             <!-- 右侧：FPS与统一 28 高度操作按钮 -->
                                             <StackPanel Grid.Column="2" Orientation="Horizontal"
@@ -1631,34 +2097,35 @@
                                                 <TextBlock Text="{x:Bind ViewModel.FpsDisplayText, Mode=OneWay}"
                                                            FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                            VerticalAlignment="Center" Margin="0,0,4,0"/>
-                                                <!-- 设为封面 -->
+                                                <!-- 设为封面（仅更新非破坏性草稿） -->
                                                 <Button x:Uid="EditPage_TimelineSetAsCover"
                                                         Height="28" Padding="8,0"
                                                         CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                        Command="{x:Bind ViewModel.SaveCommand}"
-                                                        IsEnabled="{x:Bind ViewModel.IsSetKeyPhotoEnabled, Mode=OneWay}">
+                                                        Command="{x:Bind ViewModel.MarkSelectedFrameAsCoverCommand}"
+                                                        IsEnabled="{x:Bind ViewModel.CanMarkSelectedFrameAsCover, Mode=OneWay}">
                                                     <StackPanel Orientation="Horizontal" Spacing="4">
                                                         <FontIcon Glyph="&#xE735;" FontSize="11"/>
                                                         <TextBlock x:Uid="EditPage_TimelineSetAsCoverLabel"
                                                                    FontSize="11" VerticalAlignment="Center"/>
                                                     </StackPanel>
                                                 </Button>
-                                                <!-- 删除帧（保留占位） -->
+                                                <!-- 删除 / 恢复当前帧 -->
                                                 <Button x:Uid="EditPage_TimelineDeleteFrame"
                                                         Height="28" Padding="8,0"
                                                         CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                        IsEnabled="False">
+                                                        Command="{x:Bind ViewModel.ToggleDeleteFrameCommand}"
+                                                        IsEnabled="{x:Bind ViewModel.CanDeleteSelectedFrame, Mode=OneWay}">
                                                     <StackPanel Orientation="Horizontal" Spacing="4">
                                                         <FontIcon Glyph="&#xE74D;" FontSize="11"/>
-                                                        <TextBlock x:Uid="EditPage_TimelineDeleteFrameLabel"
+                                                        <TextBlock Text="{x:Bind ViewModel.DeleteSelectedFrameButtonLabel, Mode=OneWay}"
                                                                    FontSize="11" VerticalAlignment="Center"/>
                                                     </StackPanel>
                                                 </Button>
-                                                <!-- 插入帧（带下拉 MenuFlyout 占位，需有选中帧） -->
+                                                <!-- 插入帧 / 单帧编辑下拉菜单 -->
                                                 <Button x:Uid="EditPage_TimelineInsertFrame"
                                                         Height="28" Padding="8,0"
                                                         CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                        IsEnabled="{x:Bind ViewModel.HasSelectedTimelineFrame, Mode=OneWay}">
+                                                        IsEnabled="{x:Bind ViewModel.CanEditTimelineFrames, Mode=OneWay}">
                                                     <StackPanel Orientation="Horizontal" Spacing="4">
                                                         <FontIcon Glyph="&#xE710;" FontSize="11"/>
                                                         <TextBlock x:Uid="EditPage_TimelineInsertFrameLabel"
@@ -1667,10 +2134,38 @@
                                                     </StackPanel>
                                                     <Button.Flyout>
                                                         <MenuFlyout Placement="Bottom">
-                                                            <MenuFlyoutItem x:Uid="EditPage_TimelineInsertAfterCurrentFrame"
-                                                                            IsEnabled="False">
+                                                            <MenuFlyoutItem x:Uid="EditPage_TimelineInsertFreezeFrame"
+                                                                            Command="{x:Bind ViewModel.InsertFreezeFrameAfterFrameCommand}">
                                                                 <MenuFlyoutItem.Icon>
-                                                                    <FontIcon Glyph="&#xE710;"/>
+                                                                    <FontIcon Glyph="&#xE769;"/>
+                                                                </MenuFlyoutItem.Icon>
+                                                            </MenuFlyoutItem>
+                                                            <MenuFlyoutItem x:Uid="EditPage_TimelineInsertExternalImage"
+                                                                            Command="{x:Bind ViewModel.InsertExternalImageAfterFrameCommand}">
+                                                                <MenuFlyoutItem.Icon>
+                                                                    <FontIcon Glyph="&#xEB9F;"/>
+                                                                </MenuFlyoutItem.Icon>
+                                                            </MenuFlyoutItem>
+                                                            <MenuFlyoutItem x:Uid="EditPage_TimelineClearInsertedFrames"
+                                                                            Command="{x:Bind ViewModel.ClearInsertedFramesAfterFrameCommand}"
+                                                                            IsEnabled="{x:Bind ViewModel.HasSelectedFrameInsertedFrames, Mode=OneWay}">
+                                                                <MenuFlyoutItem.Icon>
+                                                                    <FontIcon Glyph="&#xE74D;"/>
+                                                                </MenuFlyoutItem.Icon>
+                                                            </MenuFlyoutItem>
+                                                            <MenuFlyoutSeparator/>
+                                                            <MenuFlyoutItem x:Uid="EditPage_TimelineEditFrameExternal"
+                                                                            Command="{x:Bind ViewModel.EditFrameInExternalAppCommand}"
+                                                                            IsEnabled="{x:Bind ViewModel.CanEditSelectedFrameExternal, Mode=OneWay}">
+                                                                <MenuFlyoutItem.Icon>
+                                                                    <FontIcon Glyph="&#xE70F;"/>
+                                                                </MenuFlyoutItem.Icon>
+                                                            </MenuFlyoutItem>
+                                                            <MenuFlyoutItem x:Uid="EditPage_TimelineRevertFrameExternal"
+                                                                            Command="{x:Bind ViewModel.RevertExternalFrameEditCommand}"
+                                                                            IsEnabled="{x:Bind ViewModel.IsSelectedFrameExternallyEdited, Mode=OneWay}">
+                                                                <MenuFlyoutItem.Icon>
+                                                                    <FontIcon Glyph="&#xE7A7;"/>
                                                                 </MenuFlyoutItem.Icon>
                                                             </MenuFlyoutItem>
                                                         </MenuFlyout>
@@ -1685,37 +2180,48 @@
                                                 <RowDefinition Height="Auto"/>
                                                 <RowDefinition Height="Auto"/>
                                             </Grid.RowDefinitions>
-                                            <!-- 封面标记预留：仅做视觉提示，暂不支持拖动或修改 -->
-                                            <Grid Grid.Row="0" Height="22" Margin="0,0,0,2"
-                                                  IsHitTestVisible="False">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="2*"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                </Grid.ColumnDefinitions>
-                                                <StackPanel Grid.Column="0" HorizontalAlignment="Center" Spacing="1">
-                                                    <TextBlock x:Uid="EditPage_TimelineOriginalCoverMarker"
-                                                               FontSize="9" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                               HorizontalAlignment="Center"/>
-                                                    <Ellipse Width="6" Height="6"
-                                                             Fill="{ThemeResource TextFillColorTertiaryBrush}"
-                                                             HorizontalAlignment="Center"/>
-                                                    <Rectangle Width="1" Height="5"
-                                                               Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
-                                                               HorizontalAlignment="Center"/>
-                                                </StackPanel>
-                                                <StackPanel Grid.Column="1" HorizontalAlignment="Center" Spacing="1">
-                                                    <TextBlock x:Uid="EditPage_TimelineCurrentCoverMarker"
-                                                               FontSize="9" Foreground="{ThemeResource AccentFillColorDefaultBrush}"
-                                                               HorizontalAlignment="Center"/>
-                                                    <Ellipse Width="6" Height="6"
-                                                             Fill="{ThemeResource AccentFillColorDefaultBrush}"
-                                                             HorizontalAlignment="Center"/>
-                                                    <Rectangle Width="1" Height="5"
-                                                               Fill="{ThemeResource AccentFillColorDefaultBrush}"
-                                                               HorizontalAlignment="Center"/>
-                                                </StackPanel>
-                                            </Grid>
+                                            <!-- 动态可点击封面标记栏（按真实帧比例定位并防碰撞） -->
+                                            <Canvas x:Name="TimelineCoverMarkerCanvas" Grid.Row="0"
+                                                    Height="24" Margin="0,0,0,2"
+                                                    SizeChanged="TimelineCoverMarkerCanvas_SizeChanged">
+                                                <Button x:Name="OriginalCoverMarkerButton"
+                                                        x:Uid="EditPage_TimelineOriginalCoverBtn"
+                                                        Height="20" MinWidth="0" MinHeight="0"
+                                                        Padding="7,1" CornerRadius="10"
+                                                        Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                        BorderThickness="1"
+                                                        Click="TimelineOriginalCoverMarker_Click"
+                                                        Visibility="{x:Bind ViewModel.ShowOriginalCoverMarker, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"
+                                                        SizeChanged="TimelineCoverMarkerButton_SizeChanged">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                        <Ellipse Width="5" Height="5" Fill="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                                        <TextBlock Text="{x:Bind ViewModel.OriginalCoverMarkerLabel, Mode=OneWay}"
+                                                                   FontSize="10"
+                                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                   VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button x:Name="CurrentCoverMarkerButton"
+                                                        x:Uid="EditPage_TimelineCurrentCoverBtn"
+                                                        Height="20" MinWidth="0" MinHeight="0"
+                                                        Padding="7,1" CornerRadius="10"
+                                                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                        BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                                                        BorderThickness="1"
+                                                        Click="TimelineCurrentCoverMarker_Click"
+                                                        Visibility="{x:Bind ViewModel.ShowCurrentCoverMarker, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"
+                                                        SizeChanged="TimelineCoverMarkerButton_SizeChanged">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                        <FontIcon Glyph="&#xE735;" FontSize="9"
+                                                                  Foreground="{ThemeResource AccentFillColorDefaultBrush}"/>
+                                                        <TextBlock Text="{x:Bind ViewModel.CurrentCoverMarkerLabel, Mode=OneWay}"
+                                                                   FontSize="10" FontWeight="SemiBold"
+                                                                   Foreground="{ThemeResource AccentFillColorDefaultBrush}"
+                                                                   VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </Button>
+                                            </Canvas>
 
                                         <!-- Row 1A：经典模式 ListView（水平滚动帧缩略图） -->
                                         <Border x:Name="ClassicTimelineBorder" Grid.Row="1"
@@ -1757,7 +2263,9 @@
                                                 <ListView.ItemTemplate>
                                                     <DataTemplate x:DataType="models:TimelineFrame">
                                                         <Grid x:Name="ClassicTimelineCardRoot" Width="56" Height="56"
-                                                              VerticalAlignment="Top">
+                                                              Opacity="{x:Bind FrameOpacity, Mode=OneWay}"
+                                                              VerticalAlignment="Top"
+                                                              RightTapped="TimelineFrameCard_RightTapped">
                                                             <!-- 选中环：56×56 叠加层，BorderThickness=2 -->
                                                             <Border x:Name="ClassicTimelineSelectionRing"
                                                                     Width="56" Height="56" CornerRadius="5"
@@ -1775,8 +2283,32 @@
                                                                               Visibility="{x:Bind ThumbnailPlaceholderVisibility, Mode=OneWay}"
                                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                                    <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill"/>
+                                                                    <Image Source="{x:Bind DisplayThumbnail, Mode=OneWay}" Stretch="UniformToFill"/>
+                                                                    <Border Background="#66D13438"
+                                                                            CornerRadius="4"
+                                                                            Visibility="{x:Bind DeletedOverlayVisibility, Mode=OneWay}"
+                                                                            IsHitTestVisible="False">
+                                                                        <FontIcon Glyph="&#xE711;" FontSize="16" Foreground="White"
+                                                                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                    </Border>
                                                                 </Grid>
+                                                            </Border>
+                                                            <!-- 左上角插帧标记 (+N) -->
+                                                            <Border VerticalAlignment="Top" HorizontalAlignment="Left"
+                                                                    Margin="2,2,0,0" CornerRadius="2" Padding="3,0"
+                                                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                                                    Visibility="{x:Bind InsertedBadgeVisibility, Mode=OneWay}"
+                                                                    IsHitTestVisible="False">
+                                                                <TextBlock Text="{x:Bind InsertedBadgeText, Mode=OneWay}"
+                                                                           FontSize="8" FontWeight="SemiBold" Foreground="White"/>
+                                                            </Border>
+                                                            <!-- 右上角单帧外部编辑标记 -->
+                                                            <Border VerticalAlignment="Top" HorizontalAlignment="Right"
+                                                                    Margin="0,2,2,0" CornerRadius="2" Padding="2"
+                                                                    Background="#DD0F766E"
+                                                                    Visibility="{x:Bind EditedBadgeVisibility, Mode=OneWay}"
+                                                                    IsHitTestVisible="False">
+                                                                <FontIcon Glyph="&#xE70F;" FontSize="8" Foreground="White"/>
                                                             </Border>
                                                             <Border VerticalAlignment="Bottom" HorizontalAlignment="Left"
                                                                     Margin="2,0,0,2" CornerRadius="2" Padding="2"
@@ -1816,7 +2348,9 @@
                                                         <ItemsRepeater.ItemTemplate>
                                                             <DataTemplate x:DataType="models:TimelineFrame">
                                                                 <Border Width="56" Height="56" CornerRadius="5"
-                                                                        Background="Transparent" BorderThickness="0">
+                                                                        Opacity="{x:Bind FrameOpacity, Mode=OneWay}"
+                                                                        Background="Transparent" BorderThickness="0"
+                                                                        RightTapped="TimelineFrameCard_RightTapped">
                                                                     <Grid>
                                                                         <Border Width="56" Height="56" CornerRadius="5"
                                                                                 Background="{ThemeResource LayerOnAccentAcrylicFillColorDefaultBrush}"
@@ -1827,8 +2361,32 @@
                                                                                           Visibility="{x:Bind ThumbnailPlaceholderVisibility, Mode=OneWay}"
                                                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                                                <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill"/>
+                                                                                <Image Source="{x:Bind DisplayThumbnail, Mode=OneWay}" Stretch="UniformToFill"/>
+                                                                                <Border Background="#66D13438"
+                                                                                        CornerRadius="4"
+                                                                                        Visibility="{x:Bind DeletedOverlayVisibility, Mode=OneWay}"
+                                                                                        IsHitTestVisible="False">
+                                                                                    <FontIcon Glyph="&#xE711;" FontSize="16" Foreground="White"
+                                                                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                                </Border>
                                                                             </Grid>
+                                                                        </Border>
+                                                                        <!-- 左上角插帧标记 (+N) -->
+                                                                        <Border VerticalAlignment="Top" HorizontalAlignment="Left"
+                                                                                Margin="2,2,0,0" CornerRadius="2" Padding="3,0"
+                                                                                Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                                                                Visibility="{x:Bind InsertedBadgeVisibility, Mode=OneWay}"
+                                                                                IsHitTestVisible="False">
+                                                                            <TextBlock Text="{x:Bind InsertedBadgeText, Mode=OneWay}"
+                                                                                       FontSize="8" FontWeight="SemiBold" Foreground="White"/>
+                                                                        </Border>
+                                                                        <!-- 右上角单帧外部编辑标记 -->
+                                                                        <Border VerticalAlignment="Top" HorizontalAlignment="Right"
+                                                                                Margin="0,2,2,0" CornerRadius="2" Padding="2"
+                                                                                Background="#DD0F766E"
+                                                                                Visibility="{x:Bind EditedBadgeVisibility, Mode=OneWay}"
+                                                                                IsHitTestVisible="False">
+                                                                            <FontIcon Glyph="&#xE70F;" FontSize="8" Foreground="White"/>
                                                                         </Border>
                                                                         <Border VerticalAlignment="Bottom" HorizontalAlignment="Left"
                                                                                 Margin="2,0,0,2" CornerRadius="2" Padding="2"
@@ -1880,12 +2438,67 @@
                                         </Grid>
                                     </Grid>
 
-                                    <!-- 当前时间 / 当前帧 Scrubber（本阶段仅保留原生 Slider 外观） -->
-                                    <Grid Height="26" Margin="0,3,0,0">
+                                    <!-- 当前时间 / 当前帧 Scrubber + 背景音频波形底纹 + 封面刻度 -->
+                                    <Grid Height="30" Margin="0,4,0,0">
+                                        <Canvas x:Name="AudioWaveformCanvas"
+                                                Height="20" Margin="8,0"
+                                                VerticalAlignment="Center"
+                                                IsHitTestVisible="False"
+                                                SizeChanged="AudioWaveformCanvas_SizeChanged"/>
+                                        <Canvas x:Name="ScrubberTickCanvas"
+                                                Height="20" Margin="8,0"
+                                                VerticalAlignment="Center"
+                                                IsHitTestVisible="False"
+                                                SizeChanged="ScrubberTickCanvas_SizeChanged"/>
                                         <Slider x:Name="TimelineScrubber"
-                                                Minimum="0" Maximum="100" Value="0"
+                                                Minimum="0"
+                                                Maximum="{x:Bind ViewModel.TimelineScrubberMaximum, Mode=OneWay}"
+                                                IsEnabled="{x:Bind ViewModel.IsScrubberEnabled, Mode=OneWay}"
+                                                IsThumbToolTipEnabled="False"
+                                                ValueChanged="TimelineScrubber_ValueChanged"
                                                 HorizontalAlignment="Stretch"
                                                 VerticalAlignment="Center"/>
+                                        <Canvas x:Name="TrimOverlayCanvas"
+                                                Height="28" Margin="8,0"
+                                                VerticalAlignment="Center"
+                                                Visibility="{x:Bind ViewModel.CanEditTrim, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"
+                                                SizeChanged="TrimOverlayCanvas_SizeChanged">
+                                            <Rectangle x:Name="TrimLeftMask"
+                                                       Height="18" Canvas.Top="5"
+                                                       Fill="#55000000"
+                                                       IsHitTestVisible="False"/>
+                                            <Rectangle x:Name="TrimRightMask"
+                                                       Height="18" Canvas.Top="5"
+                                                       Fill="#55000000"
+                                                       IsHitTestVisible="False"/>
+                                            <Border x:Name="TrimActiveRangeBar"
+                                                    Height="20" Canvas.Top="4"
+                                                    CornerRadius="3"
+                                                    BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                                                    BorderThickness="1.5"
+                                                    Background="Transparent"
+                                                    IsHitTestVisible="False"/>
+                                            <Border x:Name="TrimStartThumb"
+                                                    Width="10" Height="24" Canvas.Top="2"
+                                                    CornerRadius="3"
+                                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                                    BorderBrush="White"
+                                                    BorderThickness="1"
+                                                    PointerPressed="TrimStartThumb_PointerPressed"
+                                                    PointerMoved="TrimThumb_PointerMoved"
+                                                    PointerReleased="TrimThumb_PointerReleased"
+                                                    PointerCaptureLost="TrimThumb_PointerCaptureLost"/>
+                                            <Border x:Name="TrimEndThumb"
+                                                    Width="10" Height="24" Canvas.Top="2"
+                                                    CornerRadius="3"
+                                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                                    BorderBrush="White"
+                                                    BorderThickness="1"
+                                                    PointerPressed="TrimEndThumb_PointerPressed"
+                                                    PointerMoved="TrimThumb_PointerMoved"
+                                                    PointerReleased="TrimThumb_PointerReleased"
+                                                    PointerCaptureLost="TrimThumb_PointerCaptureLost"/>
+                                        </Canvas>
                                     </Grid>
 
                                 </StackPanel>

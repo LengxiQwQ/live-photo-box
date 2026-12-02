@@ -61,6 +61,26 @@ namespace LivePhotoBox.Services
             }
         }
 
+        // 弹出 Windows 系统“打开方式”选择器（若选择器被拒或失败，则回退至默认关联程序打开）。
+        public static async Task<bool> OpenFileWithPickerAsync(string path)
+        {
+            try
+            {
+                LogService.FileOp($"Opening file with external app picker: {path}");
+                var file = await StorageFile.GetFileFromPathAsync(path);
+                var options = new Windows.System.LauncherOptions { DisplayApplicationPicker = true };
+                bool launched = await Windows.System.Launcher.LaunchFileAsync(file, options);
+                if (!launched)
+                    launched = await Windows.System.Launcher.LaunchFileAsync(file);
+                return launched;
+            }
+            catch (Exception ex)
+            {
+                LogService.FileOp($"Failed to open file with picker: {path}", LogLevel.Error, ex);
+                return false;
+            }
+        }
+
         // 使用默认浏览器（或系统注册的协议处理程序）打开指定 URI。
         // 用于打开 GitHub Issues、外部链接等。
         // uri: 要打开的 URI
@@ -350,6 +370,66 @@ namespace LivePhotoBox.Services
             WinRT.Interop.InitializeWithWindow.Initialize(savePicker, hwnd);
 
             return await savePicker.PickSaveFileAsync();
+        }
+
+        /// <summary>
+        /// 弹出单个图片文件选择器（用于编辑器替换封面主图）。
+        /// </summary>
+        public static async Task<string?> PickSingleImageFileAsync()
+        {
+            try
+            {
+                var picker = new FileOpenPicker
+                {
+                    SuggestedStartLocation = PickerLocationId.PicturesLibrary,
+                    ViewMode = PickerViewMode.Thumbnail
+                };
+                picker.FileTypeFilter.Add(".jpg");
+                picker.FileTypeFilter.Add(".jpeg");
+                picker.FileTypeFilter.Add(".heic");
+                picker.FileTypeFilter.Add(".heif");
+
+                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow);
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+
+                var file = await picker.PickSingleFileAsync();
+                LogService.FileOp($"PickSingleImageFile: {file?.Path ?? "(cancelled)"}");
+                return file?.Path;
+            }
+            catch (Exception ex)
+            {
+                LogService.FileOp("PickSingleImageFile failed", LogLevel.Error, ex);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// 弹出单个视频文件选择器（用于编辑器替换动态视频）。
+        /// </summary>
+        public static async Task<string?> PickSingleVideoFileAsync()
+        {
+            try
+            {
+                var picker = new FileOpenPicker
+                {
+                    SuggestedStartLocation = PickerLocationId.VideosLibrary,
+                    ViewMode = PickerViewMode.Thumbnail
+                };
+                picker.FileTypeFilter.Add(".mp4");
+                picker.FileTypeFilter.Add(".mov");
+
+                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow);
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+
+                var file = await picker.PickSingleFileAsync();
+                LogService.FileOp($"PickSingleVideoFile: {file?.Path ?? "(cancelled)"}");
+                return file?.Path;
+            }
+            catch (Exception ex)
+            {
+                LogService.FileOp("PickSingleVideoFile failed", LogLevel.Error, ex);
+                return null;
+            }
         }
 
         // 在 Windows 资源管理器中打开指定文件夹。

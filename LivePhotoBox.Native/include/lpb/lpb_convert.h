@@ -538,6 +538,84 @@ LPB_API lpb_result LPB_CALL lpb_extract_video_timeline_frames_v1(
     uint32_t entries_capacity,
     uint32_t* out_count);
 
+LPB_API lpb_result LPB_CALL lpb_extract_audio_waveform_v1(
+    lpb_context* context,
+    const char* input_video_path,
+    uint32_t bucket_count,
+    float* out_peaks,
+    uint32_t peaks_capacity,
+    uint32_t* out_count);
+
+typedef struct lpb_edit_video_request_v1 {
+    uint32_t struct_size;
+    uint32_t api_version;
+    int32_t target_container;
+    int32_t target_codec;
+    int32_t crf;
+    int32_t rotation_degrees;
+    uint32_t flip_horizontal;
+    uint32_t remove_audio;
+    uint32_t volume_percent;
+    uint32_t prefer_hardware;
+    int64_t trim_start_us;
+    int64_t trim_end_us;
+} lpb_edit_video_request_v1;
+
+typedef struct lpb_edit_video_result_v1 {
+    uint32_t struct_size;
+    uint32_t api_version;
+    uint32_t width;
+    uint32_t height;
+    uint32_t has_audio;
+    uint32_t used_hardware;
+    uint64_t video_frames;
+    uint64_t duration_us;
+    char encoder_name[64];
+} lpb_edit_video_result_v1;
+
+typedef struct lpb_edit_image_request_v1 {
+    uint32_t struct_size;
+    uint32_t api_version;
+    int32_t rotation_degrees;
+    uint32_t flip_horizontal;
+    uint32_t strip_gps;
+    uint32_t strip_camera_model;
+    int32_t quality;
+    uint32_t reserved;
+    char capture_datetime_exif[24];
+} lpb_edit_image_request_v1;
+
+LPB_API lpb_result LPB_CALL lpb_edit_video_v1(
+    lpb_context* context,
+    const char* input_video_path,
+    const char* output_video_path,
+    const lpb_edit_video_request_v1* request,
+    lpb_edit_video_result_v1* out_result);
+
+LPB_API lpb_result LPB_CALL lpb_edit_image_v1(
+    lpb_context* context,
+    const char* input_image_path,
+    const char* output_image_path,
+    const lpb_edit_image_request_v1* request);
+
+typedef struct lpb_edit_video_frame_op_v1 {
+    uint32_t struct_size;
+    uint32_t kind;
+    int32_t frame_index;
+    uint32_t reserved;
+    int64_t duration_us;
+    const char* image_path_utf8;
+} lpb_edit_video_frame_op_v1;
+
+LPB_API lpb_result LPB_CALL lpb_edit_video_frames_v1(
+    lpb_context* context,
+    const char* input_video_path,
+    const char* output_video_path,
+    const lpb_edit_video_request_v1* request,
+    const lpb_edit_video_frame_op_v1* ops,
+    uint32_t op_count,
+    lpb_edit_video_result_v1* out_result);
+
 #ifdef __cplusplus
 }
 
@@ -575,4 +653,8 @@ static_assert(offsetof(lpb_hdr_gainmap_conversion_result_v1, staging_path) == 26
 static_assert(sizeof(lpb_extract_video_frame_request_v1) == 40, "lpb_extract_video_frame_request_v1 size mismatch");
 static_assert(sizeof(lpb_extracted_frame_info_v1) == 48, "lpb_extracted_frame_info_v1 size mismatch");
 static_assert(sizeof(lpb_timeline_frame_entry_v1) == 16, "lpb_timeline_frame_entry_v1 size mismatch");
+static_assert(sizeof(lpb_edit_video_request_v1) == 56, "lpb_edit_video_request_v1 size mismatch");
+static_assert(sizeof(lpb_edit_video_result_v1) == 104, "lpb_edit_video_result_v1 size mismatch");
+static_assert(sizeof(lpb_edit_image_request_v1) == 56, "lpb_edit_image_request_v1 size mismatch");
+static_assert(sizeof(lpb_edit_video_frame_op_v1) == 32, "lpb_edit_video_frame_op_v1 size mismatch");
 #endif

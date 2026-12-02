@@ -315,6 +315,48 @@ internal static partial class NativeMethods
         uint entriesCapacity,
         out uint outCount);
 
+    [LibraryImport(LibraryName, EntryPoint = "lpb_extract_audio_waveform_v1", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static unsafe partial NativeResult ExtractAudioWaveformV1(
+        nint context,
+        string inputVideoPath,
+        uint bucketCount,
+        float* outPeaks,
+        uint peaksCapacity,
+        out uint outCount);
+
+    [LibraryImport(LibraryName, EntryPoint = "lpb_edit_video_v1", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeResult EditVideoV1(
+        nint context,
+        string inputVideoPath,
+        string outputVideoPath,
+        ref NativeEditVideoRequestV1 request,
+        ref NativeEditVideoResultV1 outResult);
+
+    [LibraryImport(LibraryName, EntryPoint = "lpb_edit_image_v1", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeResult EditImageV1(
+        nint context,
+        string inputImagePath,
+        string outputImagePath,
+        ref NativeEditImageRequestV1 request);
+
+    [LibraryImport(LibraryName, EntryPoint = "lpb_edit_video_frames_v1", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static unsafe partial NativeResult EditVideoFramesV1(
+        nint context,
+        string inputVideoPath,
+        string outputVideoPath,
+        ref NativeEditVideoRequestV1 request,
+        NativeEditVideoFrameOpV1* ops,
+        uint opCount,
+        ref NativeEditVideoResultV1 outResult);
+
     [Obsolete("Preserved for P5 legacy transcode verification")]
     [LibraryImport(LibraryName, EntryPoint = "lpb_transcode_video_v2", StringMarshalling = StringMarshalling.Utf8)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
@@ -869,4 +911,71 @@ internal struct NativeTimelineFrameEntryV1
     public uint FrameIndex;
     public uint Reserved;
     public long PtsUs;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeEditVideoRequestV1
+{
+    public uint StructSize;
+    public uint ApiVersion;
+    public int TargetContainer;
+    public int TargetCodec;
+    public int Crf;
+    public int RotationDegrees;
+    public uint FlipHorizontal;
+    public uint RemoveAudio;
+    public uint VolumePercent;
+    public uint PreferHardware;
+    public long TrimStartUs;
+    public long TrimEndUs;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeEditVideoResultV1
+{
+    public uint StructSize;
+    public uint ApiVersion;
+    public uint Width;
+    public uint Height;
+    public uint HasAudio;
+    public uint UsedHardware;
+    public ulong VideoFrames;
+    public ulong DurationUs;
+    public fixed byte EncoderName[64];
+
+    public string GetEncoderName()
+    {
+        fixed (byte* ptr = EncoderName)
+        {
+            int len = 0;
+            while (len < 64 && ptr[len] != 0)
+                len++;
+            return len == 0 ? string.Empty : Encoding.UTF8.GetString(ptr, len);
+        }
+    }
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeEditImageRequestV1
+{
+    public uint StructSize;
+    public uint ApiVersion;
+    public int RotationDegrees;
+    public uint FlipHorizontal;
+    public uint StripGps;
+    public uint StripCameraModel;
+    public int Quality;
+    public uint Reserved;
+    public fixed byte CaptureDateTimeExif[24];
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeEditVideoFrameOpV1
+{
+    public uint StructSize;
+    public uint Kind;
+    public int FrameIndex;
+    public uint Reserved;
+    public long DurationUs;
+    public nint ImagePathUtf8;
 }

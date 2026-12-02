@@ -1,0 +1,643 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using LivePhotoBox.Interop;
+using LivePhotoBox.Media;
+using LivePhotoBox.Media.Inspection;
+using LivePhotoBox.Media.Models;
+using LivePhotoBox.Media.Workspace;
+using LivePhotoBox.Models;
+using LivePhotoBox.Services.Protocols;
+
+namespace LivePhotoBox.Services;
+
+/// <summary>
+/// 编辑页统一保存副本管线请求。
+/// </summary>
+public sealed class EditSaveRequest
+{
+    public required EditDocument Document { get; init; }
+    public required EditDraftState Draft { get; init; }
+    public required string OutputImagePath { get; init; }
+    public bool OverwriteExisting { get; init; }
+}
+
+/// <summary>
+/// 编辑页统一保存副本管线结果。
+/// </summary>
+public sealed class EditSaveResult
+{
+    public required string OutputImagePath { get; init; }
+    public string? OutputVideoPath { get; init; }
+    public required OutputProfile AppliedProfile { get; init; }
+    public long? AppliedKeyPhotoTimestampUs { get; init; }
+    public bool VideoReencoded { get; init; }
+    public bool IsWarning { get; init; }
+    public string? Details { get; init; }
+    internal ProductOperationOutcome? Outcome { get; init; }
+}
+
+/// <summary>
+/// 编辑页非破坏性草稿的唯一落盘总闸门（Source → Neutral → Target，绝不覆写原文件）。
+/// </summary>
+public static class EditSavePipeline
+{
+    /// <summary>
+    /// 面向 UI 与编辑器的开放目标协议有序列表（Fusion 维持隐藏占位）。
+    /// </summary>
+    public static IReadOnlyList<TargetProtocol> SupportedTargetProtocols { get; } =
+    [
+        TargetProtocol.GoogleMotionPhotoV2,
+        TargetProtocol.OppoLivePhoto,
+        TargetProtocol.SamsungMotionPhoto,
+        TargetProtocol.HuaweiMovingPhoto,
+        TargetProtocol.VivoLivePhoto,
+        TargetProtocol.AppleLivePhoto,
+        TargetProtocol.VivoLegacyDualFile,
+        TargetProtocol.GoogleMicroVideoV1
+    ];
+
+    private static readonly OutputMediaFormat[] OrderedFormats =
+    [
+        OutputMediaFormat.JpegMp4,
+        OutputMediaFormat.JpegMov,
+        OutputMediaFormat.HeicMp4,
+        OutputMediaFormat.HeicMov,
+        OutputMediaFormat.HeicMp4Hevc
+    ];
+
+    /// <summary>
+    /// 查询指定目标协议受支持的封装格式列表（单一权威来源于 OutputProfile）。
+    /// </summary>
+    public static IReadOnlyList<OutputMediaFormat> GetSupportedFormatsForProtocol(TargetProtocol protocol)
+    {
+        return OrderedFormats
+            .Where(fmt => OutputProfile.IsSupported(protocol, fmt))
+            .ToArray();
+    }
+
+    /// <summary>
+    /// 根据来源协议与用户草稿选择，解析最终目标 OutputProfile。
+    /// </summary>
+    public static OutputProfile ResolveOutputProfile(
+        SourceProtocol sourceProtocol,
+        ImageContainer sourceImg,
+        VideoContainer sourceVid,
+        TargetProtocol? requestedProtocol,
+        OutputMediaFormat? requestedFormat)
+    {
+        return ResolveOutputProfileWithOptions(
+            sourceProtocol, sourceImg, sourceVid, requestedProtocol, requestedFormat).Profile;
+    }
+
+    /// <summary>
+    /// 获取目标配置文件推荐的输出主图扩展名。
+    /// </summary>
+    public static string GetRecommendedOutputExtension(OutputProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        return profile.MediaRequirement.ImageContainer == ImageContainer.Heic ? ".heic" : ".jpg";
+    }
+
+    internal static (OutputProfile Profile, StructuredMergeOptions Options) ResolveOutputProfileWithOptions(
+        SourceProtocol sourceProtocol,
+        ImageContainer sourceImg,
+        VideoContainer sourceVid,
+        TargetProtocol? requestedProtocol,
+        OutputMediaFormat? requestedFormat)
+    {
+        if (requestedProtocol is null)
+        {
+            var mapped = MapKeepOriginalProfile(sourceProtocol, sourceImg, sourceVid);
+            if (requestedFormat.HasValue && OutputProfile.IsSupported(mapped.Profile.TargetProtocol, requestedFormat.Value))
+            {
+                return (OutputProfile.Create(mapped.Profile.TargetProtocol, requestedFormat.Value), mapped.Options);
+            }
+            return mapped;
+        }
+
+        TargetProtocol targetProtocol = requestedProtocol.Value;
+        IReadOnlyList<OutputMediaFormat> supported = GetSupportedFormatsForProtocol(targetProtocol);
+        if (supported.Count == 0)
+            throw new NotSupportedException($"Target protocol '{targetProtocol}' has no supported media formats.");
+
+        OutputMediaFormat targetFormat;
+        if (requestedFormat.HasValue && OutputProfile.IsSupported(targetProtocol, requestedFormat.Value))
+        {
+            targetFormat = requestedFormat.Value;
+        }
+        else
+        {
+            targetFormat = PickPreferredFormat(targetProtocol, sourceImg, sourceVid, supported);
+        }
+
+        var options = new StructuredMergeOptions
+        {
+            SamsungVariant = SamsungTargetVariant.Mpv3,
+            HuaweiVariant = sourceProtocol == SourceProtocol.HonorMovingPhoto
+                ? HuaweiTargetVariant.HonorV2
+                : HuaweiTargetVariant.HuaweiV6
+        };
+
+        return (OutputProfile.Create(targetProtocol, targetFormat), options);
+    }
+
+    private static OutputMediaFormat PickPreferredFormat(
+        TargetProtocol targetProtocol,
+        ImageContainer sourceImg,
+        VideoContainer sourceVid,
+        IReadOnlyList<OutputMediaFormat> supported)
+    {
+        bool preferHeic = sourceImg == ImageContainer.Heic;
+        bool preferMov = sourceVid == VideoContainer.Mov;
+
+        if (preferHeic)
+        {
+            var heicExact = supported.FirstOrDefault(f =>
+                OutputProfile.Create(targetProtocol, f).MediaRequirement.ImageContainer == ImageContainer.Heic &&
+                OutputProfile.Create(targetProtocol, f).MediaRequirement.VideoContainer == (preferMov ? VideoContainer.Mov : VideoContainer.Mp4));
+            if (OutputProfile.IsSupported(targetProtocol, heicExact) &&
+                OutputProfile.Create(targetProtocol, heicExact).MediaRequirement.ImageContainer == ImageContainer.Heic)
+            {
+                return heicExact;
+            }
+
+            foreach (var f in supported)
+            {
+                if (OutputProfile.Create(targetProtocol, f).MediaRequirement.ImageContainer == ImageContainer.Heic)
+                    return f;
+            }
+        }
+        else
+        {
+            foreach (var f in supported)
+            {
+                var req = OutputProfile.Create(targetProtocol, f).MediaRequirement;
+                if (req.ImageContainer == ImageContainer.Jpeg &&
+                    req.VideoContainer == (preferMov ? VideoContainer.Mov : VideoContainer.Mp4))
+                {
+                    return f;
+                }
+            }
+            foreach (var f in supported)
+            {
+                if (OutputProfile.Create(targetProtocol, f).MediaRequirement.ImageContainer == ImageContainer.Jpeg)
+                    return f;
+            }
+        }
+
+        return supported[0];
+    }
+
+    private static (OutputProfile Profile, StructuredMergeOptions Options) MapKeepOriginalProfile(
+        SourceProtocol sourceProtocol,
+        ImageContainer img,
+        VideoContainer vid)
+    {
+        return sourceProtocol switch
+        {
+            SourceProtocol.GoogleMicroVideoV1 => (
+                OutputProfile.Create(
+                    TargetProtocol.GoogleMicroVideoV1,
+                    vid == VideoContainer.Mov ? OutputMediaFormat.JpegMov : OutputMediaFormat.JpegMp4),
+                new StructuredMergeOptions()),
+
+            SourceProtocol.GoogleMotionPhotoV2 => (
+                OutputProfile.Create(
+                    TargetProtocol.GoogleMotionPhotoV2,
+                    img == ImageContainer.Heic
+                        ? OutputMediaFormat.HeicMov
+                        : (vid == VideoContainer.Mov ? OutputMediaFormat.JpegMov : OutputMediaFormat.JpegMp4)),
+                new StructuredMergeOptions()),
+
+            SourceProtocol.OppoLivePhoto => (
+                OutputProfile.Create(TargetProtocol.OppoLivePhoto, OutputMediaFormat.JpegMp4),
+                new StructuredMergeOptions()),
+
+            SourceProtocol.VivoLivePhoto => (
+                OutputProfile.Create(TargetProtocol.VivoLivePhoto, OutputMediaFormat.JpegMp4),
+                new StructuredMergeOptions()),
+
+            SourceProtocol.VivoLegacyDualFile => (
+                OutputProfile.Create(TargetProtocol.VivoLegacyDualFile, OutputMediaFormat.JpegMp4),
+                new StructuredMergeOptions()),
+
+            SourceProtocol.SamsungMotionPhotoJpeg => (
+                OutputProfile.Create(TargetProtocol.SamsungMotionPhoto, OutputMediaFormat.JpegMp4),
+                new StructuredMergeOptions { SamsungVariant = SamsungTargetVariant.Mpv3 }),
+
+            SourceProtocol.SamsungMotionPhotoHeic => (
+                OutputProfile.Create(TargetProtocol.SamsungMotionPhoto, OutputMediaFormat.HeicMp4),
+                new StructuredMergeOptions { SamsungVariant = SamsungTargetVariant.Mpv3 }),
+
+            SourceProtocol.HuaweiMovingPhoto => (
+                OutputProfile.Create(
+                    TargetProtocol.HuaweiMovingPhoto,
+                    img == ImageContainer.Heic ? OutputMediaFormat.HeicMp4 : OutputMediaFormat.JpegMp4),
+                new StructuredMergeOptions { HuaweiVariant = HuaweiTargetVariant.HuaweiV6 }),
+
+            SourceProtocol.HonorMovingPhoto => (
+                OutputProfile.Create(
+                    TargetProtocol.HuaweiMovingPhoto,
+                    img == ImageContainer.Heic ? OutputMediaFormat.HeicMp4 : OutputMediaFormat.JpegMp4),
+                new StructuredMergeOptions { HuaweiVariant = HuaweiTargetVariant.HonorV2 }),
+
+            SourceProtocol.AppleLivePhoto => (
+                OutputProfile.Create(
+                    TargetProtocol.AppleLivePhoto,
+                    img == ImageContainer.Heic ? OutputMediaFormat.HeicMov : OutputMediaFormat.JpegMov),
+                new StructuredMergeOptions()),
+
+            _ => (
+                OutputProfile.Create(
+                    TargetProtocol.GoogleMotionPhotoV2,
+                    img == ImageContainer.Heic ? OutputMediaFormat.HeicMov : OutputMediaFormat.JpegMp4),
+                new StructuredMergeOptions())
+        };
+    }
+
+    /// <summary>
+    /// 基于当前文档与非破坏性草稿统一导出实况照片副本。
+    /// 绝不覆写任何源文件或替换素材文件。
+    /// </summary>
+    public static async Task<EditSaveResult> SaveCopyAsync(
+        EditSaveRequest request,
+        CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Document);
+        ArgumentNullException.ThrowIfNull(request.Draft);
+        token.ThrowIfCancellationRequested();
+
+        if (string.IsNullOrWhiteSpace(request.Document.PrimaryPath) || !File.Exists(request.Document.PrimaryPath))
+            throw new FileNotFoundException("Source primary file not found.", request.Document.PrimaryPath);
+        if (!string.IsNullOrWhiteSpace(request.Document.MotionPath) && !File.Exists(request.Document.MotionPath))
+            throw new FileNotFoundException("Source motion video file not found.", request.Document.MotionPath);
+        if (string.IsNullOrWhiteSpace(request.OutputImagePath))
+            throw new ArgumentException("OutputImagePath is required.", nameof(request));
+
+        string fullSourceImage = Path.GetFullPath(request.Document.PrimaryPath);
+        string? fullSourceVideo = string.IsNullOrWhiteSpace(request.Document.MotionPath)
+            ? null
+            : Path.GetFullPath(request.Document.MotionPath);
+        string? fullReplacedCover = string.IsNullOrWhiteSpace(request.Draft.ReplacedCoverPath)
+            ? null
+            : Path.GetFullPath(request.Draft.ReplacedCoverPath);
+        string? fullReplacedVideo = string.IsNullOrWhiteSpace(request.Draft.ReplacedVideoPath)
+            ? null
+            : Path.GetFullPath(request.Draft.ReplacedVideoPath);
+
+        if (fullReplacedCover is not null && !File.Exists(fullReplacedCover))
+            throw new FileNotFoundException("Replaced cover image not found.", fullReplacedCover);
+        if (fullReplacedVideo is not null && !File.Exists(fullReplacedVideo))
+            throw new FileNotFoundException("Replaced motion video not found.", fullReplacedVideo);
+
+        string fullOutputImage = Path.GetFullPath(request.OutputImagePath);
+        EnsureNotSourceOverwrite(fullOutputImage, fullSourceImage, fullSourceVideo, fullReplacedCover, fullReplacedVideo);
+
+        if (!request.OverwriteExisting && File.Exists(fullOutputImage))
+            throw new IOException($"Output file already exists: '{fullOutputImage}'.");
+
+        var facts = await new SourceInspector()
+            .InspectAsync(fullSourceImage, fullSourceVideo, token)
+            .ConfigureAwait(false);
+
+        bool sourceIsLive = facts.Protocol is not (SourceProtocol.Unknown or SourceProtocol.NonLive) &&
+                            facts.PrimaryImage is { IsPresent: true } &&
+                            facts.MotionVideo is { IsPresent: true };
+
+        if (!sourceIsLive && fullReplacedVideo is null)
+        {
+            throw new InvalidDataException(
+                $"Source '{fullSourceImage}' is not a complete live photo and no replacement motion video was provided.");
+        }
+
+        TargetProtocol? effectiveRequestedProtocol = request.Draft.TargetProtocol;
+        if (!sourceIsLive && effectiveRequestedProtocol is null)
+            effectiveRequestedProtocol = TargetProtocol.GoogleMotionPhotoV2;
+
+        VideoContainer sourceVideoContainer = facts.MotionVideo?.Container ?? VideoContainer.Unknown;
+        if (fullReplacedVideo is not null)
+        {
+            sourceVideoContainer = Path.GetExtension(fullReplacedVideo).Equals(".mov", StringComparison.OrdinalIgnoreCase)
+                ? VideoContainer.Mov
+                : VideoContainer.Mp4;
+        }
+
+        (OutputProfile profile, StructuredMergeOptions structuredOptions) = ResolveOutputProfileWithOptions(
+            facts.Protocol,
+            facts.PrimaryImage.Container,
+            sourceVideoContainer,
+            effectiveRequestedProtocol,
+            request.Draft.TargetMediaFormat);
+
+        var evaluation = request.Draft.Evaluate(request.Document);
+
+        var workspaceAttempt = MediaWorkspace.TryCreate(token);
+        if (workspaceAttempt.Failure is { } workspaceFailure)
+            throw workspaceFailure;
+
+        using var workspace = workspaceAttempt.Workspace!;
+
+        var prepRequirement = profile.MediaRequirement with
+        {
+            KeepVideoStabilizationEdges = structuredOptions.KeepVideoStabilizationEdges,
+            UnspecifiedImageOrientationHandling = UnspecifiedImageOrientationHandling.UseStoredPixels,
+            PreferHardwareAcceleration = HardwareService.ShouldPreferHardwareAcceleration()
+        };
+
+        string primaryImageInputPath;
+        string cleanVideoPath;
+        long? keyPhotoTimestampUs = null;
+
+        if (sourceIsLive)
+        {
+            var prepAttempt = await new NeutralMediaService().TryCreateNeutralBundleAsync(
+                fullSourceImage,
+                fullSourceVideo,
+                workspace,
+                prepRequirement,
+                PreservationPolicy.BestEffort,
+                token).ConfigureAwait(false);
+
+            if (!prepAttempt.Succeeded || prepAttempt.Bundle is not { } bundle)
+            {
+                throw prepAttempt.Failure ?? new InvalidDataException(
+                    "Failed to prepare clean neutral media bundle from source live photo.");
+            }
+
+            if (fullReplacedVideo is not null)
+            {
+                cleanVideoPath = fullReplacedVideo;
+            }
+            else if (bundle.MotionVideo is { Path: { Length: > 0 } bundleVideoPath } && File.Exists(bundleVideoPath))
+            {
+                cleanVideoPath = bundleVideoPath;
+            }
+            else
+            {
+                throw new InvalidDataException("Prepared neutral bundle did not produce a valid motion video.");
+            }
+
+            if (fullReplacedCover is not null)
+            {
+                primaryImageInputPath = fullReplacedCover;
+                keyPhotoTimestampUs = null;
+            }
+            else if (evaluation.HasCoverChange &&
+                     (request.Draft.SelectedCoverFrameIndex.HasValue || request.Draft.SelectedCoverTimestampUs.HasValue))
+            {
+                ImageContainer coverContainer = profile.MediaRequirement.ImageContainer;
+                string coverExt = coverContainer == ImageContainer.Heic ? ".heic" : ".jpg";
+                string extractedCoverPath = Path.Combine(workspace.RootDirectory, "draft_cover_frame" + coverExt);
+                var extractAttempt = await NativeMediaService.TryExtractVideoFrameAsync(
+                    cleanVideoPath,
+                    extractedCoverPath,
+                    coverContainer,
+                    request.Draft.SelectedCoverTimestampUs ?? 0L,
+                    request.Draft.SelectedCoverFrameIndex ?? -1,
+                    metadataSourceImagePath: fullSourceImage,
+                    maxDimension: 0,
+                    quality: 95,
+                    token: token).ConfigureAwait(false);
+
+                if (!extractAttempt.Succeeded)
+                {
+                    throw extractAttempt.Failure ?? new InvalidOperationException(
+                        extractAttempt.Diagnostic ?? "Native video frame extraction failed.");
+                }
+
+                primaryImageInputPath = extractedCoverPath;
+                keyPhotoTimestampUs = extractAttempt.Info?.SelectedPtsUs;
+            }
+            else
+            {
+                primaryImageInputPath = bundle.PrimaryImage is { Path: { Length: > 0 } bundleImagePath } && File.Exists(bundleImagePath)
+                    ? bundleImagePath
+                    : fullSourceImage;
+
+                if (fullReplacedVideo is null && facts.Timing.CoverTimestampUs > 0)
+                    keyPhotoTimestampUs = facts.Timing.CoverTimestampUs;
+            }
+        }
+        else
+        {
+            cleanVideoPath = fullReplacedVideo!;
+            primaryImageInputPath = fullReplacedCover ?? fullSourceImage;
+            keyPhotoTimestampUs = null;
+        }
+
+        if (!string.IsNullOrEmpty(cleanVideoPath) &&
+            (evaluation.HasTrimChange || evaluation.HasTransformChange || evaluation.HasAudioChange || evaluation.HasFrameEdits))
+        {
+            VideoContainer targetVideoContainer = profile.MediaRequirement.VideoContainer == VideoContainer.Mov
+                ? VideoContainer.Mov
+                : VideoContainer.Mp4;
+            string editedVideoExt = targetVideoContainer == VideoContainer.Mov ? ".mov" : ".mp4";
+            string editedVideoPath = Path.Combine(workspace.RootDirectory, "draft_edited_video" + editedVideoExt);
+            var editOptions = new NativeMediaService.EditVideoOptions
+            {
+                TargetContainer = targetVideoContainer,
+                TargetCodec = profile.MediaRequirement.VideoCodec == VideoCodec.Copy
+                    ? VideoCodec.Unknown
+                    : profile.MediaRequirement.VideoCodec,
+                RotationDegrees = request.Draft.RotationDegrees,
+                FlipHorizontal = request.Draft.FlipHorizontal,
+                RemoveAudio = request.Draft.RemoveAudioTrack,
+                VolumePercent = request.Draft.VolumePercent,
+                PreferHardware = true,
+                TrimStartUs = request.Draft.TrimStartUs ?? 0L,
+                TrimEndUs = request.Draft.TrimEndUs ?? 0L
+            };
+
+            List<NativeMediaService.EditVideoFrameOp>? frameOps = evaluation.HasFrameEdits
+                ? BuildFrameEditOps(request.Draft)
+                : null;
+
+            var videoEditAttempt = frameOps is { Count: > 0 }
+                ? await NativeMediaService.TryEditVideoFramesAsync(
+                    cleanVideoPath,
+                    editedVideoPath,
+                    editOptions,
+                    frameOps,
+                    token).ConfigureAwait(false)
+                : await NativeMediaService.TryEditVideoAsync(
+                    cleanVideoPath,
+                    editedVideoPath,
+                    editOptions,
+                    token).ConfigureAwait(false);
+
+            if (!videoEditAttempt.Succeeded)
+            {
+                throw videoEditAttempt.Failure ?? new InvalidOperationException(
+                    videoEditAttempt.Diagnostic ?? "Native video edit failed.");
+            }
+
+            cleanVideoPath = editedVideoPath;
+            if (keyPhotoTimestampUs.HasValue)
+            {
+                long shiftedUs = keyPhotoTimestampUs.Value;
+                if (request.Draft.TrimStartUs is long trimStartUs && trimStartUs > 0)
+                    shiftedUs = Math.Max(0L, shiftedUs - trimStartUs);
+                if (videoEditAttempt.Output is { DurationUs: > 0 } editedInfo)
+                    shiftedUs = Math.Min(shiftedUs, (long)editedInfo.DurationUs);
+                keyPhotoTimestampUs = shiftedUs;
+            }
+        }
+
+        if (evaluation.HasTransformChange || evaluation.HasMetadataChange)
+        {
+            string inputExt = Path.GetExtension(primaryImageInputPath);
+            bool isHeicInput = inputExt.Equals(".heic", StringComparison.OrdinalIgnoreCase) ||
+                               inputExt.Equals(".heif", StringComparison.OrdinalIgnoreCase);
+            string editedImageExt = isHeicInput ? ".heic" : ".jpg";
+            string editedImagePath = Path.Combine(workspace.RootDirectory, "draft_edited_image" + editedImageExt);
+
+            string? captureDateTimeExif = request.Draft.CaptureDateTimeOverride is DateTime dt &&
+                                          dt != request.Document.Metadata.DateTaken
+                ? dt.ToString("yyyy:MM:dd HH:mm:ss", CultureInfo.InvariantCulture)
+                : null;
+
+            var imageEditAttempt = await NativeMediaService.TryEditImageAsync(
+                primaryImageInputPath,
+                editedImagePath,
+                new NativeMediaService.EditImageOptions
+                {
+                    RotationDegrees = request.Draft.RotationDegrees,
+                    FlipHorizontal = request.Draft.FlipHorizontal,
+                    StripGps = request.Draft.StripGpsLocation,
+                    StripCameraModel = request.Draft.StripCameraModel,
+                    Quality = 95,
+                    CaptureDateTimeExif = captureDateTimeExif
+                },
+                token).ConfigureAwait(false);
+
+            if (!imageEditAttempt.Succeeded)
+            {
+                throw imageEditAttempt.Failure ?? new InvalidOperationException(
+                    imageEditAttempt.Diagnostic ?? "Native image edit failed.");
+            }
+
+            primaryImageInputPath = editedImagePath;
+        }
+
+        string outputDirectory = Path.GetDirectoryName(fullOutputImage)!;
+        string baseName = Path.GetFileNameWithoutExtension(fullOutputImage);
+
+        var mergeOptions = new LivePhotoMergeRunOptions
+        {
+            OutputDirectory = outputDirectory,
+            OutputFilePath = fullOutputImage,
+            OutputProfile = profile,
+            StructuredOptions = structuredOptions with { PreservationPolicy = PreservationPolicy.BestEffort },
+            OverwriteExisting = request.OverwriteExisting,
+            KeyPhotoTimestampUs = keyPhotoTimestampUs
+        };
+
+        ProductOperationOutcome outcome = await LivePhotoMergeRunnerService.ProcessSinglePairWithOutcomeAsync(
+            primaryImageInputPath,
+            cleanVideoPath,
+            baseName,
+            taskIndex: 0,
+            mergeOptions,
+            token).ConfigureAwait(false);
+
+        if (outcome.Status == ProductOperationStatus.Cancelled)
+            throw new OperationCanceledException(token);
+        if (!outcome.HasUsableOutputs)
+        {
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(outcome.Details)
+                ? "Edit save re-encapsulation failed."
+                : outcome.Details);
+        }
+
+        string? committedImage = outcome.CommittedOutputs
+            .FirstOrDefault(x => string.Equals(x.Role, "TargetLivePhoto", StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(x.Role, "PrimaryImage", StringComparison.OrdinalIgnoreCase))?.Path
+            ?? (File.Exists(fullOutputImage) ? fullOutputImage : null);
+
+        if (string.IsNullOrWhiteSpace(committedImage))
+            throw new InvalidOperationException("Edit save finished without a committed image output.");
+
+        string? committedVideo = outcome.CommittedOutputs
+            .FirstOrDefault(x => string.Equals(x.Role, "MotionVideo", StringComparison.OrdinalIgnoreCase))?.Path;
+
+        return new EditSaveResult
+        {
+            OutputImagePath = committedImage,
+            OutputVideoPath = committedVideo,
+            AppliedProfile = profile,
+            AppliedKeyPhotoTimestampUs = keyPhotoTimestampUs,
+            VideoReencoded = evaluation.RequiresVideoReencode,
+            IsWarning = outcome.Status == ProductOperationStatus.Warning || !string.IsNullOrEmpty(outcome.IsolationDirectory),
+            Details = outcome.Details,
+            Outcome = outcome
+        };
+    }
+
+    private static void EnsureNotSourceOverwrite(
+        string outputPath,
+        string sourceImage,
+        string? sourceVideo,
+        string? replacedCover,
+        string? replacedVideo)
+    {
+        if (PathsEqual(outputPath, sourceImage) ||
+            PathsEqual(outputPath, sourceVideo) ||
+            PathsEqual(outputPath, replacedCover) ||
+            PathsEqual(outputPath, replacedVideo))
+        {
+            throw new InvalidOperationException("Output path must not overwrite source or replacement input files in-place.");
+        }
+    }
+
+    private static bool PathsEqual(string left, string? right) =>
+        !string.IsNullOrWhiteSpace(right) &&
+        string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+
+    private static List<NativeMediaService.EditVideoFrameOp> BuildFrameEditOps(EditDraftState draft)
+    {
+        var ops = new List<NativeMediaService.EditVideoFrameOp>();
+        foreach (int deletedIdx in draft.DeletedFrameIndices)
+        {
+            ops.Add(new NativeMediaService.EditVideoFrameOp(
+                NativeMediaService.EditVideoFrameOpKind.Delete,
+                deletedIdx));
+        }
+
+        foreach (var kv in draft.ExternallyEditedFrames)
+        {
+            if (draft.DeletedFrameIndices.Contains(kv.Key) || string.IsNullOrWhiteSpace(kv.Value))
+                continue;
+            ops.Add(new NativeMediaService.EditVideoFrameOp(
+                NativeMediaService.EditVideoFrameOpKind.ReplaceImage,
+                kv.Key,
+                ImagePath: kv.Value));
+        }
+
+        foreach (var ins in draft.InsertedFrames)
+        {
+            if (ins.IsFreezeCopy && ins.AfterFrameIndex >= 0)
+            {
+                ops.Add(new NativeMediaService.EditVideoFrameOp(
+                    NativeMediaService.EditVideoFrameOpKind.FreezeCopy,
+                    ins.AfterFrameIndex,
+                    DurationUs: ins.DurationUs));
+            }
+            else if (!string.IsNullOrWhiteSpace(ins.ImagePath))
+            {
+                ops.Add(new NativeMediaService.EditVideoFrameOp(
+                    NativeMediaService.EditVideoFrameOpKind.InsertImage,
+                    ins.AfterFrameIndex,
+                    DurationUs: ins.DurationUs,
+                    ImagePath: ins.ImagePath));
+            }
+        }
+
+        return ops;
+    }
+}

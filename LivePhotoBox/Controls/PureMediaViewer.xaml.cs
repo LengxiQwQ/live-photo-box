@@ -143,6 +143,37 @@ namespace LivePhotoBox.Controls
         /// <summary>视频第一帧已就绪（MediaOpened + 布局完成），外部可同步隐藏底层照片</summary>
         public event Action? VideoOpened;
 
+        /// <summary>播放状态发生变化时触发（true=播放中，false=暂停/关闭）</summary>
+        public event Action<bool>? PlaybackStateChanged;
+
+        /// <summary>播放进度变化时高频通知外部（当前位置, 总时长）</summary>
+        public event Action<TimeSpan, TimeSpan>? PlaybackPositionChanged;
+
+        /// <summary>获取或设置底层 MediaPlayer 的循环播放开关</summary>
+        private bool _isLoopingEnabled;
+        public bool IsLoopingEnabled
+        {
+            get => VideoPlayer.MediaPlayer?.IsLoopingEnabled ?? _isLoopingEnabled;
+            set
+            {
+                _isLoopingEnabled = value;
+                if (VideoPlayer.MediaPlayer != null)
+                    VideoPlayer.MediaPlayer.IsLoopingEnabled = value;
+            }
+        }
+
+        /// <summary>当前是否正在播放</summary>
+        public bool IsPlaying =>
+            VideoPlayer.MediaPlayer?.PlaybackSession.PlaybackState == MediaPlaybackState.Playing;
+
+        /// <summary>当前播放时间戳</summary>
+        public TimeSpan CurrentPosition =>
+            VideoPlayer.MediaPlayer?.PlaybackSession.Position ?? TimeSpan.Zero;
+
+        /// <summary>当前视频总时长</summary>
+        public TimeSpan NaturalDuration =>
+            VideoPlayer.MediaPlayer?.PlaybackSession.NaturalDuration ?? TimeSpan.Zero;
+
         /// <summary>获取或设置底层 MediaPlayer 的静音状态</summary>
         public bool IsMuted
         {
@@ -259,10 +290,11 @@ namespace LivePhotoBox.Controls
             if (player == null) return;
 
             player.AudioCategory = MediaPlayerAudioCategory.Movie;
-            player.IsLoopingEnabled = false;
+            player.IsLoopingEnabled = _isLoopingEnabled;
             player.MediaEnded += OnMediaEnded;
             player.MediaFailed += OnMediaFailed;
             player.MediaOpened += OnMediaOpened;
+            player.PlaybackSession.PlaybackStateChanged += OnPlaybackSessionStateChanged;
 
             // Loaded 时同步传输栏初始可见性（DP 回调可能在构造时因 null 跳过）
             if (TransportBar != null)
@@ -367,12 +399,51 @@ namespace LivePhotoBox.Controls
 
             bool isPlaying = player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing;
             if (isPlaying)
-                player.Pause();
+                Pause();
             else
-                player.Play();
+                Resume();
 
-            PlayPauseIcon.Glyph = isPlaying ? "" : "";
             return true;
+        }
+
+        /// <summary>暂停视频播放并保留当前帧。</summary>
+        public void Pause()
+        {
+            var player = VideoPlayer.MediaPlayer;
+            if (player == null) return;
+
+            player.Pause();
+            PlayPauseIcon.Glyph = "";
+            StopPlaybackSyncTimer();
+            EmitPlaybackPosition();
+            PlaybackStateChanged?.Invoke(false);
+        }
+
+        /// <summary>继续从当前位置播放。</summary>
+        public void Resume()
+        {
+            var player = VideoPlayer.MediaPlayer;
+            if (player == null) return;
+
+            player.Play();
+            PlayPauseIcon.Glyph = "";
+            StartPlaybackSyncTimer();
+            PlaybackStateChanged?.Invoke(true);
+        }
+
+        /// <summary>跳转到指定时间点（自动夹持在有效时长内）。</summary>
+        public void SeekTo(TimeSpan position)
+        {
+            var player = VideoPlayer.MediaPlayer;
+            if (player == null) return;
+
+            var duration = player.PlaybackSession.NaturalDuration;
+            double targetSeconds = duration.TotalSeconds > 0
+                ? Math.Clamp(position.TotalSeconds, 0, duration.TotalSeconds)
+                : Math.Max(0, position.TotalSeconds);
+
+            player.PlaybackSession.Position = TimeSpan.FromSeconds(targetSeconds);
+            EmitPlaybackPosition();
         }
 
         /// <summary>切换静音状态。</summary>
@@ -430,6 +501,8 @@ namespace LivePhotoBox.Controls
             {
                 player.PlaybackSession.Position = TimeSpan.Zero;
                 player.Play();
+                StartPlaybackSyncTimer();
+                PlaybackStateChanged?.Invoke(true);
             }
 
             // 等第一帧渲染完成
@@ -449,6 +522,14 @@ namespace LivePhotoBox.Controls
         /// </summary>
         public void ShowDirect()
         {
+            ShowDirectAt(TimeSpan.Zero, autoPlay: true);
+        }
+
+        /// <summary>
+        /// 直接显示视频并定位到指定时间戳，可控制是否立即自动播放。
+        /// </summary>
+        public void ShowDirectAt(TimeSpan startPosition, bool autoPlay = true)
+        {
             _isClosing = false;
             // 不重置 Width/Height — FitPlayerToVideoAspect 已在 OnMediaOpened 设好宽高比
             this.Visibility = Visibility.Visible;
@@ -458,8 +539,25 @@ namespace LivePhotoBox.Controls
             var player = VideoPlayer.MediaPlayer;
             if (player != null)
             {
-                player.PlaybackSession.Position = TimeSpan.Zero;
-                player.Play();
+                var duration = player.PlaybackSession.NaturalDuration;
+                double clampedSeconds = duration.TotalSeconds > 0
+                    ? Math.Clamp(startPosition.TotalSeconds, 0, duration.TotalSeconds)
+                    : Math.Max(0, startPosition.TotalSeconds);
+                player.PlaybackSession.Position = TimeSpan.FromSeconds(clampedSeconds);
+
+                if (autoPlay)
+                {
+                    player.Play();
+                    StartPlaybackSyncTimer();
+                    PlaybackStateChanged?.Invoke(true);
+                }
+                else
+                {
+                    player.Pause();
+                    StopPlaybackSyncTimer();
+                    PlaybackStateChanged?.Invoke(false);
+                }
+                EmitPlaybackPosition();
             }
         }
 
@@ -469,9 +567,10 @@ namespace LivePhotoBox.Controls
             if (_isClosing) return;
             _isClosing = true;
 
-            // 重置传输栏状态，确保下次打开时 DP 回调能触发定时器重启
+            // 重置传输栏与播放头同步定时器
             ShowTransportControls = false;
             StopTransportTimer();
+            StopPlaybackSyncTimer();
 
             // 重置传输栏 UI 状态
             TimeText.Text = "00:00";
@@ -492,6 +591,7 @@ namespace LivePhotoBox.Controls
             this.Visibility = Visibility.Collapsed;
 
             _isClosing = false;
+            PlaybackStateChanged?.Invoke(false);
 
             // 先通知外部（让它读取当前缩放值同步回照片）
             CloseRequested?.Invoke(this, EventArgs.Empty);
@@ -849,8 +949,52 @@ namespace LivePhotoBox.Controls
         {
             _ = _dispatcherQueue.TryEnqueue(DispatcherQueuePriority.Normal, () =>
             {
+                if (IsLoopingEnabled) return;
                 if (AutoCloseOnEnd) Close();
             });
+        }
+
+        private void OnPlaybackSessionStateChanged(MediaPlaybackSession sender, object args)
+        {
+            var state = sender.PlaybackState;
+            _ = _dispatcherQueue.TryEnqueue(DispatcherQueuePriority.Normal, () =>
+            {
+                if (_isClosing) return;
+
+                bool playing = state == MediaPlaybackState.Playing;
+                PlayPauseIcon.Glyph = playing ? "" : "";
+                if (playing)
+                    StartPlaybackSyncTimer();
+                else
+                    StopPlaybackSyncTimer();
+
+                EmitPlaybackPosition();
+                PlaybackStateChanged?.Invoke(playing);
+            });
+        }
+
+        private DispatcherQueueTimer? _playbackSyncTimer;
+        private void StartPlaybackSyncTimer()
+        {
+            if (_playbackSyncTimer != null) return;
+            _playbackSyncTimer = _dispatcherQueue.CreateTimer();
+            _playbackSyncTimer.Interval = TimeSpan.FromMilliseconds(40);
+            _playbackSyncTimer.Tick += (_, _) => EmitPlaybackPosition();
+            _playbackSyncTimer.Start();
+        }
+
+        private void StopPlaybackSyncTimer()
+        {
+            _playbackSyncTimer?.Stop();
+            _playbackSyncTimer = null;
+        }
+
+        private void EmitPlaybackPosition()
+        {
+            var player = VideoPlayer.MediaPlayer;
+            if (player == null) return;
+            var session = player.PlaybackSession;
+            PlaybackPositionChanged?.Invoke(session.Position, session.NaturalDuration);
         }
 
         private void OnMediaFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args)

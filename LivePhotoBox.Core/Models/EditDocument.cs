@@ -200,6 +200,20 @@ public sealed record EditDocument
     /// <summary>视频旋转角度（0, 90, 180, 270）</summary>
     public int RotationDegrees { get; init; }
 
+    /// <summary>主图是否包含 HDR GainMap</summary>
+    public bool HasGainMap { get; init; }
+
+    /// <summary>双文件或厂商实况配对标识（如 Apple ContentIdentifier / vivo ID）</summary>
+    public string? PairingIdentifier { get; init; }
+
+    /// <summary>探测到的视频总帧数（未知时为 0）</summary>
+    public int TotalFrames { get; init; }
+
+    /// <summary>动态视频或独立视频的时长（微秒）</summary>
+    public long DurationUs => DurationSeconds > 0
+        ? (long)Math.Round(DurationSeconds * 1_000_000.0)
+        : 0L;
+
     // ══════════════════════════════════════════════════════════════
     //  Edit State
     // ══════════════════════════════════════════════════════════════
@@ -232,7 +246,8 @@ public sealed record EditDocument
         uint width = 0,
         uint height = 0,
         ImageContainer container = ImageContainer.Unknown,
-        EditMetadataFacts? metadata = null)
+        EditMetadataFacts? metadata = null,
+        bool hasGainMap = false)
     {
         return new EditDocument
         {
@@ -246,6 +261,7 @@ public sealed record EditDocument
             Width = width,
             Height = height,
             ImageContainer = container,
+            HasGainMap = hasGainMap,
             Metadata = metadata ?? new()
         };
     }
@@ -310,7 +326,10 @@ public sealed record EditDocument
         bool hasAudio = false,
         EditKeyPhotoInfo? originalKeyPhoto = null,
         EditKeyPhotoInfo? currentKeyPhoto = null,
-        EditMetadataFacts? metadata = null)
+        EditMetadataFacts? metadata = null,
+        bool hasGainMap = false,
+        string? pairingIdentifier = null,
+        int totalFrames = 0)
     {
         return new EditDocument
         {
@@ -333,6 +352,9 @@ public sealed record EditDocument
             VideoContainer = videoContainer,
             VideoCodec = videoCodec,
             HasAudio = hasAudio,
+            HasGainMap = hasGainMap,
+            PairingIdentifier = pairingIdentifier,
+            TotalFrames = totalFrames,
             OriginalKeyPhoto = originalKeyPhoto,
             CurrentKeyPhoto = currentKeyPhoto ?? originalKeyPhoto,
             Metadata = metadata ?? new()

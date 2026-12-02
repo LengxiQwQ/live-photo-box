@@ -241,11 +241,77 @@ typedef int32_t(LPB_VIDEO_SIDECAR_CALL* lpb_video_sidecar_extract_frames_fn_v1)(
     void* frame_callback_context,
     lpb_video_sidecar_extract_frames_result_v1* result);
 
+typedef struct lpb_video_sidecar_edit_request_v1
+{
+    uint32_t struct_size;
+    uint32_t target_container;
+    uint32_t target_codec;
+    int32_t crf;
+    int32_t rotation_degrees;
+    uint32_t flip_horizontal;
+    uint32_t remove_audio;
+    uint32_t volume_percent;
+    uint32_t prefer_hardware;
+    uint32_t reserved;
+    int64_t trim_start_us;
+    int64_t trim_end_us;
+} lpb_video_sidecar_edit_request_v1;
+
+typedef struct lpb_video_sidecar_edit_result_v1
+{
+    uint32_t struct_size;
+    int32_t status;
+    int32_t library_error;
+    uint32_t output_width;
+    uint32_t output_height;
+    uint32_t has_audio;
+    uint32_t used_hardware;
+    uint32_t reserved;
+    uint64_t video_frames;
+    uint64_t duration_us;
+    char encoder_name[LPB_VIDEO_SIDECAR_ENCODER_CAPACITY];
+} lpb_video_sidecar_edit_result_v1;
+
+typedef int32_t(LPB_VIDEO_SIDECAR_CALL* lpb_video_sidecar_edit_fn_v1)(
+    const lpb_video_sidecar_edit_request_v1* request,
+    const lpb_video_sidecar_io_v1* io,
+    lpb_video_sidecar_edit_result_v1* result);
+
+enum lpb_video_frame_op_kind_v1
+{
+    LPB_VIDEO_FRAME_OP_DELETE = 1,
+    LPB_VIDEO_FRAME_OP_REPLACE_RGB = 2,
+    LPB_VIDEO_FRAME_OP_INSERT_RGB = 3,
+    LPB_VIDEO_FRAME_OP_FREEZE_COPY = 4
+};
+
+typedef struct lpb_video_sidecar_frame_op_v1
+{
+    uint32_t struct_size;
+    uint32_t kind;
+    int32_t frame_index;
+    uint32_t rgb_width;
+    uint32_t rgb_height;
+    uint32_t rgb_stride;
+    int64_t duration_us;
+    const uint8_t* rgb24_pixels;
+} lpb_video_sidecar_frame_op_v1;
+
+typedef int32_t(LPB_VIDEO_SIDECAR_CALL* lpb_video_sidecar_edit_frames_fn_v1)(
+    const lpb_video_sidecar_edit_request_v1* request,
+    const lpb_video_sidecar_frame_op_v1* ops,
+    uint32_t op_count,
+    const lpb_video_sidecar_io_v1* io,
+    lpb_video_sidecar_edit_result_v1* result);
+
 #ifdef __cplusplus
 static_assert(offsetof(lpb_video_sidecar_abi_info_v1, library_version) == 48U);
 static_assert(sizeof(lpb_video_sidecar_hardware_info_v1) == 32U);
 static_assert(sizeof(lpb_video_sidecar_extract_frames_request_v1) == 40U);
 static_assert(sizeof(lpb_video_sidecar_extract_frames_result_v1) == 56U);
+static_assert(sizeof(lpb_video_sidecar_edit_request_v1) == 56U);
+static_assert(sizeof(lpb_video_sidecar_edit_result_v1) == 80U);
+static_assert(sizeof(lpb_video_sidecar_frame_op_v1) == 40U);
 static_assert(offsetof(lpb_video_sidecar_request_v1, crf) == 12U);
 static_assert(sizeof(lpb_video_sidecar_request_v1) == 52U);
 static_assert(offsetof(lpb_video_sidecar_result_v1, video_frames) == 32U);

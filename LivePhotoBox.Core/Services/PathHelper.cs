@@ -86,6 +86,57 @@ namespace LivePhotoBox.Services
             return Path.Combine(targetDir, $"{nameWithoutExt} ({Guid.NewGuid():N}){ext}");
         }
 
+        /// <summary>
+        /// 在目标目录中查找一个当前不冲突的文件路径（仅检查文件存在性，不创建 0 字节占位文件）。
+        /// 若提供 <paramref name="companionExtension"/>（如双文件实况的 ".mov" / ".mp4"），
+        /// 则会同时确保同主干名的伴随文件也不与现有文件冲突。
+        /// </summary>
+        public static string FindAvailableFilePath(
+            string directory,
+            string fileName,
+            string? relativeSubDirectory = null,
+            string? companionExtension = null)
+        {
+            string targetDir = directory;
+            if (!string.IsNullOrEmpty(relativeSubDirectory))
+            {
+                targetDir = Path.Combine(directory, relativeSubDirectory);
+                Directory.CreateDirectory(targetDir);
+            }
+
+            string? normalizedCompanionExt = string.IsNullOrWhiteSpace(companionExtension)
+                ? null
+                : (companionExtension.StartsWith('.') ? companionExtension : "." + companionExtension);
+
+            bool IsAvailable(string candidatePath)
+            {
+                if (File.Exists(candidatePath))
+                    return false;
+                if (normalizedCompanionExt != null &&
+                    File.Exists(Path.ChangeExtension(candidatePath, normalizedCompanionExt)))
+                {
+                    return false;
+                }
+                return true;
+            }
+
+            string path = Path.Combine(targetDir, fileName);
+            if (IsAvailable(path))
+                return path;
+
+            string nameWithoutExt = Path.GetFileNameWithoutExtension(fileName);
+            string ext = Path.GetExtension(fileName);
+
+            for (int i = 2; i < 999; i++)
+            {
+                path = Path.Combine(targetDir, $"{nameWithoutExt} ({i}){ext}");
+                if (IsAvailable(path))
+                    return path;
+            }
+
+            return Path.Combine(targetDir, $"{nameWithoutExt} ({Guid.NewGuid():N}){ext}");
+        }
+
         // 原子性尝试预留一个文件路径。
         // FileMode.CreateNew 在文件已存在时抛出 IOException，不存在则创建空文件。
         // 这是操作系统级别的原子操作，不存在 TOCTOU 竞态。

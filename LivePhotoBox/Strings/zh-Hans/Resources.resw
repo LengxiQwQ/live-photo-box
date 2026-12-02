@@ -4778,4 +4778,112 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
   <data name="EditPage_ExportCleanupWarning" xml:space="preserve"><value>导出有清理限制</value></data>
   <data name="Queue_Filter_Issues.Text" xml:space="preserve"><value>隔离和失败</value></data>
   <data name="Queue_ViewIssues.Content" xml:space="preserve"><value>查看隔离和失败</value></data>
+  <data name="EditPage_DraftPendingCount" xml:space="preserve"><value>{0} 项待保存</value></data>
+  <data name="EditPage_EncodingReencodeGpu" xml:space="preserve"><value>视频轨将重新编码（GPU 加速）</value></data>
+  <data name="EditPage_EncodingRemuxCopy" xml:space="preserve"><value>视频轨无损直通（Remux Copy）</value></data>
+  <data name="EditPage_CoverReplacedStatus" xml:space="preserve"><value>已替换：{0}</value></data>
+  <data name="EditPage_CoverDraftFrameStatus" xml:space="preserve"><value>草稿封面：第 {0} 帧</value></data>
+  <data name="EditPage_CoverOriginalStillStatus" xml:space="preserve"><value>原静态主图 · 未更换</value></data>
+  <data name="EditPage_VideoReplacedStatus" xml:space="preserve"><value>已替换：{0}</value></data>
+  <data name="EditPage_VideoUnchangedStatus" xml:space="preserve"><value>当前视频：未更换</value></data>
+  <data name="EditPage_BadgeHdrGainMap" xml:space="preserve"><value>HDR GainMap</value></data>
+  <data name="EditPage_BadgeSdr" xml:space="preserve"><value>标准 SDR</value></data>
+  <data name="EditPage_BadgeHasAudio" xml:space="preserve"><value>含音轨</value></data>
+  <data name="EditPage_BadgeNoAudio" xml:space="preserve"><value>无音轨</value></data>
+  <data name="EditPage_PairingDualUuid" xml:space="preserve"><value>配对 UUID：{0}</value></data>
+  <data name="EditPage_PairingDualFile" xml:space="preserve"><value>形态：双文件配对</value></data>
+  <data name="EditPage_PairingSingleEmbedded" xml:space="preserve"><value>形态：单文件内嵌视频</value></data>
+  <data name="EditPage_TargetProtocolKeep" xml:space="preserve"><value>保持原协议</value></data>
+  <data name="EditPage_TargetFormatKeep" xml:space="preserve"><value>跟随源格式</value></data>
+  <data name="EditPage_DraftPillCoverFrame" xml:space="preserve"><value>新封面 #{0}</value></data>
+  <data name="EditPage_DraftPillReplacedCover" xml:space="preserve"><value>已替换封面</value></data>
+  <data name="EditPage_DraftPillExternalCover" xml:space="preserve"><value>外部改封面</value></data>
+  <data name="EditPage_DraftPillReplacedVideo" xml:space="preserve"><value>已替换视频</value></data>
+  <data name="EditPage_DraftPillExternalVideo" xml:space="preserve"><value>外部改视频</value></data>
+  <data name="EditPage_DraftPillProtocol" xml:space="preserve"><value>目标协议</value></data>
+  <data name="EditPage_DraftPillFormat" xml:space="preserve"><value>封装格式</value></data>
+  <data name="EditPage_DraftPillRotation" xml:space="preserve"><value>旋转 {0}°</value></data>
+  <data name="EditPage_DraftPillFlipH" xml:space="preserve"><value>水平翻转</value></data>
+  <data name="EditPage_DraftPillTrim" xml:space="preserve"><value>裁剪片段</value></data>
+  <data name="EditPage_DraftPillMuteAudio" xml:space="preserve"><value>移除音轨</value></data>
+  <data name="EditPage_DraftPillVolume" xml:space="preserve"><value>音量 {0}%</value></data>
+  <data name="EditPage_DraftPillStripGps" xml:space="preserve"><value>抹除 GPS</value></data>
+  <data name="EditPage_DraftPillStripCamera" xml:space="preserve"><value>抹除型号</value></data>
+  <data name="EditPage_DraftPillDateTime" xml:space="preserve"><value>修改拍摄时间</value></data>
+  <data name="EditPage_QueueToggleLabel.Text" xml:space="preserve"><value>目录队列</value></data>
+  <data name="EditPage_ToggleQueueButton.ToolTipService.ToolTip" xml:space="preserve"><value>展开或收起文件夹列表队列</value></data>
+  <data name="EditPage_ToggleInspector.Label" xml:space="preserve"><value>面板</value></data>
+  <data name="EditPage_ToggleInspector.ToolTipService.ToolTip" xml:space="preserve"><value>折叠或展开右侧面板（Ctrl+I）</value></data>
+  <data name="EditPage_InspectorMediaCardTitle.Text" xml:space="preserve"><value>媒体素材</value></data>
+  <data name="EditPage_InspectorMediaCardHint.Text" xml:space="preserve"><value>点击缩略图可替换</value></data>
+  <data name="EditPage_InspectorRestoreCover.Content" xml:space="preserve"><value>还原原封面</value></data>
+  <data name="EditPage_InspectorJumpOriginalBtn.Content" xml:space="preserve"><value>前往原始帧</value></data>
+  <data name="EditPage_InspectorOutputCardTitle.Text" xml:space="preserve"><value>输出与更改摘要</value></data>
+  <data name="EditPage_InspectorResetDraft.Content" xml:space="preserve"><value>重置全部</value></data>
+  <data name="EditPage_InspectorTargetProtocolLabel.Text" xml:space="preserve"><value>目标协议</value></data>
+  <data name="EditPage_InspectorTargetFormatLabel.Text" xml:space="preserve"><value>封装格式</value></data>
+  <data name="EditPage_InspectorHdrSdrNotice.Text" xml:space="preserve"><value>选用视频帧将生成 SDR 封面（原图 HDR 保留）</value></data>
+  <data name="EditPage_InspectorNoDraftHint.Text" xml:space="preserve"><value>当前暂无改动（可直接切换协议保存副本）</value></data>
+  <data name="EditPage_InspectorLocatePhotoLabel.Text" xml:space="preserve"><value>定位照片</value></data>
+  <data name="EditPage_InspectorLocateVideoLabel.Text" xml:space="preserve"><value>定位视频</value></data>
+  <data name="EditPage_CanvasBadgeComparingOriginal" xml:space="preserve"><value>正在对比原静态封面 · {0}</value></data>
+  <data name="EditPage_CanvasBadgePlaying" xml:space="preserve"><value>播放中 · {0} / {1}</value></data>
+  <data name="EditPage_CanvasBadgeReplacedCover" xml:space="preserve"><value>已替换封面 · {0}</value></data>
+  <data name="EditPage_CanvasBadgeOriginalStill" xml:space="preserve"><value>原静态主图 · {0}</value></data>
+  <data name="EditPage_CanvasBadgeVideoFrame" xml:space="preserve"><value>视频第 {0} 帧 · {1}</value></data>
+  <data name="EditPage_CanvasBadgeVideoFrameDiff" xml:space="preserve"><value>视频第 {0} 帧 · {1}（原主图 {2}）</value></data>
+  <data name="EditPage_CompareOriginalLabel.Text" xml:space="preserve"><value>对比原图</value></data>
+  <data name="EditPage_CompareOriginalBtn.ToolTipService.ToolTip" xml:space="preserve"><value>按住对比原始静态封面（快捷键 \）</value></data>
+  <data name="EditPage_TimelinePreviewMute.ToolTipService.ToolTip" xml:space="preserve"><value>试听静音开关（M，不影响导出音轨）</value></data>
+  <data name="EditPage_TimelineLoop.ToolTipService.ToolTip" xml:space="preserve"><value>循环播放开关</value></data>
+  <data name="EditPage_TimelineMarkerOriginalFmt" xml:space="preserve"><value>原 #{0}</value></data>
+  <data name="EditPage_TimelineMarkerCurrentFmt" xml:space="preserve"><value>封面 #{0}</value></data>
+  <data name="EditPage_TimelineOriginalCoverBtn.ToolTipService.ToolTip" xml:space="preserve"><value>点击跳转到原始静态封面帧（O）</value></data>
+  <data name="EditPage_TimelineCurrentCoverBtn.ToolTipService.ToolTip" xml:space="preserve"><value>点击跳转到当前封面帧（K）</value></data>
+  <data name="EditPage_DiagnosticTitle" xml:space="preserve"><value>检测到兼容性或方向问题</value></data>
+  <data name="EditPage_DiagnosticDefaultMessage" xml:space="preserve"><value>当前实况照片包含可导致部分设备显示异常的隐藏缩略图或方向标记。</value></data>
+  <data name="EditPage_DiagnosticRepairBtn.Content" xml:space="preserve"><value>导出修复副本</value></data>
+  <data name="EditPage_DiagnosticRepairedTitle" xml:space="preserve"><value>已导出修复副本</value></data>
+  <data name="EditPage_DiagnosticRepairedMessage" xml:space="preserve"><value>修复副本已安全保存至 {0}，原文件未修改。</value></data>
+  <data name="EditPage_DiagnosticRepairFailedTitle" xml:space="preserve"><value>快速修复失败</value></data>
+  <data name="EditPage_InspectorTransformTrimTitle.Text" xml:space="preserve"><value>画面与片段</value></data>
+  <data name="EditPage_TransformNone" xml:space="preserve"><value>未调整</value></data>
+  <data name="EditPage_TransformFlipLabel" xml:space="preserve"><value>水平镜像</value></data>
+  <data name="EditPage_RotateLeftBtn.ToolTipService.ToolTip" xml:space="preserve"><value>向左旋转 90°</value></data>
+  <data name="EditPage_RotateRightBtn.ToolTipService.ToolTip" xml:space="preserve"><value>向右旋转 90°</value></data>
+  <data name="EditPage_FlipHorizontalBtn.Content" xml:space="preserve"><value>镜像</value></data>
+  <data name="EditPage_ResetTransformBtn.Content" xml:space="preserve"><value>重置</value></data>
+  <data name="EditPage_TrimLabel.Text" xml:space="preserve"><value>视频片段</value></data>
+  <data name="EditPage_TrimSetStartBtn.Content" xml:space="preserve"><value>设为起点</value></data>
+  <data name="EditPage_TrimSetEndBtn.Content" xml:space="preserve"><value>设为终点</value></data>
+  <data name="EditPage_TrimResetBtn.Content" xml:space="preserve"><value>重置</value></data>
+  <data name="EditPage_EditCoverExternalBtn.Content" xml:space="preserve"><value>在其他应用中编辑</value></data>
+  <data name="EditPage_EditVideoExternalBtn.Content" xml:space="preserve"><value>在其他应用中编辑</value></data>
+  <data name="EditPage_InspectorRestoreVideo.Content" xml:space="preserve"><value>恢复原视频</value></data>
+  <data name="EditPage_ExternalEditWatching" xml:space="preserve"><value>外部编辑中 · 监听保存…</value></data>
+  <data name="EditPage_ExternalEditSyncedFmt" xml:space="preserve"><value>已回写第 {0} 次修改 · {1}</value></data>
+  <data name="EditPage_ExternalEditSyncNowBtn.Content" xml:space="preserve"><value>立即检查</value></data>
+  <data name="EditPage_ExternalEditStopBtn.Content" xml:space="preserve"><value>停止监听</value></data>
+  <data name="EditPage_ExternalEditFailedFmt" xml:space="preserve"><value>启动外部编辑失败：{0}</value></data>
+  <data name="EditPage_TimelineDeleteFrameText" xml:space="preserve"><value>删除帧</value></data>
+  <data name="EditPage_TimelineRestoreFrameText" xml:space="preserve"><value>恢复此帧</value></data>
+  <data name="EditPage_TimelineInsertFreezeFrame.Text" xml:space="preserve"><value>在后方插入当前定格帧 (+0.5s)</value></data>
+  <data name="EditPage_TimelineInsertExternalImage.Text" xml:space="preserve"><value>在后方插入外部图片 (+0.5s)…</value></data>
+  <data name="EditPage_TimelineClearInsertedFrames.Text" xml:space="preserve"><value>清除此帧后的插入帧</value></data>
+  <data name="EditPage_TimelineEditFrameExternal.Text" xml:space="preserve"><value>在外部应用中编辑当前帧…</value></data>
+  <data name="EditPage_TimelineRevertFrameExternal.Text" xml:space="preserve"><value>撤销当前帧的外部修改</value></data>
+  <data name="EditPage_TimelineContextSetCover" xml:space="preserve"><value>设为封面</value></data>
+  <data name="EditPage_TimelineContextInsertFreeze" xml:space="preserve"><value>在后方插入定格帧 (+0.5s)</value></data>
+  <data name="EditPage_TimelineContextInsertExternal" xml:space="preserve"><value>在后方插入外部图片 (+0.5s)…</value></data>
+  <data name="EditPage_TimelineContextClearInserted" xml:space="preserve"><value>清除此帧后的插入帧 ({0})</value></data>
+  <data name="EditPage_TimelineContextEditExternal" xml:space="preserve"><value>在外部应用中编辑此帧…</value></data>
+  <data name="EditPage_TimelineContextRevertExternal" xml:space="preserve"><value>撤销此帧的外部修改</value></data>
+  <data name="EditPage_ExternalEditFrameWatchingFmt" xml:space="preserve"><value>第 {0} 帧外部编辑中 · 监听保存…</value></data>
+  <data name="EditPage_ExternalEditFrameSyncedFmt" xml:space="preserve"><value>第 {0} 帧已回写第 {1} 次修改 · {2}</value></data>
+  <data name="EditPage_DraftPillDeletedFramesFmt" xml:space="preserve"><value>删帧 ×{0}</value></data>
+  <data name="EditPage_DraftPillInsertedFramesFmt" xml:space="preserve"><value>插帧 ×{0}</value></data>
+  <data name="EditPage_DraftPillExternalFramesFmt" xml:space="preserve"><value>单帧修改 ×{0}</value></data>
+  <data name="EditPage_SaveCopyInProgress" xml:space="preserve"><value>正在保存副本…</value></data>
+  <data name="EditPage_SaveCopyComplete" xml:space="preserve"><value>副本已保存</value></data>
+  <data name="EditPage_SaveCopyFailed" xml:space="preserve"><value>保存副本失败</value></data>
 </root>

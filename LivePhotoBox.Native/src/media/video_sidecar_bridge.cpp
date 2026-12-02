@@ -407,4 +407,131 @@ video_sidecar_extract_frames_bridge_result run_video_sidecar_extract_frames(
     return outcome;
 }
 
+video_sidecar_edit_bridge_result run_video_sidecar_edit(
+    lpb_context* context,
+    const lpb::random_access_reader& input,
+    windows_owned_output& output,
+    const lpb_video_sidecar_edit_request_v1& request) noexcept
+{
+    video_sidecar_edit_bridge_result outcome{};
+    if (context == nullptr || input.length == 0U || input.read_at == nullptr ||
+        output.path().empty() || request.struct_size < sizeof(lpb_video_sidecar_edit_request_v1))
+    {
+        outcome.native_result = LPB_RESULT_INVALID_ARGUMENT;
+        static_cast<void>(_snprintf_s(outcome.reason.data(), outcome.reason.size(), _TRUNCATE,
+            "Invalid video edit request."));
+        return outcome;
+    }
+
+    VideoSidecarModule sidecar;
+    if (!sidecar.load() || sidecar.edit() == nullptr)
+    {
+        outcome.native_result = LPB_RESULT_INTERNAL_ERROR;
+        static_cast<void>(_snprintf_s(outcome.reason.data(), outcome.reason.size(), _TRUNCATE,
+            "BackendUnavailable: %s", sidecar.failure_reason()));
+        return outcome;
+    }
+
+    callback_state state{context, &input, &output, 0U, 0U};
+    lpb_video_sidecar_io_v1 io{};
+    io.struct_size = sizeof(io);
+    io.input_context = &state;
+    io.input_read = input_read;
+    io.input_seek = input_seek;
+    io.input_size = input_size;
+    io.output_context = &state;
+    io.output_write = output_write;
+    io.output_seek = output_seek;
+    io.output_size = output_size;
+    io.is_cancelled = is_cancelled;
+    io.cancellation_context = &state;
+
+    outcome.sidecar_result.struct_size = sizeof(outcome.sidecar_result);
+    const int32_t status = sidecar.edit()(&request, &io, &outcome.sidecar_result);
+    if (lpb_context_check_cancelled(context) == LPB_RESULT_CANCELLED ||
+        status == LPB_VIDEO_SIDECAR_CANCELLED)
+    {
+        outcome.native_result = LPB_RESULT_CANCELLED;
+        static_cast<void>(_snprintf_s(outcome.reason.data(), outcome.reason.size(), _TRUNCATE,
+            "Video edit operation was cancelled."));
+        return outcome;
+    }
+    if (status != outcome.sidecar_result.status || status != LPB_VIDEO_SIDECAR_OK)
+    {
+        outcome.native_result = map_status(status);
+        static_cast<void>(_snprintf_s(outcome.reason.data(), outcome.reason.size(), _TRUNCATE,
+            "Minimal-libav video edit failed (status=%d, library_error=%d).",
+            status, outcome.sidecar_result.library_error));
+        return outcome;
+    }
+
+    outcome.native_result = LPB_RESULT_OK;
+    return outcome;
+}
+
+video_sidecar_edit_bridge_result run_video_sidecar_edit_frames(
+    lpb_context* context,
+    const lpb::random_access_reader& input,
+    windows_owned_output& output,
+    const lpb_video_sidecar_edit_request_v1& request,
+    const lpb_video_sidecar_frame_op_v1* ops,
+    uint32_t op_count) noexcept
+{
+    video_sidecar_edit_bridge_result outcome{};
+    if (context == nullptr || input.length == 0U || input.read_at == nullptr ||
+        output.path().empty() || request.struct_size < sizeof(lpb_video_sidecar_edit_request_v1) ||
+        (op_count > 0U && ops == nullptr))
+    {
+        outcome.native_result = LPB_RESULT_INVALID_ARGUMENT;
+        static_cast<void>(_snprintf_s(outcome.reason.data(), outcome.reason.size(), _TRUNCATE,
+            "Invalid frame-level video edit request."));
+        return outcome;
+    }
+
+    VideoSidecarModule sidecar;
+    if (!sidecar.load() || sidecar.edit_frames() == nullptr)
+    {
+        outcome.native_result = LPB_RESULT_INTERNAL_ERROR;
+        static_cast<void>(_snprintf_s(outcome.reason.data(), outcome.reason.size(), _TRUNCATE,
+            "BackendUnavailable: %s", sidecar.failure_reason()));
+        return outcome;
+    }
+
+    callback_state state{context, &input, &output, 0U, 0U};
+    lpb_video_sidecar_io_v1 io{};
+    io.struct_size = sizeof(io);
+    io.input_context = &state;
+    io.input_read = input_read;
+    io.input_seek = input_seek;
+    io.input_size = input_size;
+    io.output_context = &state;
+    io.output_write = output_write;
+    io.output_seek = output_seek;
+    io.output_size = output_size;
+    io.is_cancelled = is_cancelled;
+    io.cancellation_context = &state;
+
+    outcome.sidecar_result.struct_size = sizeof(outcome.sidecar_result);
+    const int32_t status = sidecar.edit_frames()(&request, ops, op_count, &io, &outcome.sidecar_result);
+    if (lpb_context_check_cancelled(context) == LPB_RESULT_CANCELLED ||
+        status == LPB_VIDEO_SIDECAR_CANCELLED)
+    {
+        outcome.native_result = LPB_RESULT_CANCELLED;
+        static_cast<void>(_snprintf_s(outcome.reason.data(), outcome.reason.size(), _TRUNCATE,
+            "Frame-level video edit operation was cancelled."));
+        return outcome;
+    }
+    if (status != outcome.sidecar_result.status || status != LPB_VIDEO_SIDECAR_OK)
+    {
+        outcome.native_result = map_status(status);
+        static_cast<void>(_snprintf_s(outcome.reason.data(), outcome.reason.size(), _TRUNCATE,
+            "Minimal-libav frame edit failed (status=%d, library_error=%d).",
+            status, outcome.sidecar_result.library_error));
+        return outcome;
+    }
+
+    outcome.native_result = LPB_RESULT_OK;
+    return outcome;
+}
+
 } // namespace lpb::media

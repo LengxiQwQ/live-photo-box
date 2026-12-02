@@ -32,9 +32,12 @@ namespace LivePhotoBox.Models
         /// <summary>时间戳显示文本，如 "0:00.033"</summary>
         public string TimestampDisplay => Timestamp.ToString(@"s\.fff");
 
-        /// <summary>是否为静态照片帧（非视频帧），显示星标而非数字</summary>
+        /// <summary>是否为当前草稿/文档的封面帧（显示星标）</summary>
         [ObservableProperty]
         private bool _isStillPhoto;
+
+        /// <summary>是否为打开文件时原本对应静态封面的帧索引</summary>
+        public bool IsSourceStillFrame { get; set; }
 
         /// <summary>是否为原始封面帧（换封面之前的旧高清大图位置），显示 🖼 标记。OPPO/VIVO 均支持</summary>
         [ObservableProperty]
@@ -76,9 +79,28 @@ namespace LivePhotoBox.Models
         [ObservableProperty]
         private ImageSource? _thumbnail;
 
+        partial void OnThumbnailChanged(ImageSource? value)
+        {
+            OnPropertyChanged(nameof(DisplayThumbnail));
+            OnPropertyChanged(nameof(ThumbnailPlaceholderVisibility));
+        }
+
+        /// <summary>单帧外部编辑后覆盖显示的缩略图</summary>
+        [ObservableProperty]
+        private ImageSource? _editedThumbnail;
+
+        partial void OnEditedThumbnailChanged(ImageSource? value)
+        {
+            OnPropertyChanged(nameof(DisplayThumbnail));
+            OnPropertyChanged(nameof(ThumbnailPlaceholderVisibility));
+        }
+
+        /// <summary>最终渲染到时间轴卡片上的缩略图（优先展示外部编辑后的图像）</summary>
+        public ImageSource? DisplayThumbnail => EditedThumbnail ?? Thumbnail;
+
         /// <summary>缩略图加载中显示 FontIcon 占位，加载完成后隐藏</summary>
         public Visibility ThumbnailPlaceholderVisibility =>
-            Thumbnail == null ? Visibility.Visible : Visibility.Collapsed;
+            DisplayThumbnail == null ? Visibility.Visible : Visibility.Collapsed;
 
         /// <summary>
         /// 是否为当前选中帧。
@@ -87,5 +109,56 @@ namespace LivePhotoBox.Models
         /// </summary>
         [ObservableProperty]
         private bool _isSelected;
+
+        /// <summary>是否处于裁切区间之外（时间轴缩略图半透明淡出提示）</summary>
+        [ObservableProperty]
+        private bool _isTrimmedOut;
+
+        partial void OnIsTrimmedOutChanged(bool value)
+        {
+            OnPropertyChanged(nameof(FrameOpacity));
+        }
+
+        /// <summary>是否在草稿中标记为删除</summary>
+        [ObservableProperty]
+        private bool _isMarkedDeleted;
+
+        partial void OnIsMarkedDeletedChanged(bool value)
+        {
+            OnPropertyChanged(nameof(FrameOpacity));
+            OnPropertyChanged(nameof(DeletedOverlayVisibility));
+        }
+
+        /// <summary>是否在草稿中经过单帧外部编辑</summary>
+        [ObservableProperty]
+        private bool _isExternallyEditedFrame;
+
+        partial void OnIsExternallyEditedFrameChanged(bool value)
+        {
+            OnPropertyChanged(nameof(EditedBadgeVisibility));
+        }
+
+        /// <summary>该帧之后插入的定格/外部图片帧数量</summary>
+        [ObservableProperty]
+        private int _insertedAfterCount;
+
+        partial void OnInsertedAfterCountChanged(int value)
+        {
+            OnPropertyChanged(nameof(InsertedBadgeVisibility));
+            OnPropertyChanged(nameof(InsertedBadgeText));
+        }
+
+        public double FrameOpacity => (IsTrimmedOut || IsMarkedDeleted) ? 0.35 : 1.0;
+
+        public Visibility DeletedOverlayVisibility =>
+            IsMarkedDeleted ? Visibility.Visible : Visibility.Collapsed;
+
+        public Visibility EditedBadgeVisibility =>
+            IsExternallyEditedFrame ? Visibility.Visible : Visibility.Collapsed;
+
+        public Visibility InsertedBadgeVisibility =>
+            InsertedAfterCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        public string InsertedBadgeText => $"+{InsertedAfterCount}";
     }
 }

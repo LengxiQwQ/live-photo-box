@@ -64,9 +64,9 @@ namespace LivePhotoBox.Views
         // 监听系统强调色变化
         private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
 
-        // ── 左侧面板折叠状态 ──
-        // EditPage 现在使用全宽编辑工作区；资源浏览基础设施保留在隐藏节点中。
+        // ── 左侧面板与右侧面板折叠状态 ──
         private bool _isLeftPanelCollapsed = true;
+        private bool _isInspectorCollapsed;
         private bool _isTimelineModeReady;
         private const double LeftPanelCollapsedWidth = 0;
 
@@ -94,6 +94,16 @@ namespace LivePhotoBox.Views
         private double _sharedZoomScale = 1.0;
         private double _sharedPanX = 0.5;
         private double _sharedPanY = 0.5;
+
+        // ── 第 2 步：时间轴播放同步、Scrubber 与按住对比状态 ──
+        private bool _isUpdatingScrubberFromCode;
+        private bool _isSyncingTimelineFromPlayback;
+        private bool _isTimelinePlaybackActive;
+        private bool _isComparePointerHeld;
+        private bool _isCompareKeyHeld;
+        private TimeSpan _pendingStopSnapPosition;
+        private bool _hasPendingStopSnap;
+        private bool _suppressCloseResetSelection;
 
         // ── 拖拽分隔条（GridSplitter）──
         private const double _MinLeftWidth = 260;
@@ -331,8 +341,25 @@ namespace LivePhotoBox.Views
                 _sharedZoomScale = s;
                 UpdateZoomPercentDisplay();
             };
+            PureMediaViewer.PlaybackStateChanged += PureMediaViewer_PlaybackStateChanged;
+            PureMediaViewer.PlaybackPositionChanged += PureMediaViewer_PlaybackPositionChanged;
+            ViewModel.AudioWaveformUpdated += OnAudioWaveformUpdated;
+
+            CompareOriginalButton.AddHandler(
+                UIElement.PointerPressedEvent,
+                new PointerEventHandler(CompareOriginalButton_PointerPressed),
+                handledEventsToo: true);
+            CompareOriginalButton.AddHandler(
+                UIElement.PointerReleasedEvent,
+                new PointerEventHandler(CompareOriginalButton_PointerReleased),
+                handledEventsToo: true);
+            CompareOriginalButton.PointerCaptureLost += CompareOriginalButton_PointerCanceled;
+            CompareOriginalButton.PointerCanceled += CompareOriginalButton_PointerCanceled;
+
             FileItemListView.ContainerContentChanging += OnContainerContentChanging;
             ViewModel.PropertyChanged += ViewModel_PropertyChanged;
+            UpdateTimelineLoopVisual();
+            UpdateCanvasBadgeVisual();
         }
 
         private void ViewModel_PropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -341,6 +368,12 @@ namespace LivePhotoBox.Views
             {
                 DispatcherQueue.TryEnqueue(() =>
                 {
+                    ReleaseCompareHoldIfActive();
+                    _isTimelinePlaybackActive = false;
+                    _hasPendingStopSnap = false;
+                    ViewModel.IsTimelinePlaying = false;
+                    UpdateTimelinePlayButtonVisual();
+                    UpdateCanvasBadgeVisual();
                     if (ViewModel.CurrentDocument != null)
                     {
                         _sharedZoomScale = 1.0;
@@ -350,6 +383,67 @@ namespace LivePhotoBox.Views
                         ApplyInfoTabForSelectedFile();
                     }
                     _ = ApplyPreviewModeAsync();
+                    UpdateTimelineScrubberFromSelection();
+                    UpdateCoverMarkerPositions();
+                    RenderAudioWaveform();
+                    SyncExportVolumeSliderFromViewModel();
+                    UpdateTrimOverlayVisuals();
+                });
+            }
+            else if (e.PropertyName is nameof(EditViewModel.SelectedTimelineFrame)
+                     or nameof(EditViewModel.SelectedTimelineFrameIndex)
+                     or nameof(EditViewModel.HasTimelineFrames))
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    UpdateTimelineScrubberFromSelection();
+                    UpdateCoverMarkerPositions();
+                    RenderAudioWaveform();
+                    UpdateCanvasBadgeVisual();
+                    UpdateTrimOverlayVisuals();
+                });
+            }
+            else if (e.PropertyName is nameof(EditViewModel.CurrentCoverFrameIndex)
+                     or nameof(EditViewModel.OriginalCoverFrameIndex)
+                     or nameof(EditViewModel.ShowCurrentCoverMarker)
+                     or nameof(EditViewModel.ShowOriginalCoverMarker))
+            {
+                DispatcherQueue.TryEnqueue(UpdateCoverMarkerPositions);
+            }
+            else if (e.PropertyName is nameof(EditViewModel.IsLoopPlaybackEnabled))
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    UpdateTimelineLoopVisual();
+                    if (_isTimelinePlaybackActive && !ViewModel.IsSelectedFileVideo)
+                    {
+                        bool loop = ViewModel.IsLoopPlaybackEnabled;
+                        PureMediaViewer.IsLoopingEnabled = loop;
+                        PureMediaViewer.AutoCloseOnEnd = !loop;
+                    }
+                });
+            }
+            else if (e.PropertyName is nameof(EditViewModel.IsTimelinePlaying)
+                     or nameof(EditViewModel.IsComparingOriginalCover)
+                     or nameof(EditViewModel.IsCanvasResolutionDiffActive))
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    UpdateTimelinePlayButtonVisual();
+                    UpdateCanvasBadgeVisual();
+                });
+            }
+            else if (e.PropertyName is nameof(EditViewModel.CurrentDraft)
+                     or nameof(EditViewModel.DraftVolumePercent)
+                     or nameof(EditViewModel.EffectiveTrimStartUs)
+                     or nameof(EditViewModel.EffectiveTrimEndUs)
+                     or nameof(EditViewModel.TotalDurationUs)
+                     or nameof(EditViewModel.CanEditTrim))
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    SyncExportVolumeSliderFromViewModel();
+                    UpdateTrimOverlayVisuals();
                 });
             }
         }
@@ -401,54 +495,92 @@ namespace LivePhotoBox.Views
         //  左侧面板折叠 / 展开（与分隔条比例联动）
         // ════════════════════════════════════════════════════════════
 
-        private void CollapsePanelButton_Click(object sender, RoutedEventArgs e)
+        private void ToggleQueueButton_Click(object sender, RoutedEventArgs e)
         {
-            _isLeftPanelCollapsed = !_isLeftPanelCollapsed;
+            SetLeftQueueDrawerOpen(_isLeftPanelCollapsed);
+        }
 
-            // 隐藏/显示控件区
-            var collapsed = _isLeftPanelCollapsed ? Visibility.Collapsed : Visibility.Visible;
-            PanelControlsArea.Visibility = collapsed;
-            FileCountText.Visibility = collapsed;
-            PanelTitleText.Visibility = _isLeftPanelCollapsed
-                ? Visibility.Collapsed : Visibility.Visible;
+        private void SetLeftQueueDrawerOpen(bool open)
+        {
+            _isLeftPanelCollapsed = !open;
 
-            // 切换箭头图标
-            CollapseButtonIcon.Glyph = _isLeftPanelCollapsed ? "" : "";
-            ToolTipService.SetToolTip(CollapsePanelButton,
-                _isLeftPanelCollapsed ? "展开面板" : "折叠面板");
+            var vis = open ? Visibility.Visible : Visibility.Collapsed;
+            LeftPanelBorder.Visibility = vis;
+            PanelControlsArea.Visibility = vis;
+            FileCountText.Visibility = vis;
+            PanelTitleText.Visibility = vis;
 
-            // 折叠时缩小 ListView 右侧留白 + 隐藏文字面板
-            FileItemListView.Padding = new Thickness(
-                0, 0, _isLeftPanelCollapsed ? 4 : 14, 0);
-            var textVis = _isLeftPanelCollapsed ? Visibility.Collapsed : Visibility.Visible;
+            CollapseButtonIcon.Glyph = open ? "\uE76C" : "\uE76B";
+            ToolTipService.SetToolTip(CollapsePanelButton, open ? "折叠面板" : "展开面板");
+
+            FileItemListView.Padding = new Thickness(0, 0, open ? 14 : 4, 0);
             foreach (var item in FileItemListView.Items)
             {
                 if (FileItemListView.ContainerFromItem(item) is ListViewItem c)
                 {
                     var card = FindVisualChild<Border>(c);
                     if (card != null)
-                        SetTextPanelVisible(card, textVis);
+                        SetTextPanelVisible(card, vis);
                 }
             }
 
-            // 折叠 → 分隔条降级为固定 2px 纯间距；展开 → 恢复 star 比例
-            if (_isLeftPanelCollapsed)
+            if (open)
             {
-                LeftPanelColumn.Width = new GridLength(LeftPanelCollapsedWidth);
-                PanelSpacerColumn.Width = new GridLength(2);
-                GridSplitterBar.Visibility = Visibility.Collapsed;
+                Grid.SetColumn(RightPanelBorder, 2);
+                Grid.SetColumnSpan(RightPanelBorder, 1);
+                PanelSpacerColumn.Width = new GridLength(6);
+                GridSplitterBar.Visibility = Visibility.Visible;
+                RestoreLeftPanelWidth();
             }
             else
             {
-                RestoreLeftPanelWidth();
+                Grid.SetColumn(RightPanelBorder, 0);
+                Grid.SetColumnSpan(RightPanelBorder, 3);
+                LeftPanelColumn.Width = new GridLength(LeftPanelCollapsedWidth);
+                PanelSpacerColumn.Width = new GridLength(0);
+                GridSplitterBar.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private void CollapsePanelButton_Click(object sender, RoutedEventArgs e)
+        {
+            SetLeftQueueDrawerOpen(_isLeftPanelCollapsed);
+        }
+
+        private void ToggleInspectorButton_Click(object sender, RoutedEventArgs e)
+        {
+            _isInspectorCollapsed = !_isInspectorCollapsed;
+            if (!_isPreviewMaximized)
+            {
+                ApplyInspectorVisibilityState();
+            }
+        }
+
+        private void ApplyInspectorVisibilityState()
+        {
+            if (_isPreviewMaximized || _isInspectorCollapsed)
+            {
+                InspectorBorder.Visibility = Visibility.Collapsed;
+                InspectorColumn.Width = new GridLength(0);
+                InspectorColumn.MinWidth = 0;
+                Grid.SetColumnSpan(PreviewBorder, 2);
+                PreviewBorder.Margin = _isPreviewMaximized
+                    ? new Thickness(0)
+                    : new Thickness(0, 0, 0, 2);
+            }
+            else
+            {
+                Grid.SetColumnSpan(PreviewBorder, 1);
+                InspectorColumn.Width = new GridLength(316);
+                InspectorColumn.MinWidth = 276;
+                InspectorBorder.Visibility = Visibility.Visible;
+                PreviewBorder.Margin = new Thickness(0, 0, 4, 2);
             }
         }
 
         // ════════════════════════════════════════════════════════════
         //  预览最大化：隐藏所有面板，只保留预览图
         // ════════════════════════════════════════════════════════════
-
-
 
         private void MaximizeButton_Click(object sender, RoutedEventArgs e)
         {
@@ -457,12 +589,8 @@ namespace LivePhotoBox.Views
             if (_isPreviewMaximized)
             {
                 // 隐藏时间轴与设置板，大图预览直接填满并放大
-                InspectorBorder.Visibility = Visibility.Collapsed;
                 UnifiedInfoPanel.Visibility = Visibility.Collapsed;
-                InspectorColumn.Width = new GridLength(0);
-                InspectorColumn.MinWidth = 0;
-                Grid.SetColumnSpan(PreviewBorder, 2);
-                PreviewBorder.Margin = new Thickness(0);
+                ApplyInspectorVisibilityState();
 
                 MaximizeButtonIcon.Glyph = "\uE73F";
                 ToolTipService.SetToolTip(MaximizeButton,
@@ -471,12 +599,8 @@ namespace LivePhotoBox.Views
             else
             {
                 // 恢复时间轴与设置板
-                Grid.SetColumnSpan(PreviewBorder, 1);
-                InspectorColumn.Width = new GridLength(300);
-                InspectorColumn.MinWidth = 260;
-                InspectorBorder.Visibility = Visibility.Visible;
                 UnifiedInfoPanel.Visibility = Visibility.Visible;
-                PreviewBorder.Margin = new Thickness(0, 0, 4, 2);
+                ApplyInspectorVisibilityState();
 
                 MaximizeButtonIcon.Glyph = "\uE740";
                 ToolTipService.SetToolTip(MaximizeButton,
@@ -914,6 +1038,12 @@ SyncLivePhotoBadgeVisibility();
         {
             if (_isApplyingPreviewMode) return;
 
+            bool wasTimelinePlayback = _isTimelinePlaybackActive;
+            _isTimelinePlaybackActive = false;
+            ViewModel.IsTimelinePlaying = false;
+            UpdateTimelinePlayButtonVisual();
+            UpdateCanvasBadgeVisual();
+
             // 从视频读取完整缩放+平移状态
             var videoState = PureMediaViewer.GetZoomPanState();
             _sharedZoomScale = videoState.scale;
@@ -925,8 +1055,26 @@ SyncLivePhotoBadgeVisibility();
 
             // 将完整状态同步回照片
             PhotoViewer.ApplyZoomPanState(_sharedZoomScale, _sharedPanX, _sharedPanY);
-SyncLivePhotoBadgeVisibility();
+            SyncLivePhotoBadgeVisibility();
             ZoomControlsPanel.ClearValue(StackPanel.VisibilityProperty);
+
+            if (wasTimelinePlayback && !ViewModel.IsSelectedFileVideo)
+            {
+                if (_hasPendingStopSnap)
+                {
+                    var snapPos = _pendingStopSnapPosition;
+                    _hasPendingStopSnap = false;
+                    ViewModel.SelectTimelineFrameFromPlaybackPause(snapPos);
+                }
+                else if (!_suppressCloseResetSelection)
+                {
+                    var fallbackFrame = ViewModel.SelectedTimelineFrame ?? ViewModel.TimelineFrames.FirstOrDefault();
+                    if (fallbackFrame != null)
+                        ViewModel.SelectTimelineFrameProgrammatically(fallbackFrame);
+                }
+            }
+            _hasPendingStopSnap = false;
+            _suppressCloseResetSelection = false;
         }
 
         /// <summary>
@@ -1036,10 +1184,16 @@ SyncLivePhotoBadgeVisibility();
             // 恢复上次保存的基础信息左右比例
             RestoreInfoRatio();
 
+            SyncExportVolumeSliderFromViewModel();
+            UpdateTrimOverlayVisuals();
+
             // 监听窗口最大化 ⇄ 还原切换，按模式恢复各自保存的比例
             var appWindow = App.MainWindow?.AppWindow;
             if (appWindow != null)
                 appWindow.Changed += AppWindow_Changed;
+
+            if (App.MainWindow != null)
+                App.MainWindow.Activated += MainWindow_Activated;
 
             // 根据模式初始化对应的时间轴
             if (ViewModel.IsClassicTimelineMode)
@@ -1056,6 +1210,10 @@ SyncLivePhotoBadgeVisibility();
 
         private void EditPage_Unloaded(object sender, RoutedEventArgs e)
         {
+            ReleaseCompareHoldIfActive();
+            if (_isTimelinePlaybackActive && PureMediaViewer.Visibility == Visibility.Visible)
+                PureMediaViewer.Close();
+
             _videoPreviewCts?.Cancel();
             _videoPreviewCts?.Dispose();
             _videoPreviewCts = null;
@@ -1064,6 +1222,28 @@ SyncLivePhotoBadgeVisibility();
             var appWindow = App.MainWindow?.AppWindow;
             if (appWindow != null)
                 appWindow.Changed -= AppWindow_Changed;
+
+            if (App.MainWindow != null)
+                App.MainWindow.Activated -= MainWindow_Activated;
+
+            ViewModel.CleanupExternalEditSessions();
+        }
+
+        private void MainWindow_Activated(object sender, WindowActivatedEventArgs args)
+        {
+            if (args.WindowActivationState == WindowActivationState.Deactivated)
+            {
+                ReleaseCompareHoldIfActive();
+            }
+            else
+            {
+                if (ViewModel.IsCoverExternalEditing)
+                    _ = ViewModel.SyncExternalCoverNowCommand.ExecuteAsync(null);
+                if (ViewModel.IsVideoExternalEditing)
+                    _ = ViewModel.SyncExternalVideoNowCommand.ExecuteAsync(null);
+                if (ViewModel.IsSingleFrameExternalEditing)
+                    _ = ViewModel.SyncExternalFrameNowCommand.ExecuteAsync(null);
+            }
         }
 
         // ═════════════════════════════════════════════════════════════════
@@ -1415,6 +1595,7 @@ SyncLivePhotoBadgeVisibility();
 
         private void TimelineCard_PointerPressed(object sender, PointerRoutedEventArgs e)
         {
+            StopTimelinePlaybackIfActive(snapToPlaybackPos: false);
             if (sender is Panel card)
             {
                 _pressedTimelineCard = card;
@@ -1533,6 +1714,7 @@ SyncLivePhotoBadgeVisibility();
         private void OnFilmstripPointerWheelChanged(object sender, PointerRoutedEventArgs e)
         {
             if (!ViewModel.IsFilmstripTimelineMode) return;
+            StopTimelinePlaybackIfActive(snapToPlaybackPos: false);
             // 初始自动滚动期间禁止用户手动滚时间轴，避免与自动定位冲突
             if (ViewModel.IsTimelineAutoScrolling) { e.Handled = true; return; }
 
@@ -1547,11 +1729,13 @@ SyncLivePhotoBadgeVisibility();
 
         private void FilmstripPrevButton_Click(object sender, RoutedEventArgs e)
         {
+            StopTimelinePlaybackIfActive(snapToPlaybackPos: false);
             ScrollTimelineBy(-1);
         }
 
         private void FilmstripNextButton_Click(object sender, RoutedEventArgs e)
         {
+            StopTimelinePlaybackIfActive(snapToPlaybackPos: false);
             ScrollTimelineBy(1);
         }
 
@@ -1610,6 +1794,7 @@ SyncLivePhotoBadgeVisibility();
         private void FilmstripScrollViewer_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
         {
             if (ViewModel.TimelineFrames.Count == 0) return;
+            if (_isSyncingTimelineFromPlayback) return;
             // 初始自动滚动期间跳过中间态事件，等停止后再同步
             if (ViewModel.IsTimelineAutoScrolling && e.IsIntermediate) return;
 
@@ -1805,6 +1990,9 @@ SyncLivePhotoBadgeVisibility();
 
         protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
         {
+            ReleaseCompareHoldIfActive();
+            if (_isTimelinePlaybackActive && PureMediaViewer.Visibility == Visibility.Visible)
+                PureMediaViewer.Close();
             _videoPreviewCts?.Cancel();
             _videoPreviewCts?.Dispose();
             _videoPreviewCts = null;
@@ -2323,6 +2511,7 @@ SyncLivePhotoBadgeVisibility();
         /// </summary>
         private void CloseFileButton_Click(object sender, RoutedEventArgs e)
         {
+            ReleaseCompareHoldIfActive();
             if (PureMediaViewer.Visibility == Visibility.Visible)
             {
                 PureMediaViewer.Close();
@@ -2337,6 +2526,7 @@ SyncLivePhotoBadgeVisibility();
         /// </summary>
         private void TimelinePreviousFrameButton_Click(object sender, RoutedEventArgs e)
         {
+            StopTimelinePlaybackIfActive(snapToPlaybackPos: false);
             ViewModel.NavigatePreviousFrame();
         }
 
@@ -2345,7 +2535,516 @@ SyncLivePhotoBadgeVisibility();
         /// </summary>
         private void TimelineNextFrameButton_Click(object sender, RoutedEventArgs e)
         {
+            StopTimelinePlaybackIfActive(snapToPlaybackPos: false);
             ViewModel.NavigateNextFrame();
+        }
+
+        // ════════════════════════════════════════════════════════════
+        //  第 2 步：时间轴中控播放联动 + 对比原图 + 动态标记 + 波形底纹
+        // ════════════════════════════════════════════════════════════
+
+        private void TimelinePlayButton_Click(object sender, RoutedEventArgs e)
+        {
+            _ = ToggleTimelinePlaybackAsync();
+        }
+
+        private void TimelineLoopButton_Click(object sender, RoutedEventArgs e)
+        {
+            ViewModel.IsLoopPlaybackEnabled = !ViewModel.IsLoopPlaybackEnabled;
+        }
+
+        private async Task ToggleTimelinePlaybackAsync()
+        {
+            if (ViewModel.IsSelectedFileVideo)
+            {
+                PureMediaViewer.TogglePlayback();
+                return;
+            }
+
+            if (!ViewModel.CanPlayLivePhoto)
+                return;
+
+            if (_isTimelinePlaybackActive || PureMediaViewer.Visibility == Visibility.Visible)
+            {
+                StopTimelinePlaybackIfActive(snapToPlaybackPos: true);
+                return;
+            }
+
+            ReleaseCompareHoldIfActive();
+
+            var videoPath = await ResolveVideoPathAsync();
+            if (string.IsNullOrWhiteSpace(videoPath) || !File.Exists(videoPath))
+                return;
+
+            try
+            {
+                var mediaSource = MediaSource.CreateFromUri(new Uri(videoPath));
+                bool loop = ViewModel.IsLoopPlaybackEnabled;
+
+                PureMediaViewer.IsLoopingEnabled = loop;
+                PureMediaViewer.AutoCloseOnEnd = !loop;
+                PureMediaViewer.ShowCloseButton = false;
+                PureMediaViewer.ShowTransportControls = false;
+                PureMediaViewer.ZoomEnabled = true;
+
+                var photoState = PhotoViewer.GetZoomPanState();
+                _sharedZoomScale = photoState.scale;
+                _sharedPanX = photoState.panX;
+                _sharedPanY = photoState.panY;
+
+                TimeSpan startPos = TimeSpan.Zero;
+                var selected = ViewModel.SelectedTimelineFrame;
+                if (selected != null && ViewModel.TimelineFrames.Count > 1)
+                {
+                    int idx = ViewModel.TimelineFrames.IndexOf(selected);
+                    if (idx > 0 && idx < ViewModel.TimelineFrames.Count - 1)
+                    {
+                        startPos = selected.Timestamp;
+                    }
+                }
+
+                if (ViewModel.HasTrimDraft)
+                {
+                    long startUs = startPos.Ticks / 10L;
+                    long trimStartUs = ViewModel.EffectiveTrimStartUs;
+                    long trimEndUs = ViewModel.EffectiveTrimEndUs;
+                    if (startUs < trimStartUs || startUs >= Math.Max(trimStartUs, trimEndUs - 50_000L))
+                    {
+                        startPos = TimeSpan.FromTicks(trimStartUs * 10L);
+                    }
+                }
+
+                PureMediaViewer.VideoSource = mediaSource;
+
+                var tcs = new TaskCompletionSource<bool>();
+                Action onOpened = null!;
+                onOpened = () =>
+                {
+                    PureMediaViewer.VideoOpened -= onOpened;
+                    PhotoViewer.Opacity = 0;
+                    _isTimelinePlaybackActive = true;
+                    _hasPendingStopSnap = false;
+                    PureMediaViewer.ShowDirectAt(startPos, autoPlay: true);
+                    PureMediaViewer.ApplyZoomPanState(_sharedZoomScale, _sharedPanX, _sharedPanY);
+                    tcs.TrySetResult(true);
+                };
+                PureMediaViewer.VideoOpened += onOpened;
+
+                await Task.WhenAny(tcs.Task, Task.Delay(3000));
+
+                if (PureMediaViewer.Visibility != Visibility.Visible)
+                {
+                    PureMediaViewer.VideoOpened -= onOpened;
+                    _isTimelinePlaybackActive = false;
+                    ViewModel.IsTimelinePlaying = false;
+                    PhotoViewer.Opacity = 1;
+                    SyncLivePhotoBadgeVisibility();
+                    ZoomControlsPanel.ClearValue(StackPanel.VisibilityProperty);
+                    return;
+                }
+
+                LivePhotoBadgeButton.Visibility = Visibility.Collapsed;
+                MuteButton.Visibility = Visibility.Collapsed;
+                ApplyMuteState();
+                ViewModel.IsTimelinePlaying = true;
+                UpdateTimelinePlayButtonVisual();
+                UpdateCanvasBadgeVisual();
+            }
+            catch (Exception ex)
+            {
+                LogService.Debug($"[EditPage] 时间轴播放失败: {ex.Message}", LogSource.UI);
+                _isTimelinePlaybackActive = false;
+                ViewModel.IsTimelinePlaying = false;
+                PhotoViewer.Opacity = 1;
+                SyncLivePhotoBadgeVisibility();
+                ZoomControlsPanel.ClearValue(StackPanel.VisibilityProperty);
+            }
+        }
+
+        private void StopTimelinePlaybackIfActive(bool snapToPlaybackPos)
+        {
+            if (!_isTimelinePlaybackActive && PureMediaViewer.Visibility != Visibility.Visible)
+                return;
+
+            if (ViewModel.IsSelectedFileVideo)
+                return;
+
+            if (snapToPlaybackPos)
+            {
+                _pendingStopSnapPosition = PureMediaViewer.CurrentPosition;
+                _hasPendingStopSnap = true;
+                _suppressCloseResetSelection = false;
+            }
+            else
+            {
+                _hasPendingStopSnap = false;
+                _suppressCloseResetSelection = true;
+            }
+
+            PureMediaViewer.Close();
+        }
+
+        private void TimelineOriginalCoverMarker_Click(object sender, RoutedEventArgs e)
+        {
+            StopTimelinePlaybackIfActive(snapToPlaybackPos: false);
+            TryExecuteEditCommand(ViewModel.GoToOriginalPhotoCommand);
+        }
+
+        private void TimelineCurrentCoverMarker_Click(object sender, RoutedEventArgs e)
+        {
+            StopTimelinePlaybackIfActive(snapToPlaybackPos: false);
+            TryExecuteEditCommand(ViewModel.GoToKeyPhotoCommand);
+        }
+
+        private void PureMediaViewer_PlaybackStateChanged(bool isPlaying)
+        {
+            if (_isApplyingPreviewMode || ViewModel.IsSelectedFileVideo)
+                return;
+
+            if (_isTimelinePlaybackActive)
+            {
+                ViewModel.IsTimelinePlaying = isPlaying;
+                UpdateTimelinePlayButtonVisual();
+                UpdateCanvasBadgeVisual();
+            }
+        }
+
+        private void PureMediaViewer_PlaybackPositionChanged(TimeSpan position, TimeSpan duration)
+        {
+            if (!_isTimelinePlaybackActive || ViewModel.IsSelectedFileVideo)
+                return;
+
+            if (ViewModel.HasTrimDraft && ViewModel.EffectiveTrimEndUs > ViewModel.EffectiveTrimStartUs)
+            {
+                long posUs = position.Ticks / 10L;
+                if (posUs >= ViewModel.EffectiveTrimEndUs)
+                {
+                    if (ViewModel.IsLoopPlaybackEnabled)
+                    {
+                        PureMediaViewer.SeekTo(TimeSpan.FromTicks(ViewModel.EffectiveTrimStartUs * 10L));
+                    }
+                    else
+                    {
+                        StopTimelinePlaybackIfActive(snapToPlaybackPos: true);
+                    }
+                    return;
+                }
+            }
+
+            ViewModel.UpdatePlaybackClock(position, duration);
+            int nearestIdx = ViewModel.FindNearestTimelineFrameIndex(position);
+            if (nearestIdx < 0 || nearestIdx >= ViewModel.TimelineFrames.Count)
+                return;
+
+            _isUpdatingScrubberFromCode = true;
+            try
+            {
+                TimelineScrubber.Value = nearestIdx;
+            }
+            finally
+            {
+                _isUpdatingScrubberFromCode = false;
+            }
+
+            _isSyncingTimelineFromPlayback = true;
+            try
+            {
+                var frame = ViewModel.TimelineFrames[nearestIdx];
+                if (ViewModel.IsClassicTimelineMode)
+                {
+                    if (!ReferenceEquals(TimelineListView.SelectedItem, frame))
+                    {
+                        TimelineListView.SelectedItem = frame;
+                        TimelineListView.ScrollIntoView(frame);
+                    }
+                }
+                else if (ViewModel.IsFilmstripTimelineMode && nearestIdx != _filmstripCurrentFrameIndex)
+                {
+                    _filmstripCurrentFrameIndex = nearestIdx;
+                    double targetOffset = nearestIdx * FilmstripItemStep;
+                    _targetScrollOffset = targetOffset;
+                    if (FilmstripScrollViewer.ScrollableWidth > 0)
+                    {
+                        double clamped = Math.Clamp(targetOffset, 0, FilmstripScrollViewer.ScrollableWidth);
+                        FilmstripScrollViewer.ChangeView(clamped, null, null, disableAnimation: true);
+                    }
+                }
+            }
+            finally
+            {
+                _isSyncingTimelineFromPlayback = false;
+            }
+        }
+
+        private void UpdateTimelinePlayButtonVisual()
+        {
+            if (TimelinePlayIcon == null) return;
+            bool playing = ViewModel.IsTimelinePlaying;
+            TimelinePlayIcon.Glyph = playing ? "\uE769" : "\uE768";
+            TimelinePlayIcon.Margin = playing ? new Thickness(0) : new Thickness(1, 0, 0, 0);
+            if (TimelinePlayButton != null)
+            {
+                TimelinePlayButton.BorderBrush = playing
+                    ? _selectedBorder
+                    : (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"];
+            }
+        }
+
+        private void UpdateTimelineLoopVisual()
+        {
+            if (TimelineLoopIcon == null || TimelineLoopButton == null) return;
+            bool loop = ViewModel.IsLoopPlaybackEnabled;
+            TimelineLoopIcon.Foreground = loop
+                ? (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"]
+                : (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+            TimelineLoopButton.BorderBrush = loop
+                ? _selectedBorder
+                : (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"];
+        }
+
+        private void UpdateCanvasBadgeVisual()
+        {
+            if (CanvasContextDot == null || CanvasContextBadge == null) return;
+
+            if (ViewModel.IsComparingOriginalCover || ViewModel.IsTimelinePlaying)
+            {
+                CanvasContextDot.Fill = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
+                CanvasContextBadge.BorderBrush = _selectedBorder;
+            }
+            else if (ViewModel.IsCanvasResolutionDiffActive)
+            {
+                CanvasContextDot.Fill = (Brush)Application.Current.Resources["SystemFillColorCautionBrush"];
+                CanvasContextBadge.BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"];
+            }
+            else
+            {
+                CanvasContextDot.Fill = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"];
+                CanvasContextBadge.BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"];
+            }
+
+            if (CompareOriginalButton != null)
+            {
+                CompareOriginalButton.BorderBrush = ViewModel.IsComparingOriginalCover
+                    ? _selectedBorder
+                    : (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"];
+            }
+        }
+
+        private void CompareOriginalButton_PointerPressed(object sender, PointerRoutedEventArgs e)
+        {
+            if (!ViewModel.CanCompareOriginalCover) return;
+            _isComparePointerHeld = true;
+            StopTimelinePlaybackIfActive(snapToPlaybackPos: false);
+            _ = ViewModel.BeginCompareOriginalCoverAsync();
+        }
+
+        private void CompareOriginalButton_PointerReleased(object sender, PointerRoutedEventArgs e)
+        {
+            if (!_isComparePointerHeld) return;
+            _isComparePointerHeld = false;
+            if (!_isCompareKeyHeld)
+                _ = ViewModel.EndCompareOriginalCoverAsync();
+        }
+
+        private void CompareOriginalButton_PointerCanceled(object sender, PointerRoutedEventArgs e)
+        {
+            if (!_isComparePointerHeld) return;
+            _isComparePointerHeld = false;
+            if (!_isCompareKeyHeld)
+                _ = ViewModel.EndCompareOriginalCoverAsync();
+        }
+
+        private void ReleaseCompareHoldIfActive()
+        {
+            bool wasHeld = _isComparePointerHeld || _isCompareKeyHeld || ViewModel.IsComparingOriginalCover;
+            _isComparePointerHeld = false;
+            _isCompareKeyHeld = false;
+            if (wasHeld)
+                _ = ViewModel.EndCompareOriginalCoverAsync();
+        }
+
+        private void TimelineScrubber_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+        {
+            if (_isUpdatingScrubberFromCode) return;
+            if (ViewModel.TimelineFrames.Count == 0) return;
+
+            StopTimelinePlaybackIfActive(snapToPlaybackPos: false);
+
+            int targetIndex = Math.Clamp((int)Math.Round(e.NewValue), 0, ViewModel.TimelineFrames.Count - 1);
+            var targetFrame = ViewModel.TimelineFrames[targetIndex];
+            if (!ReferenceEquals(ViewModel.SelectedTimelineFrame, targetFrame))
+            {
+                ViewModel.SelectTimelineFrameProgrammatically(targetFrame);
+            }
+        }
+
+        private void UpdateTimelineScrubberFromSelection()
+        {
+            if (TimelineScrubber == null || _isSyncingTimelineFromPlayback) return;
+
+            _isUpdatingScrubberFromCode = true;
+            try
+            {
+                int idx = ViewModel.SelectedTimelineFrameIndex;
+                TimelineScrubber.Value = Math.Clamp(idx, 0, Math.Max(0, ViewModel.TimelineFrames.Count - 1));
+            }
+            finally
+            {
+                _isUpdatingScrubberFromCode = false;
+            }
+        }
+
+        private void TimelineCoverMarkerCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            UpdateCoverMarkerPositions();
+        }
+
+        private void TimelineCoverMarkerButton_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            UpdateCoverMarkerPositions();
+        }
+
+        private void ScrubberTickCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            RenderScrubberCoverTicks();
+        }
+
+        private void AudioWaveformCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            RenderAudioWaveform();
+        }
+
+        private void OnAudioWaveformUpdated()
+        {
+            DispatcherQueue.TryEnqueue(RenderAudioWaveform);
+        }
+
+        private void UpdateCoverMarkerPositions()
+        {
+            if (TimelineCoverMarkerCanvas == null) return;
+
+            double trackWidth = TimelineCoverMarkerCanvas.ActualWidth;
+            int totalFrames = ViewModel.TimelineFrames.Count;
+            if (trackWidth <= 0 || totalFrames == 0) return;
+
+            bool showOrig = ViewModel.ShowOriginalCoverMarker;
+            bool showCurr = ViewModel.ShowCurrentCoverMarker;
+
+            double origRatio = showOrig
+                ? EditTimelineMetrics.ComputeNormalizedPosition(ViewModel.OriginalCoverFrameIndex, totalFrames)
+                : 0.5;
+            double currRatio = showCurr
+                ? EditTimelineMetrics.ComputeNormalizedPosition(ViewModel.CurrentCoverFrameIndex, totalFrames)
+                : 0.5;
+
+            double origWidth = OriginalCoverMarkerButton.ActualWidth > 0 ? OriginalCoverMarkerButton.ActualWidth : 64;
+            double currWidth = CurrentCoverMarkerButton.ActualWidth > 0 ? CurrentCoverMarkerButton.ActualWidth : 68;
+
+            if (showOrig && showCurr)
+            {
+                var layout = EditTimelineMetrics.ComputeNonOverlappingPinOffsets(
+                    trackWidth,
+                    origRatio, origWidth,
+                    currRatio, currWidth,
+                    minGap: 6.0);
+                Canvas.SetLeft(OriginalCoverMarkerButton, layout.FirstLeft);
+                Canvas.SetLeft(CurrentCoverMarkerButton, layout.SecondLeft);
+            }
+            else if (showCurr)
+            {
+                double left = Math.Clamp(currRatio * trackWidth - currWidth / 2.0, 0, Math.Max(0, trackWidth - currWidth));
+                Canvas.SetLeft(CurrentCoverMarkerButton, left);
+            }
+            else if (showOrig)
+            {
+                double left = Math.Clamp(origRatio * trackWidth - origWidth / 2.0, 0, Math.Max(0, trackWidth - origWidth));
+                Canvas.SetLeft(OriginalCoverMarkerButton, left);
+            }
+
+            RenderScrubberCoverTicks();
+        }
+
+        private void RenderScrubberCoverTicks()
+        {
+            if (ScrubberTickCanvas == null) return;
+            ScrubberTickCanvas.Children.Clear();
+
+            double width = ScrubberTickCanvas.ActualWidth;
+            double height = ScrubberTickCanvas.ActualHeight;
+            int totalFrames = ViewModel.TimelineFrames.Count;
+            if (width <= 0 || height <= 0 || totalFrames <= 1)
+                return;
+
+            if (ViewModel.ShowOriginalCoverMarker)
+            {
+                double x = EditTimelineMetrics.ComputeNormalizedPosition(ViewModel.OriginalCoverFrameIndex, totalFrames) * (width - 2);
+                var tick = new Microsoft.UI.Xaml.Shapes.Rectangle
+                {
+                    Width = 2,
+                    Height = 12,
+                    RadiusX = 1,
+                    RadiusY = 1,
+                    Fill = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"],
+                    Opacity = 0.75
+                };
+                Canvas.SetLeft(tick, x);
+                Canvas.SetTop(tick, (height - 12) / 2.0);
+                ScrubberTickCanvas.Children.Add(tick);
+            }
+
+            if (ViewModel.ShowCurrentCoverMarker)
+            {
+                double x = EditTimelineMetrics.ComputeNormalizedPosition(ViewModel.CurrentCoverFrameIndex, totalFrames) * (width - 2);
+                var tick = new Microsoft.UI.Xaml.Shapes.Rectangle
+                {
+                    Width = 2,
+                    Height = 14,
+                    RadiusX = 1,
+                    RadiusY = 1,
+                    Fill = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"],
+                    Opacity = 0.9
+                };
+                Canvas.SetLeft(tick, x);
+                Canvas.SetTop(tick, (height - 14) / 2.0);
+                ScrubberTickCanvas.Children.Add(tick);
+            }
+        }
+
+        private void RenderAudioWaveform()
+        {
+            if (AudioWaveformCanvas == null) return;
+            AudioWaveformCanvas.Children.Clear();
+
+            var peaks = ViewModel.AudioWaveformPeaks;
+            double width = AudioWaveformCanvas.ActualWidth;
+            double height = AudioWaveformCanvas.ActualHeight;
+            if (peaks == null || peaks.Count == 0 || width <= 8 || height <= 4)
+                return;
+
+            var barBrush = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"];
+            int count = peaks.Count;
+            double step = width / count;
+            double barWidth = Math.Clamp(step * 0.58, 1.5, 4.0);
+
+            for (int i = 0; i < count; i++)
+            {
+                float p = Math.Clamp(peaks[i], 0.0f, 1.0f);
+                double barH = Math.Max(2.0, p * (height - 4.0));
+                var rect = new Microsoft.UI.Xaml.Shapes.Rectangle
+                {
+                    Width = barWidth,
+                    Height = barH,
+                    RadiusX = barWidth / 2.0,
+                    RadiusY = barWidth / 2.0,
+                    Fill = barBrush,
+                    Opacity = 0.28 + (p * 0.30)
+                };
+                double x = i * step + Math.Max(0, (step - barWidth) / 2.0);
+                double y = (height - barH) / 2.0;
+                Canvas.SetLeft(rect, x);
+                Canvas.SetTop(rect, y);
+                AudioWaveformCanvas.Children.Add(rect);
+            }
         }
 
         /// <summary>判断扩展名是否为支持的图片/视频格式（大小写不敏感）</summary>
@@ -2523,6 +3222,7 @@ SyncLivePhotoBadgeVisibility();
                 return;
 
             host.PreviewKeyDown += EditNavigationHost_PreviewKeyDown;
+            host.PreviewKeyUp += EditNavigationHost_PreviewKeyUp;
             _editNavigationInputHost = host;
         }
 
@@ -2532,7 +3232,20 @@ SyncLivePhotoBadgeVisibility();
                 return;
 
             _editNavigationInputHost.PreviewKeyDown -= EditNavigationHost_PreviewKeyDown;
+            _editNavigationInputHost.PreviewKeyUp -= EditNavigationHost_PreviewKeyUp;
             _editNavigationInputHost = null;
+        }
+
+        private void EditNavigationHost_PreviewKeyUp(object sender, KeyRoutedEventArgs e)
+        {
+            const Windows.System.VirtualKey oemPipe = (Windows.System.VirtualKey)220;
+            if (e.Key == oemPipe && _isCompareKeyHeld)
+            {
+                _isCompareKeyHeld = false;
+                if (!_isComparePointerHeld)
+                    _ = ViewModel.EndCompareOriginalCoverAsync();
+                e.Handled = true;
+            }
         }
 
         private void EditNavigationHost_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
@@ -2594,7 +3307,20 @@ SyncLivePhotoBadgeVisibility();
                 }
                 else if (ViewModel.CanPlayLivePhoto)
                 {
-                    LivePhotoBadgeButton_Click(LivePhotoBadgeButton, e);
+                    _ = ToggleTimelinePlaybackAsync();
+                    e.Handled = true;
+                }
+            }
+            else if (noModifiers && e.Key == (Windows.System.VirtualKey)220) // '\' 按住对比原图
+            {
+                if (ViewModel.CanCompareOriginalCover)
+                {
+                    if (!_isCompareKeyHeld)
+                    {
+                        _isCompareKeyHeld = true;
+                        StopTimelinePlaybackIfActive(snapToPlaybackPos: false);
+                        _ = ViewModel.BeginCompareOriginalCoverAsync();
+                    }
                     e.Handled = true;
                 }
             }
@@ -2609,6 +3335,9 @@ SyncLivePhotoBadgeVisibility();
                 }
                 else
                 {
+                    if (e.Key is Windows.System.VirtualKey.Left or Windows.System.VirtualKey.Right)
+                        StopTimelinePlaybackIfActive(snapToPlaybackPos: false);
+
                     e.Handled = e.Key is Windows.System.VirtualKey.Up or Windows.System.VirtualKey.Down
                         ? TryNavigateResourceFile(e.Key)
                         : TryNavigateTimelineFrame(e.Key);
@@ -2616,14 +3345,17 @@ SyncLivePhotoBadgeVisibility();
             }
             else if (noModifiers && isTimelineBoundary)
             {
+                StopTimelinePlaybackIfActive(snapToPlaybackPos: false);
                 e.Handled = TryNavigateTimelineFrame(e.Key);
             }
             else if (noModifiers && e.Key == Windows.System.VirtualKey.K)
             {
+                StopTimelinePlaybackIfActive(snapToPlaybackPos: false);
                 e.Handled = TryExecuteEditCommand(ViewModel.GoToKeyPhotoCommand);
             }
             else if (noModifiers && e.Key == Windows.System.VirtualKey.O)
             {
+                StopTimelinePlaybackIfActive(snapToPlaybackPos: false);
                 e.Handled = TryExecuteEditCommand(ViewModel.GoToOriginalPhotoCommand);
             }
             else if (noModifiers && e.Key == Windows.System.VirtualKey.M)
@@ -2681,6 +3413,21 @@ SyncLivePhotoBadgeVisibility();
                     UpdateRefreshButtonIcon();
                     e.Handled = true;
                 }
+            }
+            else if (onlyControl && e.Key == Windows.System.VirtualKey.Z)
+            {
+                e.Handled = TryExecuteEditCommand(ViewModel.UndoCommand);
+            }
+            else if ((onlyControl && e.Key == Windows.System.VirtualKey.Y) ||
+                     (controlShift && e.Key == Windows.System.VirtualKey.Z))
+            {
+                e.Handled = TryExecuteEditCommand(ViewModel.RedoCommand);
+            }
+            else if (onlyControl && e.Key == Windows.System.VirtualKey.I)
+            {
+                ToggleInspectorButton_Click(this, e);
+                e.Handled = true;
+                return;
             }
             else if (onlyControl && e.Key == Windows.System.VirtualKey.S)
             {
@@ -2794,7 +3541,8 @@ SyncLivePhotoBadgeVisibility();
         }
 
         // 输入类控件需要保留光标移动、选项切换和数值调节，不接管它们的左右键。
-        private static bool ShouldPreserveEditShortcut(DependencyObject? source)
+        // 底部 TimelineScrubber 获取焦点后仍允许 Space / \ / 左右帧快捷键触发。
+        private bool ShouldPreserveEditShortcut(DependencyObject? source)
         {
             for (DependencyObject? current = source; current != null; current = VisualTreeHelper.GetParent(current))
             {
@@ -2802,8 +3550,12 @@ SyncLivePhotoBadgeVisibility();
                     or RichEditBox
                     or PasswordBox
                     or NumberBox
-                    or ComboBox
-                    or Slider)
+                    or ComboBox)
+                {
+                    return true;
+                }
+
+                if (current is Slider slider && !ReferenceEquals(slider, TimelineScrubber))
                 {
                     return true;
                 }
@@ -3102,6 +3854,277 @@ SyncLivePhotoBadgeVisibility();
                 card.HorizontalAlignment = vis == Visibility.Collapsed
                     ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
             }
+        }
+
+        // ══════════════════════════════════════════════════════════════
+        //  第 3 步交互：诊断 InfoBar、导出音量滑块、时间轴裁切双端手柄
+        // ══════════════════════════════════════════════════════════════
+
+        private bool _isSyncingExportVolumeSlider;
+        private int _activeTrimDragEdge; // 0 = none, 1 = start, 2 = end
+        private double _trimDragStartPointerX;
+        private long _trimDragInitialUs;
+        private uint _trimDragPointerId;
+
+        private void DiagnosticInfoBar_CloseButtonClick(InfoBar sender, object args)
+        {
+            ViewModel.DismissDiagnosticInfoBarCommand.Execute(null);
+        }
+
+        private void SyncExportVolumeSliderFromViewModel()
+        {
+            if (ExportVolumeSlider == null) return;
+            _isSyncingExportVolumeSlider = true;
+            try
+            {
+                ExportVolumeSlider.Value = ViewModel.DraftVolumePercent;
+            }
+            finally
+            {
+                _isSyncingExportVolumeSlider = false;
+            }
+        }
+
+        private void ExportVolumeSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+        {
+            if (_isSyncingExportVolumeSlider) return;
+            ViewModel.PreviewExportVolumePercent((int)Math.Round(e.NewValue));
+        }
+
+        private void ExportVolumeSlider_CommitInteraction(object sender, PointerRoutedEventArgs e)
+        {
+            if (_isSyncingExportVolumeSlider || ExportVolumeSlider == null) return;
+            int target = (int)Math.Round(ExportVolumeSlider.Value);
+            if (target != ViewModel.CurrentDraft.VolumePercent)
+                ViewModel.CommitExportVolumePercent(target);
+        }
+
+        private void ExportVolumeSlider_KeyUp(object sender, KeyRoutedEventArgs e)
+        {
+            if (_isSyncingExportVolumeSlider || ExportVolumeSlider == null) return;
+            int target = (int)Math.Round(ExportVolumeSlider.Value);
+            if (target != ViewModel.CurrentDraft.VolumePercent)
+                ViewModel.CommitExportVolumePercent(target);
+        }
+
+        private void TrimOverlayCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            UpdateTrimOverlayVisuals();
+        }
+
+        private void UpdateTrimOverlayVisuals()
+        {
+            if (TrimOverlayCanvas == null || TrimLeftMask == null || TrimRightMask == null ||
+                TrimActiveRangeBar == null || TrimStartThumb == null || TrimEndThumb == null)
+                return;
+
+            double width = TrimOverlayCanvas.ActualWidth;
+            long totalUs = ViewModel.TotalDurationUs;
+            if (width <= 12 || totalUs <= 0 || !ViewModel.CanEditTrim)
+            {
+                TrimLeftMask.Width = 0;
+                TrimRightMask.Width = 0;
+                TrimActiveRangeBar.Width = 0;
+                return;
+            }
+
+            double startRatio = Math.Clamp((double)ViewModel.EffectiveTrimStartUs / totalUs, 0.0, 1.0);
+            double endRatio = Math.Clamp((double)ViewModel.EffectiveTrimEndUs / totalUs, startRatio, 1.0);
+
+            double thumbW = TrimStartThumb.Width;
+            double usableW = Math.Max(1.0, width - thumbW);
+            double startX = startRatio * usableW;
+            double endX = endRatio * usableW;
+
+            Canvas.SetLeft(TrimStartThumb, startX);
+            Canvas.SetLeft(TrimEndThumb, endX);
+
+            double leftCenter = startX + (thumbW / 2.0);
+            double rightCenter = endX + (thumbW / 2.0);
+
+            Canvas.SetLeft(TrimLeftMask, 0);
+            TrimLeftMask.Width = Math.Max(0.0, leftCenter);
+
+            Canvas.SetLeft(TrimRightMask, rightCenter);
+            TrimRightMask.Width = Math.Max(0.0, width - rightCenter);
+
+            Canvas.SetLeft(TrimActiveRangeBar, leftCenter);
+            TrimActiveRangeBar.Width = Math.Max(2.0, rightCenter - leftCenter);
+        }
+
+        private void TrimStartThumb_PointerPressed(object sender, PointerRoutedEventArgs e)
+        {
+            BeginTrimHandleDrag(1, TrimStartThumb, e);
+        }
+
+        private void TrimEndThumb_PointerPressed(object sender, PointerRoutedEventArgs e)
+        {
+            BeginTrimHandleDrag(2, TrimEndThumb, e);
+        }
+
+        private void BeginTrimHandleDrag(int edge, FrameworkElement thumb, PointerRoutedEventArgs e)
+        {
+            if (!ViewModel.CanEditTrim || ViewModel.TotalDurationUs <= 0)
+                return;
+
+            StopTimelinePlaybackIfActive(snapToPlaybackPos: false);
+            _activeTrimDragEdge = edge;
+            _trimDragPointerId = e.Pointer.PointerId;
+            _trimDragStartPointerX = e.GetCurrentPoint(TrimOverlayCanvas).Position.X;
+            _trimDragInitialUs = edge == 1 ? ViewModel.EffectiveTrimStartUs : ViewModel.EffectiveTrimEndUs;
+            thumb.CapturePointer(e.Pointer);
+            e.Handled = true;
+        }
+
+        private void TrimThumb_PointerMoved(object sender, PointerRoutedEventArgs e)
+        {
+            if (_activeTrimDragEdge == 0 || e.Pointer.PointerId != _trimDragPointerId)
+                return;
+
+            long totalUs = ViewModel.TotalDurationUs;
+            double usableW = Math.Max(1.0, TrimOverlayCanvas.ActualWidth - TrimStartThumb.Width);
+            if (totalUs <= 0 || usableW <= 1.0)
+                return;
+
+            double currentX = e.GetCurrentPoint(TrimOverlayCanvas).Position.X;
+            long deltaUs = (long)Math.Round(((currentX - _trimDragStartPointerX) / usableW) * totalUs);
+            long minSpan = Math.Min(200_000L, totalUs);
+
+            if (_activeTrimDragEdge == 1)
+            {
+                long maxStart = Math.Max(0L, ViewModel.EffectiveTrimEndUs - minSpan);
+                long newStart = Math.Clamp(_trimDragInitialUs + deltaUs, 0L, maxStart);
+                ViewModel.PreviewTrimRangeUs(newStart, ViewModel.EffectiveTrimEndUs);
+            }
+            else if (_activeTrimDragEdge == 2)
+            {
+                long minEnd = Math.Min(totalUs, ViewModel.EffectiveTrimStartUs + minSpan);
+                long newEnd = Math.Clamp(_trimDragInitialUs + deltaUs, minEnd, totalUs);
+                ViewModel.PreviewTrimRangeUs(ViewModel.EffectiveTrimStartUs, newEnd);
+            }
+
+            UpdateTrimOverlayVisuals();
+            e.Handled = true;
+        }
+
+        private void TrimThumb_PointerReleased(object sender, PointerRoutedEventArgs e)
+        {
+            CommitTrimHandleDrag(sender as UIElement, e.Pointer);
+            e.Handled = true;
+        }
+
+        private void TrimThumb_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+        {
+            CommitTrimHandleDrag(sender as UIElement, e.Pointer);
+        }
+
+        private void CommitTrimHandleDrag(UIElement? thumb, Microsoft.UI.Xaml.Input.Pointer pointer)
+        {
+            if (_activeTrimDragEdge == 0 || pointer.PointerId != _trimDragPointerId)
+                return;
+
+            _activeTrimDragEdge = 0;
+            try
+            {
+                thumb?.ReleasePointerCapture(pointer);
+            }
+            catch
+            {
+            }
+
+            ViewModel.CommitTrimRangeUs(ViewModel.EffectiveTrimStartUs, ViewModel.EffectiveTrimEndUs);
+            UpdateTrimOverlayVisuals();
+        }
+
+        private void TimelineFrameCard_RightTapped(object sender, RightTappedRoutedEventArgs e)
+        {
+            var anchor = sender as FrameworkElement;
+            if (anchor?.DataContext is not TimelineFrame frame)
+                return;
+            if (!ViewModel.HasDocument || ViewModel.IsSelectedFileVideo || ViewModel.IsSelectedPairIncomplete)
+                return;
+
+            StopTimelinePlaybackIfActive(snapToPlaybackPos: false);
+            ViewModel.SelectTimelineFrameProgrammatically(frame);
+
+            var flyout = new MenuFlyout();
+
+            var setCoverItem = new MenuFlyoutItem
+            {
+                Text = ResourceService.GetString("EditPage_TimelineContextSetCover"),
+                Icon = new FontIcon { Glyph = "\uE735" },
+                Command = ViewModel.MarkSelectedFrameAsCoverCommand,
+                IsEnabled = !frame.IsStillPhoto
+            };
+            flyout.Items.Add(setCoverItem);
+
+            bool isDeleted = ViewModel.CurrentDraft.DeletedFrameIndices.Contains(frame.FrameIndex);
+            bool canDelete = isDeleted || (ViewModel.TimelineFrames.Count - ViewModel.CurrentDraft.DeletedFrameIndices.Count) > 1;
+            var toggleDeleteItem = new MenuFlyoutItem
+            {
+                Text = ResourceService.GetString(isDeleted
+                    ? "EditPage_TimelineRestoreFrameText"
+                    : "EditPage_TimelineDeleteFrameText"),
+                Icon = new FontIcon { Glyph = isDeleted ? "\uE7A7" : "\uE74D" },
+                Command = ViewModel.ToggleDeleteFrameCommand,
+                CommandParameter = frame,
+                IsEnabled = canDelete
+            };
+            flyout.Items.Add(toggleDeleteItem);
+
+            flyout.Items.Add(new MenuFlyoutSeparator());
+
+            flyout.Items.Add(new MenuFlyoutItem
+            {
+                Text = ResourceService.GetString("EditPage_TimelineContextInsertFreeze"),
+                Icon = new FontIcon { Glyph = "\uE769" },
+                Command = ViewModel.InsertFreezeFrameAfterFrameCommand,
+                CommandParameter = frame
+            });
+
+            flyout.Items.Add(new MenuFlyoutItem
+            {
+                Text = ResourceService.GetString("EditPage_TimelineContextInsertExternal"),
+                Icon = new FontIcon { Glyph = "\uEB9F" },
+                Command = ViewModel.InsertExternalImageAfterFrameCommand,
+                CommandParameter = frame
+            });
+
+            if (frame.InsertedAfterCount > 0)
+            {
+                flyout.Items.Add(new MenuFlyoutItem
+                {
+                    Text = ResourceService.Format("EditPage_TimelineContextClearInserted", frame.InsertedAfterCount),
+                    Icon = new FontIcon { Glyph = "\uE74D" },
+                    Command = ViewModel.ClearInsertedFramesAfterFrameCommand,
+                    CommandParameter = frame
+                });
+            }
+
+            flyout.Items.Add(new MenuFlyoutSeparator());
+
+            flyout.Items.Add(new MenuFlyoutItem
+            {
+                Text = ResourceService.GetString("EditPage_TimelineContextEditExternal"),
+                Icon = new FontIcon { Glyph = "\uE70F" },
+                Command = ViewModel.EditFrameInExternalAppCommand,
+                CommandParameter = frame,
+                IsEnabled = ViewModel.CanEditSelectedFrameExternal
+            });
+
+            if (frame.IsExternallyEditedFrame)
+            {
+                flyout.Items.Add(new MenuFlyoutItem
+                {
+                    Text = ResourceService.GetString("EditPage_TimelineContextRevertExternal"),
+                    Icon = new FontIcon { Glyph = "\uE7A7" },
+                    Command = ViewModel.RevertExternalFrameEditCommand,
+                    CommandParameter = frame
+                });
+            }
+
+            flyout.ShowAt(anchor, e.GetPosition(anchor));
+            e.Handled = true;
         }
     }
 }

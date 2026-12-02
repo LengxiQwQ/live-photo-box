@@ -97,6 +97,28 @@ public sealed class NativeTimelineProvider : ITimelineProvider, IDisposable
                     }
                 }
                 frames[bestIndex].IsStillPhoto = true;
+                frames[bestIndex].IsSourceStillFrame = true;
+
+                if (doc.OriginalKeyPhoto is { TimestampUs: >= 0 } origKey &&
+                    doc.CurrentKeyPhoto is { TimestampUs: >= 0 } curKey &&
+                    origKey.TimestampUs != curKey.TimestampUs)
+                {
+                    int origIndex = 0;
+                    long origDiff = long.MaxValue;
+                    for (int i = 0; i < attempt.Frames.Count; i++)
+                    {
+                        long diff = Math.Abs(attempt.Frames[i].PtsUs - origKey.TimestampUs);
+                        if (diff < origDiff)
+                        {
+                            origDiff = diff;
+                            origIndex = i;
+                        }
+                    }
+                    if (origIndex != bestIndex)
+                    {
+                        frames[origIndex].IsOriginalPhoto = true;
+                    }
+                }
             }
 
             State = frames.Count > 0 ? TimelineState.Ready : TimelineState.NotLoaded;

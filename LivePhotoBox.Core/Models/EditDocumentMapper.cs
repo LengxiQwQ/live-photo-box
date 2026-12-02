@@ -70,17 +70,42 @@ public static class EditDocumentMapper
         if (width == 0 && vf != null) width = vf.Width;
         if (height == 0 && vf != null) height = vf.Height;
 
-        // 封面状态
-        EditKeyPhotoInfo? keyPhoto = null;
+        // 封面状态（若存在独立原始时间戳且与当前封面时间戳不同，如 OPPO 换过封面，则分别记录原始与当前封面）
+        EditKeyPhotoInfo? originalKeyPhoto = null;
+        EditKeyPhotoInfo? currentKeyPhoto = null;
         if (facts.Timing != null && (facts.Timing.CoverFrameIndex >= 0 || facts.Timing.CoverTimestampUs > 0))
         {
-            keyPhoto = new EditKeyPhotoInfo
+            bool hasDistinctPrimary = facts.Timing.PrimaryTimestampUs > 0 &&
+                                      facts.Timing.PrimaryTimestampUs != facts.Timing.CoverTimestampUs;
+
+            if (hasDistinctPrimary)
             {
-                FrameIndex = facts.Timing.CoverFrameIndex,
-                TimestampUs = facts.Timing.CoverTimestampUs,
-                TimestampSeconds = facts.Timing.CoverTimestampUs > 0 ? facts.Timing.CoverTimestampUs / 1_000_000.0 : 0.0,
-                IsOriginal = true
-            };
+                originalKeyPhoto = new EditKeyPhotoInfo
+                {
+                    FrameIndex = -1,
+                    TimestampUs = facts.Timing.PrimaryTimestampUs,
+                    TimestampSeconds = facts.Timing.PrimaryTimestampUs / 1_000_000.0,
+                    IsOriginal = true
+                };
+                currentKeyPhoto = new EditKeyPhotoInfo
+                {
+                    FrameIndex = facts.Timing.CoverFrameIndex,
+                    TimestampUs = facts.Timing.CoverTimestampUs,
+                    TimestampSeconds = facts.Timing.CoverTimestampUs > 0 ? facts.Timing.CoverTimestampUs / 1_000_000.0 : 0.0,
+                    IsOriginal = false
+                };
+            }
+            else
+            {
+                originalKeyPhoto = new EditKeyPhotoInfo
+                {
+                    FrameIndex = facts.Timing.CoverFrameIndex,
+                    TimestampUs = facts.Timing.CoverTimestampUs,
+                    TimestampSeconds = facts.Timing.CoverTimestampUs > 0 ? facts.Timing.CoverTimestampUs / 1_000_000.0 : 0.0,
+                    IsOriginal = true
+                };
+                currentKeyPhoto = originalKeyPhoto;
+            }
         }
 
         EditMediaKind mediaKind = isLive
@@ -114,8 +139,11 @@ public static class EditDocumentMapper
             VideoCodec = vidCodec,
             HasAudio = hasAudio,
             RotationDegrees = rotation,
-            OriginalKeyPhoto = keyPhoto,
-            CurrentKeyPhoto = keyPhoto,
+            HasGainMap = facts.GainMap?.IsPresent == true,
+            PairingIdentifier = string.IsNullOrWhiteSpace(facts.PairingIdentifier) ? null : facts.PairingIdentifier,
+            TotalFrames = facts.Timing?.TotalFrames ?? 0,
+            OriginalKeyPhoto = originalKeyPhoto,
+            CurrentKeyPhoto = currentKeyPhoto,
             Metadata = metadata ?? new()
         };
     }

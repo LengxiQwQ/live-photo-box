@@ -70,6 +70,14 @@ lpb_result extract_video_timeline_frames(
     lpb_timeline_frame_entry_v1* out_entries,
     uint32_t entries_capacity,
     uint32_t* out_count) noexcept;
+
+lpb_result extract_audio_waveform(
+    lpb_context* context,
+    const char* input_video_path,
+    uint32_t bucket_count,
+    float* out_peaks,
+    uint32_t peaks_capacity,
+    uint32_t* out_count) noexcept;
 }
 
 namespace fs = std::filesystem;
