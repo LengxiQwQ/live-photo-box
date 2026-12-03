@@ -9,6 +9,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
@@ -138,6 +139,9 @@ namespace LivePhotoBox.ViewModels
                 }
 
                 int processed = 0;
+                var collected = new List<FileHistoryInfo>();
+                int liveCount = 0;
+                int lpbCount = 0;
 
                 // Process files with limited parallelism (4 at a time)
                 var parallelOptions = new ParallelOptions
@@ -153,11 +157,11 @@ namespace LivePhotoBox.ViewModels
                         var history = await AnalyzeFileAsync(file, ct);
                         if (history != null)
                         {
-                            lock (Files)
+                            lock (collected)
                             {
-                                Files.Add(history);
-                                if (history.IsLivePhoto) LivePhotoCount++;
-                                if (history.IsLivePhotoBoxGenerated) LivePhotoBoxCount++;
+                                collected.Add(history);
+                                if (history.IsLivePhoto) liveCount++;
+                                if (history.IsLivePhotoBoxGenerated) lpbCount++;
                             }
                         }
                     }
@@ -178,12 +182,12 @@ namespace LivePhotoBox.ViewModels
                     }
                 });
 
+                // Sort files by file name for consistent display on UI thread
+                collected.Sort((a, b) => StringComparer.CurrentCulture.Compare(a.FileName, b.FileName));
+                foreach (var f in collected) Files.Add(f);
+                LivePhotoCount = liveCount;
+                LivePhotoBoxCount = lpbCount;
                 HasResults = Files.Count > 0;
-
-                // Sort files by file name for consistent display
-                var sorted = Files.OrderBy(f => f.FileName).ToList();
-                Files.Clear();
-                foreach (var f in sorted) Files.Add(f);
 
                 if (Files.Count == 0)
                 {
@@ -203,8 +207,7 @@ namespace LivePhotoBox.ViewModels
 
         // ── File analysis ──────────────────────────────────────────────────
 
-        // 使用 ExifTool 读取图片的 XMP 元数据，解析并返回文件历史信息。
-        // 如果文件不包含实况照片或 LivePhotoBox 相关元数据，返回 null。
+        // 扫描文件头部 256 KB 提取 XMP 元数据，解析并返回文件历史信息。
         // 如果文件不包含实况照片或 LivePhotoBox 相关元数据，返回 null。
         private async Task<FileHistoryInfo?> AnalyzeFileAsync(string filePath, CancellationToken ct)
         {

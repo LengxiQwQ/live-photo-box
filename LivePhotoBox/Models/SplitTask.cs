@@ -35,7 +35,7 @@ namespace LivePhotoBox.Models
         [ObservableProperty] private string _details = string.Empty;
         [ObservableProperty] private string _outcomeSummary = string.Empty;
         internal LivePhotoBox.Media.Models.ProductOperationOutcome? LastOutcome { get; set; }
-        // 是否被用户取消（保留 Processing 状态显示、颜色中性，但计入底部"已取消"统计）
+        // 是否被用户取消（设为 Cancelled 状态并计入底部"已取消"统计）
         [ObservableProperty] private bool _isCancelled;
 
         #endregion
@@ -45,7 +45,7 @@ namespace LivePhotoBox.Models
         // 任务失败且有错误详情时返回 true
         public bool HasErrorDetails => Status is (ProcessStatus.Failed or ProcessStatus.Warning) && !string.IsNullOrWhiteSpace(Details);
 
-        // 仅绿色计为成功；黄色允许定位实际隔离输出，但不授权来源后处理。
+        // 仅绿色计为成功；黄色允许定位实际输出并查看告警详情，但不授权来源后处理。
         public bool IsSuccess => Status == ProcessStatus.Success;
         public bool HasOutput => Status is ProcessStatus.Success or ProcessStatus.Warning;
 

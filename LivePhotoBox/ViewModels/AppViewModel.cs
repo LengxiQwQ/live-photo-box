@@ -3,7 +3,7 @@
  *
  * 应用的主 ViewModel，作为所有子页面 ViewModel 的统一入口与管理者。
  *
- *   - 持有并管理各子页面 ViewModel（合并/拆分/修复/首页/设置/关于/编辑/分类/历史等）
+ *   - 持有并管理各子页面 ViewModel（合并/拆分/修复/首页/设置/关于/编辑/历史等）
  *   - 聚合底部状态栏的进度信息
  *   - 转发页面间导航事件
  */
@@ -15,7 +15,6 @@ using LivePhotoBox.Services;
 using Microsoft.UI.Xaml;
 using System;
 using System.ComponentModel;
-using System.Threading.Tasks;
 using LogSource = LivePhotoBox.Models.LogSource;
 
 namespace LivePhotoBox.ViewModels
@@ -75,7 +74,7 @@ namespace LivePhotoBox.ViewModels
             _ => string.Empty
         };
 
-        // 当前页面是否有底部状态栏（仅合并/拆分/修复页面显示）。
+        // 当前页面是否有底部状态栏（仅合并/拆分页面显示）。
         public bool IsStatusBarVisible => CurrentStatusPageTag is "Merge" or "Split";
 
         // 拆分页面的扫描总进度计数。
@@ -432,11 +431,11 @@ namespace LivePhotoBox.ViewModels
 
             SubscribeToChildStatusChanges();
             SubscribeHomeNavigation();
-            InitializeAsync();
+            Initialize();
         }
 
-        // 异步初始化：应用语言覆盖设置并记录日志。
-        private async void InitializeAsync()
+        // 初始化：应用语言覆盖设置并记录日志。
+        private void Initialize()
         {
             try
             {
@@ -447,7 +446,6 @@ namespace LivePhotoBox.ViewModels
             {
                 LogService.Error("AppViewModel initialization failed", ex, LogSource.App);
             }
-            await Task.CompletedTask;
         }
 
         #endregion

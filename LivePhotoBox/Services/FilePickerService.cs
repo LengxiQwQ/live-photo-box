@@ -332,7 +332,7 @@ namespace LivePhotoBox.Services
         }
 
         /// <summary>
-        /// 多格式导出另存为对话框 — 提供全部 6 种图片格式供用户选择。
+        /// 多格式导出另存为对话框 — 提供 JPEG 与 HEIC 图片格式供用户选择。
         /// </summary>
         /// <param name="suggestedFileName">建议文件名（不含扩展名）</param>
         /// <returns>用户选择的 StorageFile，取消则返回 null</returns>

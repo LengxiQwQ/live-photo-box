@@ -279,6 +279,10 @@ namespace LivePhotoBox.Controls.Split
                     vm.OriginalDirectory = folder.Path;
                 }
             }
+            catch (Exception ex)
+            {
+                LogService.Split($"BrowseOriginalDir failed: {ex.Message}", LogLevel.Error, ex);
+            }
             finally { btn.IsEnabled = true; }
         }
 

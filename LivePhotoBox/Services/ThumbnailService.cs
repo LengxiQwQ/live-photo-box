@@ -131,8 +131,8 @@ namespace LivePhotoBox.Services
             if (string.IsNullOrWhiteSpace(filePath)) return;
             if (_videoLoadCts.TryRemove(filePath, out var cts))
             {
-                cts.Cancel();
-                cts.Dispose();
+                try { cts.Cancel(); } catch (ObjectDisposedException) { }
+                // 不 Dispose —— 由持有此 CTS 的 LoadCoreAsync finally 负责清理
             }
         }
 
@@ -204,6 +204,10 @@ namespace LivePhotoBox.Services
                 if (IsVideoFile(imagePath))
                 {
                     var cts = CancellationTokenSource.CreateLinkedTokenSource(ApplicationShutdown.Work.Token);
+                    if (_videoLoadCts.TryRemove(imagePath, out var oldCts))
+                    {
+                        try { oldCts.Cancel(); } catch (ObjectDisposedException) { }
+                    }
                     _videoLoadCts[imagePath] = cts;
                     bool acquired = false;
 
@@ -224,7 +228,8 @@ namespace LivePhotoBox.Services
                     finally
                     {
                         if (acquired) _videoLoadLimiter.Release();
-                        _videoLoadCts.TryRemove(imagePath, out _);
+                        _videoLoadCts.TryRemove(new KeyValuePair<string, CancellationTokenSource>(imagePath, cts));
+                        cts.Dispose();
                     }
                 }
 
@@ -340,54 +345,6 @@ namespace LivePhotoBox.Services
             {
                 _inflightLoads.TryRemove(imagePath, out _);
             }
-        }
-
-        // 普通照片缩略图（JPG/PNG 等）：使用 Windows Shell API。
-        private static async Task<ImageSource?> LoadPhotoThumbnailAsync(string imagePath, Microsoft.UI.Dispatching.DispatcherQueue dispatcher, int version)
-        {
-            try
-            {
-                StorageFile file = await StorageFile.GetFileFromPathAsync(imagePath);
-                using var thumbnail = await file.GetThumbnailAsync(ThumbnailMode.ListView, 80, ThumbnailOptions.UseCurrentScale);
-
-                if (thumbnail != null && thumbnail.Size > 0)
-                {
-                    var tcs = new TaskCompletionSource<ImageSource?>(TaskCreationOptions.RunContinuationsAsynchronously);
-
-                    if (!dispatcher.TryEnqueue(async () =>
-                    {
-                        try
-                        {
-                            var bitmap = new BitmapImage();
-                            await bitmap.SetSourceAsync(thumbnail);
-
-                            if (!ApplicationShutdown.IsClosing && version == Volatile.Read(ref _cacheVersion))
-                            {
-                                _thumbnailCache[imagePath] = bitmap;
-                                tcs.TrySetResult(bitmap);
-                            }
-                            else
-                            {
-                                tcs.TrySetResult(null);
-                            }
-                        }
-                        catch
-                        {
-                            tcs.TrySetResult(null);
-                        }
-                    }))
-                    {
-                        tcs.TrySetResult(null);
-                    }
-
-                    return await tcs.Task.ConfigureAwait(false);
-                }
-            }
-            catch
-            {
-            }
-
-            return null;
         }
 
         private static async Task<ImageSource?> LoadHeicThumbnailAsync(string imagePath, Microsoft.UI.Dispatching.DispatcherQueue dispatcher, int version)
@@ -731,8 +688,9 @@ namespace LivePhotoBox.Services
                             else
                                 (imageData, width, height) = await LoadSystemThumbnailDataAsync(path, decodeSize);
                         }
-                        catch
+                        catch (Exception ex)
                         {
+                            LogService.Debug($"Thumbnail decode failed for '{Path.GetFileName(path)}': {ex.Message}", LogSource.UI);
                         }
 
                         if (imageData != null && imageData.Length > 0 && dispatcher != null)
@@ -742,8 +700,9 @@ namespace LivePhotoBox.Services
                                 try
                                 {
                                     var bitmapImage = new BitmapImage();
-                                    var stream = new MemoryStream(imageData);
-                                    bitmapImage.SetSource(stream.AsRandomAccessStream());
+                                    using var stream = new MemoryStream(imageData);
+                                    using var ras = stream.AsRandomAccessStream();
+                                    bitmapImage.SetSource(ras);
                                     _thumbnailCache[path] = bitmapImage;
                                     _failCounts.TryRemove(path, out _); // 加载成功 → 清零失败计数
                                     Assign(bitmapImage);
@@ -788,13 +747,6 @@ namespace LivePhotoBox.Services
         // 用于 x:Bind 绑定。
         public static Visibility GetPlaceholderVisibility(ImageSource? thumbnail)
             => thumbnail == null ? Visibility.Visible : Visibility.Collapsed;
-
-        private static async Task<(byte[] data, int width, int height)> LoadHeicThumbnailDataAsync(string imagePath, uint targetSize = 80)
-        {
-            // HEIC 缩略图优先走 Windows Shell API（Explorer 缓存，已正确处理旋转，瞬时返回）
-            // 回退：BitmapDecoder 全解码 + 缩放（Shell 缓存未命中时）
-            return await LoadSystemThumbnailDataAsync(imagePath, targetSize);
-        }
 
         /// <summary>
         /// HEIC 缩略图解码。委托给 ThumbnailProviderFactory 当前提供的 MagicScaler + Libheif 解码器。
@@ -869,7 +821,7 @@ namespace LivePhotoBox.Services
                     ColorManagementMode.DoNotColorManage);
 
                 // 用 SetPixelData 直接写入已缩放的像素（无需 SoftwareBitmap 中转）
-                var outputStream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+                using var outputStream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
                 var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, outputStream);
                 encoder.SetPixelData(
                     BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore,

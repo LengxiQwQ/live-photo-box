@@ -4,7 +4,7 @@ using System;
 
 namespace LivePhotoBox.Converters
 {
-    // BackdropIndex (0=Mica, 1=MicaAlt, 2=Acrylic, 3=None) → Visibility。
+    // BackdropIndex (0=Mica Base, 1=Mica BaseAlt, 2=Acrylic Base, 3=Acrylic Thin, 4=None) → Visibility。
     // 索引 2 (Acrylic) 与 3 (Acrylic 薄透) 返回 Visible，其余返回 Collapsed。
     public sealed class BackdropToAcrylicVisibilityConverter : IValueConverter
     {

@@ -5,7 +5,7 @@
  *
  *   - 扫描输入目录中的实况照片（JPG/HEIC + MOV/MP4 配对）
  *   - 分析每对文件的元数据完整性（缩略图、ContentIdentifier、视频时长等）
- *   - 对需修复的文件执行修复（原地替换或输出到独立目录）
+ *   - 对需修复的文件执行修复（输出到输入目录新文件或独立输出目录，绝不覆写原文件）
  *   - 继承 WorkViewModelBase，复用扫描/处理/暂停/取消生命周期
  */
 
@@ -31,9 +31,6 @@ namespace LivePhotoBox.ViewModels
 {
     public partial class RepairViewModel : WorkViewModelBase
     {
-        // 文件修复处理中的最短显示持续时间，避免进度闪烁。
-        private static readonly TimeSpan MinimumProcessingDisplayDuration = TimeSpan.FromMilliseconds(100);
-
         // 导航栏状态标签。
         public override string PageStatusTag => "Repair";
 
@@ -477,7 +474,7 @@ namespace LivePhotoBox.ViewModels
             }
             else if (RepairStatusFilter == 3)
             {
-                // 仅问题项（隔离或失败）：整组中任一 entry 的 Status 是 Warning 或 Failed
+                // 仅问题项（警告或失败）：整组中任一 entry 的 Status 是 Warning 或 Failed
                 result = result.Where(t => t.Entries.Any(e => e.Status is ProcessStatus.Warning or ProcessStatus.Failed)).ToList();
             }
 
@@ -881,12 +878,6 @@ namespace LivePhotoBox.ViewModels
                 if (chosenPrimary)
                     OpenRepairOutputFolder();
             }
-        }
-
-        // 查找某个 RepairFileEntry 所属的 RepairTask（用于滚动事件等）
-        private RepairTask? FindParentTask(RepairFileEntry entry)
-        {
-            return Tasks.FirstOrDefault(t => t.Entries.Contains(entry));
         }
 
         [RelayCommand(AllowConcurrentExecutions = true)]
@@ -1449,11 +1440,7 @@ namespace LivePhotoBox.ViewModels
             }
         }
 
-        // 弹出修复选项对话框，让用户选择需要修复哪些内容。
-        // 选项会根据当前任务列表自动启用/禁用：若列表中没有需要该项修复的文件，
-        // 对应复选框会变灰，提示用户无需选择。
-        // 用户勾选后点击"开始修复"返回 true，点击"取消"返回 false。
-                // 构造带 SemiBold 标题、数量标签和详细说明文本的复选框
+        // 构造带 SemiBold 标题、数量标签和详细说明文本的复选框
         private static CheckBox CreateOptionCheckBox(string title, string description, string countText, bool isChecked)
         {
             var contentPanel = new StackPanel { Spacing = 2, Margin = new Thickness(0, 0, 0, 6) };
@@ -1796,8 +1783,6 @@ namespace LivePhotoBox.ViewModels
         public event EventHandler<RepairTask>? TaskStartedForScroll;
         // 全部处理完成时触发，供 ListView 滚动回顶部。
         public event EventHandler? ProcessingCompletedForScroll;
-        // 扫描进度的批量项刷新到 UI 时触发。
-        public event EventHandler? ScanItemsFlushed;
 
         // 更新 Entry 为"处理中"状态，记录开始时间，触发滚动事件。
         private void UpdateEntryStarted(RepairFileEntry entry, RepairTask parentTask)
@@ -1831,14 +1816,6 @@ namespace LivePhotoBox.ViewModels
             entry.Details = detailMessage;
             _taskProcessingStartTimes.Remove(entry);
             NotifyStatsChanged();
-        }
-
-        // 确保每个 Entry 至少显示了最短持续时间（100ms），避免进度闪烁。
-        private async Task EnsureMinimumProcessingDisplayAsync(RepairFileEntry entry)
-        {
-            if (!_taskProcessingStartTimes.TryGetValue(entry, out var startedAt)) return;
-            var remaining = MinimumProcessingDisplayDuration - (DateTimeOffset.UtcNow - startedAt);
-            if (remaining > TimeSpan.Zero) await Task.Delay(remaining).ConfigureAwait(false);
         }
 
         // 通过文件夹选择器选取输入目录。
@@ -1913,7 +1890,7 @@ namespace LivePhotoBox.ViewModels
             return GetEffectiveOutputDirectory();
         }
 
-        // 在文件管理器中打开修复输出主目录（绝不深入隔离子目录，且目录不存在时自动创建）。
+        // 在文件管理器中打开修复输出主目录（目录不存在时自动创建）。
         private void OpenRepairOutputFolder()
         {
             try

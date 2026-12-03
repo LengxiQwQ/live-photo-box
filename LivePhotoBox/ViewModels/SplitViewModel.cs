@@ -305,8 +305,8 @@ namespace LivePhotoBox.ViewModels
             }
         }
 
-        // 匹配方式索引：0=所有实况照片协议 / 1=Fusion / 2=MicroVideo V1 / 3=MotionPhoto V2
-        //                / 4=OPPO O-Live Photo / 5=vivo Live Photo / 6=Samsung Motion Photo / 7=HUAWEI Moving Photo / 8=Apple双文件 / 9=同名双文件候选（仍要求源实况协议证明）。
+        // 匹配方式索引：0=所有单文件实况照片 / 2=MicroVideo V1 / 3=MotionPhoto V2
+        //                / 4=OPPO O-Live Photo / 5=vivo Live Photo / 6=Samsung Motion Photo / 7=HUAWEI Moving Photo（1=Fusion 已隐藏并回退为 0）。
         // 扫描时按此协议过滤单文件实况照片（复用 Core 的 LivePhotoProtocolDetector）。
         public int MatchProtocolIndex
         {
@@ -632,7 +632,7 @@ namespace LivePhotoBox.ViewModels
         private static readonly string[] SeparatorChars = ["_", "-", " ", "+", ""];
 
         // 当前分隔符字符串（用于模板生成）。
-        public string NamingSeparator => SeparatorChars[NamingSeparatorIndex];
+        public string NamingSeparator => SeparatorChars[Math.Clamp(NamingSeparatorIndex, 0, SeparatorChars.Length - 1)];
 
         // 命名片段列表是否为空（用于显示空状态引导提示）。
         public bool IsNamingEmpty => NamingSegments.Count == 0;
@@ -1246,17 +1246,6 @@ namespace LivePhotoBox.ViewModels
 
         #region Helpers
 
-        // 读取图片的 EXIF 拍摄日期（DateTimeOriginal），读不到时降级为文件修改时间。
-        private static DateTime GetDateTaken(string imagePath)
-        {
-            var (_, _, exifDate) = FastMetadataReader.Read(imagePath);
-            if (exifDate is not null &&
-                DateTime.TryParseExact(exifDate, "yyyy:MM:dd HH:mm:ss", null,
-                    System.Globalization.DateTimeStyles.None, out var dt))
-                return dt;
-            return File.GetLastWriteTime(imagePath);
-        }
-
         // 按命名模板渲染输出基本名（图片/视频共用，扩展名由 Core 追加），并消毒非法字符。
         private string ComputeOutputBaseName(SplitTask task)
         {
@@ -1477,11 +1466,17 @@ namespace LivePhotoBox.ViewModels
                     using var originals = new SourceInputProtection(Tasks.SelectMany(t => new[] { t.SourcePath, t.SecondaryPath }));
                     if (!originals.IsComplete)
                     {
-                        foreach (var task in tasksToProcess)
+                        string diag = originals.Diagnostic ?? "来源保护未完成，未生成输出。";
+                        App.MainWindow?.DispatcherQueue.TryEnqueue(() =>
                         {
-                            task.Details = originals.Diagnostic ?? "来源保护未完成，未生成输出。";
-                            task.Status = ProcessStatus.Failed;
-                        }
+                            if (ApplicationShutdown.IsClosing || _isCleaningUp) return;
+                            foreach (var task in tasksToProcess)
+                            {
+                                task.Details = diag;
+                                task.Status = ProcessStatus.Failed;
+                            }
+                            NotifyStatsChanged();
+                        });
                         return;
                     }
 
@@ -1676,7 +1671,7 @@ namespace LivePhotoBox.ViewModels
                                 if (processing.Status != "completed")
                                 {
                                     task.Details = ResourceService.GetString("ProductWarning_SourceAction") + ": " + processing.Reason;
-                                    // P2-01: Keep main product status as Success; source post-processing failure is a notification only
+                                    // 保持主产出状态不变；来源后处理失败仅写入详情通知，不改写主状态
                                     NotifyStatsChanged();
                                     if (processing.Status == "cancelled") break;
                                 }
@@ -1700,7 +1695,7 @@ namespace LivePhotoBox.ViewModels
                                         sourceAction == 1 ? sourceArchive : null) });
                                 task.OutcomeSummary += Environment.NewLine + ResourceService.GetString("ProductWarning_SourceAction") + ": " + ex.Message;
                                 task.Details = ResourceService.GetString("ProductWarning_SourceAction") + ": " + ex.Message;
-                                // P2-01: Keep main product status as Success; source post-processing failure is a notification only
+                                // 保持主产出状态不变；来源后处理失败仅写入详情通知，不改写主状态
                                 NotifyStatsChanged();
                                 LogService.Split("Source post-processing failed: " + ex.Message, LogLevel.Warning, ex);
                             }
@@ -1728,9 +1723,6 @@ namespace LivePhotoBox.ViewModels
             }
         }
 
-        private static Task MoveFileToRecycleBinAsync(string path, ProductOperationOutcome outcome) =>
-            Task.Run(() => SourceRecycleBinService.Recycle(outcome, path));
-
         #endregion
 
         #region Task Status Events
@@ -1756,8 +1748,7 @@ namespace LivePhotoBox.ViewModels
             TaskStartedForScroll?.Invoke(this, task);
         }
 
-        // 标记任务被用户取消：保留 Processing 状态显示（颜色中性），
-        // 通过 IsCancelled 标记计入底部"已取消"统计；不标为 Failed，避免显示错误语义。
+        // 标记任务被用户取消：设为 Cancelled 状态并标记 IsCancelled，计入底部"已取消"统计，不标为 Failed。
         private void UpdateTaskCancelled(SplitTask task, string detailMessage)
         {
             task.IsCancelled = true;
@@ -1828,7 +1819,7 @@ namespace LivePhotoBox.ViewModels
                 }
             }
             catch (Exception ex) { LogService.Split($"OpenSplitOriginalDir error: {ex.Message}", LogLevel.Error, ex); }
-            return Task.FromException(new IOException("Recycle bin UI dispatcher is unavailable; originals retained."));
+            return Task.CompletedTask;
         }
 
         #endregion

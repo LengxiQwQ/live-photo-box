@@ -45,10 +45,10 @@ namespace LivePhotoBox.Services
         }
 
         /// <summary>
-        /// 从 RepairTask 列表构造 LightboxItem。
-        /// 配对任务直接复用扫描阶段的 File1+File2 配对信息，零 I/O。
+        /// 异步从 RepairTask 列表构造 LightboxItem。
+        /// 配对任务直接复用扫描阶段的 File1+File2 配对信息，独立图片异步调用 Native Inspector 探测单文件实况视频。
         /// </summary>
-        public static List<LightboxItem> FromRepairTasks(IReadOnlyList<RepairTask> tasks)
+        public static async Task<IReadOnlyList<LightboxItem>> FromRepairTasksAsync(IReadOnlyList<RepairTask> tasks)
         {
             var items = new List<LightboxItem>(tasks.Count);
             foreach (var t in tasks)
@@ -74,9 +74,8 @@ namespace LivePhotoBox.Services
                 else if (t.File1IsImage)
                 {
                     // 独立图片：可能是单文件实况（OPPO/vivo/小米 XMP 尾部 / 华为/荣耀 LIVE_ 尾标）。
-                    // 复用通用探测：读 XMP 头拿 videoLen，无则查尾部 LIVE_ 标记。
-                    // 普通照片无任何标记 → videoLen=0 → 灯箱当普通图显示（无 LIVE 按钮）。
-                    DetectSingleFileVideo(imagePath, out videoLen);
+                    // 异步调用 Native Inspector 读取单文件视频事实，避免阻塞 UI 线程。
+                    videoLen = await DetectSingleFileVideoAsync(imagePath).ConfigureAwait(false);
                 }
                 // 独立视频条目（!File1IsImage）：保持现状，不做任何探测（灯箱单独播放视频）
 
@@ -91,20 +90,19 @@ namespace LivePhotoBox.Services
         }
 
         /// <summary>
-        /// 从 SplitTask 列表构造 LightboxItem（模式 B — 单文件实况 + 模式 A 苹果配对兜底）。
-        /// 视频长度直接从 SplitTask.AppendedVideoLength 读取，扫描阶段已解析，零 I/O。
+        /// 异步从 SplitTask 列表构造 LightboxItem（模式 B — 单文件实况 + 模式 A 苹果配对兜底）。
+        /// 视频长度直接从 SplitTask.AppendedVideoLength 读取，需要确认同名视频配对时异步调用 Native Inspector。
         /// </summary>
-        public static List<LightboxItem> FromSplitTasks(IReadOnlyList<SplitTask> tasks)
+        public static async Task<IReadOnlyList<LightboxItem>> FromSplitTasksAsync(IReadOnlyList<SplitTask> tasks)
         {
             var items = new List<LightboxItem>(tasks.Count);
             foreach (var t in tasks)
             {
                 // 单文件实况：优先用扫描时已解析的视频段长度（零 I/O）
                 long videoLen = t.AppendedVideoLength;
-                string? videoPath = null;
 
                 // A same-name file is only a candidate; Native must confirm it.
-                videoPath = t.SecondaryPath ?? (videoLen > 0 ? null : FindPairedVideo(t.SourcePath));
+                string? videoPath = t.SecondaryPath ?? (videoLen > 0 ? null : await FindPairedVideoAsync(t.SourcePath).ConfigureAwait(false));
 
                 items.Add(new LightboxItem
                 {
@@ -162,9 +160,9 @@ namespace LivePhotoBox.Services
         }
 
         /// <summary>
-        /// 在同目录中查找与图片同名的视频文件（.mp4 / .mov）。
+        /// 异步在同目录中查找与图片同名的视频文件（.mp4 / .mov）。
         /// </summary>
-        private static string? FindPairedVideo(string imagePath)
+        private static async Task<string?> FindPairedVideoAsync(string imagePath)
         {
             string? dir = Path.GetDirectoryName(imagePath);
             if (dir == null) return null;
@@ -174,7 +172,7 @@ namespace LivePhotoBox.Services
                 string candidate = Path.Combine(dir, baseName + ext);
                 if (File.Exists(candidate))
                 {
-                    var facts = new SourceInspector().InspectAsync(imagePath, candidate).GetAwaiter().GetResult();
+                    var facts = await new SourceInspector().InspectAsync(imagePath, candidate).ConfigureAwait(false);
                     if (facts.MotionVideo is { IsPresent: true, SourceIndex: 1 })
                         return candidate;
                 }
@@ -190,10 +188,10 @@ namespace LivePhotoBox.Services
 
         // Read-only preview detection uses the same Native authority as export.
         // Inspection errors propagate to the caller; they are not "no video".
-        internal static void DetectSingleFileVideo(string filePath, out long videoLen)
+        internal static async Task<long> DetectSingleFileVideoAsync(string filePath)
         {
-            var facts = new SourceInspector().InspectAsync(filePath).GetAwaiter().GetResult();
-            videoLen = facts.MotionVideo is { IsPresent: true, SourceIndex: 0 } video
+            var facts = await new SourceInspector().InspectAsync(filePath).ConfigureAwait(false);
+            return facts.MotionVideo is { IsPresent: true, SourceIndex: 0 } video
                 ? video.ByteLength : 0;
         }
     }

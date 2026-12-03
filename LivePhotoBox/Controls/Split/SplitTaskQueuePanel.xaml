@@ -85,7 +85,7 @@
                                 <MenuFlyoutItem x:Uid="Queue_Filter_Warning" Click="QueueFilter_Click" Tag="Warning"/>
                                 <MenuFlyoutItem x:Uid="SplitPage_Filter_Failed" Click="QueueFilter_Click" Tag="Failed"/>
                                 <MenuFlyoutSeparator/>
-                                <MenuFlyoutItem x:Uid="Queue_Filter_Issues" Text="隔离和失败" Click="QueueFilter_Click" Tag="Issues"/>
+                                <MenuFlyoutItem x:Uid="Queue_Filter_Issues" Text="警告和失败" Click="QueueFilter_Click" Tag="Issues"/>
                             </MenuFlyout>
                         </Button.Flyout>
                         <FontIcon Glyph="&#xE71C;" FontSize="12"

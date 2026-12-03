@@ -194,7 +194,7 @@
                                                     Command="{x:Bind ViewModel.SetStatusFilterCommand, Mode=OneWay}" CommandParameter="1"/>
                                     <MenuFlyoutItem Tag="StatusFilter_2"
                                                     Command="{x:Bind ViewModel.SetStatusFilterCommand, Mode=OneWay}" CommandParameter="2"/>
-                                    <MenuFlyoutItem x:Uid="Queue_Filter_Issues" Text="隔离和失败" Tag="StatusFilter_3"
+                                    <MenuFlyoutItem x:Uid="Queue_Filter_Issues" Text="警告和失败" Tag="StatusFilter_3"
                                                     Command="{x:Bind ViewModel.SetStatusFilterCommand, Mode=OneWay}" CommandParameter="3"/>
                                 </MenuFlyout>
                             </DropDownButton.Flyout>

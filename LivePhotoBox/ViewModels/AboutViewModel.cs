@@ -296,8 +296,9 @@ namespace LivePhotoBox.ViewModels
                 File.Move(tempPath, avatarPath, overwrite: true);
 
             }
-            catch
+            catch (Exception ex)
             {
+                LogService.FileOp($"Failed to refresh author avatar cache: {ex.Message}", Models.LogLevel.Warning, ex);
                 // 任何步骤失败 → 清理可能留下的残缺文件 → 下次启动自动重试
                 try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
             }

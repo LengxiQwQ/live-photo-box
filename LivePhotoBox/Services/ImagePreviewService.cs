@@ -179,7 +179,7 @@ namespace LivePhotoBox.Services
                             transform.ScaledHeight = (uint)Math.Max(1, decoder.PixelHeight * scale);
                         }
 
-                        var softwareBitmap = await decoder.GetSoftwareBitmapAsync(
+                        using var softwareBitmap = await decoder.GetSoftwareBitmapAsync(
                             BitmapPixelFormat.Bgra8,
                             BitmapAlphaMode.Premultiplied,
                             transform,
@@ -191,9 +191,10 @@ namespace LivePhotoBox.Services
 
                         string tempPath = Path.Combine(Path.GetTempPath(), $"lpb_prev_{Guid.NewGuid():N}.jpg");
                         using (var fileStream = new FileStream(tempPath, FileMode.Create, FileAccess.Write))
+                        using (var ras = fileStream.AsRandomAccessStream())
                         {
                             var encoder = await BitmapEncoder.CreateAsync(
-                                BitmapEncoder.JpegEncoderId, fileStream.AsRandomAccessStream());
+                                BitmapEncoder.JpegEncoderId, ras);
                             encoder.SetSoftwareBitmap(softwareBitmap);
                             await encoder.FlushAsync();
                         }
@@ -205,8 +206,9 @@ namespace LivePhotoBox.Services
 
                     var bitmap = new BitmapImage();
                     using (var fileStream = new FileStream(tempJpegPath, FileMode.Open, FileAccess.Read))
+                    using (var ras = fileStream.AsRandomAccessStream())
                     {
-                        await bitmap.SetSourceAsync(fileStream.AsRandomAccessStream());
+                        await bitmap.SetSourceAsync(ras);
                     }
 
                     return bitmap;
@@ -228,8 +230,13 @@ namespace LivePhotoBox.Services
         public void PreloadNeighbors(IReadOnlyList<string> allPaths, int centerIndex, int direction)
         {
             // 预加载前先掐断上一次未完成的预加载，快速滚动时及时为新图片让出算力
-            _preloadCts?.Cancel();
+            var oldPreloadCts = _preloadCts;
             _preloadCts = new CancellationTokenSource();
+            if (oldPreloadCts != null)
+            {
+                oldPreloadCts.Cancel();
+                oldPreloadCts.Dispose();
+            }
             var token = _preloadCts.Token;
 
             int forward = direction > 0 ? _preloadForward : _preloadBackward;
@@ -252,9 +259,18 @@ namespace LivePhotoBox.Services
 
         public void Clear()
         {
-            _preloadCts?.Cancel();
-            _cache.Clear();
-            _lruOrder.Clear();
+            var oldPreloadCts = _preloadCts;
+            _preloadCts = null;
+            if (oldPreloadCts != null)
+            {
+                oldPreloadCts.Cancel();
+                oldPreloadCts.Dispose();
+            }
+            lock (_cacheLock)
+            {
+                _cache.Clear();
+                _lruOrder.Clear();
+            }
         }
     }
 }

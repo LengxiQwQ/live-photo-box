@@ -331,7 +331,7 @@ namespace LivePhotoBox.ViewModels
             _scanSessionVersion++;
             _scanCancellationTokenSource?.Cancel();
             _cancellationTokenSource?.Cancel();
-            PauseEvent.Set();
+            try { PauseEvent.Set(); } catch (ObjectDisposedException) { }
         }
 
         protected void BeginScanSession()
@@ -430,7 +430,7 @@ namespace LivePhotoBox.ViewModels
             IsProcessing = true;
             IsPaused = false;
             _isPausing = false;
-            PauseEvent.Set();
+            try { PauseEvent.Set(); } catch (ObjectDisposedException) { }
             OnInitializeRunState();
             ProgressBarState = Models.ProgressBarState.Processing;
         }
@@ -457,7 +457,7 @@ namespace LivePhotoBox.ViewModels
                 _cancelledByUser = false;
             }
             else ProgressBarState = Progress >= 100 ? Models.ProgressBarState.Success : Models.ProgressBarState.Idle;
-            PauseEvent.Set();
+            try { PauseEvent.Set(); } catch (ObjectDisposedException) { }
             _cancellationTokenSource?.Dispose();
             _cancellationTokenSource = null;
             NotifyStatusChanged();
@@ -477,7 +477,7 @@ namespace LivePhotoBox.ViewModels
             _cancelledByUser = true;
             _isPausing = false;
             _cancellationTokenSource?.Cancel();
-            PauseEvent.Set();
+            try { PauseEvent.Set(); } catch (ObjectDisposedException) { }
         }
 
         // 取消扫描。
@@ -508,7 +508,7 @@ namespace LivePhotoBox.ViewModels
             _scanCancellationTokenSource = null;
             _cancellationTokenSource?.Dispose();
             _cancellationTokenSource = null;
-            PauseEvent.Dispose();
+            try { PauseEvent.Dispose(); } catch (ObjectDisposedException) { }
         }
 
         #endregion
@@ -690,7 +690,7 @@ namespace LivePhotoBox.ViewModels
                 _pauseRequested = false;
                 _resumeRequested = true;
                 _isPausing = false;
-                PauseEvent.Set();
+                try { PauseEvent.Set(); } catch (ObjectDisposedException) { }
                 SetDirectStatus(ProcessingStatusText);
                 ProgressBarState = Models.ProgressBarState.Processing;
                 NotifyStatusChanged();
@@ -700,7 +700,7 @@ namespace LivePhotoBox.ViewModels
                 // Cancel pausing — back to processing
                 _pauseRequested = false;
                 _isPausing = false;
-                PauseEvent.Set();
+                try { PauseEvent.Set(); } catch (ObjectDisposedException) { }
                 SetDirectStatus(ProcessingStatusText);
                 ProgressBarState = Models.ProgressBarState.Processing;
                 NotifyStatusChanged();
@@ -711,7 +711,7 @@ namespace LivePhotoBox.ViewModels
                 _pauseRequested = true;
                 _resumeRequested = false;
                 _isPausing = true;
-                PauseEvent.Reset();
+                try { PauseEvent.Reset(); } catch (ObjectDisposedException) { }
                 SetStatus("Status_Pausing");
                 ProgressBarState = Models.ProgressBarState.Processing;
                 NotifyStatusChanged();

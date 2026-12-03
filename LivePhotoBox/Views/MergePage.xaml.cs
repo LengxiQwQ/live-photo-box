@@ -905,10 +905,14 @@ namespace LivePhotoBox.Views
             TaskQueuePanel.ScheduleFinalLayoutRefresh();
         }
 
+        private Microsoft.UI.Input.InputSystemCursor? _splitterCursor;
+
         private void Splitter_PointerEntered(object sender, PointerRoutedEventArgs e)
         {
-            this.ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(
+            _splitterCursor ??= Microsoft.UI.Input.InputSystemCursor.Create(
                 Microsoft.UI.Input.InputSystemCursorShape.SizeWestEast);
+            if (!ReferenceEquals(this.ProtectedCursor, _splitterCursor))
+                this.ProtectedCursor = _splitterCursor;
         }
 
         private void Splitter_PointerExited(object sender, PointerRoutedEventArgs e)

@@ -58,6 +58,9 @@ public sealed partial class EditTimelineControl : UserControl
 
     private static readonly SemaphoreSlim DecodeSemaphore = new(4, 4);
 
+    private InputSystemCursor? _resizeHorizontalCursor;
+    private InputSystemCursor? _handCursor;
+
     private enum TimelineDragMode
     {
         None = 0,
@@ -841,18 +844,9 @@ public sealed partial class EditTimelineControl : UserControl
         catch (OperationCanceledException)
         {
         }
-        catch (COMException)
+        catch (Exception ex)
         {
-            if (generation == _bitmapGeneration)
-                _failedPaths.Add(path);
-        }
-        catch (IOException)
-        {
-            if (generation == _bitmapGeneration)
-                _failedPaths.Add(path);
-        }
-        catch (UnauthorizedAccessException)
-        {
+            LogService.Debug($"Timeline thumbnail load failed for '{Path.GetFileName(path)}': {ex.Message}", LogSource.UI);
             if (generation == _bitmapGeneration)
                 _failedPaths.Add(path);
         }
@@ -1768,7 +1762,9 @@ public sealed partial class EditTimelineControl : UserControl
 
         if (_hoveredTrimHandle != TimelineTrimHandleHit.None)
         {
-            ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast);
+            _resizeHorizontalCursor ??= InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast);
+            if (!ReferenceEquals(ProtectedCursor, _resizeHorizontalCursor))
+                ProtectedCursor = _resizeHorizontalCursor;
             bool isStart = _hoveredTrimHandle == TimelineTrimHandleHit.Start;
             long edgeUs = isStart
                 ? ViewModel.EffectiveTrimStartUs
@@ -1785,7 +1781,9 @@ public sealed partial class EditTimelineControl : UserControl
 
         if (_hoveredCoverPin != CoverPinKind.None)
         {
-            ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.Hand);
+            _handCursor ??= InputSystemCursor.Create(InputSystemCursorShape.Hand);
+            if (!ReferenceEquals(ProtectedCursor, _handCursor))
+                ProtectedCursor = _handCursor;
             HoverReadoutText.Text = _hoveredCoverPin == CoverPinKind.Original
                 ? ViewModel.OriginalCoverMarkerLabel
                 : ViewModel.CurrentCoverMarkerLabel;
@@ -1795,7 +1793,8 @@ public sealed partial class EditTimelineControl : UserControl
             return;
         }
 
-        ProtectedCursor = null;
+        if (ProtectedCursor != null)
+            ProtectedCursor = null;
 
         int idx = DesktopTimelineMath.XToFrameIndex(x, frameCount, layout);
         if (idx >= 0 && idx < frameCount)

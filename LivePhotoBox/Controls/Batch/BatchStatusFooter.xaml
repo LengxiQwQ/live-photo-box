@@ -124,7 +124,7 @@
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                     </StackPanel>
                     <!-- 问题项入口按钮 -->
-                    <HyperlinkButton x:Uid="Queue_ViewIssues" Content="查看隔离和失败"
+                    <HyperlinkButton x:Uid="Queue_ViewIssues" Content="查看警告和失败"
                                      Command="{x:Bind ViewProblematicItemsCommand, Mode=OneWay}"
                                      Padding="4,0" FontSize="11" VerticalAlignment="Center"
                                      Visibility="{x:Bind ProblematicItemsActionVisible, Mode=OneWay}"/>

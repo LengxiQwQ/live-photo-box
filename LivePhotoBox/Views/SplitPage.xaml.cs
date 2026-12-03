@@ -190,7 +190,7 @@ namespace LivePhotoBox.Views
             int idx = tasks.FindIndex(item => item.SourcePath == path);
             if (idx < 0) return;
             _ = ((MainWindow)App.MainWindow!).Lightbox.ShowInspectedAsync(
-                () => LightboxItemSource.FromSplitTasks(tasks), idx);
+                () => LightboxItemSource.FromSplitTasksAsync(tasks), idx);
         }
 
         private void TaskQueuePanel_StatusDetailRequested(object? sender, SplitStatusDetailRequestedEventArgs e)
@@ -578,11 +578,15 @@ namespace LivePhotoBox.Views
             TaskQueuePanel.ScheduleFinalLayoutRefresh();
         }
 
+        private Microsoft.UI.Input.InputSystemCursor? _splitterCursor;
+
         // 鼠标进入分隔条 → 显示左右拖拽光标
         private void Splitter_PointerEntered(object sender, PointerRoutedEventArgs e)
         {
-            this.ProtectedCursor = Microsoft.UI.Input.InputSystemCursor.Create(
+            _splitterCursor ??= Microsoft.UI.Input.InputSystemCursor.Create(
                 Microsoft.UI.Input.InputSystemCursorShape.SizeWestEast);
+            if (!ReferenceEquals(this.ProtectedCursor, _splitterCursor))
+                this.ProtectedCursor = _splitterCursor;
         }
 
         // 鼠标离开分隔条 → 恢复默认光标

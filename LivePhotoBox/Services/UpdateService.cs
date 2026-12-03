@@ -3,7 +3,7 @@
  *
  * 应用自动更新服务。负责：
  *   - 检测当前运行模式（MSIX 打包 vs 非打包）
- *   - 按 3 天间隔自动检查 GitHub Releases 中的新版本
+ *   - 按 2 天间隔自动检查 GitHub Releases 中的新版本
  *   - 下载新版本资产（setup.exe 或 portable.zip）
  *   - 启动安装程序（Inno Setup 静默安装 或 便携版 .bat 替换脚本）
  *
@@ -168,7 +168,7 @@ namespace LivePhotoBox.Services
         // ── 检查间隔管理 ──────────────────────────────────────────────
 
         /// <summary>
-        /// 判断是否应执行更新检查。条件：非打包模式 + 距上次检查 >= 3 天。
+        /// 判断是否应执行更新检查。条件：非打包模式 + 距上次检查 >= 2 天。
         /// 首次安装后立即检查（无上次检查记录）。
         /// </summary>
         public static bool ShouldCheckForUpdate()
@@ -281,7 +281,7 @@ namespace LivePhotoBox.Services
                 // 用 Bing 测基础联网（国内国外都通），GitHub 可达性单独由 API 调用验证
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 using var request = new HttpRequestMessage(HttpMethod.Head, "https://www.bing.com");
-                var response = await _httpClient.SendAsync(request, cts.Token);
+                using var response = await _httpClient.SendAsync(request, cts.Token);
                 return response.IsSuccessStatusCode;
             }
             catch
@@ -302,7 +302,7 @@ namespace LivePhotoBox.Services
 
             try
             {
-                var response = await _httpClient.GetAsync(GitHubApiUrl);
+                using var response = await _httpClient.GetAsync(GitHubApiUrl);
                 var statusCode = response.StatusCode;
 
                 // 记录最终请求 URL（若与初始 URL 不同，说明发生了重定向，每跳都计入配额）

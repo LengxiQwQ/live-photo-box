@@ -129,6 +129,8 @@ namespace LivePhotoBox.Controls
         {
             InitializeComponent();
             SizeChanged += (s, e) => CenterLoadingRing();
+            ViewportGrid.PointerCaptureLost += Viewport_PointerCaptureLost;
+            Unloaded += (_, _) => _isDragging = false;
         }
 
         // ══════════════════════════════════════════════════════════════
@@ -540,20 +542,6 @@ namespace LivePhotoBox.Controls
             return (clampedTx, clampedTy);
         }
 
-        /// <summary>延迟两帧后 ResetToFit（等待 ViewportGrid 完成布局）</summary>
-        private void ScheduleResetToFit()
-        {
-            // 用 DispatcherQueue 串行两次，等 ViewportGrid 完成 Measure/Arrange
-            bool enqueued = DispatcherQueue.TryEnqueue(() =>
-            {
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    UpdatePixelScale();
-                    ResetToFit();
-                });
-            });
-        }
-
         // ══════════════════════════════════════════════════════════════
         //  Viewport 事件处理
         // ══════════════════════════════════════════════════════════════
@@ -600,6 +588,11 @@ namespace LivePhotoBox.Controls
             _isDragging = false;
             ViewportGrid.ReleasePointerCapture(e.Pointer);
             e.Handled = true;
+        }
+
+        private void Viewport_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+        {
+            _isDragging = false;
         }
 
         private void Viewport_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)

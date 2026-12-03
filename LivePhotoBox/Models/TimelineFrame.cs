@@ -1,16 +1,16 @@
 /*
  * TimelineFrame.cs
  *
- * KeyPhoto 页面时间轴中每一帧的数据模型。
+ * EditPage（原 KeyPhoto）时间轴中每一帧的数据模型。
  * 每个条目代表时间轴中的一帧：视频帧显示数字序号，照片帧显示星标。
  * 帧序号、时间戳、缩略图 + 照片帧标记，
  * 为后续"选择某帧作为新封面"编辑功能做准备。
  *
  * 继承 ObservableObject，支持 MVVM 属性变更通知。
  * 缩略图懒加载：先创建占位 FrameInfo（显示序号/星标），
- * 后台 ffmpeg 提取完成后回填 Thumbnail。
+ * 后台 Native 解码提取完成后回填 Thumbnail。
  *
- * IsSelected 属性由 KeyPhotoViewModel 在选中帧变更时批量同步，
+ * IsSelected 属性由 EditViewModel 在选中帧变更时批量同步，
  * 供 XAML DataTemplate 内绑定或代码后置视觉刷新使用。
  */
 
@@ -23,7 +23,7 @@ namespace LivePhotoBox.Models
 {
     public partial class TimelineFrame : ObservableObject
     {
-        /// <summary>0-based 帧序号（对应 ffmpeg 输出文件 frame_000001.jpg）</summary>
+        /// <summary>0-based 帧序号</summary>
         public int FrameIndex { get; init; }
 
         /// <summary>视频内时间位置</summary>
@@ -75,7 +75,7 @@ namespace LivePhotoBox.Models
         /// <summary>全分辨率帧 JPEG 文件路径，供 PhotoViewer 加载大图预览。照片帧为 null</summary>
         public string? FullFramePath { get; set; }
 
-        /// <summary>帧缩略图（后台 ffmpeg 提取后回填，照片帧复用 SelectedFileThumbnail）</summary>
+        /// <summary>帧缩略图（后台 Native 解码提取后回填，照片帧复用 SelectedFileThumbnail）</summary>
         [ObservableProperty]
         private ImageSource? _thumbnail;
 

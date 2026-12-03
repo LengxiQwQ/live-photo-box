@@ -24,7 +24,7 @@ namespace LivePhotoBox.Controls.Settings
             LogService.Info("Update UI: Manual check triggered by user.", LogSource.System);
 
             // 商店版（打包模式）同样照常检查 GitHub：有新版本时窗口内主按钮改为「前往商店更新」。
-            // 注意：手动检查不记录 CheckTime，避免阻塞启动自动检查的 3 天间隔。
+            // 注意：手动检查不记录 CheckTime，避免阻塞启动自动检查的 2 天间隔。
             await ShowUpdateCheckDialogAsync(xamlRoot, preloadedRelease: null, isManualCheck: true);
         }
 

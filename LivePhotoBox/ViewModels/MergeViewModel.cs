@@ -408,7 +408,7 @@ namespace LivePhotoBox.ViewModels
             FilterIssuesOnly = true;
         }
 
-        // 配对方式：0=文件名, 1=Apple ContentIdentifier, 2=vivo ID, 3=同名且有源实况协议证明。
+        // 配对方式：0=文件名, 1=Apple ContentIdentifier, 2=vivo ID。
         public int PairingMethodIndex
         {
             get => ScanSettingsMigration.MergeChoice();
@@ -648,7 +648,7 @@ namespace LivePhotoBox.ViewModels
         private static readonly string[] SeparatorChars = ["_", "-", " ", "+", ""];
 
         // 当前分隔符字符串（用于模板生成）。
-        public string NamingSeparator => SeparatorChars[NamingSeparatorIndex];
+        public string NamingSeparator => SeparatorChars[Math.Clamp(NamingSeparatorIndex, 0, SeparatorChars.Length - 1)];
 
         // 命名片段列表是否为空（用于显示空状态引导提示）。
         public bool IsNamingEmpty => NamingSegments.Count == 0;
@@ -1299,22 +1299,6 @@ namespace LivePhotoBox.ViewModels
 
         #endregion
 
-        #region Helpers
-
-        // 读取图片的 EXIF 拍摄日期（DateTimeOriginal），读不到时降级为文件修改时间。
-        // FastMetadataReader 直接从 JPEG 文件头读 EXIF 标签，< 1ms；HEIC 等返回 null。
-        private static DateTime GetDateTaken(string imagePath)
-        {
-            var (_, _, exifDate) = FastMetadataReader.Read(imagePath);
-            if (exifDate is not null &&
-                DateTime.TryParseExact(exifDate, "yyyy:MM:dd HH:mm:ss", null,
-                    System.Globalization.DateTimeStyles.None, out var dt))
-                return dt;
-            return File.GetLastWriteTime(imagePath);
-        }
-
-        #endregion
-
         #region Secondary / Toggle Commands
 
         // 切换次要操作：未处理时清除状态，处理中则切换暂停/继续。
@@ -1638,7 +1622,7 @@ namespace LivePhotoBox.ViewModels
                                 if (processing.Status != "completed")
                                 {
                                     task.Details = ResourceService.GetString("ProductWarning_SourceAction") + ": " + processing.Reason;
-                                    // P2-01: Keep main product status as Success; source post-processing failure is a notification only
+                                    // 保持主产出状态不变；来源后处理失败仅写入详情通知，不改写主状态
                                     NotifyStatsChanged();
                                     if (processing.Status == "cancelled") break;
                                 }
@@ -1662,7 +1646,7 @@ namespace LivePhotoBox.ViewModels
                                         sourceAction == 1 ? sourceArchive : null) });
                                 task.OutcomeSummary += Environment.NewLine + ResourceService.GetString("ProductWarning_SourceAction") + ": " + ex.Message;
                                 task.Details = ResourceService.GetString("ProductWarning_SourceAction") + ": " + ex.Message;
-                                // P2-01: Keep main product status as Success; source post-processing failure is a notification only
+                                // 保持主产出状态不变；来源后处理失败仅写入详情通知，不改写主状态
                                 NotifyStatsChanged();
                                 LogService.Merge("Source post-processing failed: " + ex.Message, LogLevel.Warning, ex);
                             }
@@ -1744,11 +1728,6 @@ namespace LivePhotoBox.ViewModels
             });
         }
 
-
-
-        private static Task MoveFileToRecycleBinAsync(string path, ProductOperationOutcome outcome) =>
-            Task.Run(() => SourceRecycleBinService.Recycle(outcome, path));
-
         #endregion
 
         #region Task Status Events
@@ -1772,8 +1751,7 @@ namespace LivePhotoBox.ViewModels
             TaskStartedForScroll?.Invoke(this, task);
         }
 
-        // 标记任务被用户取消：保留 Processing 状态显示（颜色中性），
-        // 通过 IsCancelled 标记计入底部"已取消"统计；不标为 Failed，避免显示错误语义。
+        // 标记任务被用户取消：设为 Cancelled 状态并标记 IsCancelled，计入底部"已取消"统计，不标为 Failed。
         private void UpdateTaskCancelled(MergeTask task, string detailMessage)
         {
             task.IsCancelled = true;
@@ -1842,7 +1820,7 @@ namespace LivePhotoBox.ViewModels
                 }
             }
             catch (Exception ex) { LogService.Merge($"OpenMergeOriginalDir error: {ex.Message}", LogLevel.Error, ex); }
-            return Task.FromException(new IOException("Recycle bin UI dispatcher is unavailable; originals retained."));
+            return Task.CompletedTask;
         }
 
         #endregion

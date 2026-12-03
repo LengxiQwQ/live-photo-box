@@ -19,7 +19,6 @@
 
 using LivePhotoBox.Models;
 using System;
-using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using LogSource = LivePhotoBox.Models.LogSource;
@@ -56,12 +55,10 @@ namespace LivePhotoBox.Services
                 // 设置 SxS 重定向、MRT Core 等基础设施。
                 WindowsAppRuntime_EnsureIsLoaded();
 
-                Debug.WriteLine("[LivePhotoBox] UndockedRegFreeWinRT initialized — WinRT ready.");
                 LogService.Info("WindowsAppSdkBootstrap: UndockedRegFreeWinRT initialized", LogSource.System);
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[LivePhotoBox] ERROR: UndockedRegFreeWinRT failed: {ex.Message}");
                 LogService.Error($"WindowsAppSdkBootstrap: UndockedRegFreeWinRT failed: {ex.Message}", ex, LogSource.System);
             }
         }

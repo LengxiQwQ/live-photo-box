@@ -139,13 +139,13 @@ namespace LivePhotoBox.Services
 
             var completionSource = new TaskCompletionSource();
 
-            dispatcher.TryEnqueue(async () =>
+            if (!dispatcher.TryEnqueue(async () =>
             {
                 try
                 {
                     if (App.MainWindow?.Content?.XamlRoot == null)
                     {
-                        completionSource.SetResult();
+                        completionSource.TrySetResult();
                         return;
                     }
 
@@ -172,9 +172,12 @@ namespace LivePhotoBox.Services
                 }
                 finally
                 {
-                    completionSource.SetResult();
+                    completionSource.TrySetResult();
                 }
-            });
+            }))
+            {
+                completionSource.TrySetResult();
+            }
 
             await completionSource.Task;
         }

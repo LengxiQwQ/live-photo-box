@@ -407,6 +407,7 @@ namespace LivePhotoBox
             if (_windowResourcesReleased) return;
             _windowResourcesReleased = true;
             Release("shortcut", RemoveSettingsShortcutHook);
+            Release("lightbox", () => LightboxPreview.Close());
             Release("layout", SaveWindowLayout);
             Release("backdrop", CleanupAcrylicController);
             Release("success-flash", () =>
@@ -595,8 +596,13 @@ namespace LivePhotoBox
         private async void UpdateAcrylicTintOpacity()
         {
             if (_isShuttingDown || ApplicationShutdown.IsClosing) return;
-            _acrylicDebounceCts?.Cancel();
+            var oldCts = _acrylicDebounceCts;
             _acrylicDebounceCts = new CancellationTokenSource();
+            if (oldCts != null)
+            {
+                oldCts.Cancel();
+                oldCts.Dispose();
+            }
             var token = _acrylicDebounceCts.Token;
             try
             {
@@ -605,6 +611,10 @@ namespace LivePhotoBox
                     UpdateBackdrop();
             }
             catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                LogService.Warn($"UpdateAcrylicTintOpacity failed: {ex.Message}", source: LogSource.UI);
+            }
         }
 
         // 更新窗口主题，同步标题栏按钮颜色，必要时重建背景材质

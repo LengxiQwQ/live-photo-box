@@ -209,18 +209,17 @@ namespace LivePhotoBox
 
             // 尽早检测硬件（后台线程，不阻塞 UI）。
             // 硬件信息被缓存后所有页面均可用；SettingsViewModel 侧也有独立的异步加载逻辑。
-            System.Diagnostics.Debug.WriteLine("[LivePhotoBox] Detecting hardware (background)...");
+            LogService.Debug("Detecting hardware (background)...", LogSource.App);
             try { _ = Task.Run(() => HardwareService.GetAvailableHardware()); }
             catch (Exception ex) { LogService.Warn($"Hardware detection failed: {ex.Message}", source: LogSource.System); }
 
-            System.Diagnostics.Debug.WriteLine("[LivePhotoBox] Initializing crash handler...");
+            LogService.Debug("Initializing crash handler...", LogSource.App);
             CrashHandler.Initialize(this);
 
-            System.Diagnostics.Debug.WriteLine("[LivePhotoBox] Calling InitializeComponent()...");
+            LogService.Debug("Calling InitializeComponent()...", LogSource.App);
             InitializeComponent();
 
             LogService.Info("Application initialized.", LogSource.App);
-            System.Diagnostics.Debug.WriteLine("[LivePhotoBox] App constructor completed successfully.");
 
         }
 
@@ -268,7 +267,7 @@ namespace LivePhotoBox
             Task.Run(() => UpdateService.CleanupUpdateTempFiles());
 
             // 非打包模式下，启动时后台静默检查更新（fire-and-forget，不阻塞 UI）
-            // 仅在距上次检查 >= 3 天时触发，有新版且未被跳过时弹窗提示
+            // 仅在距上次检查 >= 2 天时触发，有新版且未被跳过时弹窗提示
             _ = StartUpdateCheckOnLaunchAsync();
         }
 
@@ -307,7 +306,7 @@ namespace LivePhotoBox
         }
 
         /// <summary>
-        /// 启动时后台更新检查。仅在非打包模式下生效，按 3 天间隔检查。
+        /// 启动时后台更新检查。仅在非打包模式下生效，按 2 天间隔检查。
         /// 网络错误或 API 异常静默处理，不影响用户正常使用。
         /// 窗口可能需要一点时间完成渲染，延迟 2 秒再弹出更新对话框以优化体验。
         /// </summary>
@@ -315,7 +314,7 @@ namespace LivePhotoBox
         {
             try
             {
-                // 仅非打包模式、且距上次检查 >= 3 天
+                // 仅非打包模式、且距上次检查 >= 2 天
                 if (!UpdateService.IsUpdateEnabled)
                 {
                     return;
@@ -364,7 +363,9 @@ namespace LivePhotoBox
                     {
                         try
                         {
+                            if (ApplicationShutdown.IsClosing) return;
                             await Task.Delay(2000);
+                            if (ApplicationShutdown.IsClosing) return;
                             if (MainWindow?.Content?.XamlRoot != null)
                             {
                                 LogService.Info("Startup update check: Showing update dialog now.", LogSource.App);

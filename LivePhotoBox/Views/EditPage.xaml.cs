@@ -600,9 +600,13 @@ public sealed partial class EditPage : Page
         ProtectedCursor = null;
     }
 
+    private InputSystemCursor? _splitterCursor;
+
     private void Splitter_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
-        ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast);
+        _splitterCursor ??= InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast);
+        if (!ReferenceEquals(ProtectedCursor, _splitterCursor))
+            ProtectedCursor = _splitterCursor;
         SplitterHoverIndicator.Opacity = _isSplitterDragging ? 0.85 : 0.45;
     }
 

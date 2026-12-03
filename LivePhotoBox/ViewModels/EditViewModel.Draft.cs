@@ -1081,8 +1081,9 @@ public partial class EditViewModel
             _replacedCoverThumbnailPath = imagePath;
             return bmp;
         }
-        catch
+        catch (Exception ex)
         {
+            LogService.Debug($"Failed to load replaced cover thumbnail '{Path.GetFileName(imagePath)}': {ex.Message}", LogSource.UI);
             _replacedCoverThumbnail = null;
             _replacedCoverThumbnailPath = null;
             return null;
@@ -2122,8 +2123,9 @@ public partial class EditViewModel
                         _editedFrameThumbnailCache[frame.FrameIndex] = (editedPath, bmp);
                         frame.EditedThumbnail = bmp;
                     }
-                    catch
+                    catch (Exception ex)
                     {
+                        LogService.Debug($"Failed to load edited frame thumbnail '{Path.GetFileName(editedPath)}': {ex.Message}", LogSource.UI);
                         frame.EditedThumbnail = null;
                     }
                 }
@@ -2190,8 +2192,9 @@ public partial class EditViewModel
                 {
                     return;
                 }
-                catch
+                catch (Exception ex)
                 {
+                    LogService.Debug($"Failed to probe replaced video duration '{Path.GetFileName(overrideVideoPath)}': {ex.Message}", LogSource.UI);
                     _replacedVideoDurationUs = null;
                 }
 

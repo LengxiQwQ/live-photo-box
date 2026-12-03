@@ -1640,16 +1640,6 @@ namespace LivePhotoBox.ViewModels
         //  单文件 / 双文件配对打开与关闭管线（无队列）
         // ══════════════════════════════════════════════════════════════
 
-        public void SelectFile(string? filePath)
-        {
-            if (string.IsNullOrEmpty(filePath))
-            {
-                CloseMedia();
-                return;
-            }
-            _ = OpenMediaAsync(new EditOpenRequest(filePath));
-        }
-
         private void InvalidateCurrentOpenSession() => _openPipeline.Close();
 
         public void CloseMedia()
@@ -1946,7 +1936,10 @@ namespace LivePhotoBox.ViewModels
                         {
                             f.Thumbnail = new BitmapImage(new Uri(f.FullFramePath)) { DecodePixelWidth = 160 };
                         }
-                        catch { }
+                        catch (Exception ex)
+                        {
+                            LogService.Debug($"Failed to load timeline frame thumbnail '{Path.GetFileName(f.FullFramePath)}': {ex.Message}", LogSource.UI);
+                        }
                     }
                     TimelineFrames.Add(f);
                 }
@@ -2014,8 +2007,7 @@ namespace LivePhotoBox.ViewModels
                     var dispatcher = App.MainWindow?.DispatcherQueue;
                     if (dispatcher != null && !dispatcher.HasThreadAccess)
                     {
-                        if (!dispatcher.TryEnqueue(() => IsPreviewLoading = false))
-                            IsPreviewLoading = false;
+                        _ = dispatcher.TryEnqueue(() => IsPreviewLoading = false);
                     }
                     else
                     {

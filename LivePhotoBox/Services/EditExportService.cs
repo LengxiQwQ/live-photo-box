@@ -74,7 +74,6 @@ public sealed class EditExportService : IDisposable
         new(StringComparer.OrdinalIgnoreCase);
 
     private CancellationTokenSource? _activeExportCts;
-    private string? _exportTempVideoPath;
     private IMediaWorkspace? _exportMediaWorkspace;
     private bool _disposed;
 
@@ -127,8 +126,6 @@ public sealed class EditExportService : IDisposable
         scope.Dispose();
         if (failure != null)
             progress.NotifyFailure(ResourceService.GetString("EditPage_ExportCurrentFrameFailed"), failure.Message, outputDirectory);
-        else if (buffered.FailureMessage != null)
-            buffered.Flush();
         else
             buffered.Flush();
         progress.NotifyFinalize();
@@ -855,6 +852,7 @@ public sealed class EditExportService : IDisposable
         }
         catch (Exception ex)
         {
+            LogService.FileOp($"ExportVideoAsyncCore failed: {ex.Message}", LogLevel.Error, ex);
             progress.NotifyFailure(
                 ResourceService.GetString("EditPage_ExportVideoFailed"),
                 ex.Message, Path.GetDirectoryName(targetFile.Path));
@@ -1346,11 +1344,6 @@ public sealed class EditExportService : IDisposable
 
     private void CleanupExportTempVideo()
     {
-        if (_exportTempVideoPath != null)
-        {
-            try { if (File.Exists(_exportTempVideoPath)) File.Delete(_exportTempVideoPath); } catch { }
-            _exportTempVideoPath = null;
-        }
         CleanupExportMediaWorkspace();
     }
 

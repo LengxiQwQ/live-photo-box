@@ -76,16 +76,18 @@ namespace LivePhotoBox.ViewModels
 
         partial void OnElementThemeChanged(int value)
         {
+            if (_isInitializing) return;
             AppSettingsService.SetValue(nameof(ElementTheme), value);
             LogService.Info($"Theme changed to: {(ElementTheme)value}", LogSource.Settings);
         }
 
-        // 窗口背景（Backdrop）效果索引：0= 无, 1= Mica, 2= Acrylic, 3= AcrylicThin。
+        // 窗口背景（Backdrop）效果索引：0=Mica Base, 1=Mica BaseAlt, 2=Acrylic Base, 3=Acrylic Thin, 4=None。
         [ObservableProperty]
         private int _backdropIndex;
 
         partial void OnBackdropIndexChanged(int value)
         {
+            if (_isInitializing) return;
             AppSettingsService.SetValue(nameof(BackdropIndex), value);
             LogService.Info($"Backdrop changed to index: {value}", LogSource.Settings);
         }
@@ -658,36 +660,44 @@ namespace LivePhotoBox.ViewModels
         // 从 AppSettingsService 加载所有设置项到 ViewModel 属性。
         private void LoadSettings()
         {
-            LanguageIndex = AppSettingsService.GetValue(nameof(LanguageIndex), 0);
-            ElementTheme = AppSettingsService.GetValue(nameof(ElementTheme), 0);
-            BackdropIndex = AppSettingsService.GetValue(nameof(BackdropIndex), 0);
-            WindowOpacity = AppSettingsService.GetValue(nameof(WindowOpacity), 1.0);
-            AcrylicTintOpacity = AppSettingsService.GetValue(nameof(AcrylicTintOpacity), 0.2);
-            BannerPresetIndex = AppSettingsService.GetValue(nameof(BannerPresetIndex), 0);
-            IsBannerRandomEnabled = AppSettingsService.GetValue(nameof(IsBannerRandomEnabled), false);
-            ThreadCount = AppSettingsService.GetValue("SplitThreadCount", 4);
-            MaxThreadCount = Math.Min(Environment.ProcessorCount, 20);
-            HeicConcurrency = AppSettingsService.GetValue("HeicConcurrency", 8);
-            HeicDecoderIndex = AppSettingsService.GetValue(nameof(HeicDecoderIndex), 0);
-            MergeThreadCount = AppSettingsService.GetValue("MergeThreadCount", 4);
-            IsHeicRepairEnabled = AppSettingsService.GetValue(nameof(IsHeicRepairEnabled), false);
-            IsRepairScanLoadThumbnail = AppSettingsService.GetValue(nameof(IsRepairScanLoadThumbnail), false);
-            IsExperimentalMergeDualFileEnabled = AppSettingsService.GetValue(AppSettingsService.KeyEnableExperimentalMergeDualFile, false);
-            IsAppleOnlyScanEnabled = AppSettingsService.GetValue(nameof(IsAppleOnlyScanEnabled), true);
-            IsGeoLocationEnabled = AppSettingsService.GetValue(nameof(IsGeoLocationEnabled), true);
-            IsNonLivePhotoVideoRepairEnabled = AppSettingsService.GetValue(nameof(IsNonLivePhotoVideoRepairEnabled), false);
-            IsCopyPerfectToOutput = AppSettingsService.GetValue(nameof(IsCopyPerfectToOutput), false);
-            IsHistoryPageVisible = AppSettingsService.GetValue(nameof(IsHistoryPageVisible), false);
-            IsDetailedHistoryEnabled = AppSettingsService.GetValue(nameof(IsDetailedHistoryEnabled), false);
-            KeepVideoStabilizationEdges = AppSettingsService.GetValue(nameof(KeepVideoStabilizationEdges), false);
-            IsRecursiveScanEnabled = AppSettingsService.GetValue(nameof(IsRecursiveScanEnabled), false);
-            IsDragDropAutoPairEnabled = AppSettingsService.GetValue(nameof(IsDragDropAutoPairEnabled), false);
-            IsOutputPreserveSubfolderStructure = AppSettingsService.GetValue(nameof(IsOutputPreserveSubfolderStructure), true);
-            ThumbnailProviderIndex = AppSettingsService.GetValue(nameof(ThumbnailProviderIndex), 0);
-            IsRememberWindowLayout = AppSettingsService.GetValue(nameof(IsRememberWindowLayout), true);
-            NotificationFrequencyIndex = AppSettingsService.GetValue(nameof(NotificationFrequencyIndex), 0);
-            NotificationSoundIndex = AppSettingsService.GetValue(nameof(NotificationSoundIndex), 0);
-            IsBackgroundOnlyNotification = AppSettingsService.GetValue(nameof(IsBackgroundOnlyNotification), true);
+            _isInitializing = true;
+            try
+            {
+                LanguageIndex = AppSettingsService.GetValue(nameof(LanguageIndex), 0);
+                ElementTheme = AppSettingsService.GetValue(nameof(ElementTheme), 0);
+                BackdropIndex = AppSettingsService.GetValue(nameof(BackdropIndex), 0);
+                WindowOpacity = AppSettingsService.GetValue(nameof(WindowOpacity), 1.0);
+                AcrylicTintOpacity = AppSettingsService.GetValue(nameof(AcrylicTintOpacity), 0.2);
+                BannerPresetIndex = AppSettingsService.GetValue(nameof(BannerPresetIndex), 0);
+                IsBannerRandomEnabled = AppSettingsService.GetValue(nameof(IsBannerRandomEnabled), false);
+                ThreadCount = AppSettingsService.GetValue("SplitThreadCount", 4);
+                MaxThreadCount = Math.Min(Environment.ProcessorCount, 20);
+                HeicConcurrency = AppSettingsService.GetValue("HeicConcurrency", 8);
+                HeicDecoderIndex = AppSettingsService.GetValue(nameof(HeicDecoderIndex), 0);
+                MergeThreadCount = AppSettingsService.GetValue("MergeThreadCount", 4);
+                IsHeicRepairEnabled = AppSettingsService.GetValue(nameof(IsHeicRepairEnabled), false);
+                IsRepairScanLoadThumbnail = AppSettingsService.GetValue(nameof(IsRepairScanLoadThumbnail), false);
+                IsExperimentalMergeDualFileEnabled = AppSettingsService.GetValue(AppSettingsService.KeyEnableExperimentalMergeDualFile, false);
+                IsAppleOnlyScanEnabled = AppSettingsService.GetValue(nameof(IsAppleOnlyScanEnabled), true);
+                IsGeoLocationEnabled = AppSettingsService.GetValue(nameof(IsGeoLocationEnabled), true);
+                IsNonLivePhotoVideoRepairEnabled = AppSettingsService.GetValue(nameof(IsNonLivePhotoVideoRepairEnabled), false);
+                IsCopyPerfectToOutput = AppSettingsService.GetValue(nameof(IsCopyPerfectToOutput), false);
+                IsHistoryPageVisible = AppSettingsService.GetValue(nameof(IsHistoryPageVisible), false);
+                IsDetailedHistoryEnabled = AppSettingsService.GetValue(nameof(IsDetailedHistoryEnabled), false);
+                KeepVideoStabilizationEdges = AppSettingsService.GetValue(nameof(KeepVideoStabilizationEdges), false);
+                IsRecursiveScanEnabled = AppSettingsService.GetValue(nameof(IsRecursiveScanEnabled), false);
+                IsDragDropAutoPairEnabled = AppSettingsService.GetValue(nameof(IsDragDropAutoPairEnabled), false);
+                IsOutputPreserveSubfolderStructure = AppSettingsService.GetValue(nameof(IsOutputPreserveSubfolderStructure), true);
+                ThumbnailProviderIndex = AppSettingsService.GetValue(nameof(ThumbnailProviderIndex), 0);
+                IsRememberWindowLayout = AppSettingsService.GetValue(nameof(IsRememberWindowLayout), true);
+                NotificationFrequencyIndex = AppSettingsService.GetValue(nameof(NotificationFrequencyIndex), 0);
+                NotificationSoundIndex = AppSettingsService.GetValue(nameof(NotificationSoundIndex), 0);
+                IsBackgroundOnlyNotification = AppSettingsService.GetValue(nameof(IsBackgroundOnlyNotification), true);
+            }
+            finally
+            {
+                _isInitializing = false;
+            }
         }
 
         // 异步加载硬件编码信息（WMI + FFmpeg 检测），完成后设置 SelectedHardware。
@@ -714,7 +724,7 @@ namespace LivePhotoBox.ViewModels
             }
             catch (Exception ex)
             {
-                LogService.Split($"Failed to load hardware async: {ex.Message}", LogLevel.Error);
+                LogService.Error($"Failed to load hardware async: {ex.Message}", ex, LogSource.Settings);
                 IsHardwareLoading = false;
             }
         }
@@ -793,7 +803,7 @@ namespace LivePhotoBox.ViewModels
             }
             catch (Exception ex)
             {
-                LogService.Split($"Failed to refresh hardware: {ex.Message}", LogLevel.Error);
+                LogService.Error($"Failed to refresh hardware: {ex.Message}", ex, LogSource.Settings);
                 IsHardwareLoading = false;
             }
         }

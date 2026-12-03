@@ -28,6 +28,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 
 namespace LivePhotoBox.Views
 {
@@ -65,13 +66,6 @@ namespace LivePhotoBox.Views
             if (this.FindName("BannerImage") is Image bannerImage)
             {
                 bannerImage.Source = App.CachedBannerImage;
-            }
-
-            // 主标题文字阴影同步
-            if (this.FindName("HeroTitleText") is TextBlock heroTitleText &&
-                this.FindName("HeroTitleShadow") is TextBlock heroTitleShadow)
-            {
-                heroTitleShadow.Text = heroTitleText.Text;
             }
 
             // 隐藏教程底部的"试一下"提示和按钮
@@ -272,7 +266,7 @@ namespace LivePhotoBox.Views
         // subFolder: 示例子目录名（Merge / Split / Repair）
         // pageTag: 页面对应的侧栏 Tag
         // pageType: 目标页面类型
-        private async void SetupAndNavigateDemo(string subFolder, string pageTag, Type pageType)
+        private async Task SetupAndNavigateDemo(string subFolder, string pageTag, Type pageType)
         {
             try
             {
@@ -293,15 +287,17 @@ namespace LivePhotoBox.Views
                     // 无本地示例 → 引导用户前往设置页下载
                     if (App.MainWindow?.Content?.XamlRoot != null)
                     {
-                        await DialogService.ShowDualAsync(
+                        if (await DialogService.ShowDualAsync(
                             App.MainWindow.Content.XamlRoot,
                             ResourceService.GetString("HomePage_NoSample_Title"),
                             ResourceService.GetString("HomePage_NoSample_Message"),
                             primaryText: ResourceService.GetString("HomePage_NoSample_GoToSettings"),
-                            closeText: ResourceService.GetString("Msg_Cancel"));
-                        // 导航到设置页的示例下载区域
-                        if (App.MainWindow is MainWindow mw)
-                            mw.NavigateToSettings("SampleContent");
+                            closeText: ResourceService.GetString("Msg_Cancel")))
+                        {
+                            // 导航到设置页的示例下载区域
+                            if (App.MainWindow is MainWindow mw)
+                                mw.NavigateToSettings("SampleContent");
+                        }
                     }
                     return;
                 }
@@ -357,48 +353,25 @@ namespace LivePhotoBox.Views
             }
         }
 
-        // 递归复制目录及其子目录的所有文件
-        private void CopyDirectory(string sourceDir, string destinationDir)
-        {
-            if (!System.IO.Directory.Exists(sourceDir)) return;
-
-            var dir = new System.IO.DirectoryInfo(sourceDir);
-            System.IO.DirectoryInfo[] dirs = dir.GetDirectories();
-
-            System.IO.Directory.CreateDirectory(destinationDir);
-
-            foreach (var file in dir.GetFiles())
-            {
-                string targetFilePath = System.IO.Path.Combine(destinationDir, file.Name);
-                file.CopyTo(targetFilePath, true);
-            }
-
-            foreach (var subDir in dirs)
-            {
-                string newDestinationDir = System.IO.Path.Combine(destinationDir, subDir.Name);
-                CopyDirectory(subDir.FullName, newDestinationDir);
-            }
-        }
-
         // 点击"试一下"合并演示，加载示例并导航到合并页
         private void TryMergeDemo_Click(object sender, RoutedEventArgs e)
         {
             LogService.Info("Demo: loading Merge sample & navigating to Merge page.", LogSource.UI);
-            SetupAndNavigateDemo("Merge", "Merge", typeof(MergePage));
+            _ = SetupAndNavigateDemo("Merge", "Merge", typeof(MergePage));
         }
 
         // 点击"试一下"拆分演示，加载示例并导航到拆分页
         private void TrySplitDemo_Click(object sender, RoutedEventArgs e)
         {
             LogService.Info("Demo: loading Split sample & navigating to Split page.", LogSource.UI);
-            SetupAndNavigateDemo("Split", "Split", typeof(SplitPage));
+            _ = SetupAndNavigateDemo("Split", "Split", typeof(SplitPage));
         }
 
         // 点击"试一下"修复演示，加载示例并导航到修复页
         private void TryRepairDemo_Click(object sender, RoutedEventArgs e)
         {
             LogService.Info("Demo: loading Repair sample & navigating to Repair page.", LogSource.UI);
-            SetupAndNavigateDemo("Repair", "Repair", typeof(RepairPage));
+            _ = SetupAndNavigateDemo("Repair", "Repair", typeof(RepairPage));
         }
 
         // 浮动引导按钮：平滑滚动到核心功能标题区域

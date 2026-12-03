@@ -62,6 +62,9 @@ namespace LivePhotoBox.Controls
         private KeyEventHandler? _pageKeyDownHandler;
         private UIElement? _windowKeyHost;
         private bool _isLiveVideoPlaying;
+        private bool _isLiveVideoStarting;
+        private MediaPlayer? _liveEndedMediaPlayer;
+        private Windows.Foundation.TypedEventHandler<MediaPlayer, object>? _liveEndedHandler;
         private string? _extractedVideoPath;
         private bool _isUserSeeking;
         private bool _isThumbnailNavigating;
@@ -91,10 +94,7 @@ namespace LivePhotoBox.Controls
             _pageKeyDownHandler = new KeyEventHandler(OnKeyDown);
             AddHandler(UIElement.KeyDownEvent, _pageKeyDownHandler, true);
             _liveButtonDefaultBg = LivePhotoButton.Background;
-
-            // 🔴 修复 2：XAML 中可能只绑定了 Tapped。我们在这里强行补上 Click 事件。
-            // 这样一来，当焦点在实况按钮上时，按空格键就会正确触发播放了！
-            LivePhotoButton.Tapped += (s, e) => { _ = TriggerLivePhotoPlaybackAsync(); };
+            Unloaded += (_, _) => Close();
         }
 
         // ── 公开 API ──────────────────────────────────
@@ -111,10 +111,10 @@ namespace LivePhotoBox.Controls
             await ShowAsync(items, startIndex);
         }
 
-        public async Task ShowInspectedAsync(Func<IReadOnlyList<LightboxItem>> itemFactory, int startIndex)
+        public async Task ShowInspectedAsync(Func<Task<IReadOnlyList<LightboxItem>>> itemFactory, int startIndex)
         {
             IReadOnlyList<LightboxItem> items;
-            try { items = itemFactory(); }
+            try { items = await itemFactory(); }
             catch (Exception ex)
             {
                 await ShowInspectionErrorAsync(ex);
@@ -182,8 +182,19 @@ namespace LivePhotoBox.Controls
             _activeVideoSlot == 0 ? LightboxVideo1 :
             _activeVideoSlot == 1 ? LightboxVideo0 : LightboxVideo0;
 
+        private void DetachLiveMediaEndedHandler()
+        {
+            if (_liveEndedMediaPlayer != null && _liveEndedHandler != null)
+            {
+                _liveEndedMediaPlayer.MediaEnded -= _liveEndedHandler;
+            }
+            _liveEndedMediaPlayer = null;
+            _liveEndedHandler = null;
+        }
+
         private void HideAllVideos()
         {
+            DetachLiveMediaEndedHandler();
             LightboxVideo0.MediaPlayer.Pause();
             LightboxVideo1.MediaPlayer.Pause();
             LightboxVideo0.MediaPlayer.Source = null;
@@ -201,8 +212,13 @@ namespace LivePhotoBox.Controls
 
         private async Task ShowItemAsync(int index, int direction)
         {
-            _loadCts?.Cancel();
+            var oldLoadCts = _loadCts;
             _loadCts = new CancellationTokenSource();
+            if (oldLoadCts != null)
+            {
+                oldLoadCts.Cancel();
+                oldLoadCts.Dispose();
+            }
             var token = _loadCts.Token;
 
             _currentIndex = index;
@@ -372,11 +388,14 @@ namespace LivePhotoBox.Controls
             player.MediaPlayer.IsMuted = false;
             player.MediaPlayer.Volume = 1.0;
 
+            DetachLiveMediaEndedHandler();
             void OnEnded(MediaPlayer sender, object args)
             {
-                sender.MediaEnded -= OnEnded;
+                DetachLiveMediaEndedHandler();
                 _ = DispatcherQueue.TryEnqueue(RestorePhotoAfterLiveVideo);
             }
+            _liveEndedMediaPlayer = player.MediaPlayer;
+            _liveEndedHandler = OnEnded;
             player.MediaPlayer.MediaEnded += OnEnded;
 
             var source = MediaSource.CreateFromUri(new Uri(videoPath));
@@ -385,6 +404,7 @@ namespace LivePhotoBox.Controls
             bool opened = await WaitForMediaOpenedAsync(player, playbackItem, cancellationToken);
             if (!opened || !_isLiveVideoPlaying)
             {
+                DetachLiveMediaEndedHandler();
                 if (ReferenceEquals(_systemMediaItems[slot], playbackItem))
                 {
                     player.MediaPlayer.Source = null;
@@ -420,8 +440,15 @@ namespace LivePhotoBox.Controls
         public void Close()
         {
             _isLiveVideoPlaying = false;
+            _isLiveVideoStarting = false;
             System.Threading.Interlocked.Increment(ref _transitionId);
-            _loadCts?.Cancel();
+            var oldLoadCts = _loadCts;
+            _loadCts = null;
+            if (oldLoadCts != null)
+            {
+                oldLoadCts.Cancel();
+                oldLoadCts.Dispose();
+            }
 
             StopTransportTimer();
             StopTransportAutoHide();
@@ -740,57 +767,61 @@ namespace LivePhotoBox.Controls
 
         private async Task TriggerLivePhotoPlaybackAsync()
         {
-            if (_isLiveVideoPlaying) return;
+            if (_isLiveVideoPlaying || _isLiveVideoStarting) return;
             if (_currentIndex < 0 || _currentIndex >= _items.Count) return;
 
             var item = _items[_currentIndex];
             if (!item.IsLivePhoto) return;
 
-            string? videoSource = item.VideoPath;
-
-            // 无配对视频路径 → 从单文件实况中提取嵌入视频。
-            // 按方法探测顺序自动定位（LIVE_→mpvd→SEF→尾部），无需协议枚举。
-            if (videoSource == null)
+            _isLiveVideoStarting = true;
+            try
             {
-                LightboxSpinner.Visibility = Visibility.Visible;
-                LivePhotoButton.Visibility = Visibility.Collapsed;
-                LivePulseSb.Stop();
-                try
-                {
-                    // 先查缓存：同一文件已提取过则直接命中，零重新提取
-                    if (!_extractedVideoCache.TryGetValue(item.ImagePath, out videoSource))
-                    {
-                        videoSource = await LivePhotoVideoExtractor.ExtractVideoAutoAsync(
-                            item.ImagePath, item.AppendedVideoLength);
+                string? videoSource = item.VideoPath;
 
-                        if (videoSource != null)
+                // 无配对视频路径 → 从单文件实况中提取嵌入视频。
+                // 按方法探测顺序自动定位（LIVE_→mpvd→SEF→尾部），无需协议枚举。
+                if (videoSource == null)
+                {
+                    LightboxSpinner.Visibility = Visibility.Visible;
+                    LivePhotoButton.Visibility = Visibility.Collapsed;
+                    LivePulseSb.Stop();
+                    try
+                    {
+                        // 先查缓存：同一文件已提取过则直接命中，零重新提取
+                        if (!_extractedVideoCache.TryGetValue(item.ImagePath, out videoSource))
                         {
-                            _extractedVideoCache[item.ImagePath] = videoSource;
+                            videoSource = await LivePhotoVideoExtractor.ExtractVideoAutoAsync(
+                                item.ImagePath, item.AppendedVideoLength);
+
+                            if (videoSource != null)
+                            {
+                                _extractedVideoCache[item.ImagePath] = videoSource;
+                            }
                         }
                     }
+                    catch (Exception ex)
+                    {
+                        LogService.Warn($"Lightbox live video extraction failed for '{Path.GetFileName(item.ImagePath)}': {ex.Message}", source: LogSource.UI);
+                        videoSource = null;
+                    }
+                    LightboxSpinner.Visibility = Visibility.Collapsed;
                 }
-                catch { videoSource = null; }
-                LightboxSpinner.Visibility = Visibility.Collapsed;
-            }
 
-            if (videoSource == null || !File.Exists(videoSource))
+                if (videoSource == null || !File.Exists(videoSource))
+                {
+                    UpdateLiveButton(_currentIndex);
+                    return;
+                }
+
+                await PlayLiveVideoAsync(
+                    videoSource,
+                    item.ImagePath,
+                    _loadCts?.Token ?? CancellationToken.None);
+            }
+            finally
             {
-                UpdateLiveButton(_currentIndex);
-                return;
+                _isLiveVideoStarting = false;
             }
-
-            await PlayLiveVideoAsync(
-                videoSource,
-                item.ImagePath,
-                _loadCts?.Token ?? CancellationToken.None);
-        }
-
-        private static async Task<string?> ExtractAppendedVideoAsync(string filePath, long videoLength)
-        {
-            // 已废弃：改用 LivePhotoVideoExtractor.ExtractVideoAutoAsync（方法探测）。
-            // 此方法保留仅用于编译兼容，实际调用已改为 ExtractVideoAutoAsync。
-            await Task.Yield();
-            return null;
         }
 
         private void StopLiveVideo()
@@ -1119,8 +1150,8 @@ namespace LivePhotoBox.Controls
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine(
-                    $"[LightboxPreview] 系统媒体缩略图更新失败: {ex.Message}");
+                LogService.Debug(
+                    $"[LightboxPreview] 系统媒体缩略图更新失败: {ex.Message}", LogSource.UI);
             }
         }
 

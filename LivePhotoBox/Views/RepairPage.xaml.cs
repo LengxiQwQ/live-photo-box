@@ -111,7 +111,6 @@ namespace LivePhotoBox.Views
 
             ViewModel.TaskStartedForScroll += OnTaskStarted;
             ViewModel.ProcessingCompletedForScroll += OnAllCompleted;
-            ViewModel.ScanItemsFlushed += OnItemsFlushed;
             ViewModel.PropertyChanged += OnViewModelPropertyChanged;
             ViewModel.ScanPresentationRequested += PrepareScanPresentationAsync;
             ViewModel.ScanSessionStarting += OnScanSessionStarting;
@@ -146,7 +145,6 @@ namespace LivePhotoBox.Views
 
             ViewModel.TaskStartedForScroll -= OnTaskStarted;
             ViewModel.ProcessingCompletedForScroll -= OnAllCompleted;
-            ViewModel.ScanItemsFlushed -= OnItemsFlushed;
             ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             ViewModel.ScanPresentationRequested -= PrepareScanPresentationAsync;
             ViewModel.ScanSessionStarting -= OnScanSessionStarting;
@@ -175,12 +173,6 @@ namespace LivePhotoBox.Views
 
         private void OnAllCompleted(object? sender, EventArgs e) =>
             _scroller.NotifyAllCompleted(wasCancelled: ViewModel.WasStoppedByUser);
-
-        private void OnItemsFlushed(object? sender, EventArgs e)
-        {
-            _scroller.NotifyItemsFlushed();
-            TaskQueuePanel.UpdateCurrentViewGroup();
-        }
 
         private void OnScanResultsFinalizing(object? sender, EventArgs args) =>
             _scroller.NotifyScanFinished();
@@ -327,7 +319,7 @@ namespace LivePhotoBox.Views
             int idx = previewTasks.IndexOf(task);
             if (idx < 0) return;
             _ = ((MainWindow)App.MainWindow!).Lightbox.ShowInspectedAsync(
-                () => LightboxItemSource.FromRepairTasks(previewTasks), idx);
+                () => LightboxItemSource.FromRepairTasksAsync(previewTasks), idx);
         }
 
         // ── 页面级快捷键 ────────────────────────────────────
@@ -663,7 +655,7 @@ namespace LivePhotoBox.Views
             return prefixDiag + (ResourceService.GetString("RepairTip_Perfect") ?? "检查正常，文件无需修复。");
         }
 
-        // 专属于“状态”列的提示框：仅展示当前状态与执行结果（为什么隔离/为什么失败/处理结果等）
+        // 专属于“状态”列的提示框：仅展示当前状态与执行结果（为什么警告/为什么失败/处理结果等）
         private static string FormatStatusTip(RepairFileEntry? entry, ProcessStatus status, string rawDetails)
         {
             if (entry == null) return string.Empty;

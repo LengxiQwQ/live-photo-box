@@ -20,6 +20,7 @@
  *   ScaleChanged     — 缩放比例变化（外部更新百分比显示）
  */
 
+using LivePhotoBox.Models;
 using LivePhotoBox.Services;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -237,8 +238,23 @@ namespace LivePhotoBox.Controls
             // 快捷键保护逻辑主动让行。在播放器控件内部再接一层 PreviewKeyDown，
             // 保证纯视频快捷键不依赖子控件是否继续冒泡按键事件。
             PreviewKeyDown += PureMediaViewer_PreviewKeyDown;
+            ViewportGrid.PointerCaptureLost += Viewport_PointerCaptureLost;
+            Unloaded += PureMediaViewer_Unloaded;
 
             VideoPlayer.Loaded += OnVideoPlayerLoaded;
+        }
+
+        private void PureMediaViewer_Unloaded(object sender, RoutedEventArgs e)
+        {
+            _isDragging = false;
+            if (Visibility == Visibility.Visible
+                || VideoPlayer.MediaPlayer?.Source != null
+                || _transportTimer != null
+                || _playbackSyncTimer != null
+                || _bubbleHideTimer != null)
+            {
+                Close();
+            }
         }
 
         private void PureMediaViewer_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
@@ -484,34 +500,41 @@ namespace LivePhotoBox.Controls
         /// <summary>立刻显示并播放视频（先透明加载，第一帧就绪后变不透明）</summary>
         public async void Play()
         {
-            _isClosing = false;
-
-            // 清除上一次播放残留的显式尺寸（等 MediaOpened 时重新按宽高比适配）
-            VideoPlayer.ClearValue(WidthProperty);
-            VideoPlayer.ClearValue(HeightProperty);
-
-            // 先可见但透明：用户看到的还是底层的 PhotoViewer
-            this.Visibility = Visibility.Visible;
-            this.Opacity = 0;
-            RootGrid.Opacity = 1.0;
-
-            // 从头播放
-            var player = VideoPlayer.MediaPlayer;
-            if (player != null)
+            try
             {
-                player.PlaybackSession.Position = TimeSpan.Zero;
-                player.Play();
-                StartPlaybackSyncTimer();
-                PlaybackStateChanged?.Invoke(true);
+                _isClosing = false;
+
+                // 清除上一次播放残留的显式尺寸（等 MediaOpened 时重新按宽高比适配）
+                VideoPlayer.ClearValue(WidthProperty);
+                VideoPlayer.ClearValue(HeightProperty);
+
+                // 先可见但透明：用户看到的还是底层的 PhotoViewer
+                this.Visibility = Visibility.Visible;
+                this.Opacity = 0;
+                RootGrid.Opacity = 1.0;
+
+                // 从头播放
+                var player = VideoPlayer.MediaPlayer;
+                if (player != null)
+                {
+                    player.PlaybackSession.Position = TimeSpan.Zero;
+                    player.Play();
+                    StartPlaybackSyncTimer();
+                    PlaybackStateChanged?.Invoke(true);
+                }
+
+                // 等第一帧渲染完成
+                await Task.Delay(80);
+
+                if (!_isClosing)
+                {
+                    // 变不透明 — 此时 swap chain 已有视频第一帧，不会闪白
+                    this.Opacity = 1.0;
+                }
             }
-
-            // 等第一帧渲染完成
-            await Task.Delay(80);
-
-            if (!_isClosing)
+            catch (Exception ex)
             {
-                // 变不透明 — 此时 swap chain 已有视频第一帧，不会闪白
-                this.Opacity = 1.0;
+                LogService.Warn($"[PureMediaViewer] Play failed: {ex.Message}", source: LogSource.UI);
             }
         }
 
@@ -568,9 +591,12 @@ namespace LivePhotoBox.Controls
             _isClosing = true;
 
             // 重置传输栏与播放头同步定时器
+            _isDragging = false;
             ShowTransportControls = false;
             StopTransportTimer();
             StopPlaybackSyncTimer();
+            _bubbleHideTimer?.Stop();
+            _bubbleHideTimer = null;
 
             // 重置传输栏 UI 状态
             TimeText.Text = "00:00";
@@ -900,6 +926,11 @@ namespace LivePhotoBox.Controls
             e.Handled = true;
         }
 
+        private void Viewport_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+        {
+            _isDragging = false;
+        }
+
         private void Viewport_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
         {
             if (!ZoomEnabled) return;
@@ -999,8 +1030,9 @@ namespace LivePhotoBox.Controls
 
         private void OnMediaFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args)
         {
-            System.Diagnostics.Debug.WriteLine(
-                $"[PureMediaViewer] MediaFailed: {args.Error} - {args.ErrorMessage}");
+            LogService.Warn(
+                $"[PureMediaViewer] MediaFailed: {args.Error} - {args.ErrorMessage}",
+                source: LogSource.UI);
             _ = _dispatcherQueue.TryEnqueue(DispatcherQueuePriority.Normal, () =>
             {
                 Close();
