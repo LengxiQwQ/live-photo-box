@@ -16,12 +16,13 @@ namespace LivePhotoBox.Services
     public static class LivePhotoMergeService
     {
         // Generate the live photo output filename.
-        // Returns ".heic" when the source image is HEIC and the selected protocol is
-        // Motion Photo V2 (which supports native HEIC primary images per Google spec).
+        // Extension (".heic" or ".jpg") is determined strictly from the typed OutputProfile
+        // capability for (selectedModeIndex, outputFormatIndex); unsupported/out-of-range pairs
+        // fall back to ".jpg".
         // baseName: Filename base (without extension).
         // selectedModeIndex: Protocol index.
-        // sourceImagePath: Source image path — used to detect HEIC input.
-        // outputFormatIndex: User-selected output format (0=JPG+MP4, 1=JPG+MOV, 2=HEIC+MP4, 3=HEIC+MOV).
+        // sourceImagePath: Source image path — used for {exif_date}/{exif_time} naming tokens.
+        // outputFormatIndex: User-selected output format (0=JPG+MP4, 1=JPG+MOV, 2=HEIC+MP4, 3=HEIC+MOV, 4=HEIC+MP4+H265).
         // namingRuleIndex: 0=keep original name, 1=append protocol suffix, 2=custom template.
         // customPattern: Template string with {name}/{protocol}/{date}/{time}/{counter} tokens (used when namingRuleIndex==2).
         // taskIndex: 1-based task index for {counter} token (used when namingRuleIndex==2).
@@ -49,15 +50,15 @@ namespace LivePhotoBox.Services
             // 清理首尾冗余分隔符 + 非法文件名字符
             name = SanitizeFileName(name).Trim('_', '-', ' ', '+');
 
-            // HEIC 输出：需 HEIC 源 + V2/Huawei 协议 + 用户选了 HEIC 格式
-            bool wantHeic = outputFormatIndex is 2 or 3
-                or ProtocolFormatMatrix.FormatHeicMp4H265;
-            if (selectedModeIndex is 7 or 8) return name + (wantHeic ? ".heic" : ".jpg");
-            if (wantHeic && sourceImagePath != null
-                && HeicConverterService.IsHeicFile(sourceImagePath)
-                && LivePhotoProtocol.FromIndex(selectedModeIndex) is MotionPhotoV2Protocol or HuaweiMovingPhotoProtocol)
+            if (ProtocolFormatMatrix.IsAvailable(selectedModeIndex, outputFormatIndex))
             {
-                return $"{name}.heic";
+                TargetProtocol target = ProductSelectionAdapter.MergeTarget(selectedModeIndex);
+                OutputMediaFormat format = ProductSelectionAdapter.MergeFormat(outputFormatIndex);
+                if (OutputProfile.IsSupported(target, format) &&
+                    OutputProfile.Create(target, format).MediaRequirement.ImageContainer == ImageContainer.Heic)
+                {
+                    return $"{name}.heic";
+                }
             }
             return $"{name}.jpg";
         }

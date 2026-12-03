@@ -13,6 +13,9 @@ public static class ImageConversionEligibility
     public const string SemanticAuxiliaryBlockedMessage =
         "HDR/GainMap or auxiliary image inputs require the explicit P5 semantic conversion path and are forbidden on ordinary R2 image routes.";
 
+    public const string LiveBindingBlockedMessage =
+        "Source image still contains a live photo binding; Source-to-Neutral preparation is required before standalone image conversion.";
+
     /// <summary>
     /// Rejects all ordinary R2 routes when inspection establishes GainMap or
     /// auxiliary semantics. Same-container copies are also outside the
@@ -31,6 +34,12 @@ public static class ImageConversionEligibility
             (policy == PreservationPolicy.Strict && sourceFacts.AuxiliaryItems.Any(item => item.IsPresent)))
         {
             errorMessage = SemanticAuxiliaryBlockedMessage;
+            return false;
+        }
+
+        if (sourceFacts.Protocol != SourceProtocol.NonLive || sourceFacts.PairingIdentifier != null)
+        {
+            errorMessage = LiveBindingBlockedMessage;
             return false;
         }
 
@@ -55,6 +64,12 @@ public static class ImageConversionEligibility
         if (sourceFacts.HasGainMap || (sourceFacts.HasAuxiliaryMedia && policy == PreservationPolicy.Strict))
         {
             errorMessage = SemanticAuxiliaryBlockedMessage;
+            return false;
+        }
+
+        if (sourceFacts.HasLiveBinding)
+        {
+            errorMessage = LiveBindingBlockedMessage;
             return false;
         }
 

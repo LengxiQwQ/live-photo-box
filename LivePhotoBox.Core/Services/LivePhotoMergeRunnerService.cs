@@ -774,7 +774,7 @@ namespace LivePhotoBox.Services
                 string outputName = LivePhotoMergeService.CreateOutputFileName(
                     baseName,
                     ProductSelectionAdapter.WriterProtocol(options.OutputProfile.TargetProtocol),
-                    bundle.PrimaryImage.Path,
+                    imagePath,
                     ProductSelectionAdapter.WriterFormat(options.OutputProfile.Format),
                     options.NamingRuleIndex,
                     customPattern: options.NamingRuleIndex == 2 ? options.CustomNamingPattern : null,

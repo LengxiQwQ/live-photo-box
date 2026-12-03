@@ -789,6 +789,75 @@ public sealed partial class NeutralMediaService : INeutralMediaService
         }
     }
 
+    // Standalone single-image preparation (CLI `convert` / GUI image & still export):
+    // uses component-1 inspection so lone dual-file images (Apple MakerNote CID /
+    // legacy vivo trailer) as well as single-file Motion Photos are authorized for
+    // cleaning before format or HDR GainMap conversion.
+    internal async Task<NeutralPreparationAttempt> TryCreateStandaloneImageBundleAsync(
+        string imagePath,
+        IMediaWorkspace workspace,
+        MediaFormatRequirement? requirement = null,
+        PreservationPolicy preservationPolicy = PreservationPolicy.BestEffort,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(imagePath);
+        ArgumentNullException.ThrowIfNull(workspace);
+        if (cancellationToken.IsCancellationRequested)
+            return new(null, new OperationCanceledException(cancellationToken), ProductOperationStage.Inspection);
+
+        var imageInspection = await NativeMediaService.TryInspectComponentWithPlanAsync(1, imagePath, null, cancellationToken).ConfigureAwait(false);
+        if (!imageInspection.Succeeded)
+            return new(null, imageInspection.Failure, ProductOperationStage.Inspection);
+        using var imagePlan = imageInspection.Source!;
+        var imageExtraction = _extractor is SourceExtractor imageExtractor
+            ? await imageExtractor.TryExtractAsync(imagePlan.ExtractionPlan, imagePath, null, workspace, cancellationToken).ConfigureAwait(false)
+            : new ExtractionProductAttempt(await _extractor.ExtractAsync(imagePlan.ExtractionPlan, imagePath, null, workspace, cancellationToken).ConfigureAwait(false), null);
+        if (!imageExtraction.Succeeded)
+            return new(null, imageExtraction.Failure, ProductOperationStage.Extraction);
+        var image = imageExtraction.Bundle!;
+        using var imageAuthority = image.CleanupPlan;
+        var cleanImage = await _cleaner.CleanAsync(new ProtocolCleanRequest
+        {
+            ExtractedBundle = image,
+            ExtractionPlan = imagePlan.ExtractionPlan,
+            PreservationPolicy = preservationPolicy
+        }, workspace, cancellationToken).ConfigureAwait(false);
+        if (!cleanImage.Success || cleanImage.CleanedImage is null)
+        {
+            if (cleanImage.FailureCategory == CleanerFailureCategory.Cancelled || cancellationToken.IsCancellationRequested)
+                return new(null, new OperationCanceledException(cancellationToken), ProductOperationStage.Cleaning);
+            return new(null, new InvalidDataException("Selected image could not be independently cleaned: " + cleanImage.ErrorMessage), ProductOperationStage.Cleaning);
+        }
+
+        MediaArtifact selectedPrimary = cleanImage.CleanedImage;
+        if (cleanImage.CleanedGainMap != null && selectedPrimary.ImageContainer == ImageContainer.Jpeg)
+        {
+            var observedAttempt = await TryInspectPrimaryAsync(selectedPrimary, cancellationToken).ConfigureAwait(false);
+            if (observedAttempt.Failure is { } observedFailure)
+                return new(null, observedFailure, ProductOperationStage.Inspection);
+            if (observedAttempt.Facts!.GainMap is not { IsPresent: true })
+            {
+                var reassembly = await TryReassembleJpegGainMapAsync(selectedPrimary, cleanImage.CleanedGainMap,
+                    cleanImage.GainMapExpectedSha256, workspace, cancellationToken).ConfigureAwait(false);
+                if (reassembly.Failure is { } reassemblyFailure)
+                    return new(null, reassemblyFailure, ProductOperationStage.Cleaning);
+                selectedPrimary = reassembly.Artifact!;
+            }
+        }
+
+        using var imageLease = new NeutralArtifactReadLeaseSet();
+        if (imageLease.TryPin(selectedPrimary) is { } selectedLeaseFailure)
+            return new(null, selectedLeaseFailure, ProductOperationStage.Cleaning);
+
+        return await TryCreateNeutralBundleAsync(
+            selectedPrimary.Path,
+            secondaryPath: null,
+            workspace,
+            requirement,
+            preservationPolicy,
+            cancellationToken).ConfigureAwait(false);
+    }
+
     // Each stage owns a fresh exact extraction/cleanup plan. Components never
     // acquire a source-pair identity from the caller's composition request.
     internal async Task<NeutralMediaBundle> CreateCompositionBundleAsync(string imagePath, string videoPath,

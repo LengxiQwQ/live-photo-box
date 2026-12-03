@@ -82,20 +82,20 @@ namespace LivePhotoBox.Services
                 : Path.GetFullPath(request.VideoPath);
             string fullOutputImage = Path.GetFullPath(request.OutputImagePath);
 
-            if (string.Equals(fullOutputImage, fullSourceImage, StringComparison.OrdinalIgnoreCase) ||
-                (fullSourceVideo is not null && string.Equals(fullOutputImage, fullSourceVideo, StringComparison.OrdinalIgnoreCase)))
-            {
-                throw new InvalidOperationException("Output path must not overwrite the source live photo in-place.");
-            }
+            EnsureNotSourceOverwrite(
+                fullOutputImage,
+                fullSourceImage,
+                fullSourceVideo,
+                "Output path must not overwrite the source live photo in-place.");
 
             if (!string.IsNullOrWhiteSpace(request.OutputVideoPath))
             {
                 string fullOutputVideo = Path.GetFullPath(request.OutputVideoPath);
-                if (string.Equals(fullOutputVideo, fullSourceImage, StringComparison.OrdinalIgnoreCase) ||
-                    (fullSourceVideo is not null && string.Equals(fullOutputVideo, fullSourceVideo, StringComparison.OrdinalIgnoreCase)))
-                {
-                    throw new InvalidOperationException("Output video path must not overwrite the source live photo in-place.");
-                }
+                EnsureNotSourceOverwrite(
+                    fullOutputVideo,
+                    fullSourceImage,
+                    fullSourceVideo,
+                    "Output video path must not overwrite the source live photo in-place.");
             }
 
             if (!request.OverwriteExisting && File.Exists(fullOutputImage))
@@ -112,7 +112,26 @@ namespace LivePhotoBox.Services
                     $"Source '{fullSourceImage}' is not a valid live photo supported for cover change (protocol: {facts.Protocol}).");
             }
 
-            (OutputProfile profile, StructuredMergeOptions structuredOptions) = MapTargetProfile(facts);
+            (OutputProfile profile, StructuredMergeOptions structuredOptions) =
+                EditSavePipeline.TryMapKeepOriginalProfile(
+                    facts.Protocol,
+                    facts.PrimaryImage.Container,
+                    facts.MotionVideo?.Container ?? VideoContainer.Unknown)
+                ?? throw new NotSupportedException($"Unsupported source protocol for cover change: {facts.Protocol}.");
+
+            if (profile.TargetProtocol is TargetProtocol.AppleLivePhoto or TargetProtocol.VivoLegacyDualFile &&
+                string.IsNullOrWhiteSpace(request.OutputVideoPath))
+            {
+                string derivedOutputVideo = Path.ChangeExtension(
+                    fullOutputImage,
+                    profile.TargetProtocol == TargetProtocol.AppleLivePhoto ? ".MOV" : ".MP4");
+                EnsureNotSourceOverwrite(
+                    derivedOutputVideo,
+                    fullSourceImage,
+                    fullSourceVideo,
+                    "Output video path must not overwrite the source live photo in-place.");
+            }
+
             ImageContainer coverContainer = profile.MediaRequirement.ImageContainer;
 
             var workspaceAttempt = MediaWorkspace.TryCreate(token);
@@ -123,6 +142,7 @@ namespace LivePhotoBox.Services
 
             var prepRequirement = profile.MediaRequirement with
             {
+                ImageContainer = ImageContainer.Unknown,
                 KeepVideoStabilizationEdges = structuredOptions.KeepVideoStabilizationEdges,
                 UnspecifiedImageOrientationHandling = UnspecifiedImageOrientationHandling.UseStoredPixels,
                 PreferHardwareAcceleration = HardwareService.ShouldPreferHardwareAcceleration()
@@ -141,6 +161,11 @@ namespace LivePhotoBox.Services
                     "Failed to prepare clean protocol-free motion video from source live photo.");
             }
 
+            string cleanImagePath = prepAttempt.Bundle.PrimaryImage is { Path: { Length: > 0 } preparedImagePath } &&
+                                    File.Exists(preparedImagePath)
+                ? preparedImagePath
+                : fullSourceImage;
+
             string coverExt = coverContainer == ImageContainer.Heic ? ".heic" : ".jpg";
             string extractedCoverPath = Path.Combine(workspace.RootDirectory, "cover_frame" + coverExt);
             var extractAttempt = await NativeMediaService.TryExtractVideoFrameAsync(
@@ -149,7 +174,7 @@ namespace LivePhotoBox.Services
                 coverContainer,
                 request.TimestampUs,
                 request.FrameIndex ?? -1,
-                metadataSourceImagePath: fullSourceImage,
+                metadataSourceImagePath: cleanImagePath,
                 maxDimension: 0,
                 quality: 95,
                 token: token).ConfigureAwait(false);
@@ -208,67 +233,17 @@ namespace LivePhotoBox.Services
             };
         }
 
-        private static (OutputProfile Profile, StructuredMergeOptions Options) MapTargetProfile(SourceMediaFacts facts)
+        private static void EnsureNotSourceOverwrite(
+            string outputPath,
+            string sourceImage,
+            string? sourceVideo,
+            string errorMessage)
         {
-            ImageContainer img = facts.PrimaryImage.Container;
-            VideoContainer vid = facts.MotionVideo?.Container ?? VideoContainer.Unknown;
-
-            return facts.Protocol switch
+            if (string.Equals(outputPath, sourceImage, StringComparison.OrdinalIgnoreCase) ||
+                (sourceVideo is not null && string.Equals(outputPath, sourceVideo, StringComparison.OrdinalIgnoreCase)))
             {
-                SourceProtocol.GoogleMicroVideoV1 => (
-                    OutputProfile.Create(
-                        TargetProtocol.GoogleMicroVideoV1,
-                        vid == VideoContainer.Mov ? OutputMediaFormat.JpegMov : OutputMediaFormat.JpegMp4),
-                    new StructuredMergeOptions()),
-
-                SourceProtocol.GoogleMotionPhotoV2 => (
-                    OutputProfile.Create(
-                        TargetProtocol.GoogleMotionPhotoV2,
-                        img == ImageContainer.Heic
-                            ? OutputMediaFormat.HeicMov
-                            : (vid == VideoContainer.Mov ? OutputMediaFormat.JpegMov : OutputMediaFormat.JpegMp4)),
-                    new StructuredMergeOptions()),
-
-                SourceProtocol.OppoLivePhoto => (
-                    OutputProfile.Create(TargetProtocol.OppoLivePhoto, OutputMediaFormat.JpegMp4),
-                    new StructuredMergeOptions()),
-
-                SourceProtocol.VivoLivePhoto => (
-                    OutputProfile.Create(TargetProtocol.VivoLivePhoto, OutputMediaFormat.JpegMp4),
-                    new StructuredMergeOptions()),
-
-                SourceProtocol.VivoLegacyDualFile => (
-                    OutputProfile.Create(TargetProtocol.VivoLegacyDualFile, OutputMediaFormat.JpegMp4),
-                    new StructuredMergeOptions()),
-
-                SourceProtocol.SamsungMotionPhotoJpeg => (
-                    OutputProfile.Create(TargetProtocol.SamsungMotionPhoto, OutputMediaFormat.JpegMp4),
-                    new StructuredMergeOptions { SamsungVariant = SamsungTargetVariant.Mpv3 }),
-
-                SourceProtocol.SamsungMotionPhotoHeic => (
-                    OutputProfile.Create(TargetProtocol.SamsungMotionPhoto, OutputMediaFormat.HeicMp4),
-                    new StructuredMergeOptions { SamsungVariant = SamsungTargetVariant.Mpv3 }),
-
-                SourceProtocol.HuaweiMovingPhoto => (
-                    OutputProfile.Create(
-                        TargetProtocol.HuaweiMovingPhoto,
-                        img == ImageContainer.Heic ? OutputMediaFormat.HeicMp4 : OutputMediaFormat.JpegMp4),
-                    new StructuredMergeOptions { HuaweiVariant = HuaweiTargetVariant.HuaweiV6 }),
-
-                SourceProtocol.HonorMovingPhoto => (
-                    OutputProfile.Create(
-                        TargetProtocol.HuaweiMovingPhoto,
-                        img == ImageContainer.Heic ? OutputMediaFormat.HeicMp4 : OutputMediaFormat.JpegMp4),
-                    new StructuredMergeOptions { HuaweiVariant = HuaweiTargetVariant.HonorV2 }),
-
-                SourceProtocol.AppleLivePhoto => (
-                    OutputProfile.Create(
-                        TargetProtocol.AppleLivePhoto,
-                        img == ImageContainer.Heic ? OutputMediaFormat.HeicMov : OutputMediaFormat.JpegMov),
-                    new StructuredMergeOptions()),
-
-                _ => throw new NotSupportedException($"Unsupported source protocol for cover change: {facts.Protocol}.")
-            };
+                throw new InvalidOperationException(errorMessage);
+            }
         }
 
         /// <summary>

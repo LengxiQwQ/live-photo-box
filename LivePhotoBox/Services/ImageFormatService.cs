@@ -76,9 +76,8 @@ namespace LivePhotoBox.Services
             if (workspaceAttempt.Failure is { } workspaceFailure) return workspaceFailure;
             await using var workspace = workspaceAttempt.Workspace!;
             var preparation = await new NeutralMediaService(
-                imageConverter: new RequestedQualityImageConverter(quality)).TryCreateNeutralBundleAsync(
+                imageConverter: new RequestedQualityImageConverter(quality)).TryCreateStandaloneImageBundleAsync(
                 sourcePath,
-                secondaryPath: null,
                 workspace,
                 new MediaFormatRequirement
                 {
@@ -86,7 +85,7 @@ namespace LivePhotoBox.Services
                     VideoContainer = VideoContainer.Unknown,
                     VideoCodec = VideoCodec.Copy
                 },
-                PreservationPolicy.AllowDiscard,
+                PreservationPolicy.BestEffort,
                 token).ConfigureAwait(false);
             if (preparation.Failure is { } preparationFailure) return preparationFailure;
             NeutralMediaBundle bundle = preparation.Bundle!;

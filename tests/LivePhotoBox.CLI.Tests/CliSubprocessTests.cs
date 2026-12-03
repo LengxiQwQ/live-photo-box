@@ -133,11 +133,11 @@ public sealed class CliSubprocessTests
 
     [Fact]
     [Trait("Category", "RealSamples")]
-    public async Task Convert_GainMapHeicToJpeg_FailsClosedBeforePublishingOutput()
+    public async Task Convert_GainMapHeicToJpeg_CleansAppleBindingAndConvertsViaNeutralPipeline()
     {
         string directory = CreateTempDirectory("lpb_cli_gainmap_heic_");
         string sourcePath = ResolveSample("苹果双文件.HEIC");
-        string outputPath = Path.Combine(directory, "must-not-publish.jpg");
+        string outputPath = Path.Combine(directory, "converted-gainmap.jpg");
         string settingsPath = Path.Combine(directory, "rebuilt-settings.json");
         string sourceHash = await ComputeSha256Async(sourcePath);
 
@@ -147,11 +147,16 @@ public sealed class CliSubprocessTests
                 directory, settingsPath,
                 "convert", sourcePath, "--output", outputPath);
 
-            Assert.NotEqual(0, result.ExitCode);
-            Assert.Contains("GainMap", result.StdOut + result.StdErr, StringComparison.OrdinalIgnoreCase);
-            Assert.Contains("forbidden", result.StdOut + result.StdErr, StringComparison.OrdinalIgnoreCase);
-            Assert.False(File.Exists(outputPath));
+            Assert.True(result.ExitCode == 0, $"stdout: {result.StdOut}\nstderr: {result.StdErr}");
+            Assert.True(File.Exists(outputPath));
             Assert.Equal(sourceHash, await ComputeSha256Async(sourcePath));
+
+            var facts = await new LivePhotoBox.Media.Inspection.SourceInspector()
+                .InspectAsync(outputPath, null, CancellationToken.None);
+            Assert.Equal(LivePhotoBox.Media.Models.SourceProtocol.NonLive, facts.Protocol);
+            Assert.Null(facts.PairingIdentifier);
+            Assert.Equal(LivePhotoBox.Media.Models.ImageContainer.Jpeg, facts.PrimaryImage.Container);
+            Assert.True(facts.GainMap is { IsPresent: true }, "Expected ISO GainMap to be preserved when converting HDR HEIC to JPEG.");
         }
         finally
         {

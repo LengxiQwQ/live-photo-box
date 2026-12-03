@@ -2626,8 +2626,7 @@ public sealed class P5R6ConverterIntegrationTests
 {
     private static readonly MergeCell[] MergeCells =
     [
-        new(0, 0, ImageContainer.Jpeg, VideoContainer.Mp4, VideoCodec.Copy),
-        new(0, 1, ImageContainer.Jpeg, VideoContainer.Mov, VideoCodec.Copy),
+        // TargetProtocol.MotionPhotoFusion (0) remains a hidden placeholder (FRZ-05B) and is unsupported in OutputProfile.
         new(1, 0, ImageContainer.Jpeg, VideoContainer.Mp4, VideoCodec.Copy),
         new(1, 1, ImageContainer.Jpeg, VideoContainer.Mov, VideoCodec.Copy),
         new(2, 0, ImageContainer.Jpeg, VideoContainer.Mp4, VideoCodec.Copy),
@@ -2713,7 +2712,8 @@ public sealed class P5R6ConverterIntegrationTests
     [Fact]
     public void P5R6_MergeAvailableSet_MatchesFrozenFourteenCells()
     {
-        // d1ebad7f expanded ProtocolFormatMatrix.Matrix from 7 to 9 protocols (17 available cells).
+        // ProtocolFormatMatrix.Matrix keeps 9 protocol rows (index 0 is the hidden MotionPhotoFusion placeholder,
+        // returning false for all formats -> 15 genuinely writable cells across protocols 1..8).
         Assert.Equal(9, ProtocolFormatMatrix.Matrix.Length);
         Assert.Equal(Enumerable.Repeat(5, 9), ProtocolFormatMatrix.Matrix.Select(static row => row.Length));
 
@@ -2724,7 +2724,7 @@ public sealed class P5R6ConverterIntegrationTests
             .ToArray();
         (int ProtocolIndex, int FormatIndex)[] actual = GetAvailableCells(ProtocolFormatMatrix.Matrix);
 
-        Assert.Equal(17, actual.Length);
+        Assert.Equal(15, actual.Length);
         Assert.Equal(expected, actual);
     }
 

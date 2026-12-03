@@ -218,8 +218,7 @@ public sealed class EditExportService : IDisposable
                 else
                 {
                     if (string.IsNullOrEmpty(primaryPhotoPath) || !File.Exists(primaryPhotoPath)) return;
-                    preparedSourceArtifact = await ResolveStillPhotoSourceAsync(primaryPhotoPath, cancellationToken);
-                    sourcePath = preparedSourceArtifact?.Path ?? primaryPhotoPath;
+                    sourcePath = primaryPhotoPath;
                 }
             }
             else
@@ -248,10 +247,12 @@ public sealed class EditExportService : IDisposable
             try
             {
                 // 5. 根据用户选择的格式执行导出
+                // Still photos always pass through NeutralMediaService (via ImageFormatService.TryConvertImageAsync)
+                // so same-format exports also strip live-photo bindings without pixel re-encoding.
                 string targetExt = Path.GetExtension(targetPath);
-                bool needsConversion = ImageFormatService.NeedsConversion(sourcePath, targetExt);
+                bool requiresNeutralExport = frame.IsStillPhoto || ImageFormatService.NeedsConversion(sourcePath, targetExt);
 
-                if (needsConversion)
+                if (requiresNeutralExport)
                 {
                     if (await ImageFormatService.TryConvertImageAsync(sourcePath, targetPath, quality: 80, token: cancellationToken) is { } conversionFailure)
                     {
@@ -359,23 +360,12 @@ public sealed class EditExportService : IDisposable
 
         try
         {
-            string targetExt = Path.GetExtension(targetPath);
-            bool needsConversion = ImageFormatService.NeedsConversion(photoPath, targetExt);
-            if (needsConversion)
+            // Still photo export always passes through NeutralMediaService so same-format exports
+            // also strip source live-photo bindings without pixel re-encoding.
+            if (await ImageFormatService.TryConvertImageAsync(photoPath, targetPath, quality: 80, token: cancellationToken) is { } conversionFailure)
             {
-                if (await ImageFormatService.TryConvertImageAsync(photoPath, targetPath, quality: 80, token: cancellationToken) is { } conversionFailure)
-                {
-                    if (conversionFailure is not OperationCanceledException) progress.NotifyFailure(ResourceService.GetString("EditPage_ExportCurrentFrameFailed"), conversionFailure.Message, Path.GetDirectoryName(targetPath));
-                    return;
-                }
-            }
-            else
-            {
-                if (await TryPublishExportCopyAsync(photoPath, targetPath, MediaArtifactKind.PrimaryImage, true, cancellationToken) is { } copyFailure)
-                {
-                    if (copyFailure is not OperationCanceledException) progress.NotifyFailure(ResourceService.GetString("EditPage_ExportCurrentFrameFailed"), copyFailure.Message, Path.GetDirectoryName(targetPath));
-                    return;
-                }
+                if (conversionFailure is not OperationCanceledException) progress.NotifyFailure(ResourceService.GetString("EditPage_ExportCurrentFrameFailed"), conversionFailure.Message, Path.GetDirectoryName(targetPath));
+                return;
             }
             LogService.FileOp($"ExportPhotoAsSingleFrame: {Path.GetFileName(photoPath)} -> {targetPath}", LogLevel.Info);
             progress.NotifyComplete(
@@ -573,8 +563,7 @@ public sealed class EditExportService : IDisposable
                 }
                 else
                 {
-                    preparedSourceArtifact = await ResolveStillPhotoSourceAsync(photoPath, token);
-                    sourcePath = preparedSourceArtifact?.Path ?? photoPath;
+                    sourcePath = photoPath;
                 }
             }
             else
@@ -609,7 +598,7 @@ public sealed class EditExportService : IDisposable
             using var preparedOutput = workspaceAttempt.Workspace!;
             string targetPath = preparedOutput.AllocateFilePath("prepared-export", formatExtension);
 
-            if (ImageFormatService.NeedsConversion(sourcePath, formatExtension))
+            if (frame.IsStillPhoto || ImageFormatService.NeedsConversion(sourcePath, formatExtension))
             {
                 if (await ImageFormatService.TryConvertImageAsync(sourcePath, targetPath, quality, token) is { } conversionFailure)
                 {

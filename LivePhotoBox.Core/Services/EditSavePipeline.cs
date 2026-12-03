@@ -192,7 +192,7 @@ public static class EditSavePipeline
         return supported[0];
     }
 
-    private static (OutputProfile Profile, StructuredMergeOptions Options) MapKeepOriginalProfile(
+    internal static (OutputProfile Profile, StructuredMergeOptions Options)? TryMapKeepOriginalProfile(
         SourceProtocol sourceProtocol,
         ImageContainer img,
         VideoContainer vid)
@@ -251,12 +251,20 @@ public static class EditSavePipeline
                     img == ImageContainer.Heic ? OutputMediaFormat.HeicMov : OutputMediaFormat.JpegMov),
                 new StructuredMergeOptions()),
 
-            _ => (
-                OutputProfile.Create(
-                    TargetProtocol.GoogleMotionPhotoV2,
-                    img == ImageContainer.Heic ? OutputMediaFormat.HeicMov : OutputMediaFormat.JpegMp4),
-                new StructuredMergeOptions())
+            _ => null
         };
+    }
+
+    private static (OutputProfile Profile, StructuredMergeOptions Options) MapKeepOriginalProfile(
+        SourceProtocol sourceProtocol,
+        ImageContainer img,
+        VideoContainer vid)
+    {
+        return TryMapKeepOriginalProfile(sourceProtocol, img, vid) ?? (
+            OutputProfile.Create(
+                TargetProtocol.GoogleMotionPhotoV2,
+                img == ImageContainer.Heic ? OutputMediaFormat.HeicMov : OutputMediaFormat.JpegMp4),
+            new StructuredMergeOptions());
     }
 
     /// <summary>
@@ -334,6 +342,14 @@ public static class EditSavePipeline
             effectiveRequestedProtocol,
             request.Draft.TargetMediaFormat);
 
+        if (profile.TargetProtocol is TargetProtocol.AppleLivePhoto or TargetProtocol.VivoLegacyDualFile)
+        {
+            string fullOutputVideo = Path.ChangeExtension(
+                fullOutputImage,
+                profile.TargetProtocol == TargetProtocol.AppleLivePhoto ? ".MOV" : ".MP4");
+            EnsureNotSourceOverwrite(fullOutputVideo, fullSourceImage, fullSourceVideo, fullReplacedCover, fullReplacedVideo);
+        }
+
         var evaluation = request.Draft.Evaluate(request.Document);
 
         var workspaceAttempt = MediaWorkspace.TryCreate(token);
@@ -382,6 +398,11 @@ public static class EditSavePipeline
                 throw new InvalidDataException("Prepared neutral bundle did not produce a valid motion video.");
             }
 
+            string cleanImagePath = bundle.PrimaryImage is { Path: { Length: > 0 } bundleImagePath } &&
+                                    File.Exists(bundleImagePath)
+                ? bundleImagePath
+                : fullSourceImage;
+
             if (fullReplacedCover is not null)
             {
                 primaryImageInputPath = fullReplacedCover;
@@ -399,7 +420,7 @@ public static class EditSavePipeline
                     coverContainer,
                     request.Draft.SelectedCoverTimestampUs ?? 0L,
                     request.Draft.SelectedCoverFrameIndex ?? -1,
-                    metadataSourceImagePath: fullSourceImage,
+                    metadataSourceImagePath: cleanImagePath,
                     maxDimension: 0,
                     quality: 95,
                     token: token).ConfigureAwait(false);
@@ -415,9 +436,7 @@ public static class EditSavePipeline
             }
             else
             {
-                primaryImageInputPath = bundle.PrimaryImage is { Path: { Length: > 0 } bundleImagePath } && File.Exists(bundleImagePath)
-                    ? bundleImagePath
-                    : fullSourceImage;
+                primaryImageInputPath = cleanImagePath;
 
                 if (fullReplacedVideo is null && facts.Timing.CoverTimestampUs > 0)
                     keyPhotoTimestampUs = facts.Timing.CoverTimestampUs;
@@ -448,7 +467,7 @@ public static class EditSavePipeline
                 FlipHorizontal = request.Draft.FlipHorizontal,
                 RemoveAudio = request.Draft.RemoveAudioTrack,
                 VolumePercent = request.Draft.VolumePercent,
-                PreferHardware = true,
+                PreferHardware = HardwareService.ShouldPreferHardwareAcceleration(),
                 TrimStartUs = request.Draft.TrimStartUs ?? 0L,
                 TrimEndUs = request.Draft.TrimEndUs ?? 0L
             };

@@ -550,14 +550,11 @@ namespace LivePhotoBox.Cli.Commands
                             CliConsole.WriteField("Key photo", "auto (from source video)", width: 10, valueColor: CliConsole.Highlight);
                     }
 
-                    // 预估最终输出文件名（与 Runner 内部逻辑一致：按输出格式决定 JPG/HEIC 扩展名），
+                    // 预估最终输出文件名（与 Runner 内部逻辑一致：按目标与输出格式能力决定 JPG/HEIC 扩展名），
                     // 让用户在确认前知道会生成哪个文件。
-                    string imgForExt = (formatIndex is 2 or 3 or ProtocolFormatMatrix.FormatHeicMp4H265)
-                        ? Path.ChangeExtension(image!.FullName, ".heic")
-                        : Path.ChangeExtension(image!.FullName, ".jpg");
                     string outputName = LivePhotoMergeService.CreateOutputFileName(
                         Path.GetFileNameWithoutExtension(image!.FullName),
-                        protocolIndex, imgForExt, formatIndex, namingRuleIndex,
+                        protocolIndex, image!.FullName, formatIndex, namingRuleIndex,
                         customPattern: namingRuleIndex == 2 ? customPattern : null,
                         taskIndex: namingRuleIndex == 2 ? 1 : null);
                     string estimatedOutput = Path.Combine(outputDir, outputName);

@@ -62,7 +62,7 @@ public sealed record OutputProfile
 
     public static bool IsSupported(TargetProtocol target, OutputMediaFormat format) => target switch
     {
-        TargetProtocol.MotionPhotoFusion or TargetProtocol.GoogleMicroVideoV1 =>
+        TargetProtocol.GoogleMicroVideoV1 =>
             format is OutputMediaFormat.JpegMp4 or OutputMediaFormat.JpegMov,
         TargetProtocol.GoogleMotionPhotoV2 =>
             format is OutputMediaFormat.JpegMp4 or OutputMediaFormat.JpegMov or OutputMediaFormat.HeicMov,

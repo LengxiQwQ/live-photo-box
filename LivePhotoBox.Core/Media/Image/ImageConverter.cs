@@ -221,7 +221,12 @@ public sealed class ImageConverter : IImageConverter
                         }
                     };
                 }
-                conversionFacts = ImageConversionEligibility.ToConversionFacts(observed);
+                conversionFacts = ImageConversionEligibility.ToConversionFacts(observed) with
+                {
+                    HasLiveBinding = observed.Protocol != SourceProtocol.NonLive ||
+                                     observed.PairingIdentifier != null ||
+                                     trustedOrdinaryFacts.HasLiveBinding
+                };
                 factsOrigin = ConversionFactsOrigin.CompatibilityInspectionOrProbe;
             }
             catch (OperationCanceledException) { return Rejected("Image inspection cancelled.", ConversionFailureStage.Cancelled, ConversionFailureCategory.Cancelled); }
@@ -318,6 +323,9 @@ public sealed class ImageConverter : IImageConverter
                 out string? semanticError))
         {
             sw.Stop();
+            bool liveBindingRejected = conversionFacts.HasLiveBinding &&
+                !conversionFacts.HasGainMap &&
+                !(conversionFacts.HasAuxiliaryMedia && request.PreservationPolicy == PreservationPolicy.Strict);
             return new ImageConversionResult
             {
                 Success = false,
@@ -329,7 +337,13 @@ public sealed class ImageConverter : IImageConverter
                     PixelReencoded = false,
                     MetadataCopied = false,
                     PreservationOutcome = PreservationOutcome.PartiallyPreserved,
-                    Truth = FailureTruth(ConversionOperationKind.HdrGainMapConversion, ConversionCapability.HdrGainMapConversion, request.PreservationPolicy, factsOrigin, ConversionFailureStage.PolicyRejection, ConversionFailureCategory.Unsupported),
+                    Truth = FailureTruth(
+                        liveBindingRejected ? requestedOperation : ConversionOperationKind.HdrGainMapConversion,
+                        liveBindingRejected ? selectedCapability : ConversionCapability.HdrGainMapConversion,
+                        request.PreservationPolicy,
+                        factsOrigin,
+                        ConversionFailureStage.PolicyRejection,
+                        ConversionFailureCategory.Unsupported),
                     Duration = sw.Elapsed
                 }
             };

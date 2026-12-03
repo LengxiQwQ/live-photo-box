@@ -1,8 +1,10 @@
 ﻿using LivePhotoBox.Cli.Infrastructure;
 using LivePhotoBox.Interop;
+using LivePhotoBox.Media;
 using LivePhotoBox.Media.Image;
 using LivePhotoBox.Media.Models;
 using LivePhotoBox.Media.Video;
+using LivePhotoBox.Media.Workspace;
 using LivePhotoBox.Services;
 using System;
 using System.CommandLine;
@@ -128,46 +130,42 @@ internal static class ConvertCommand
                 return 1;
             }
 
-            var inspection = await NativeMediaService.TryInspectMediaWithPlanAsync(sourcePath, cancellationToken: cancellationToken).ConfigureAwait(false);
-            if (inspection.Failure is { } inspectionFailure)
+            var workspaceAttempt = MediaWorkspace.TryCreate(cancellationToken);
+            if (workspaceAttempt.Failure is { } workspaceFailure)
             {
-                CliConsole.WriteErrorLine($"Error: {inspectionFailure.Message}");
-                return inspectionFailure is OperationCanceledException ? 130 : 1;
+                CliConsole.WriteErrorLine($"Error: {workspaceFailure.Message}");
+                return workspaceFailure is OperationCanceledException ? 130 : 1;
             }
-            using var inspected = inspection.Source!;
-            SourceMediaFacts facts = inspected.Facts;
-            if (!facts.PrimaryImage.IsPresent)
-            {
-                CliConsole.WriteErrorLine("Error: Native inspection did not identify a primary image.");
-                return 1;
-            }
+            await using var workspace = workspaceAttempt.Workspace!;
 
-            var result = await new ImageConverter().TryConvertAsync(new ImageConversionRequest
-            {
-                SourceArtifact = new MediaArtifact
+            var preparation = await new NeutralMediaService(
+                imageConverter: new RequestedQualityImageConverter(95)).TryCreateStandaloneImageBundleAsync(
+                sourcePath,
+                workspace,
+                new MediaFormatRequirement
                 {
-                    Path = sourcePath,
-                    Kind = MediaArtifactKind.PrimaryImage,
-                    ImageContainer = facts.PrimaryImage.Container,
-                    ImageCodec = facts.PrimaryImage.Container == ImageContainer.Heic ? ImageCodec.Hevc : ImageCodec.Jpeg,
-                    ByteLength = sourceLength
+                    ImageContainer = imageContainer,
+                    VideoContainer = VideoContainer.Unknown,
+                    VideoCodec = VideoCodec.Copy,
+                    UnspecifiedImageOrientationHandling = UnspecifiedImageOrientationHandling.UseStoredPixels
                 },
-                TargetContainer = imageContainer,
-                TargetDirectory = Path.GetDirectoryName(outputPath)!,
-                Quality = 95,
-                PreservationPolicy = PreservationPolicy.BestEffort,
-                TrustedSourceFacts = ImageConversionEligibility.ToConversionFacts(facts)
-            }, cancellationToken).ConfigureAwait(false);
+                PreservationPolicy.BestEffort,
+                cancellationToken).ConfigureAwait(false);
 
-            if (!result.Success || result.OutputArtifact == null)
+            if (!preparation.Succeeded || preparation.Bundle?.PrimaryImage is not { } outputImage)
             {
-                CliConsole.WriteErrorLine($"Error: {result.ErrorMessage ?? "Native image conversion did not complete."}");
-                return cancellationToken.IsCancellationRequested ? 130 : 1;
+                Exception? prepFailure = preparation.Failure;
+                CliConsole.WriteErrorLine($"Error: {prepFailure?.Message ?? "Neutral image conversion did not complete."}");
+                return prepFailure is OperationCanceledException || cancellationToken.IsCancellationRequested ? 130 : 1;
             }
 
-            var publicationFailure = await TryPublishConvertedArtifactAsync(outputPath, outputPath, overwrite,
-                result.OutputArtifact, null, cancellationToken).ConfigureAwait(false);
-            if (publicationFailure is { } failure) { CliConsole.WriteErrorLine(failure.Message); return failure is OperationCanceledException ? 130 : 1; }
+            var publication = await WindowsOutputArtifactPublisher.TryPublishCopyAsync(
+                outputImage, outputPath, overwrite, cancellationToken).ConfigureAwait(false);
+            if (publication.Failure is { } failure)
+            {
+                CliConsole.WriteErrorLine($"Error: {failure.Message}");
+                return failure is OperationCanceledException ? 130 : 1;
+            }
             CliConsole.WriteLine($"Converted image: {outputPath}", CliConsole.Success);
             return 0;
         }
@@ -212,6 +210,7 @@ internal static class ConvertCommand
                     ? facts.Codec : targetCodec,
                 TargetDirectory = Path.GetDirectoryName(outputPath)!,
                 Crf = 23,
+                PreferHardwareAcceleration = HardwareService.ShouldPreferHardwareAcceleration(),
                 TrustedSourceFacts = new VideoConversionSourceFacts
                 {
                     Container = facts.Container,
@@ -294,6 +293,14 @@ internal static class ConvertCommand
             }
         }
         return publication.Failure != null && cleanupFailure != null ? new AggregateException("Convert publication and cleanup failed.", publication.Failure, cleanupFailure) : publication.Failure ?? cleanupFailure;
+    }
+
+    private sealed class RequestedQualityImageConverter(int quality) : IImageConverter
+    {
+        public Task<ImageConversionResult> ConvertAsync(
+            ImageConversionRequest request,
+            CancellationToken cancellationToken = default) =>
+            new ImageConverter().TryConvertAsync(request with { Quality = quality }, cancellationToken);
     }
 
     private static bool TryGetImageContainer(string extension, out ImageContainer container)

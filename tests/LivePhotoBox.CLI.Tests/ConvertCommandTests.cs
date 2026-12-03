@@ -269,18 +269,20 @@ public sealed class P7R2ConvertPublicationTests
 
             string conflictDirectory = Path.Combine(testDirectory, "late-conflict");
             Directory.CreateDirectory(conflictDirectory);
+            // Use the already-cleaned neutral JPEG produced above; standalone ImageConverter
+            // enforces HasLiveBinding and refuses raw live-bound Motion Photos.
             var nativeImageResult = await new ImageConverter().ConvertAsync(new ImageConversionRequest
             {
                 SourceArtifact = new MediaArtifact
                 {
-                    Path = imageSource,
+                    Path = imageOutput,
                     Kind = MediaArtifactKind.PrimaryImage,
                     MimeType = "image/jpeg",
                     ImageContainer = ImageContainer.Jpeg,
                     ImageCodec = ImageCodec.Jpeg,
-                    ByteLength = new FileInfo(imageSource).Length,
-                    FileIdentity = imageSourceIdentity,
-                    Sha256 = imageSourceHash
+                    ByteLength = new FileInfo(imageOutput).Length,
+                    FileIdentity = imageOutputIdentity,
+                    Sha256 = imageOutputHash
                 },
                 TargetContainer = ImageContainer.Jpeg,
                 TargetDirectory = conflictDirectory
