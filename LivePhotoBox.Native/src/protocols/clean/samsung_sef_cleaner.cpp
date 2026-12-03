@@ -327,7 +327,16 @@ lpb_result clean_samsung_sef_jpeg(
     const std::string xmp_str = extract_jpeg_xmp(data);
     if (!xmp_str.empty()) {
         std::string cleaned_xmp;
-        if (clean_xmp_metadata_with_plan(xmp_str, LPB_SOURCE_PROTOCOL_SAMSUNG_JPEG, actions, action_count, cleaned_xmp, out_facts)) {
+        std::string xmp_error;
+        const xmp_clean_status xmp_status = clean_xmp_metadata_with_plan_status(
+            xmp_str, LPB_SOURCE_PROTOCOL_SAMSUNG_JPEG, actions, action_count, cleaned_xmp, out_facts, &xmp_error);
+        if (xmp_status == xmp_clean_status::failed) {
+            set_error(context, xmp_error.empty()
+                ? "Samsung JPEG XMP metadata is malformed or failed cleanup validation."
+                : xmp_error.c_str());
+            return LPB_RESULT_INVALID_ARGUMENT;
+        }
+        if (xmp_status == xmp_clean_status::modified) {
             // The directory's Primary Padding points across the live SEF
             // payload header. Once that exact bound payload is removed, it
             // must describe only the retained non-live SEF suffix.
@@ -344,7 +353,10 @@ lpb_result clean_samsung_sef_jpeg(
                 if(!retained_entries.empty()) {
                     retained_padding=20+12ULL*retained_entries.size();
                     for(const auto& entry:retained_entries) {
-                        if(entry.payload.size()>UINT64_MAX-retained_padding)return LPB_RESULT_INVALID_ARGUMENT;
+                        if(entry.payload.size()>UINT64_MAX-retained_padding) {
+                            set_error(context, "Retained Samsung SEF payload size overflows primary padding.");
+                            return LPB_RESULT_INVALID_ARGUMENT;
+                        }
                         retained_padding+=entry.payload.size();
                     }
                 }
@@ -356,10 +368,37 @@ lpb_result clean_samsung_sef_jpeg(
             }
             std::vector<uint8_t> out_buf(data.size() + cleaned_xmp.size() + 4096);
             size_t written = 0;
-            if (lpb_jpeg_inject_xmp(context, data.data(), data.size(), reinterpret_cast<const uint8_t*>(cleaned_xmp.data()), cleaned_xmp.size(), out_buf.data(), out_buf.size(), &written) == LPB_RESULT_OK && written > 0) {
+            lpb_result inject_result = lpb_jpeg_inject_xmp(
+                context,
+                data.data(),
+                data.size(),
+                reinterpret_cast<const uint8_t*>(cleaned_xmp.data()),
+                cleaned_xmp.size(),
+                out_buf.data(),
+                out_buf.size(),
+                &written);
+            if (inject_result == LPB_RESULT_BUFFER_TOO_SMALL && written > 0) {
                 out_buf.resize(written);
-                data = std::move(out_buf);
+                size_t retry_written = 0;
+                inject_result = lpb_jpeg_inject_xmp(
+                    context,
+                    data.data(),
+                    data.size(),
+                    reinterpret_cast<const uint8_t*>(cleaned_xmp.data()),
+                    cleaned_xmp.size(),
+                    out_buf.data(),
+                    out_buf.size(),
+                    &retry_written);
+                written = retry_written;
             }
+            if (inject_result != LPB_RESULT_OK || written == 0 || written > out_buf.size()) {
+                if (inject_result == LPB_RESULT_OK || inject_result == LPB_RESULT_BUFFER_TOO_SMALL) {
+                    set_error(context, "Failed to inject cleaned XMP into Samsung JPEG.");
+                }
+                return inject_result != LPB_RESULT_OK ? inject_result : LPB_RESULT_INTERNAL_ERROR;
+            }
+            out_buf.resize(written);
+            data = std::move(out_buf);
         }
     }
 

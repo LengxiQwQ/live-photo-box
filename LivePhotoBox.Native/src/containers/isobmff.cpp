@@ -1157,9 +1157,14 @@ bool adjust_trak_chunk_offsets(
                 uint32_t offset = 0;
                 if (!reader.try_seek(field) || !reader.try_read_be32u(offset)) return false;
                 
-                if (offset > 0 && static_cast<size_t>(offset) > threshold && removed_bytes <= offset)
+                if (offset > 0 && static_cast<size_t>(offset) > threshold)
                 {
-                    if (removed_bytes > std::numeric_limits<uint32_t>::max()) return false;
+                    if (removed_bytes > static_cast<size_t>(offset) ||
+                        static_cast<size_t>(offset) - threshold < removed_bytes ||
+                        removed_bytes > std::numeric_limits<uint32_t>::max())
+                    {
+                        return false;
+                    }
                     if (!writer.try_seek(field) || !writer.try_write_be32u(offset - static_cast<uint32_t>(removed_bytes))) return false;
                 }
             }
@@ -1183,9 +1188,15 @@ bool adjust_trak_chunk_offsets(
                 int64_t offset = 0;
                 if (!reader.try_seek(field) || !reader.try_read_be64(offset)) return false;
                 
-                if (offset > 0 && static_cast<uint64_t>(offset) > threshold && removed_bytes <= static_cast<uint64_t>(offset))
+                if (offset < 0) return false;
+                if (offset > 0 && static_cast<uint64_t>(offset) > static_cast<uint64_t>(threshold))
                 {
-                    if (removed_bytes > static_cast<size_t>(std::numeric_limits<int64_t>::max()) ||
+                    const uint64_t uoffset = static_cast<uint64_t>(offset);
+                    const uint64_t uthreshold = static_cast<uint64_t>(threshold);
+                    const uint64_t uremoved = static_cast<uint64_t>(removed_bytes);
+                    if (uremoved > uoffset ||
+                        uoffset - uthreshold < uremoved ||
+                        removed_bytes > static_cast<size_t>(std::numeric_limits<int64_t>::max()) ||
                         !writer.try_seek(field) || !writer.try_write_be64(offset - static_cast<int64_t>(removed_bytes))) return false;
                 }
             }
@@ -1371,17 +1382,17 @@ bool inspect_isobmff_reader(const lpb::random_access_reader& reader, bool requir
         bool have_moov = false, have_ftyp = false;
         while (position < reader.length) {
             current_offset = position;
-            if (reader.length - position < 8) return fail(isobmff_reader_failure::malformed, position, "tag_1364");
+            if (reader.length - position < 8) return fail(isobmff_reader_failure::malformed, position, "top_level_header_truncated");
             uint8_t header[16]{};
-            if (!reader.read_exact(position, std::span<uint8_t>(header, 8))) return fail(isobmff_reader_failure::io, position, "tag_1366");
+            if (!reader.read_exact(position, std::span<uint8_t>(header, 8))) return fail(isobmff_reader_failure::io, position, "top_level_header_read_failed");
             uint64_t size = read_be32u(header);
             uint32_t header_size = 8;
             if (size == 1) {
-                if (reader.length - position < 16) return fail(isobmff_reader_failure::malformed, position, "tag_1370");
-                if (!reader.read_exact(position + 8, std::span<uint8_t>(header + 8, 8))) return fail(isobmff_reader_failure::io, position + 8, "tag_1371");
+                if (reader.length - position < 16) return fail(isobmff_reader_failure::malformed, position, "extended_box_header_truncated");
+                if (!reader.read_exact(position + 8, std::span<uint8_t>(header + 8, 8))) return fail(isobmff_reader_failure::io, position + 8, "extended_box_header_read_failed");
                 size = read_be64u_local(header + 8); header_size = 16;
             } else if (size == 0) size = reader.length - position;
-            if (size < header_size || size > reader.length - position) return fail(isobmff_reader_failure::malformed, position, "tag_1374");
+            if (size < header_size || size > reader.length - position) return fail(isobmff_reader_failure::malformed, position, "top_level_box_size_invalid");
             top_level_box box{position, size, {}, header_size};
             std::memcpy(box.type, header + 4, 4);
             parsed.top_level_boxes.push_back(box);
@@ -1389,29 +1400,29 @@ bool inspect_isobmff_reader(const lpb::random_access_reader& reader, bool requir
             if(type("uuid"))parsed.opaque_metadata=true;
             if (type("ftyp")) {
                 if (have_ftyp || (require_ftyp && position != 0) || size - header_size < 8 ||
-                    (size - header_size - 8) % 4 != 0) return fail(isobmff_reader_failure::malformed, position, "tag_1382");
+                    (size - header_size - 8) % 4 != 0) return fail(isobmff_reader_failure::malformed, position, "ftyp_box_invalid");
                 have_ftyp = true;
                 // Only brand bytes are read; no total-file or ftyp snapshot cap.
                 uint8_t brands[4096]{};
                 uint64_t cursor = position + header_size;
                 while (cursor < position + size) {
                     const size_t count = static_cast<size_t>(std::min<uint64_t>(sizeof(brands), position + size - cursor));
-                    if (!reader.read_exact(cursor, std::span<uint8_t>(brands, count))) return fail(isobmff_reader_failure::io, cursor, "tag_1389");
+                    if (!reader.read_exact(cursor, std::span<uint8_t>(brands, count))) return fail(isobmff_reader_failure::io, cursor, "ftyp_brands_read_failed");
                     for (size_t i = 0; i < count; i += 4) {
                         if (cursor + i != position + header_size + 4 && std::memcmp(brands + i, "qt  ", 4) == 0) parsed.quicktime = true;
                     }
                     cursor += count;
                 }
             } else if (type("moov")) {
-                if (have_moov) return fail(isobmff_reader_failure::malformed, position, "tag_1396");
+                if (have_moov) return fail(isobmff_reader_failure::malformed, position, "duplicate_moov_box");
                 have_moov = true; moov_offset = position;
-                if (size > 64ULL * 1024 * 1024) return fail(isobmff_reader_failure::unsupported, position, "tag_1398");
+                if (size > 64ULL * 1024 * 1024) return fail(isobmff_reader_failure::unsupported, position, "moov_exceeds_size_limit");
                 parsed.moov_bytes.resize(static_cast<size_t>(size));
-                if (!reader.read_exact(position, parsed.moov_bytes)) return fail(isobmff_reader_failure::io, position, "tag_1400");
+                if (!reader.read_exact(position, parsed.moov_bytes)) return fail(isobmff_reader_failure::io, position, "moov_read_failed");
             } else if (type("mdat")) {
                 parsed.mdats.push_back({position + header_size, position + size});
             } else if (type("moof") || type("mfra") || type("sidx")) {
-                return fail(isobmff_reader_failure::unsupported, position, "tag_1404");
+                return fail(isobmff_reader_failure::unsupported, position, "fragmented_mp4_unsupported");
             } else if (!type("free") && !type("skip") && !type("wide") && !type("uuid")) {
                 // An unknown, completely bounded top-level box is opaque
                 // metadata, not a sample-data owner. Target-specific source
@@ -1420,7 +1431,7 @@ bool inspect_isobmff_reader(const lpb::random_access_reader& reader, bool requir
             }
             position += size;
         }
-        if (!have_moov || parsed.mdats.empty() || (require_ftyp && !have_ftyp)) return fail(isobmff_reader_failure::malformed, UINT64_MAX, "tag_1413");
+        if (!have_moov || parsed.mdats.empty() || (require_ftyp && !have_ftyp)) return fail(isobmff_reader_failure::malformed, UINT64_MAX, "missing_required_top_level_boxes");
         if (!have_ftyp) parsed.quicktime = true;
         const std::span<const uint8_t> data(parsed.moov_bytes);
         const auto metadata_graph=[&](auto&& self,size_t first,size_t last,unsigned depth)->bool {
@@ -1440,7 +1451,7 @@ bool inspect_isobmff_reader(const lpb::random_access_reader& reader, bool requir
         current_offset = moov_offset;
         isobmff_box_header mvex{}; size_t mvex_s = 0;
         if (!direct_child(data.data(), moov.header_size, data.size(), "mvex", mvex, mvex_s)) return fail(isobmff_reader_failure::malformed, moov_offset,"direct_child_mvex");
-        if (mvex.size) return fail(isobmff_reader_failure::unsupported, moov_offset + mvex_s, "tag_1433");
+        if (mvex.size) return fail(isobmff_reader_failure::unsupported, moov_offset + mvex_s, "mvex_fragmented_unsupported");
         lpb::media::isobmff_track_graph graph;
         if(!lpb::media::inspect_isobmff_track_graph(data,graph))return fail(isobmff_reader_failure::malformed,moov_offset,"track_graph");
         if(graph.opaque_relationships)parsed.opaque_metadata=true;
@@ -1450,7 +1461,7 @@ bool inspect_isobmff_reader(const lpb::random_access_reader& reader, bool requir
         std::vector<std::pair<uint64_t, uint64_t>> chunks;
         for (size_t p = moov.header_size; p < data.size();) {
             isobmff_box_header trak{};
-            if (!try_read_box_header(data.data(), p, data.size(), trak)) return fail(isobmff_reader_failure::malformed, moov_offset + p, "tag_1443");
+            if (!try_read_box_header(data.data(), p, data.size(), trak)) return fail(isobmff_reader_failure::malformed, moov_offset + p, "moov_child_header_malformed");
             if (type_is(data.data(), p, "trak")) {
                 current_offset = moov_offset + p;
                 const size_t end = p + trak.size;
@@ -1462,21 +1473,21 @@ bool inspect_isobmff_reader(const lpb::random_access_reader& reader, bool requir
                     !direct_child(data.data(), fs + minf.header_size, fs + minf.size, "stbl", stbl, ss) || !stbl.size ||
                     !direct_child(data.data(), ms + mdia.header_size, ms + mdia.size, "mdhd", mdhd, ts) || !mdhd.size) return fail(isobmff_reader_failure::malformed, current_offset,"trak_child");
                 uint32_t timescale = 0;
-                if (!parse_media_header_timescale(data, ts, ts + mdhd.size, false, timescale)) return fail(isobmff_reader_failure::malformed, moov_offset + ts, "tag_1455");
+                if (!parse_media_header_timescale(data, ts, ts + mdhd.size, false, timescale)) return fail(isobmff_reader_failure::malformed, moov_offset + ts, "mdhd_timescale_malformed");
                 const bool video = std::memcmp(data.data() + hs + hdlr.header_size + 8, "vide", 4) == 0;
                 const bool auxiliary = std::memcmp(data.data() + hs + hdlr.header_size + 8, "auxv", 4) == 0;
                 const bool audio = std::memcmp(data.data() + hs + hdlr.header_size + 8, "soun", 4) == 0;
                 const bool metadata = std::memcmp(data.data()+hs+hdlr.header_size+8,"meta",4)==0;
-                if (!video && !auxiliary && !audio && !metadata) return fail(isobmff_reader_failure::unsupported, current_offset, "tag_1460");
-                if (video && ++video_count != 1) return fail(isobmff_reader_failure::unsupported, current_offset, "tag_1461");
+                if (!video && !auxiliary && !audio && !metadata) return fail(isobmff_reader_failure::unsupported, current_offset, "unsupported_track_handler");
+                if (video && ++video_count != 1) return fail(isobmff_reader_failure::unsupported, current_offset, "multiple_video_tracks_unsupported");
                 if (!direct_child(data.data(), ss + stbl.header_size, ss + stbl.size, "stz2", stz2, zs)) return fail(isobmff_reader_failure::malformed, current_offset,"trak_child");
-                if (stz2.size) return fail(isobmff_reader_failure::unsupported, moov_offset + zs, "tag_1463");
+                if (stz2.size) return fail(isobmff_reader_failure::unsupported, moov_offset + zs, "stz2_sample_sizes_unsupported");
                 isobmff_sample_table_layout table{};uint64_t table_bad{};
                 if(!inspect_isobmff_strict_sample_table(data,ss,ss+stbl.size,parsed.mdats,0,table,table_bad))
                     return fail(isobmff_reader_failure::malformed,moov_offset+table_bad,"strict_sample_table");
                 for (const auto& chunk : table.chunks) chunks.emplace_back(chunk.offset, chunk.offset + chunk.size);
                 if (!direct_child(data.data(), ss + stbl.header_size, ss + stbl.size, "stsd", stsd, ds)) return fail(isobmff_reader_failure::malformed, current_offset,"trak_child");
-                if (table.sample_description_count != 1) return fail(isobmff_reader_failure::unsupported, moov_offset + ds, "tag_1469");
+                if (table.sample_description_count != 1) return fail(isobmff_reader_failure::unsupported, moov_offset + ds, "multiple_sample_descriptions_unsupported");
                 // Resolve data_reference_index=1 to an actual self-contained URL.
                 isobmff_box_header dinf{}, dref{}; size_t di = 0, dr = 0;
                 if (!direct_child(data.data(), fs + minf.header_size, fs + minf.size, "dinf", dinf, di) || !dinf.size ||
@@ -1484,26 +1495,27 @@ bool inspect_isobmff_reader(const lpb::random_access_reader& reader, bool requir
                     return fail(isobmff_reader_failure::malformed, current_offset,"trak_child");
                 const size_t db = dr + dref.header_size;
                 if (read_be32u(data.data() + db) != 0 || read_be32u(data.data() + db + 4) != 1)
-                    return fail(isobmff_reader_failure::unsupported, moov_offset + dr, "tag_1477");
+                    return fail(isobmff_reader_failure::unsupported, moov_offset + dr, "dref_header_unsupported");
                 isobmff_box_header url{}; const size_t us = db + 8;
                 if (!try_read_box_header(data.data(), us, dr + dref.size, url) || us + url.size != dr + dref.size ||
                     (!type_is(data.data(), us, "url ")&&!type_is(data.data(),us,"alis")) || url.size != url.header_size + 4 ||
                     read_be32u(data.data() + us + url.header_size) != 1)
-                    return fail(isobmff_reader_failure::unsupported, moov_offset + us, "tag_1482");
+                    return fail(isobmff_reader_failure::unsupported, moov_offset + us, "dref_entry_not_self_contained");
                 const size_t entry_start = ds + stsd.header_size + 8;
                 isobmff_box_header entry{};
-                if (!try_read_box_header(data.data(), entry_start, ds + stsd.size, entry)) return fail(isobmff_reader_failure::malformed, moov_offset + entry_start, "tag_1485");
+                if (!try_read_box_header(data.data(), entry_start, ds + stsd.size, entry)) return fail(isobmff_reader_failure::malformed, moov_offset + entry_start, "stsd_entry_header_malformed");
                 const size_t eb = entry_start + entry.header_size;
                 if(metadata) {
                     if(type_is(data.data(),entry_start,"mebx")) {
                         const auto owner=std::find_if(metadata_tracks.begin(),metadata_tracks.end(),[&](const auto& track){return track.offset==p;});
-                        if(owner==metadata_tracks.end()||owner->keys.empty())return fail(isobmff_reader_failure::malformed, moov_offset+entry_start, "tag_1490");
+                        if(owner==metadata_tracks.end()||owner->keys.empty())return fail(isobmff_reader_failure::malformed, moov_offset+entry_start, "mebx_metadata_keys_missing");
                         const auto scope=lpb::media::declared_metadata_sample_scope(owner->keys.front().name_space,owner->keys.front().name);
                         lpb::media::metadata_sample_diagnostic metadata_error;
                         if(!lpb::media::validate_isobmff_metadata_key_samples_reader(data,*owner,reader,scope,
                             lpb::media::metadata_validation_purpose::read_only_media,&metadata_error))
                             return fail(metadata_error.io?isobmff_reader_failure::io:isobmff_reader_failure::malformed,
-                                metadata_error.io?metadata_error.offset:moov_offset+entry_start);
+                                metadata_error.io?metadata_error.offset:moov_offset+entry_start,
+                                metadata_error.io?"mebx_sample_read_failed":"mebx_sample_malformed");
                         parsed.opaque_metadata=true;parsed.sample_tables.push_back(std::move(table));p+=trak.size;continue;
                     }
                     // Explicit vendor mett syntax observed in actual >=X300
@@ -1514,34 +1526,34 @@ bool inspect_isobmff_reader(const lpb::random_access_reader& reader, bool requir
                     if(!type_is(data.data(),entry_start,"mett")||entry_start+entry.size!=ds+stsd.size||
                         entry.size-entry.header_size!=2*sizeof(mime)||std::memcmp(data.data()+eb,mime,sizeof(mime))||
                         std::memcmp(data.data()+eb+sizeof(mime),mime,sizeof(mime)))
-                        return fail(isobmff_reader_failure::unsupported, moov_offset+entry_start, "tag_1507");
+                        return fail(isobmff_reader_failure::unsupported, moov_offset+entry_start, "metadata_sample_entry_unsupported");
                     parsed.opaque_metadata=true;parsed.sample_tables.push_back(std::move(table));p+=trak.size;continue;
                 }
-                if (entry.size < entry.header_size + 8 || read_be16u(data.data() + eb + 6) != 1) return fail(isobmff_reader_failure::unsupported, moov_offset + entry_start, "tag_1510");
+                if (entry.size < entry.header_size + 8 || read_be16u(data.data() + eb + 6) != 1) return fail(isobmff_reader_failure::unsupported, moov_offset + entry_start, "sample_entry_data_reference_unsupported");
                 if (video||auxiliary) {
                     uint32_t width{},height{},orientation{},codec{};
-                    if (entry.size < entry.header_size + 78) return fail(isobmff_reader_failure::malformed, moov_offset + entry_start, "tag_1513");
+                    if (entry.size < entry.header_size + 78) return fail(isobmff_reader_failure::malformed, moov_offset + entry_start, "visual_sample_entry_truncated");
                     if (type_is(data.data(), entry_start, "avc1") || type_is(data.data(), entry_start, "avc3")) codec = 2;
                     else if (type_is(data.data(), entry_start, "hvc1") || type_is(data.data(), entry_start, "hev1")) codec = 3;
-                    else return fail(isobmff_reader_failure::unsupported, moov_offset + entry_start, "tag_1516");
+                    else return fail(isobmff_reader_failure::unsupported, moov_offset + entry_start, "video_codec_unsupported");
                     width = read_be16u(data.data() + eb + 24);
                     height = read_be16u(data.data() + eb + 26);
-                    if (!width || !height) return fail(isobmff_reader_failure::malformed, moov_offset + entry_start, "tag_1519");
+                    if (!width || !height) return fail(isobmff_reader_failure::malformed, moov_offset + entry_start, "video_dimensions_zero");
                     isobmff_box_header tkhd{}; size_t ks = 0;
                     if (!direct_child(data.data(), p + trak.header_size, end, "tkhd", tkhd, ks) || !tkhd.size || tkhd.size < tkhd.header_size + 4) return fail(isobmff_reader_failure::malformed, current_offset,"trak_child");
                     const size_t kb = ks + tkhd.header_size;
                     const uint8_t version = data[kb];
-                    if (version > 1) return fail(isobmff_reader_failure::unsupported, moov_offset + ks, "tag_1524");
+                    if (version > 1) return fail(isobmff_reader_failure::unsupported, moov_offset + ks, "tkhd_version_unsupported");
                     const size_t matrix = kb + (version == 0 ? 40 : 52);
-                    if (ks + tkhd.size - kb != (version == 0 ? 84U : 96U)) return fail(isobmff_reader_failure::malformed, moov_offset + ks, "tag_1526");
+                    if (ks + tkhd.size - kb != (version == 0 ? 84U : 96U)) return fail(isobmff_reader_failure::malformed, moov_offset + ks, "tkhd_size_malformed");
                     const int64_t a = sign_extend_be32(read_be32u(data.data() + matrix));
                     const int64_t b = sign_extend_be32(read_be32u(data.data() + matrix + 4));
                     const int64_t c = sign_extend_be32(read_be32u(data.data() + matrix + 12));
                     const int64_t d = sign_extend_be32(read_be32u(data.data() + matrix + 16));
-                    if (read_be32u(data.data() + matrix + 8) || read_be32u(data.data() + matrix + 20) || read_be32u(data.data() + matrix + 32) != 0x40000000U) return fail(isobmff_reader_failure::unsupported, moov_offset + matrix, "tag_1531");
+                    if (read_be32u(data.data() + matrix + 8) || read_be32u(data.data() + matrix + 20) || read_be32u(data.data() + matrix + 32) != 0x40000000U) return fail(isobmff_reader_failure::unsupported, moov_offset + matrix, "tkhd_matrix_perspective_unsupported");
                     constexpr int32_t transforms[8][4] = {{1,0,0,1},{-1,0,0,1},{-1,0,0,-1},{1,0,0,-1},{0,1,1,0},{0,1,-1,0},{0,-1,-1,0},{0,-1,1,0}};
                     for (uint32_t i = 0; i < 8; ++i) if (a == transforms[i][0] * 65536LL && b == transforms[i][1] * 65536LL && c == transforms[i][2] * 65536LL && d == transforms[i][3] * 65536LL) orientation = i + 1;
-                    if (!orientation) return fail(isobmff_reader_failure::unsupported, moov_offset + matrix, "tag_1534");
+                    if (!orientation) return fail(isobmff_reader_failure::unsupported, moov_offset + matrix, "tkhd_matrix_orientation_unsupported");
                     const uint32_t width_fixed = read_be32u(data.data() + matrix + 36);
                     const uint32_t height_fixed = read_be32u(data.data() + matrix + 40);
                     if (width_fixed != (width << 16) || height_fixed != (height << 16)) {
@@ -1551,26 +1563,26 @@ bool inspect_isobmff_reader(const lpb::random_access_reader& reader, bool requir
                         isobmff_box_header pasp{};size_t ps=0;
                         if(!direct_child(data.data(),eb+78U,entry_start+entry.size,"pasp",pasp,ps)||
                             !pasp.size||pasp.size!=pasp.header_size+8U)
-                            return fail(isobmff_reader_failure::unsupported,moov_offset+matrix+36,"tag_1537");
+                            return fail(isobmff_reader_failure::unsupported,moov_offset+matrix+36,"tkhd_display_size_pasp_missing");
                         const uint32_t horizontal=read_be32u(data.data()+ps+pasp.header_size);
                         const uint32_t vertical=read_be32u(data.data()+ps+pasp.header_size+4U);
                         if(!horizontal||!vertical||!width_fixed||height_fixed!=(height<<16))
-                            return fail(isobmff_reader_failure::unsupported,moov_offset+matrix+36,"tag_1537");
+                            return fail(isobmff_reader_failure::unsupported,moov_offset+matrix+36,"tkhd_display_size_pasp_invalid");
                         const uint64_t exact_fixed=(uint64_t(width<<16)*horizontal)/vertical;
                         const uint64_t integer_fixed=((uint64_t(width)*horizontal)/vertical)<<16;
                         // Some muxers quantize the display width to whole
                         // pixels; both forms derive from the same explicit pasp.
                         if(uint64_t(width_fixed)!=exact_fixed&&uint64_t(width_fixed)!=integer_fixed)
-                            return fail(isobmff_reader_failure::unsupported,moov_offset+matrix+36,"tag_1537");
+                            return fail(isobmff_reader_failure::unsupported,moov_offset+matrix+36,"tkhd_display_size_pasp_mismatch");
                     }
                     if(video) {
                         parsed.video_width=width;parsed.video_height=height;parsed.video_orientation=orientation;parsed.video_codec=codec;
                     }else {
                         lpb::media::isobmff_video_profile auxiliary_profile;
                         if(!lpb::media::inspect_isobmff_visual_codec_configuration(data.subspan(entry_start,entry.size),auxiliary_profile))
-                            return fail(isobmff_reader_failure::malformed, moov_offset+entry_start, "tag_1543");
+                            return fail(isobmff_reader_failure::malformed, moov_offset+entry_start, "auxiliary_video_codec_config_malformed");
                         const auto owner=std::find_if(graph.tracks.begin(),graph.tracks.end(),[&](const auto& track){return track.offset==p;});
-                        if(owner==graph.tracks.end())return fail(isobmff_reader_failure::malformed, current_offset, "tag_1545");
+                        if(owner==graph.tracks.end())return fail(isobmff_reader_failure::malformed, current_offset, "auxiliary_video_track_not_in_graph");
                         parsed.auxiliary_video_tracks.push_back({owner->id,width,height,orientation,codec,table.sample_count});
                         parsed.opaque_metadata=true;
                     }
@@ -1579,54 +1591,54 @@ bool inspect_isobmff_reader(const lpb::random_access_reader& reader, bool requir
                         ++parsed.other_audio_tracks;
                         lpb::media::lpcm_v2_layout pcm;
                         if(!lpb::media::inspect_lpcm_v2(data.subspan(eb,entry.size-entry.header_size),pcm)||pcm.rate!=timescale)
-                            return fail(isobmff_reader_failure::malformed, moov_offset+entry_start, "tag_1553");
+                            return fail(isobmff_reader_failure::malformed, moov_offset+entry_start, "lpcm_v2_header_malformed");
                         for(size_t at=eb+pcm.extension_offset;at<entry_start+entry.size;) {
                             isobmff_box_header extension{};
                             if(!try_read_box_header(data.data(),at,entry_start+entry.size,extension)||extension.extends_to_end)
-                                return fail(isobmff_reader_failure::malformed, moov_offset+at, "tag_1557");
+                                return fail(isobmff_reader_failure::malformed, moov_offset+at, "lpcm_extension_box_malformed");
                             parsed.opaque_metadata=true;at+=extension.size;
                         }
                         isobmff_box_header sizes{},timing{};size_t sz=0,tt=0;
                         if(!direct_child(data.data(),ss+stbl.header_size,ss+stbl.size,"stsz",sizes,sz)||!sizes.size||
                            !direct_child(data.data(),ss+stbl.header_size,ss+stbl.size,"stts",timing,tt)||!timing.size)
-                            return fail(isobmff_reader_failure::malformed, current_offset, "tag_1563");
+                            return fail(isobmff_reader_failure::malformed, current_offset, "lpcm_sample_table_missing");
                         const size_t sb=sz+sizes.header_size,tb=tt+timing.header_size;
                         const uint32_t fixed=read_be32u(data.data()+sb+4),count=read_be32u(data.data()+sb+8);
-                        if(fixed?fixed!=pcm.bytes_per_packet:false)return fail(isobmff_reader_failure::malformed, moov_offset+sz, "tag_1566");
+                        if(fixed?fixed!=pcm.bytes_per_packet:false)return fail(isobmff_reader_failure::malformed, moov_offset+sz, "lpcm_fixed_sample_size_mismatch");
                         if(!fixed)for(uint32_t i=0;i<count;++i)if(read_be32u(data.data()+sb+12+size_t(i)*4)!=pcm.bytes_per_packet)
-                            return fail(isobmff_reader_failure::malformed, moov_offset+sz, "tag_1568");
+                            return fail(isobmff_reader_failure::malformed, moov_offset+sz, "lpcm_variable_sample_size_mismatch");
                         const uint32_t runs=read_be32u(data.data()+tb+4);
                         for(uint32_t i=0;i<runs;++i)if(read_be32u(data.data()+tb+12+size_t(i)*8)!=pcm.frames_per_packet)
-                            return fail(isobmff_reader_failure::malformed, moov_offset+tt, "tag_1571");
+                            return fail(isobmff_reader_failure::malformed, moov_offset+tt, "lpcm_sample_duration_mismatch");
                         parsed.sample_tables.push_back(std::move(table));p+=trak.size;continue;
                     }
                     if(type_is(data.data(),entry_start,"sowt") || type_is(data.data(),entry_start,"ipcm") || type_is(data.data(),entry_start,"twos")) {
-                        if (entry.size < entry.header_size + 28) return fail(isobmff_reader_failure::malformed, moov_offset + entry_start, "tag_1575");
+                        if (entry.size < entry.header_size + 28) return fail(isobmff_reader_failure::malformed, moov_offset + entry_start, "pcm_sample_entry_truncated");
                         ++parsed.other_audio_tracks;
                         const uint16_t sound_version = read_be16u(data.data() + eb + 8);
-                        if (sound_version != 0) return fail(isobmff_reader_failure::unsupported, moov_offset + entry_start, "tag_1577");
+                        if (sound_version != 0) return fail(isobmff_reader_failure::unsupported, moov_offset + entry_start, "pcm_sound_version_unsupported");
                         if (!read_be16u(data.data() + eb + 16) || !read_be16u(data.data() + eb + 18) || !read_be32u(data.data() + eb + 24))
-                            return fail(isobmff_reader_failure::malformed, moov_offset + entry_start, "tag_1579");
+                            return fail(isobmff_reader_failure::malformed, moov_offset + entry_start, "pcm_audio_parameters_zero");
                         parsed.sample_tables.push_back(std::move(table));p+=trak.size;continue;
                     }
                     // Version-0 (MP4) or Version-1 (QuickTime MOV) AAC entry; its ASC is structurally validated
                     // for LC and explicit LC+SBR/PS without changing payloads.
-                    if (!type_is(data.data(), entry_start, "mp4a")) return fail(isobmff_reader_failure::unsupported, moov_offset + entry_start, "tag_1584");
-                    if (entry.size < entry.header_size + 28) return fail(isobmff_reader_failure::malformed, moov_offset + entry_start, "tag_1585");
+                    if (!type_is(data.data(), entry_start, "mp4a")) return fail(isobmff_reader_failure::unsupported, moov_offset + entry_start, "audio_codec_unsupported");
+                    if (entry.size < entry.header_size + 28) return fail(isobmff_reader_failure::malformed, moov_offset + entry_start, "mp4a_sample_entry_truncated");
                     const uint16_t sound_version = read_be16u(data.data() + eb + 8);
-                    if (sound_version > 1) return fail(isobmff_reader_failure::unsupported, moov_offset + entry_start, "tag_1587");
-                    if (sound_version == 1 && entry.size < entry.header_size + 44) return fail(isobmff_reader_failure::malformed, moov_offset + entry_start, "tag_1588");
-                    if (!read_be16u(data.data() + eb + 16) || !read_be16u(data.data() + eb + 18) || !read_be32u(data.data() + eb + 24)) return fail(isobmff_reader_failure::malformed, moov_offset + entry_start, "tag_1589");
+                    if (sound_version > 1) return fail(isobmff_reader_failure::unsupported, moov_offset + entry_start, "mp4a_sound_version_unsupported");
+                    if (sound_version == 1 && entry.size < entry.header_size + 44) return fail(isobmff_reader_failure::malformed, moov_offset + entry_start, "mp4a_v1_sample_entry_truncated");
+                    if (!read_be16u(data.data() + eb + 16) || !read_be16u(data.data() + eb + 18) || !read_be32u(data.data() + eb + 24)) return fail(isobmff_reader_failure::malformed, moov_offset + entry_start, "mp4a_audio_parameters_zero");
                     const size_t children_start = eb + (sound_version == 1 ? 44 : 28);
                     isobmff_box_header esds{}; size_t es = 0;
                     if (!direct_child(data.data(), children_start, entry_start + entry.size, "esds", esds, es) || !esds.size) {
                         isobmff_box_header wave{}; size_t wave_s = 0;
                         if (!direct_child(data.data(), children_start, entry_start + entry.size, "wave", wave, wave_s) || !wave.size ||
                             !direct_child(data.data(), wave_s + wave.header_size, wave_s + wave.size, "esds", esds, es) || !esds.size)
-                            return fail(isobmff_reader_failure::malformed, moov_offset + entry_start, "tag_1596");
+                            return fail(isobmff_reader_failure::malformed, moov_offset + entry_start, "mp4a_esds_missing");
                     }
-                    if (esds.size < esds.header_size + 8) return fail(isobmff_reader_failure::malformed, moov_offset + entry_start, "tag_1598");
-                    if (read_be32u(data.data() + es + esds.header_size) != 0) return fail(isobmff_reader_failure::unsupported, moov_offset + es, "tag_1599");
+                    if (esds.size < esds.header_size + 8) return fail(isobmff_reader_failure::malformed, moov_offset + entry_start, "esds_box_truncated");
+                    if (read_be32u(data.data() + es + esds.header_size) != 0) return fail(isobmff_reader_failure::unsupported, moov_offset + es, "esds_version_flags_unsupported");
                     // Descriptor lengths are variable-length integers, never raw tag searches.
                     const auto descriptor = [&](size_t& cursor, size_t limit, uint8_t tag, size_t& payload_end) {
                         if (cursor >= limit || data[cursor++] != tag) return false;
@@ -1644,27 +1656,28 @@ bool inspect_isobmff_reader(const lpb::random_access_reader& reader, bool requir
                     };
                     size_t cursor = es + esds.header_size + 4, es_end = 0, config_end = 0, asc_end = 0;
                     if (!descriptor(cursor, es + esds.size, 3, es_end) || es_end - cursor < 3)
-                        return fail(isobmff_reader_failure::malformed, moov_offset + es, "tag_1617");
+                        return fail(isobmff_reader_failure::malformed, moov_offset + es, "esds_es_descriptor_malformed");
                     cursor += 2; const uint8_t flags = data[cursor++];
-                    if (flags & 0xe0U) return fail(isobmff_reader_failure::unsupported, moov_offset + es, "tag_1619");
+                    if (flags & 0xe0U) return fail(isobmff_reader_failure::unsupported, moov_offset + es, "esds_es_flags_unsupported");
                     if (!descriptor(cursor, es_end, 4, config_end) || config_end - cursor < 13)
-                        return fail(isobmff_reader_failure::malformed, moov_offset + es, "tag_1621");
+                        return fail(isobmff_reader_failure::malformed, moov_offset + es, "esds_decoder_config_malformed");
                     if (data[cursor] != 0x40 || (data[cursor + 1] >> 2) != 5 || !(data[cursor + 1] & 1))
-                        return fail(isobmff_reader_failure::unsupported, moov_offset + es, "tag_1623");
+                        return fail(isobmff_reader_failure::unsupported, moov_offset + es, "esds_object_type_unsupported");
                     cursor += 13;
                     if (!descriptor(cursor, config_end, 5, asc_end) || asc_end - cursor < 2)
-                        return fail(isobmff_reader_failure::malformed, moov_offset + es, "tag_1626");
+                        return fail(isobmff_reader_failure::malformed, moov_offset + es, "esds_audio_specific_config_malformed");
                     bool audio_header_mismatch=false;
                     if(!lpb::media::aac_config_matches_entry(data.subspan(cursor,asc_end-cursor),
                         read_be16u(data.data()+eb+16),read_be32u(data.data()+eb+24),&audio_header_mismatch))
                         return fail(audio_header_mismatch?isobmff_reader_failure::malformed:isobmff_reader_failure::unsupported,
-                            moov_offset+(audio_header_mismatch?entry_start:es));
-                    if (asc_end != config_end) return fail(isobmff_reader_failure::unsupported, moov_offset + es, "tag_1632");
+                            moov_offset+(audio_header_mismatch?entry_start:es),
+                            audio_header_mismatch?"aac_config_entry_mismatch":"aac_config_unsupported");
+                    if (asc_end != config_end) return fail(isobmff_reader_failure::unsupported, moov_offset + es, "esds_decoder_config_trailing_bytes");
                     cursor = config_end;
                     size_t sl_end = 0;
                     if (!descriptor(cursor, es_end, 6, sl_end) || sl_end - cursor != 1 || data[cursor] != 2 ||
                         sl_end != es_end || es_end != es + esds.size)
-                        return fail(isobmff_reader_failure::unsupported, moov_offset + es, "tag_1637");
+                        return fail(isobmff_reader_failure::unsupported, moov_offset + es, "esds_sl_config_unsupported");
                 }
                 if(audio)++parsed.aac_audio_tracks;
                 parsed.sample_tables.push_back(std::move(table));
@@ -1673,13 +1686,13 @@ bool inspect_isobmff_reader(const lpb::random_access_reader& reader, bool requir
         }
         if (video_count != 1) return fail(isobmff_reader_failure::malformed, moov_offset,"video_count!=1");
         std::sort(chunks.begin(), chunks.end());
-        for (size_t i = 1; i < chunks.size(); ++i) if (chunks[i-1].second > chunks[i].first) return fail(isobmff_reader_failure::malformed, chunks[i].first, "tag_1645");
+        for (size_t i = 1; i < chunks.size(); ++i) if (chunks[i-1].second > chunks[i].first) return fail(isobmff_reader_failure::malformed, chunks[i].first, "overlapping_track_chunks");
         isobmff_reader_failure timing_failure = isobmff_reader_failure::malformed;
         if (!inspect_timeline_moov(data, moov, 0, data.size(), parsed.mdats, 0, parsed.quicktime,
-                parsed.timeline, &timing_failure)) return fail(timing_failure, moov_offset, "tag_1648");
+                parsed.timeline, &timing_failure)) return fail(timing_failure, moov_offset, "timeline_inspection_failed");
         output = std::move(parsed);
         return true;
     } catch (...) {
-        return fail(isobmff_reader_failure::unsupported, current_offset, "tag_1652");
+        return fail(isobmff_reader_failure::unsupported, current_offset, "isobmff_reader_exception");
     }
 }

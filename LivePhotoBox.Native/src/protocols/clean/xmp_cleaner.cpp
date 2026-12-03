@@ -446,15 +446,22 @@ static bool find_motion_ranges(std::string_view xml,
     size_t action_count,
     std::vector<std::pair<size_t, size_t>>& ranges,
     std::vector<lpb_cleanup_action>& matched_actions,
-    std::vector<std::string>& matched_fps) noexcept
+    std::vector<std::string>& matched_fps,
+    std::string* error_out = nullptr)
 {
     std::vector<parsed_element> elements;
-    if (!parse_xml_elements(xml, elements)) return false;
+    if (!parse_xml_elements(xml, elements)) {
+        if (error_out) *error_out = "XMP packet XML is malformed.";
+        return false;
+    }
 
     for (const auto& element : elements)
     {
         if (!item_is_motion(element, protocol)) continue;
-        if (!actions || action_count == 0) return false;
+        if (!actions || action_count == 0) {
+            if (error_out) *error_out = "Missing cleanup actions for XMP motion container item.";
+            return false;
+        }
         const lpb_cleanup_action* matched_act = find_motion_item_action(element, protocol, actions, action_count);
         if (!matched_act) continue;
 
@@ -476,6 +483,7 @@ static bool find_motion_ranges(std::string_view xml,
         }
         std::string item_fp = lpb::crypto::compute_xmp_container_item_fingerprint(sem, mime, len, pad, has_pad);
         if (!matched_act || matched_act->expected_fingerprint[0] == '\0' || item_fp != matched_act->expected_fingerprint) {
+            if (error_out) *error_out = "Authorized XMP motion container item fingerprint is missing or mismatched.";
             return false;
         }
 
@@ -1018,26 +1026,35 @@ bool canonicalize_neutral_gainmap_directory(
     return true;
 }
 
-bool clean_xmp_metadata_with_plan(
+xmp_clean_status clean_xmp_metadata_with_plan_status(
     const std::string& input_xmp,
     lpb_source_protocol protocol,
     const lpb_cleanup_action* actions,
     size_t action_count,
     std::string& output_xmp,
-    std::vector<lpb_removed_protocol_fact>& out_facts)
+    std::vector<lpb_removed_protocol_fact>& out_facts,
+    std::string* error_out)
 {
-    if (input_xmp.empty() || !actions || action_count == 0) return false;
+    if (error_out) error_out->clear();
+    const auto fail_xmp = [&](const char* message) -> xmp_clean_status {
+        if (error_out) *error_out = message;
+        return xmp_clean_status::failed;
+    };
+    if (input_xmp.empty() || !actions || action_count == 0) return xmp_clean_status::no_change;
     const std::string_view xml(input_xmp);
 
     std::vector<std::pair<size_t, size_t>> motion_ranges;
     std::vector<lpb_cleanup_action> matched_motion_actions;
     std::vector<std::string> matched_motion_fps;
-    if (!find_motion_ranges(xml, protocol, actions, action_count, motion_ranges, matched_motion_actions, matched_motion_fps)) return false;
+    if (!find_motion_ranges(xml, protocol, actions, action_count, motion_ranges, matched_motion_actions, matched_motion_fps, error_out)) {
+        if (error_out && error_out->empty()) *error_out = "Failed to inspect XMP motion container items.";
+        return xmp_clean_status::failed;
+    }
 
     std::string cleaned;
     cleaned.reserve(xml.size());
     std::vector<parsed_element> elements;
-    if (!parse_xml_elements(xml, elements)) return false;
+    if (!parse_xml_elements(xml, elements)) return fail_xmp("XMP packet XML is malformed.");
     size_t p = 0;
     bool removed_attribute = false;
     std::vector<lpb_removed_protocol_fact> attr_facts;
@@ -1052,21 +1069,21 @@ bool clean_xmp_metadata_with_plan(
         const auto* element_action=find_xmp_attribute_action(element.name,element_uri,protocol,actions,action_count);
         if(element_action) {
             lpb::media::target_xmp_observation inventory;lpb::media::xmp_observation_failure why{};
-            if(!lpb::media::observe_target_xmp(xml,inventory,why))return false;
+            if(!lpb::media::observe_target_xmp(xml,inventory,why))return fail_xmp("XMP packet failed structural observation during scalar property cleanup.");
             const size_t index=static_cast<size_t>(&element-elements.data());
             const size_t owner=direct_parent_index(elements,index);
-            if(owner==static_cast<size_t>(-1)||!is_element(elements[owner],rdf_namespace,"Description"))return false;
+            if(owner==static_cast<size_t>(-1)||!is_element(elements[owner],rdf_namespace,"Description"))return fail_xmp("Authorized XMP scalar property has invalid RDF Description parent.");
             const size_t rdf=direct_parent_index(elements,owner);
-            if(rdf==static_cast<size_t>(-1)||!is_element(elements[rdf],rdf_namespace,"RDF"))return false;
-            for(const auto& attribute:element.attributes)if(attribute.name!="xmlns"&&!attribute.name.starts_with("xmlns:"))return false;
-            for(size_t child=0;child<elements.size();++child)if(direct_parent_index(elements,child)==index)return false;
+            if(rdf==static_cast<size_t>(-1)||!is_element(elements[rdf],rdf_namespace,"RDF"))return fail_xmp("Authorized XMP scalar property has invalid rdf:RDF ancestor.");
+            for(const auto& attribute:element.attributes)if(attribute.name!="xmlns"&&!attribute.name.starts_with("xmlns:"))return fail_xmp("Authorized XMP scalar property carries unexpected attributes.");
+            for(size_t child=0;child<elements.size();++child)if(direct_parent_index(elements,child)==index)return fail_xmp("Authorized XMP scalar property contains unexpected child elements.");
             const size_t close=xml.find('<',element.start_tag_end);
-            if(close==std::string_view::npos||close>=element.end||xml.substr(close,2)!="</")return false;
+            if(close==std::string_view::npos||close>=element.end||xml.substr(close,2)!="</")return fail_xmp("Authorized XMP scalar property has malformed element boundary.");
             auto value=xml.substr(element.start_tag_end,close-element.start_tag_end);
             while(!value.empty()&&std::isspace(static_cast<unsigned char>(value.front())))value.remove_prefix(1);
             while(!value.empty()&&std::isspace(static_cast<unsigned char>(value.back())))value.remove_suffix(1);
             const auto fp=lpb::crypto::compute_xmp_property_fingerprint(element_uri,local_name(element.name),value);
-            if(element_action->expected_fingerprint[0]=='\0'||fp!=element_action->expected_fingerprint)return false;
+            if(element_action->expected_fingerprint[0]=='\0'||fp!=element_action->expected_fingerprint)return fail_xmp("Authorized XMP scalar property fingerprint is missing or mismatched.");
             cleaned.append(xml.substr(p,element.start-p));p=element.end;removed_attribute=true;
             lpb_removed_protocol_fact fact{};fact.struct_size=sizeof(fact);
             strncpy_s(fact.protocol_name,protocol_name_str(protocol),_TRUNCATE);
@@ -1098,7 +1115,7 @@ bool clean_xmp_metadata_with_plan(
                 std::string_view attr_uri = namespace_uri_for_name(attr.name, element.bindings, true);
                 std::string prop_fp = lpb::crypto::compute_xmp_property_fingerprint(attr_uri, local_name(attr.name), attr.value);
                 if (!matched_act || matched_act->expected_fingerprint[0] == '\0' || prop_fp != matched_act->expected_fingerprint) {
-                    return false;
+                    return fail_xmp("Authorized XMP attribute fingerprint is missing or mismatched.");
                 }
 
                 cleaned.append(xml.substr(cursor, attr.start - cursor));
@@ -1135,7 +1152,10 @@ bool clean_xmp_metadata_with_plan(
         std::vector<std::pair<size_t, size_t>> final_ranges;
         std::vector<lpb_cleanup_action> final_motion_acts;
         std::vector<std::string> final_motion_fps;
-        if (!find_motion_ranges(cleaned, protocol, actions, action_count, final_ranges, final_motion_acts, final_motion_fps)) return false;
+        if (!find_motion_ranges(cleaned, protocol, actions, action_count, final_ranges, final_motion_acts, final_motion_fps, error_out)) {
+            if (error_out && error_out->empty()) *error_out = "Failed to locate XMP motion container items during rewrite.";
+            return xmp_clean_status::failed;
+        }
         std::sort(final_ranges.begin(), final_ranges.end());
         final_ranges.erase(std::unique(final_ranges.begin(), final_ranges.end()), final_ranges.end());
 
@@ -1144,7 +1164,7 @@ bool clean_xmp_metadata_with_plan(
         size_t cursor = 0;
         for (const auto& range : final_ranges)
         {
-            if (range.first < cursor || range.second > current.size()) return false;
+            if (range.first < cursor || range.second > current.size()) return fail_xmp("XMP motion container item ranges overlap or exceed packet bounds.");
             without_items.append(current.substr(cursor, range.first - cursor));
             cursor = range.second;
         }
@@ -1152,8 +1172,8 @@ bool clean_xmp_metadata_with_plan(
         cleaned.swap(without_items);
     }
 
-    if (!removed_attribute && motion_ranges.empty()) return false;
-    if (cleaned == input_xmp) return false;
+    if (!removed_attribute && motion_ranges.empty()) return xmp_clean_status::no_change;
+    if (cleaned == input_xmp) return fail_xmp("Authorized XMP cleanup produced no modification.");
     output_xmp = std::move(cleaned);
 
     out_facts.insert(out_facts.end(), attr_facts.begin(), attr_facts.end());
@@ -1188,7 +1208,20 @@ bool clean_xmp_metadata_with_plan(
             out_facts.push_back(fact);
         }
     }
-    return true;
+    return xmp_clean_status::modified;
+}
+
+bool clean_xmp_metadata_with_plan(
+    const std::string& input_xmp,
+    lpb_source_protocol protocol,
+    const lpb_cleanup_action* actions,
+    size_t action_count,
+    std::string& output_xmp,
+    std::vector<lpb_removed_protocol_fact>& out_facts)
+{
+    return clean_xmp_metadata_with_plan_status(
+               input_xmp, protocol, actions, action_count, output_xmp, out_facts, nullptr) ==
+        xmp_clean_status::modified;
 }
 
 bool clean_xmp_metadata(

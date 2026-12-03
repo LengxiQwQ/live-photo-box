@@ -2855,6 +2855,8 @@ extern "C" LPB_API lpb_result LPB_CALL lpb_commit_hdr_gainmap_v1(
 
     lpb_context* context, uint64_t transaction_token) {
 
+    try {
+
     lpb_context_operation context_operation(context);
 
     if (!context_operation.acquired() || transaction_token == 0) {
@@ -2925,6 +2927,20 @@ extern "C" LPB_API lpb_result LPB_CALL lpb_commit_hdr_gainmap_v1(
 
     return LPB_RESULT_OK;
 
+    } catch (const std::exception& ex) {
+
+        set_error(context, ex.what());
+
+        return LPB_RESULT_INTERNAL_ERROR;
+
+    } catch (...) {
+
+        set_error(context, "HDR/GainMap commit failed without a typed diagnostic.");
+
+        return LPB_RESULT_INTERNAL_ERROR;
+
+    }
+
 }
 
 
@@ -2932,6 +2948,8 @@ extern "C" LPB_API lpb_result LPB_CALL lpb_commit_hdr_gainmap_v1(
 extern "C" LPB_API lpb_result LPB_CALL lpb_abort_hdr_gainmap_v1(
 
     lpb_context* context, uint64_t transaction_token) {
+
+    try {
 
     lpb_context_operation context_operation(context);
 
@@ -2970,5 +2988,19 @@ extern "C" LPB_API lpb_result LPB_CALL lpb_abort_hdr_gainmap_v1(
     context->hdr_gainmap_stages.erase(found);
 
     return LPB_RESULT_OK;
+
+    } catch (const std::exception& ex) {
+
+        set_error(context, ex.what());
+
+        return LPB_RESULT_INTERNAL_ERROR;
+
+    } catch (...) {
+
+        set_error(context, "HDR/GainMap abort failed without a typed diagnostic.");
+
+        return LPB_RESULT_INTERNAL_ERROR;
+
+    }
 
 }

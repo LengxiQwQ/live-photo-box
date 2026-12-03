@@ -499,7 +499,11 @@ lpb_result convert_image_file(lpb_context* context, const char* input_image_path
                 }
                 exif.swap(mapped_exif);
             }
-            if (facts.orientation >= 1 && facts.orientation <= 8) normalize_pixel_orientation(pixels, facts.orientation);
+            if (facts.orientation >= 1 && facts.orientation <= 8 &&
+                !normalize_pixel_orientation(pixels, facts.orientation)) {
+                set_error(context, "Failed to normalize image pixel orientation.");
+                return LPB_RESULT_INTERNAL_ERROR;
+            }
             xmp_str = facts.standard_xml;
         } else {
             memory_random_access memory{source_bytes};
@@ -520,7 +524,11 @@ lpb_result convert_image_file(lpb_context* context, const char* input_image_path
                 }
                 exif.swap(mapped_exif);
             }
-            if (jpeg_obs.orientation >= 1 && jpeg_obs.orientation <= 8) normalize_pixel_orientation(pixels, jpeg_obs.orientation);
+            if (jpeg_obs.orientation >= 1 && jpeg_obs.orientation <= 8 &&
+                !normalize_pixel_orientation(pixels, jpeg_obs.orientation)) {
+                set_error(context, "Failed to normalize image pixel orientation.");
+                return LPB_RESULT_INTERNAL_ERROR;
+            }
             xmp_str = jpeg_obs.xmp;
         }
 

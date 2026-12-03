@@ -285,6 +285,14 @@ namespace lpb::containers::heif_detail {
         } else {
             if (!reader.try_read_be32u(item_count)) return false;
         }
+        if (reader.position() > iloc_end) return false;
+        // Bound allocation by entries that can physically fit in this iloc box.
+        const size_t minimum_item_bytes = static_cast<size_t>(iloc_version < 2 ? 2u : 4u) +
+            static_cast<size_t>(iloc_version == 0 ? 0u : 2u) + 2u +
+            static_cast<size_t>(base_offset_size) + 2u;
+        if (static_cast<size_t>(item_count) > (iloc_end - reader.position()) / minimum_item_bytes) {
+            return false;
+        }
 
         bool found_target = false;
         std::vector<uint32_t> seen_item_ids;

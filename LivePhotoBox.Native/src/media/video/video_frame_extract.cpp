@@ -717,9 +717,20 @@ lpb_result extract_audio_waveform(
         *out_count = bucket_count;
         return LPB_RESULT_OK;
     }
+    catch (const std::exception& ex)
+    {
+        if (out_count != nullptr) *out_count = 0U;
+        char msg[256]{};
+        std::snprintf(msg, sizeof(msg),
+            "Audio waveform extraction caught exception and returned empty waveform: %s", ex.what());
+        log_message(context, LPB_LOG_WARNING, msg);
+        return LPB_RESULT_OK;
+    }
     catch (...)
     {
         if (out_count != nullptr) *out_count = 0U;
+        log_message(context, LPB_LOG_WARNING,
+            "Audio waveform extraction caught an unknown exception and returned empty waveform.");
         return LPB_RESULT_OK;
     }
 }
@@ -1496,12 +1507,24 @@ bool decode_image_to_upright_rgb24(
                 UINT w = 0, h = 0;
                 if (SUCCEEDED(converter->GetSize(&w, &h)) && w > 0U && h > 0U)
                 {
-                    out_w = static_cast<uint32_t>(w);
-                    out_h = static_cast<uint32_t>(h);
-                    const UINT stride = w * 3U;
-                    out_rgb.resize(static_cast<size_t>(stride) * static_cast<size_t>(h));
-                    if (SUCCEEDED(converter->CopyPixels(nullptr, stride, static_cast<UINT>(out_rgb.size()), out_rgb.data())))
-                        ok = true;
+                    constexpr uint64_t kMaxWicPixels = 100ULL * 1000ULL * 1000ULL;
+                    const uint64_t pixel_count = static_cast<uint64_t>(w) * static_cast<uint64_t>(h);
+                    const uint64_t stride64 = static_cast<uint64_t>(w) * 3ULL;
+                    if (pixel_count <= kMaxWicPixels &&
+                        stride64 <= static_cast<uint64_t>((std::numeric_limits<UINT>::max)()))
+                    {
+                        const uint64_t total_bytes = stride64 * static_cast<uint64_t>(h);
+                        if (total_bytes <= static_cast<uint64_t>((std::numeric_limits<UINT>::max)()) &&
+                            total_bytes <= static_cast<uint64_t>((std::numeric_limits<size_t>::max)()))
+                        {
+                            out_w = static_cast<uint32_t>(w);
+                            out_h = static_cast<uint32_t>(h);
+                            const UINT stride = static_cast<UINT>(stride64);
+                            out_rgb.resize(static_cast<size_t>(total_bytes));
+                            if (SUCCEEDED(converter->CopyPixels(nullptr, stride, static_cast<UINT>(total_bytes), out_rgb.data())))
+                                ok = true;
+                        }
+                    }
                 }
             }
             if (converter) converter->Release();
@@ -1774,6 +1797,10 @@ lpb_result edit_image(
 
                 if (!did_lossless)
                 {
+                    log_message(context, LPB_LOG_WARNING,
+                        src_ori > 1U
+                            ? "JPEG edit fell back to lossy pixel re-encode because source EXIF orientation required normalization."
+                            : "JPEG lossless transform failed; falling back to lossy pixel re-encode.");
                     jpeg_rgb_image decoded{};
                     const lpb_result dec_res = decode_jpeg_rgb_bytes(context, working_jpeg, decoded);
                     if (dec_res != LPB_RESULT_OK) return dec_res;
@@ -1901,6 +1928,13 @@ lpb_result edit_image(
                     !lpb::containers::replace_primary_exif_payload(working_heic, props.exif_payload, error))
                 {
                     // Fallback re-encode if HEIC Exif box grew and in-place replacement couldn't accommodate
+                    {
+                        char msg[256]{};
+                        std::snprintf(msg, sizeof(msg),
+                            "HEIC in-place EXIF replacement failed (%s); falling back to full HEIC re-encode.",
+                            error.empty() ? "EXIF payload changed size or layout" : error.c_str());
+                        log_message(context, LPB_LOG_WARNING, msg);
+                    }
                     pixel_surface surface{};
                     if (decode_heic_primary_file(context, input_image_path, surface, nullptr, false) != LPB_RESULT_OK)
                         return LPB_RESULT_INTERNAL_ERROR;

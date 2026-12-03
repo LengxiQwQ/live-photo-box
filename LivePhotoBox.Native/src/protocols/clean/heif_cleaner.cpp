@@ -210,8 +210,17 @@ static bool rewrite_samsung_xmp(
     const size_t xml_start = static_cast<size_t>(xmp_offset) + local_xml_start;
     const std::string xmp(whole.substr(local_xml_start, old_xml_length));
     std::string cleaned_xmp;
-    if (!clean_xmp_metadata_with_plan(
-            xmp, LPB_SOURCE_PROTOCOL_SAMSUNG_HEIC, actions, action_count, cleaned_xmp, out_facts))
+    std::string xmp_error;
+    const xmp_clean_status xmp_status = clean_xmp_metadata_with_plan_status(
+        xmp, LPB_SOURCE_PROTOCOL_SAMSUNG_HEIC, actions, action_count, cleaned_xmp, out_facts, &xmp_error);
+    if (xmp_status == xmp_clean_status::failed)
+    {
+        set_error(context, xmp_error.empty()
+            ? "Samsung HEIF XMP metadata is malformed or failed cleanup validation."
+            : xmp_error.c_str());
+        return false;
+    }
+    if (xmp_status == xmp_clean_status::no_change)
     {
         return true;
     }

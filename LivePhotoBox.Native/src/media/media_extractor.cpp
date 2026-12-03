@@ -540,6 +540,21 @@ lpb_result extract_source_internal(
     const lpb_carrier_extraction_output_v1* carrier_outputs,
     size_t carrier_output_count) noexcept
 {
+    std::vector<slice_task> tasks;
+    const auto release_published_rollback_handles = [&]() noexcept {
+        if (out_published_artifacts != nullptr) {
+            for (auto& artifact : *out_published_artifacts) {
+                if (artifact.rollback_handle != nullptr &&
+                    artifact.rollback_handle != INVALID_HANDLE_VALUE) {
+                    CloseHandle(static_cast<HANDLE>(artifact.rollback_handle));
+                    artifact.rollback_handle = nullptr;
+                }
+            }
+            out_published_artifacts->clear();
+        }
+    };
+
+    try {
     if (out_published_artifacts != nullptr) out_published_artifacts->clear();
     if (lpb_context_check_cancelled(context) == LPB_RESULT_CANCELLED) {
         set_failure(context, LPB_FAILURE_CANCELLED, "[Cancelled] Source extraction cancelled.");
@@ -918,7 +933,6 @@ lpb_result extract_source_internal(
 
 
     // Plan tasks
-    std::vector<slice_task> tasks;
     tasks.reserve(4 + facts->auxiliary_count + carrier_output_count);
 
     // Ordinary carriers are actual transaction-owned outputs, not descriptive
@@ -1379,6 +1393,7 @@ lpb_result extract_source_internal(
                 HANDLE duplicate = INVALID_HANDLE_VALUE;
                 if (!DuplicateHandle(GetCurrentProcess(), task.temp_handle, GetCurrentProcess(),
                         &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+                    release_published_rollback_handles();
                     return rollback_extraction_transaction(
                         context,
                         {LPB_RESULT_INTERNAL_ERROR, LPB_FAILURE_OUTPUT_PUBLISH, "Failed to retain the published artifact handle for exact-object rollback."},
@@ -1388,6 +1403,7 @@ lpb_result extract_source_internal(
                 out_published_artifacts->push_back(std::move(artifact));
             }
         } catch (...) {
+            release_published_rollback_handles();
             return rollback_extraction_transaction(
                 context,
                 {LPB_RESULT_INTERNAL_ERROR, LPB_FAILURE_INTERNAL, "Failed to retain Native ownership identities for published extraction artifacts."},
@@ -1409,6 +1425,30 @@ lpb_result extract_source_internal(
     }
 
     return LPB_RESULT_OK;
+    } catch (...) {
+        release_published_rollback_handles();
+        try {
+            return rollback_extraction_transaction(
+                context,
+                {LPB_RESULT_INTERNAL_ERROR, LPB_FAILURE_INTERNAL, "Source extraction failed due to an unexpected internal exception."},
+                tasks);
+        } catch (...) {
+            for (auto& task : tasks) {
+                if (task.temp_handle != INVALID_HANDLE_VALUE && task.temp_handle != NULL) {
+                    static_cast<void>(lpb_platform_dispose_owned(task.temp_handle));
+                    CloseHandle(task.temp_handle);
+                    task.temp_handle = INVALID_HANDLE_VALUE;
+                }
+                if (task.destination_directory_handle != INVALID_HANDLE_VALUE &&
+                    task.destination_directory_handle != NULL) {
+                    CloseHandle(task.destination_directory_handle);
+                    task.destination_directory_handle = INVALID_HANDLE_VALUE;
+                }
+            }
+            set_failure(context, LPB_FAILURE_INTERNAL, "Source extraction failed due to an unexpected internal exception.");
+            return LPB_RESULT_INTERNAL_ERROR;
+        }
+    }
 }
 
 lpb_result extract_source_with_plan(

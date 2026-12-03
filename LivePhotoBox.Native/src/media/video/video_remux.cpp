@@ -66,6 +66,13 @@ lpb_result remux_video_reader(
     lpb_video_preservation_result_v1* out_preservation,
     lpb_video_preservation_result_v2* out_complete_proof) noexcept
 {
+    windows_owned_output output;
+    auto fail_remux = [&](lpb_result result, const char* message) noexcept {
+        return abort_owned_output_and_report(context, output, message)
+            ? result : LPB_RESULT_INTERNAL_ERROR;
+    };
+
+    try {
     auto boxes = ::scan_top_level_boxes(source);
     if (boxes.empty()) {
         set_error(context, "No valid ISO-BMFF boxes found in input video.");
@@ -140,11 +147,6 @@ lpb_result remux_video_reader(
     const bool target_quicktime=target_container==LPB_VIDEO_CONTAINER_MOV;
 
     auto p_out = utf8_to_path(output_video_path);
-    windows_owned_output output;
-    auto fail_remux = [&](lpb_result result, const char* message) noexcept {
-        return abort_owned_output_and_report(context, output, message)
-            ? result : LPB_RESULT_INTERNAL_ERROR;
-    };
 
     if (!output.create(p_out, L"lpb-remux", L".tmp", true)) {
         return fail_remux(LPB_RESULT_INVALID_ARGUMENT,
@@ -170,6 +172,11 @@ lpb_result remux_video_reader(
         }
 
         if (std::memcmp(b.type, "moov", 4) == 0) {
+            constexpr uint64_t kMaxRemuxMoovBytes = 64ULL * 1024ULL * 1024ULL;
+            if (b.size > kMaxRemuxMoovBytes) {
+                return fail_remux(LPB_RESULT_INVALID_ARGUMENT,
+                    "Input video moov box exceeds maximum supported size (64 MiB) for remux.");
+            }
             // Read moov, adjust chunk offsets, write moov
             std::vector<uint8_t> moov_data(static_cast<size_t>(b.size));
             if (!source.read_exact(b.offset, moov_data)) {
@@ -383,6 +390,10 @@ lpb_result remux_video_reader(
         std::memcpy(out_complete_proof->output_file_sha256,output_digest,32);
     }
     return LPB_RESULT_OK;
+    } catch (...) {
+        return fail_remux(LPB_RESULT_INTERNAL_ERROR,
+            "Video remux failed due to an unexpected internal exception.");
+    }
 }
 } // namespace video_detail
 

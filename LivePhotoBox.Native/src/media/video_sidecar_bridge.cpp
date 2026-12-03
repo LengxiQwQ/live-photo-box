@@ -280,9 +280,15 @@ video_sidecar_bridge_result run_video_sidecar_transcode(
         return outcome;
     }
 
-    const bool reserved_zero = std::all_of(std::begin(outcome.sidecar_result.reserved),
-        std::end(outcome.sidecar_result.reserved), [](uint32_t value) { return value == 0U; });
-    if (!compatible_profile && !reserved_zero)
+    const uint32_t result_flags = outcome.sidecar_result.reserved[3];
+    const uint32_t hw_fallback_flag = static_cast<uint32_t>(LPB_VIDEO_SIDECAR_RESULT_FLAG_HW_FALLBACK);
+    const bool strict_reserved_ok =
+        outcome.sidecar_result.reserved[0] == 0U &&
+        outcome.sidecar_result.reserved[1] == 0U &&
+        outcome.sidecar_result.reserved[2] == 0U &&
+        (result_flags & ~hw_fallback_flag) == 0U &&
+        (prefer_hardware || (result_flags & hw_fallback_flag) == 0U);
+    if (!compatible_profile && !strict_reserved_ok)
     {
         outcome.native_result = LPB_RESULT_INTERNAL_ERROR;
         set_reason(outcome, "Minimal-libav sidecar returned non-zero reserved fields in strict mode (status=%d, library_error=%d).", outcome.sidecar_result.status, outcome.sidecar_result.library_error);
@@ -293,8 +299,10 @@ video_sidecar_bridge_result run_video_sidecar_transcode(
         outcome.dropped_aux_video = outcome.sidecar_result.reserved[0];
         outcome.dropped_mebx = outcome.sidecar_result.reserved[1];
         outcome.dropped_other = outcome.sidecar_result.reserved[2];
-        outcome.stream_copied = (outcome.sidecar_result.reserved[3] != 0U);
+        outcome.stream_copied = (result_flags & static_cast<uint32_t>(LPB_VIDEO_SIDECAR_RESULT_FLAG_STREAM_COPIED)) != 0U;
     }
+    outcome.hardware_fallback = (result_flags & hw_fallback_flag) != 0U;
+    outcome.hardware_fallback_error = outcome.hardware_fallback ? outcome.sidecar_result.library_error : 0;
     const auto* sidecar_info = sidecar.info();
     if (!compatible_profile)
     {
@@ -339,11 +347,25 @@ video_sidecar_bridge_result run_video_sidecar_transcode(
 
     outcome.used_hardware = is_sidecar_hardware_encoder_name(outcome.sidecar_result.encoder_name);
     outcome.native_result = LPB_RESULT_OK;
-    static_cast<void>(_snprintf_s(outcome.reason.data(), outcome.reason.size(), _TRUNCATE,
-        outcome.used_hardware
-            ? "Minimal-libav sidecar completed with %s using FFmpeg %s; hardware-accelerated, no fallback."
-            : "Minimal-libav sidecar completed with %s using FFmpeg %s; software-forced, no fallback.",
-        outcome.sidecar_result.encoder_name, outcome.sidecar_result.library_version));
+    const bool fell_back_to_cpu = !outcome.stream_copied &&
+        (outcome.hardware_fallback || (prefer_hardware && !outcome.used_hardware));
+    if (fell_back_to_cpu)
+    {
+        outcome.hardware_fallback = true;
+        static_cast<void>(_snprintf_s(outcome.reason.data(), outcome.reason.size(), _TRUNCATE,
+            "Minimal-libav sidecar completed with %s using FFmpeg %s; hardware-to-CPU fallback (library_error=%d).",
+            outcome.sidecar_result.encoder_name, outcome.sidecar_result.library_version,
+            static_cast<int>(outcome.hardware_fallback_error)));
+        log_message(context, LPB_LOG_WARNING, outcome.reason.data());
+    }
+    else
+    {
+        static_cast<void>(_snprintf_s(outcome.reason.data(), outcome.reason.size(), _TRUNCATE,
+            outcome.used_hardware
+                ? "Minimal-libav sidecar completed with %s using FFmpeg %s; hardware-accelerated, no fallback."
+                : "Minimal-libav sidecar completed with %s using FFmpeg %s; software-forced, no fallback.",
+            outcome.sidecar_result.encoder_name, outcome.sidecar_result.library_version));
+    }
     return outcome;
 }
 
@@ -465,6 +487,19 @@ video_sidecar_edit_bridge_result run_video_sidecar_edit(
         return outcome;
     }
 
+    const bool edit_hw_fallback =
+        (outcome.sidecar_result.reserved & static_cast<uint32_t>(LPB_VIDEO_SIDECAR_RESULT_FLAG_HW_FALLBACK)) != 0U ||
+        (request.prefer_hardware != 0U && outcome.sidecar_result.used_hardware == 0U);
+    if (edit_hw_fallback)
+    {
+        char msg[256]{};
+        static_cast<void>(_snprintf_s(msg, sizeof(msg), _TRUNCATE,
+            "Minimal-libav video edit fell back from hardware to CPU encoder %s (library_error=%d).",
+            outcome.sidecar_result.encoder_name[0] != '\0' ? outcome.sidecar_result.encoder_name : "unknown",
+            static_cast<int>(outcome.sidecar_result.library_error)));
+        log_message(context, LPB_LOG_WARNING, msg);
+    }
+
     outcome.native_result = LPB_RESULT_OK;
     return outcome;
 }
@@ -528,6 +563,19 @@ video_sidecar_edit_bridge_result run_video_sidecar_edit_frames(
             "Minimal-libav frame edit failed (status=%d, library_error=%d).",
             status, outcome.sidecar_result.library_error));
         return outcome;
+    }
+
+    const bool edit_hw_fallback =
+        (outcome.sidecar_result.reserved & static_cast<uint32_t>(LPB_VIDEO_SIDECAR_RESULT_FLAG_HW_FALLBACK)) != 0U ||
+        (request.prefer_hardware != 0U && outcome.sidecar_result.used_hardware == 0U);
+    if (edit_hw_fallback)
+    {
+        char msg[256]{};
+        static_cast<void>(_snprintf_s(msg, sizeof(msg), _TRUNCATE,
+            "Minimal-libav frame-level video edit fell back from hardware to CPU encoder %s (library_error=%d).",
+            outcome.sidecar_result.encoder_name[0] != '\0' ? outcome.sidecar_result.encoder_name : "unknown",
+            static_cast<int>(outcome.sidecar_result.library_error)));
+        log_message(context, LPB_LOG_WARNING, msg);
     }
 
     outcome.native_result = LPB_RESULT_OK;

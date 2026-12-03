@@ -41,6 +41,21 @@ bool rebase_micamera_xmpmeta_offsets_for_google_v1_clean(
     uint64_t extracted_primary_length,
     std::string& output_xmp);
 
+enum class xmp_clean_status : uint8_t {
+    no_change = 0,
+    modified = 1,
+    failed = 2
+};
+
+xmp_clean_status clean_xmp_metadata_with_plan_status(
+    const std::string& input_xmp,
+    lpb_source_protocol protocol,
+    const lpb_cleanup_action* actions,
+    size_t action_count,
+    std::string& output_xmp,
+    std::vector<lpb_removed_protocol_fact>& out_facts,
+    std::string* error_out = nullptr);
+
 bool clean_xmp_metadata_with_plan(
     const std::string& input_xmp,
     lpb_source_protocol protocol,

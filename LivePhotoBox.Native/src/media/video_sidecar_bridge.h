@@ -23,6 +23,8 @@ struct video_sidecar_bridge_result
     uint32_t dropped_other{};
     bool stream_copied{};
     bool used_hardware{};
+    bool hardware_fallback{};
+    int32_t hardware_fallback_error{};
 };
 
 bool is_sidecar_hardware_encoder_name(const char* name) noexcept;

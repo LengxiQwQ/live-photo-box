@@ -1055,6 +1055,51 @@ bool publish_and_register_cleaner_output(lpb_context* context, int32_t artifact_
     CloseHandle(out_handle);
     return true;
 }
+
+bool is_confirmed_empty_sample_table(
+    std::span<const uint8_t> data,
+    size_t stbl_start,
+    size_t stbl_end) noexcept
+{
+    if (stbl_start > stbl_end || stbl_end > data.size()) return false;
+    bool has_stco = false;
+    bool has_co64 = false;
+    bool has_stsz = false;
+    bool has_stts = false;
+    bool has_stsc = false;
+    bool has_ctts = false;
+    size_t pos = stbl_start;
+    while (pos < stbl_end) {
+        isobmff_box_header box{};
+        if (!try_read_box_header(data.data(), pos, stbl_end, box)) return false;
+        const size_t body = pos + box.header_size;
+        const size_t body_size = box.size - box.header_size;
+        if (is_type(data, pos, "stz2")) {
+            return false;
+        }
+        if (is_type(data, pos, "stco")) {
+            if (has_stco || has_co64 || body_size != 8 || read_be32u(data.data() + body + 4) != 0) return false;
+            has_stco = true;
+        } else if (is_type(data, pos, "co64")) {
+            if (has_stco || has_co64 || body_size != 8 || read_be32u(data.data() + body + 4) != 0) return false;
+            has_co64 = true;
+        } else if (is_type(data, pos, "stsz")) {
+            if (has_stsz || body_size != 12 || read_be32u(data.data() + body + 8) != 0) return false;
+            has_stsz = true;
+        } else if (is_type(data, pos, "stts")) {
+            if (has_stts || body_size != 8 || read_be32u(data.data() + body + 4) != 0) return false;
+            has_stts = true;
+        } else if (is_type(data, pos, "stsc")) {
+            if (has_stsc || body_size != 8 || read_be32u(data.data() + body + 4) != 0) return false;
+            has_stsc = true;
+        } else if (is_type(data, pos, "ctts")) {
+            if (has_ctts || body_size != 8 || read_be32u(data.data() + body + 4) != 0) return false;
+            has_ctts = true;
+        }
+        pos += box.size;
+    }
+    return pos == stbl_end && (has_stco || has_co64) && has_stsz;
+}
 } // namespace
 
 lpb_result stream_clean_mp4_bytes(
@@ -1124,7 +1169,10 @@ lpb_result stream_clean_mp4_bytes(
         std::memcpy(b.type, hdr + 4, 4);
 
         if (std::memcmp(b.type, "moov", 4) == 0) {
-            if (moov_index != std::numeric_limits<size_t>::max()) return LPB_RESULT_INVALID_ARGUMENT;
+            if (moov_index != std::numeric_limits<size_t>::max()) {
+                set_error(context, "Duplicate top-level moov box in ISO-BMFF container.");
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
             moov_index = boxes.size();
         }
         if (spec.strip_uuid_16 != nullptr && std::memcmp(b.type, "uuid", 4) == 0 && s >= hdr_sz + 16) {
@@ -1244,41 +1292,70 @@ lpb_result stream_clean_mp4_bytes(
                 relocated.push_back(next + header);
             }
             const uint64_t size = i == moov_index ? moov_data.size() : b.size;
-            if (next > UINT64_MAX - size) return LPB_RESULT_INVALID_ARGUMENT;
+            if (next > UINT64_MAX - size) {
+                set_error(context, "Relocated ISO-BMFF output offset overflow.");
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
             next += size;
         }
         isobmff_box_header root{};
-        if (!try_read_box_header(moov_data.data(), 0, moov_data.size(), root) || root.size != moov_data.size())
+        if (!try_read_box_header(moov_data.data(), 0, moov_data.size(), root) || root.size != moov_data.size()) {
+            set_error(context, "Rebuilt moov box header is malformed.");
             return LPB_RESULT_INVALID_ARGUMENT;
+        }
         for (size_t p = root.header_size; p < moov_data.size();) {
             isobmff_box_header track{};
-            if (!try_read_box_header(moov_data.data(), p, moov_data.size(), track)) return LPB_RESULT_INVALID_ARGUMENT;
+            if (!try_read_box_header(moov_data.data(), p, moov_data.size(), track)) {
+                set_error(context, "Malformed moov child box during chunk offset relocation.");
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
             if (is_type(moov_data, p, "trak")) {
                 size_t first = p + track.header_size, end = p + track.size;
                 for (const char* type : {"mdia", "minf", "stbl"}) {
                     const size_t child = find_child_box(moov_data, first, end, type);
                     isobmff_box_header h{};
-                    if (!child || !try_read_box_header(moov_data.data(), child, end, h)) return LPB_RESULT_INVALID_ARGUMENT;
+                    if (child == std::numeric_limits<size_t>::max() ||
+                        !try_read_box_header(moov_data.data(), child, end, h)) {
+                        set_error(context, "Malformed track hierarchy during chunk offset relocation.");
+                        return LPB_RESULT_INVALID_ARGUMENT;
+                    }
                     first = child + h.header_size; end = child + h.size;
                 }
                 isobmff_sample_table_layout table{};
                 if (!inspect_isobmff_sample_table(moov_data, first, end, mdats, 0, table)) {
-                    p += track.size;
-                    continue;
+                    if (is_confirmed_empty_sample_table(moov_data, first, end)) {
+                        p += track.size;
+                        continue;
+                    }
+                    set_error(context, "Malformed or unsupported sample table during chunk offset relocation.");
+                    return LPB_RESULT_INVALID_ARGUMENT;
                 }
                 for (size_t i = 0; i < table.chunks.size(); ++i) {
                     const auto& chunk = table.chunks[i]; size_t owner = mdats.size();
                     for (size_t j = 0; j < mdats.size(); ++j) if (chunk.offset >= mdats[j].start &&
                         chunk.offset <= mdats[j].end && chunk.size <= mdats[j].end - chunk.offset) {
-                        if (owner != mdats.size()) return LPB_RESULT_INVALID_ARGUMENT; owner = j;
+                        if (owner != mdats.size()) {
+                            set_error(context, "Ambiguous mdat ownership during chunk offset relocation.");
+                            return LPB_RESULT_INVALID_ARGUMENT;
+                        }
+                        owner = j;
                     }
-                    if (owner == mdats.size()) return LPB_RESULT_INVALID_ARGUMENT;
+                    if (owner == mdats.size()) {
+                        set_error(context, "Chunk offset falls outside all mdat ranges during relocation.");
+                        return LPB_RESULT_INVALID_ARGUMENT;
+                    }
                     const uint64_t relative = chunk.offset - mdats[owner].start;
-                    if (relocated[owner] > UINT64_MAX - relative) return LPB_RESULT_INVALID_ARGUMENT;
+                    if (relocated[owner] > UINT64_MAX - relative) {
+                        set_error(context, "Relocated chunk offset overflows 64-bit address space.");
+                        return LPB_RESULT_INVALID_ARGUMENT;
+                    }
                     const uint64_t value = relocated[owner] + relative;
                     const size_t width = table.chunk_offset_width, at = table.chunk_offsets_entries_start + i * width;
                     if ((width != 4 && width != 8) || at > moov_data.size() || width > moov_data.size() - at ||
-                        (width == 4 && value > UINT32_MAX)) return LPB_RESULT_INVALID_ARGUMENT;
+                        (width == 4 && value > UINT32_MAX)) {
+                        set_error(context, "Relocated chunk offset exceeds sample table bounds or 32-bit stco capacity.");
+                        return LPB_RESULT_INVALID_ARGUMENT;
+                    }
                     for (size_t j = 0; j < width; ++j) moov_data[at + j] = static_cast<uint8_t>(value >> ((width - 1 - j) * 8));
                 }
             }

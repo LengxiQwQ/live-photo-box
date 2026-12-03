@@ -1161,6 +1161,8 @@ int transcode_impl(
     }
     CodecContext encoder_context(nullptr, free_codec);
     EncoderBackendKind selected_backend_kind = EncoderBackendKind::Software;
+    bool hw_fallback = false;
+    int hw_fallback_error = 0;
     if (is_stream_copy)
     {
         operation_result = avcodec_parameters_copy(output_video->codecpar, input_video->codecpar);
@@ -1254,6 +1256,10 @@ int transcode_impl(
             const AVCodec* candidate_codec = avcodec_find_encoder_by_name(candidate.name);
             if (candidate_codec == nullptr)
             {
+                if (candidate.kind != EncoderBackendKind::Software && hw_fallback_error == 0)
+                {
+                    hw_fallback_error = AVERROR_ENCODER_NOT_FOUND;
+                }
                 continue;
             }
             if (candidate.kind == EncoderBackendKind::Software &&
@@ -1269,6 +1275,7 @@ int transcode_impl(
             {
                 if (candidate.kind != EncoderBackendKind::Software)
                 {
+                    hw_fallback_error = AVERROR(EINVAL);
                     continue;
                 }
                 return LPB_VIDEO_SIDECAR_UNSUPPORTED;
@@ -1387,6 +1394,7 @@ int transcode_impl(
                 last_open_error = operation_result;
                 if (candidate.kind != EncoderBackendKind::Software)
                 {
+                    hw_fallback_error = operation_result;
                     continue;
                 }
                 result_info->library_error = operation_result;
@@ -1396,6 +1404,7 @@ int transcode_impl(
             {
                 if (candidate.kind != EncoderBackendKind::Software)
                 {
+                    hw_fallback_error = AVERROR(EINVAL);
                     continue;
                 }
                 return LPB_VIDEO_SIDECAR_UNSUPPORTED;
@@ -1411,6 +1420,14 @@ int transcode_impl(
         {
             result_info->library_error = last_open_error;
             return map_error(last_open_error, result_info);
+        }
+        if (prefer_hardware && selected_backend_kind == EncoderBackendKind::Software)
+        {
+            hw_fallback = true;
+            if (hw_fallback_error == 0)
+            {
+                hw_fallback_error = last_open_error;
+            }
         }
         operation_result = avcodec_parameters_from_context(output_video->codecpar, encoder_context.get());
         if (operation_result < 0)
@@ -2179,7 +2196,13 @@ int transcode_impl(
     result_info->reserved[0] = dropped_aux_video;
     result_info->reserved[1] = dropped_mebx;
     result_info->reserved[2] = dropped_other;
-    result_info->reserved[3] = is_stream_copy ? 1U : 0U;
+    result_info->reserved[3] =
+        (is_stream_copy ? static_cast<uint32_t>(LPB_VIDEO_SIDECAR_RESULT_FLAG_STREAM_COPIED) : 0U) |
+        (hw_fallback ? static_cast<uint32_t>(LPB_VIDEO_SIDECAR_RESULT_FLAG_HW_FALLBACK) : 0U);
+    if (hw_fallback)
+    {
+        result_info->library_error = hw_fallback_error;
+    }
     result_info->status = LPB_VIDEO_SIDECAR_OK;
     (void)encoded_packet_count;
     return LPB_VIDEO_SIDECAR_OK;
@@ -2387,19 +2410,19 @@ int32_t emit_rgb24_frame(
         if (alloc_res < 0) { library_error = alloc_res; return LPB_VIDEO_SIDECAR_INTERNAL_ERROR; }
 
         ScaleContext dynamic_scaler(sws_alloc_context(), free_scale);
-        if (dynamic_scaler)
+        if (!dynamic_scaler)
         {
-            dynamic_scaler->intent = SWS_INTENT_PERCEPTUAL;
-            dynamic_scaler->threads = 4;
-            if (sws_scale_frame(dynamic_scaler.get(), sdr_yuv.get(), hdr_src.get()) >= 0)
-            {
-                rgb_input = sdr_yuv.get();
-            }
-            else
-            {
-                sdr_yuv.reset();
-            }
+            return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
         }
+        dynamic_scaler->intent = SWS_INTENT_PERCEPTUAL;
+        dynamic_scaler->threads = 4;
+        const int scale_res = sws_scale_frame(dynamic_scaler.get(), sdr_yuv.get(), hdr_src.get());
+        if (scale_res < 0)
+        {
+            library_error = scale_res;
+            return LPB_VIDEO_SIDECAR_DECODE_FAILURE;
+        }
+        rgb_input = sdr_yuv.get();
     }
 
     Frame rgb(av_frame_alloc(), free_frame);
@@ -3522,6 +3545,17 @@ int32_t edit_video_common_impl(
     int op = avformat_open_input(&input_raw, nullptr, nullptr, nullptr);
     if (op < 0 || !input_raw)
     {
+        if (op == AVERROR_EXIT)
+        {
+            result_info->library_error = op;
+            return map_error(op, nullptr);
+        }
+        if (check_cancel_edit())
+        {
+            return result_info->library_error == AVERROR(EIO)
+                ? LPB_VIDEO_SIDECAR_IO_FAILURE
+                : map_error(AVERROR_EXIT, nullptr);
+        }
         result_info->library_error = op;
         return LPB_VIDEO_SIDECAR_DECODE_FAILURE;
     }
@@ -3529,6 +3563,17 @@ int32_t edit_video_common_impl(
     op = avformat_find_stream_info(input.get(), nullptr);
     if (op < 0)
     {
+        if (op == AVERROR_EXIT)
+        {
+            result_info->library_error = op;
+            return map_error(op, nullptr);
+        }
+        if (check_cancel_edit())
+        {
+            return result_info->library_error == AVERROR(EIO)
+                ? LPB_VIDEO_SIDECAR_IO_FAILURE
+                : map_error(AVERROR_EXIT, nullptr);
+        }
         result_info->library_error = op;
         return LPB_VIDEO_SIDECAR_DECODE_FAILURE;
     }
@@ -3635,12 +3680,19 @@ int32_t edit_video_common_impl(
     const char* selected_encoder_name = nullptr;
     EncoderBackendKind selected_kind = EncoderBackendKind::Software;
     int last_open_err = AVERROR_ENCODER_NOT_FOUND;
+    int hw_fallback_err = 0;
 
     for (const auto& candidate : candidates)
     {
         const AVCodec* enc = avcodec_find_encoder_by_name(candidate.name);
         if (!enc || !encoder_supports_pixel_format(enc, candidate.pix_fmt))
+        {
+            if (candidate.kind != EncoderBackendKind::Software)
+            {
+                hw_fallback_err = enc ? AVERROR(EINVAL) : (hw_fallback_err != 0 ? hw_fallback_err : AVERROR_ENCODER_NOT_FOUND);
+            }
             continue;
+        }
 
         CodecContext ctx(avcodec_alloc_context3(enc), free_codec);
         if (!ctx) return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
@@ -3716,7 +3768,10 @@ int32_t edit_video_common_impl(
         {
             last_open_err = op;
             if (candidate.kind != EncoderBackendKind::Software)
+            {
+                hw_fallback_err = op;
                 continue;
+            }
             result_info->library_error = op;
             return map_error(op, nullptr);
         }
@@ -4382,10 +4437,17 @@ int32_t edit_video_common_impl(
         return LPB_VIDEO_SIDECAR_IO_FAILURE;
     }
 
+    const bool hw_fallback = (request->prefer_hardware != 0U) &&
+        (selected_kind == EncoderBackendKind::Software);
     result_info->output_width = static_cast<uint32_t>(out_w);
     result_info->output_height = static_cast<uint32_t>(out_h);
     result_info->has_audio = (output_audio != nullptr) ? 1U : 0U;
     result_info->used_hardware = (selected_kind != EncoderBackendKind::Software) ? 1U : 0U;
+    result_info->reserved = hw_fallback ? static_cast<uint32_t>(LPB_VIDEO_SIDECAR_RESULT_FLAG_HW_FALLBACK) : 0U;
+    if (hw_fallback)
+    {
+        result_info->library_error = hw_fallback_err != 0 ? hw_fallback_err : last_open_err;
+    }
     result_info->video_frames = emitted_video_frames;
     result_info->duration_us = static_cast<uint64_t>(std::max<int64_t>(0, out_duration_us));
     copy_fixed_string(result_info->encoder_name, selected_encoder_name);

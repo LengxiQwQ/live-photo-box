@@ -3,6 +3,7 @@
 #include "foundation/portable_internal.h"
 #include "binary/binary_io.h"
 #include "containers/isobmff.h"
+#include <exception>
 
 using namespace lpb;
 
@@ -13,6 +14,7 @@ extern "C" LPB_API lpb_result LPB_CALL lpb_samsung_sef_parse(
     uint64_t* out_video_offset,
     uint64_t* out_video_size)
 {
+    try {
     if (!context || !input || !out_video_offset || !out_video_size) return LPB_RESULT_INVALID_ARGUMENT;
 
     if (input_size < 16) {
@@ -124,6 +126,13 @@ extern "C" LPB_API lpb_result LPB_CALL lpb_samsung_sef_parse(
     }
     set_error(context, "MotionPhoto_Data entry not found in SEF.");
     return LPB_RESULT_INVALID_ARGUMENT;
+    } catch (const std::exception& ex) {
+        set_error(context, ex.what());
+        return LPB_RESULT_INTERNAL_ERROR;
+    } catch (...) {
+        set_error(context, "Unexpected internal error while parsing Samsung SEF.");
+        return LPB_RESULT_INTERNAL_ERROR;
+    }
 }
 
 namespace lpb::protocols {
@@ -237,6 +246,7 @@ extern "C" LPB_API lpb_result LPB_CALL lpb_samsung_sef_build_trailer(
     size_t output_size,
     size_t* out_written)
 {
+    try {
     if (!context || (!video_data && video_size > 0)) return LPB_RESULT_INVALID_ARGUMENT;
 #if !defined(LPB_NATIVE_TEST_HARNESS)
     // Production capability gate: SEF trailer construction embeds a live-photo
@@ -345,4 +355,11 @@ extern "C" LPB_API lpb_result LPB_CALL lpb_samsung_sef_build_trailer(
     }
 
     return copy_output(context, buffer, output, output_size, out_written);
+    } catch (const std::exception& ex) {
+        set_error(context, ex.what());
+        return LPB_RESULT_INTERNAL_ERROR;
+    } catch (...) {
+        set_error(context, "Unexpected internal error while building Samsung SEF trailer.");
+        return LPB_RESULT_INTERNAL_ERROR;
+    }
 }

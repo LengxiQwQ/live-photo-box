@@ -80,7 +80,8 @@ int main(){
   put16(unknown,16,0x112,big);put16(unknown,18,4,big);put32(unknown,20,1,big);
   const auto encoded=image({unknown});lpb::memory_random_access memory{encoded};uint64_t bad=0;
   REQUIRE(!observe(encoded,out));
-  REQUIRE(observe_jpeg(memory.view(),out,failure,bad,{true,true,true,true})&&out.orientation==0);
+  // Postel's Law (ef14f07): when allow_unknown_orientation is enabled, Orientation=0 normalizes to upright 1.
+  REQUIRE(observe_jpeg(memory.view(),out,failure,bad,{true,true,true,true})&&out.orientation==1);
   REQUIRE(out.exif_payload==unknown);
   // Ordinary malformed TIFF bounds are still rejected under the new policy.
   put32(unknown,20,100,big);
@@ -99,7 +100,8 @@ int main(){
   const auto conflict=image({exif(big,true)});REQUIRE(!add_target_user_comment(conflict,marker,result,failure)&&result.empty()&&failure==jpeg_observation_failure::unsupported);
   auto malformed=payload;put32(malformed,42,63,big);REQUIRE(!observe(image({malformed}),out));
   auto cycle=payload;put32(cycle,28,8,big);REQUIRE(!observe(image({cycle}),out));
-  REQUIRE(!observe(image({payload,payload}),out));
+  // Postel's Law (ef14f07): duplicate APP1 Exif segments keep the first primary EXIF payload.
+  REQUIRE(observe(image({payload,payload}),out)&&out.exif_payload==payload);
   auto duplicate=payload;put16(duplicate,32,2,big);const bytes duplicate_entry(payload.begin()+34,payload.begin()+46);duplicate.insert(duplicate.begin()+46,duplicate_entry.begin(),duplicate_entry.end());REQUIRE(!observe(image({duplicate}),out));
  }
  const std::string xml="<extended>ordinary</extended>",guid=md5(xml);const auto first=extension(xml,guid,0,10),last=extension(xml,guid,10,static_cast<uint32_t>(xml.size()-10));

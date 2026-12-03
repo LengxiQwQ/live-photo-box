@@ -76,6 +76,15 @@ enum lpb_video_sidecar_request_flag_v1
     LPB_VIDEO_SIDECAR_REQUEST_PREFER_HARDWARE = 1U << 9U
 };
 
+enum lpb_video_sidecar_result_flag_v1
+{
+    LPB_VIDEO_SIDECAR_RESULT_FLAG_STREAM_COPIED = 1U << 0U,
+    // Set in lpb_video_sidecar_result_v1::reserved[3] and lpb_video_sidecar_edit_result_v1::reserved
+    // when hardware encoding was requested but fell back to CPU software encoding.
+    // The corresponding FFmpeg open/probe error code is reported in library_error.
+    LPB_VIDEO_SIDECAR_RESULT_FLAG_HW_FALLBACK = 1U << 1U
+};
+
 enum lpb_video_sidecar_container_v1
 {
     LPB_VIDEO_SIDECAR_CONTAINER_MOV = 1,

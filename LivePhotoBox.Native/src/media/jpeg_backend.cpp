@@ -1318,6 +1318,8 @@ namespace lpb::media {
 lpb_result repair_image_exif_bytes(lpb_context* context, std::vector<uint8_t>& bytes, uint32_t actions, uint32_t& changed) {
     const auto unsupported = [&](const char* message) { set_error(context,message); return LPB_RESULT_UNSUPPORTED; };
         changed = 0;
+        if (bytes.size() < 2)
+            return unsupported("Image payload is too small to identify a supported JPEG or HEIF container.");
         if (bytes[0] == 0xff && bytes[1] == 0xd8) {
             lpb::memory_random_access input{bytes};
             lpb::media::jpeg_observation jpeg;

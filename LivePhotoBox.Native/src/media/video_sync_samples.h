@@ -16,18 +16,21 @@ inline bool all_video_samples_sync(const std::vector<uint8_t>& moov) {
         }
         return present;
     };
+    isobmff_box_header moov_box{};
+    if(!try_read_box_header(moov.data(),0,moov.size(),moov_box)||
+       std::memcmp(moov.data()+4,"moov",4)!=0||moov_box.size!=moov.size())return false;
     uint32_t videos=0;
-    for(size_t at=8;at<moov.size();) {
-        isobmff_box_header track{};if(!try_read_box_header(moov.data(),at,moov.size(),track))return false;
+    for(size_t at=moov_box.header_size;at<moov_box.size;) {
+        isobmff_box_header track{};if(!try_read_box_header(moov.data(),at,moov_box.size,track))return false;
         at+=track.size;if(std::memcmp(moov.data()+track.start+4,"trak",4))continue;
         isobmff_box_header mdia{},handler{},minf{},stbl{},stsz{},stss{};
         if(!child(track.start+track.header_size,track.start+track.size,"mdia",mdia)||
-           !child(mdia.start+mdia.header_size,mdia.start+mdia.size,"hdlr",handler)||handler.size<24)return false;
+           !child(mdia.start+mdia.header_size,mdia.start+mdia.size,"hdlr",handler)||handler.size<handler.header_size+12)return false;
         if(std::memcmp(moov.data()+handler.start+handler.header_size+8,"vide",4))continue;
         ++videos;
         if(!child(mdia.start+mdia.header_size,mdia.start+mdia.size,"minf",minf)||
            !child(minf.start+minf.header_size,minf.start+minf.size,"stbl",stbl)||
-           !child(stbl.start+stbl.header_size,stbl.start+stbl.size,"stsz",stsz)||stsz.size<20)return false;
+           !child(stbl.start+stbl.header_size,stbl.start+stbl.size,"stsz",stsz)||stsz.size<stsz.header_size+12)return false;
         const auto count=read_be32u(moov.data()+stsz.start+stsz.header_size+8);
         bool has_sync=false;
         for(size_t p=stbl.start+stbl.header_size;p<stbl.start+stbl.size;) {

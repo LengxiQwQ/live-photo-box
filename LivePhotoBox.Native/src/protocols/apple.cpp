@@ -1316,6 +1316,10 @@ static lpb_result inject_makernote_heic_impl(
             count = (static_cast<uint16_t>(input[p]) << 8) | input[p+1];
             p += 2;
         } else {
+            if (iinf_end - p < 4) {
+                set_error(context, "HEIF iinf box is truncated during Exif relocation.");
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
             count = read_be32u(input + p);
             p += 4;
         }
