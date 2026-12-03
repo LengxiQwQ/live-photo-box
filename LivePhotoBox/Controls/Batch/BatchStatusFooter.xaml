@@ -71,19 +71,6 @@
                                    FontSize="11" Margin="1,0,0,0"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                     </StackPanel>
-                    <!-- 需确认（警告） -->
-                    <StackPanel Orientation="Horizontal" Spacing="3"
-                                Visibility="{x:Bind WarningVisible, Mode=OneWay}">
-                        <Border Width="7" Height="7" CornerRadius="4" Background="#F59E0B" VerticalAlignment="Center"/>
-                        <TextBlock x:Uid="Queue_WarningCountLabel"
-                                   Style="{StaticResource StudioBadgeTextStyle}"
-                                   FontSize="11"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        <TextBlock Text="{x:Bind WarningCount, Mode=OneWay}"
-                                   Style="{StaticResource StudioTabularCounterTextStyle}"
-                                   FontSize="11" Margin="1,0,0,0"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                    </StackPanel>
                     <!-- 失败 -->
                     <StackPanel Orientation="Horizontal" Spacing="3"
                                 Visibility="{x:Bind FailedVisible, Mode=OneWay}">

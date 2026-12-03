@@ -316,7 +316,6 @@ namespace LivePhotoBox.Core.Tests.Media
 
                 Assert.Equal(ProductOperationStatus.Success, outcome.Status);
                 Assert.True(outcome.IsSuccess, outcome.Details);
-                Assert.Null(outcome.IsolationDirectory);
                 var imageOut = Assert.Single(outcome.CommittedOutputs, x => x.Role == "PrimaryImage");
                 var videoOut = Assert.Single(outcome.CommittedOutputs, x => x.Role == "MotionVideo");
                 Assert.True(File.Exists(imageOut.Path) && new FileInfo(imageOut.Path).Length > 0);
@@ -381,8 +380,7 @@ namespace LivePhotoBox.Core.Tests.Media
                     string imageHash=Hash(bundle.PrimaryImage.Path),videoHash=Hash(bundle.MotionVideo!.Path);
                     File.Copy(bundle.PrimaryImage.Path,Path.Combine(evidence,"neutral.jpg"),true);
                     var receipt=await StructuredTargetWriterService.WriteAsync(bundle,profile,final,workspace.RootDirectory,true,CancellationToken.None,preservationPolicy:PreservationPolicy.Strict);
-                    Assert.False(receipt.IsIsolatedCandidate);
-                    Assert.Null(receipt.ValidationFailure);
+                    Assert.True(File.Exists(receipt.FinalPath));
                     var expected=new TargetValidationExpectations(4,0,(uint)bundle.MotionVideo.VideoCodec,bundle.Semantics.Timing.CoverTimestampUs)
                     {
                         UseV2=true,

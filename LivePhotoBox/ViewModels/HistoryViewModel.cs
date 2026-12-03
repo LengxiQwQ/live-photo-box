@@ -503,7 +503,6 @@ public sealed record ProductHistoryCard(string Title, string Summary, string Out
         string status = outcome.Status switch
         {
             ProductOperationStatus.Success => ResourceService.GetString("ProductOutcome_Success"),
-            ProductOperationStatus.Warning => ResourceService.GetString("ProductOutcome_Warning"),
             ProductOperationStatus.Unsupported => ResourceService.GetString("ProductOutcome_Unsupported"),
             ProductOperationStatus.Cancelled => ResourceService.GetString("ProductOutcome_Cancelled"),
             _ => ResourceService.GetString("ProductOutcome_Failed")

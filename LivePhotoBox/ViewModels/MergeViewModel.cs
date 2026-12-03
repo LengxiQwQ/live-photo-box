@@ -167,7 +167,6 @@ namespace LivePhotoBox.ViewModels
         public int PendingCount => Tasks.Count(t => t.Status == ProcessStatus.Pending);
         public int ProcessingCount => Tasks.Count(t => t.Status == ProcessStatus.Processing);
         public int SuccessCount => Tasks.Count(t => t.Status == ProcessStatus.Success);
-        public int WarningCount => Tasks.Count(t => t.Status == ProcessStatus.Warning);
         public int FailedCount => Tasks.Count(t => t.Status == ProcessStatus.Failed);
         // 已取消 = 尚未开始即被取消（Cancelled 状态）+ 处理中被打断被取消（IsCancelled 标记，
         // 保留 Processing 状态显示、颜色中性）。
@@ -249,7 +248,7 @@ namespace LivePhotoBox.ViewModels
                 if (_mergeStoppedByUser)
                     return ResourceService.GetString("Status_StoppedSimple");
                 if (_mergeDone && Progress >= 100)
-                    return ResourceService.GetString("Status_DoneSimple") + ProductOutcomePresentation.WarningSummary(WarningCount);
+                    return ResourceService.GetString("Status_DoneSimple");
                 // Idle / Ready — 使用 SetStatus 设置的文字（如 "初始化"、"扫描完成：..."）
                 return Status;
             }
@@ -259,7 +258,6 @@ namespace LivePhotoBox.ViewModels
 
         public Visibility FooterTotalVisible => TotalPairsCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         public Visibility FooterSuccessVisible => SuccessCount > 0 ? Visibility.Visible : Visibility.Collapsed;
-        public Visibility FooterWarningVisible => WarningCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         public Visibility FooterFailedVisible => FailedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         public Visibility FooterUnprocessedVisible => (!_mergeStoppedByUser && PendingCount > 0) ? Visibility.Visible : Visibility.Collapsed;
         public Visibility FooterCancelledVisible => (_mergeStoppedByUser && CancelledCount > 0) ? Visibility.Visible : Visibility.Collapsed;
@@ -270,7 +268,6 @@ namespace LivePhotoBox.ViewModels
             OnPropertyChanged(nameof(ProcessingCount));
             OnPropertyChanged(nameof(SuccessCount));
             OnPropertyChanged(nameof(FailedCount));
-            OnPropertyChanged(nameof(WarningCount));
             OnPropertyChanged(nameof(CancelledCount));
             OnPropertyChanged(nameof(ActiveTaskCountText));
             OnPropertyChanged(nameof(ElapsedTimeText));
@@ -281,7 +278,6 @@ namespace LivePhotoBox.ViewModels
             OnPropertyChanged(nameof(FooterTotalVisible));
             OnPropertyChanged(nameof(FooterSuccessVisible));
             OnPropertyChanged(nameof(FooterFailedVisible));
-            OnPropertyChanged(nameof(FooterWarningVisible));
             OnPropertyChanged(nameof(FooterUnprocessedVisible));
             OnPropertyChanged(nameof(FooterCancelledVisible));
         }
@@ -382,18 +378,7 @@ namespace LivePhotoBox.ViewModels
         [ObservableProperty]
         private ProcessStatus? _filterStatus;
 
-        // 仅筛选需确认与失败的问题项
-        [ObservableProperty]
-        private bool _filterIssuesOnly;
-
-        partial void OnFilterIssuesOnlyChanged(bool value)
-        {
-            if (value) _filterStatus = null;
-            RefreshTaskView();
-            OnPropertyChanged(nameof(FilterStatus));
-        }
-
-        // 批次完成时是否存在需确认或失败项
+        // 批次完成时是否存在失败项
         [ObservableProperty]
         private bool _hasProblematicItems;
 
@@ -404,8 +389,7 @@ namespace LivePhotoBox.ViewModels
         public void ViewProblematicItems()
         {
             SearchFilterText = string.Empty;
-            FilterStatus = null;
-            FilterIssuesOnly = true;
+            FilterStatus = ProcessStatus.Failed;
         }
 
         // 配对方式：0=文件名, 1=Apple ContentIdentifier, 2=vivo ID。
@@ -422,15 +406,7 @@ namespace LivePhotoBox.ViewModels
 
         partial void OnSearchFilterTextChanged(string value) => RefreshTaskView();
         partial void OnSortIndexChanged(int value) => RefreshTaskView();
-        partial void OnFilterStatusChanged(ProcessStatus? value)
-        {
-            if (value.HasValue)
-            {
-                _filterIssuesOnly = false;
-                OnPropertyChanged(nameof(FilterIssuesOnly));
-            }
-            RefreshTaskView();
-        }
+        partial void OnFilterStatusChanged(ProcessStatus? value) => RefreshTaskView();
 
         public BulkObservableCollection<MergeTask> DisplayTasks { get; } = [];
 
@@ -475,9 +451,7 @@ namespace LivePhotoBox.ViewModels
                     t.VideoFileName.Contains(s, StringComparison.OrdinalIgnoreCase));
             }
 
-            if (FilterIssuesOnly)
-                query = query.Where(t => t.Status is ProcessStatus.Warning or ProcessStatus.Failed);
-            else if (FilterStatus.HasValue)
+            if (FilterStatus.HasValue)
                 query = query.Where(t => t.Status == FilterStatus.Value);
 
             query = !sort ? query : SortIndex switch
@@ -1048,14 +1022,14 @@ namespace LivePhotoBox.ViewModels
                     int failed = Tasks.Count(t => t.Status == ProcessStatus.Failed);
                     double elapsed = _stopwatch.Elapsed.TotalSeconds;
 
-                    SetStatus("Status_MergeCompletedSummaryWithWarnings", total, elapsed, succeeded, failed, WarningCount);
+                    SetStatus("Status_MergeCompletedSummary", total, elapsed, succeeded, failed);
                     LogService.Merge($"Merge completed: {succeeded} succeeded, {failed} failed in {elapsed:F1}s");
 
                     // 批量处理完成 → 弹系统通知（便携/注册失败渠道静默跳过）
                     NotificationService.ShowBatchCompleted(
                         ResourceService.GetString("Notif_Feature_Merge"), succeeded, failed, elapsed, OutputDirectory);
                 }
-                HasProblematicItems = Tasks.Any(t => t.Status is ProcessStatus.Warning or ProcessStatus.Failed);
+                HasProblematicItems = Tasks.Any(t => t.Status == ProcessStatus.Failed);
                 OnPropertyChanged(nameof(ProblematicItemsActionVisible));
             }
             OnPropertyChanged(nameof(ActionBtnText));
@@ -1165,7 +1139,7 @@ namespace LivePhotoBox.ViewModels
             if (ApplicationShutdown.IsClosing || IsProcessing || _isCleaningUp || !request.IsCurrent) return;
             var scanTiming = Stopwatch.StartNew();
             var oldTasks = Tasks.ToList();
-            var oldPending = oldTasks.Where(t => t.Status is not (ProcessStatus.Success or ProcessStatus.Warning)).ToList();
+            var oldPending = oldTasks.Where(t => t.Status != ProcessStatus.Success).ToList();
             var retainedFiles = replace ? Array.Empty<string>() : LivePhotoScanSupport.RetainSelections(
                 (_lastScanScope?.ExplicitFiles ?? Array.Empty<string>()).Concat(oldPending.SelectMany(t => new[] {t.ImagePath,t.VideoPath}))).ToArray();
             var options = new MergeScanOptions
@@ -1210,13 +1184,13 @@ namespace LivePhotoBox.ViewModels
                         string.Equals(task.ImagePath, pair.ImagePath, StringComparison.OrdinalIgnoreCase) &&
                         string.Equals(task.VideoPath, pair.VideoPath, StringComparison.OrdinalIgnoreCase);
                     var diagnostics = result.Diagnostics.ToList();
-                    var updated = replace ? new List<MergeTask>() : oldTasks.Where(t => t.Status is ProcessStatus.Success or ProcessStatus.Warning).ToList();
+                    var updated = replace ? new List<MergeTask>() : oldTasks.Where(t => t.Status == ProcessStatus.Success).ToList();
                     var oldByPath = oldTasks.SelectMany(task => new[] { (Path: task.ImagePath, Task: task), (Path: task.VideoPath, Task: task) })
                         .ToLookup(x => x.Path, x => x.Task, StringComparer.OrdinalIgnoreCase);
                     foreach (var pair in result.Pairs)
                     {
                         var overlapping = oldByPath[pair.ImagePath].Concat(oldByPath[pair.VideoPath]);
-                        if (!replace && overlapping.Any(t => SamePair(t, pair) && t.Status is (ProcessStatus.Success or ProcessStatus.Warning))) continue;
+                        if (!replace && overlapping.Any(t => SamePair(t, pair) && t.Status == ProcessStatus.Success)) continue;
                         if (!replace && overlapping.Any(t => !SamePair(t, pair)))
                         {
                             diagnostics.Add(QueueConflict(pair.ImagePath, new[] { pair.VideoPath }));
@@ -1368,10 +1342,8 @@ namespace LivePhotoBox.ViewModels
             OnPropertyChanged(nameof(SortDescending));
             OnPropertyChanged(nameof(SortDirectionGlyph));
             _filterStatus = null;
-            _filterIssuesOnly = false;
             _hasProblematicItems = false;
             OnPropertyChanged(nameof(FilterStatus));
-            OnPropertyChanged(nameof(FilterIssuesOnly));
             OnPropertyChanged(nameof(HasProblematicItems));
             OnPropertyChanged(nameof(ProblematicItemsActionVisible));
             _searchFilterText = string.Empty;
@@ -1418,7 +1390,7 @@ namespace LivePhotoBox.ViewModels
 
                 stack.Children.Add(new TextBlock
                 {
-                    Text = ResourceService.Format("Msg_MergeCompletedSummary", total, succeeded, failed) + ProductOutcomePresentation.WarningSummary(WarningCount),
+                    Text = ResourceService.Format("Msg_MergeCompletedSummary", total, succeeded, failed),
                     FontSize = 16,
                     TextWrapping = TextWrapping.Wrap
                 });
@@ -1451,7 +1423,7 @@ namespace LivePhotoBox.ViewModels
                 int total = Tasks.Count;
                 int succeeded = Tasks.Count(t => t.Status == ProcessStatus.Success);
                 int failed = Tasks.Count(t => t.Status == ProcessStatus.Failed);
-                int unprocessed = total - succeeded - failed - WarningCount;
+                int unprocessed = total - succeeded - failed;
 
                 var stack = new StackPanel
                 {
@@ -1469,7 +1441,7 @@ namespace LivePhotoBox.ViewModels
 
                 stack.Children.Add(new TextBlock
                 {
-                    Text = ResourceService.Format("Msg_MergeCancelledSummary", total, succeeded, failed, unprocessed) + ProductOutcomePresentation.WarningSummary(WarningCount),
+                    Text = ResourceService.Format("Msg_MergeCancelledSummary", total, succeeded, failed, unprocessed),
                     FontSize = 16,
                     TextWrapping = TextWrapping.Wrap
                 });
@@ -1680,7 +1652,7 @@ namespace LivePhotoBox.ViewModels
             int total = Tasks.Count;
             int succeeded = Tasks.Count(t => t.Status == ProcessStatus.Success);
             int failed = Tasks.Count(t => t.Status == ProcessStatus.Failed);
-            int unprocessed = total - succeeded - failed - WarningCount;
+            int unprocessed = total - succeeded - failed;
             double elapsed = _stopwatch.Elapsed.TotalSeconds;
             LogService.Merge($"Processing cancelled by user after {elapsed:F1}s, completed {_completedTasksCount}/{TotalPairsCount}");
             SetStatus("Status_MergeStoppedSummary", total, elapsed, succeeded, failed, unprocessed);
@@ -1763,7 +1735,7 @@ namespace LivePhotoBox.ViewModels
         // 更新任务完成状态（成功/失败），如果所有任务完成则触发 ProcessingCompletedForScroll 事件。
         private void UpdateTaskCompleted(MergeTask task, bool isSuccess, string detailMessage, int completedCount)
         {
-            task.Status = task.LastOutcome?.Status == ProductOperationStatus.Warning ? ProcessStatus.Warning : isSuccess ? ProcessStatus.Success : ProcessStatus.Failed;
+            task.Status = isSuccess ? ProcessStatus.Success : ProcessStatus.Failed;
             task.Details = detailMessage;
             NotifyStatsChanged();
 

@@ -422,17 +422,10 @@ namespace LivePhotoBox.Controls.Split
         private void QueueFilter_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not MenuFlyoutItem { Tag: string tag } || ViewModel is not { } vm) return;
-            if (tag == "Issues")
-            {
-                vm.ViewProblematicItems();
-                return;
-            }
-            vm.FilterIssuesOnly = false;
             vm.FilterStatus = tag switch
             {
                 "Pending" => ProcessStatus.Pending,
                 "Success" => ProcessStatus.Success,
-                "Warning" => ProcessStatus.Warning,
                 "Failed" => ProcessStatus.Failed,
                 _ => null
             };
@@ -463,22 +456,14 @@ namespace LivePhotoBox.Controls.Split
                 mi.Padding = new Thickness(14, 10, 14, 10);
                 mi.MinHeight = 40;
 
-                if (tag == "Issues")
+                var itemStatus = tag switch
                 {
-                    mi.Icon = vm.FilterIssuesOnly ? CreateCheckIcon() : null;
-                }
-                else
-                {
-                    var itemStatus = tag switch
-                    {
-                        "Pending" => (ProcessStatus?)ProcessStatus.Pending,
-                        "Success" => (ProcessStatus?)ProcessStatus.Success,
-                        "Warning" => (ProcessStatus?)ProcessStatus.Warning,
-                        "Failed" => (ProcessStatus?)ProcessStatus.Failed,
-                        _ => null
-                    };
-                    mi.Icon = !vm.FilterIssuesOnly && itemStatus == currentStatus ? CreateCheckIcon() : null;
-                }
+                    "Pending" => (ProcessStatus?)ProcessStatus.Pending,
+                    "Success" => (ProcessStatus?)ProcessStatus.Success,
+                    "Failed" => (ProcessStatus?)ProcessStatus.Failed,
+                    _ => null
+                };
+                mi.Icon = itemStatus == currentStatus ? CreateCheckIcon() : null;
             }
         }
 
@@ -510,7 +495,7 @@ namespace LivePhotoBox.Controls.Split
         private void Flyout_OpenOutputFolder_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not MenuFlyoutItem { DataContext: SplitTask task } || ViewModel is not { } vm) return;
-            if (task.Status is not (ProcessStatus.Success or ProcessStatus.Warning)) return;
+            if (task.Status != ProcessStatus.Success) return;
             if (!string.IsNullOrWhiteSpace(task.OutputImagePath) && File.Exists(task.OutputImagePath))
             {
                 FilePickerService.RevealInExplorer(task.OutputImagePath);

@@ -10,8 +10,8 @@ using LivePhotoBox.Protocols.Cleaning;
 namespace LivePhotoBox.Media.Models;
 
 internal enum ProductOperationKind { Split, Merge }
-internal enum ProductOperationStatus { Success, Unsupported, Failed, Cancelled, Warning }
-internal enum ProductCompletionKind { TargetCompleted, CompatibleCompleted, RecoveredMedia, OriginalSaved, NoOutput, Cancelled }
+internal enum ProductOperationStatus { Success, Unsupported, Failed, Cancelled }
+internal enum ProductCompletionKind { TargetCompleted, RecoveredMedia, OriginalSaved, NoOutput, Cancelled }
 internal enum ProductTargetPreservation { Unknown }
 internal enum ProductOperationStage
 {
@@ -90,14 +90,13 @@ internal sealed record ProductOperationOutcome
     public ProductTargetPreservation FinalTargetPreservation { get; init; } = ProductTargetPreservation.Unknown;
     public IReadOnlyList<NotCarriedItem> NotCarried { get; init; } = [];
     public IReadOnlyList<string> Warnings { get; init; } = [];
-    public string? IsolationDirectory { get; init; }
     public ProductSourcePostProcessing? SourcePostProcessing { get; init; }
     public ProductOperationDiagnostic Diagnostic { get; init; } = new();
     [JsonIgnore] public string? HistoryWarning { get; init; }
     [JsonIgnore] internal ProductSourceActionGuard? SourceActionGuard { get; init; }
     [JsonIgnore] public bool IsSuccess => Status == ProductOperationStatus.Success;
-    [JsonIgnore] public bool HasUsableOutputs => (IsSuccess || Status == ProductOperationStatus.Warning) && CommittedOutputs.Count > 0;
-    [JsonIgnore] public int ExitCode => Status == ProductOperationStatus.Cancelled ? 130 : Status == ProductOperationStatus.Warning ? 2 : IsSuccess ? 0 : 1;
+    [JsonIgnore] public bool HasUsableOutputs => IsSuccess && CommittedOutputs.Count > 0;
+    [JsonIgnore] public int ExitCode => Status == ProductOperationStatus.Cancelled ? 130 : IsSuccess ? 0 : 1;
     [JsonIgnore] public string Details => Diagnostic.Message;
 }
 
@@ -111,7 +110,6 @@ internal static class ProductOutcomeCompletion
         outcome = outcome with { CompletionKind = outcome.CompletionKind ?? (outcome.Status switch
         {
             ProductOperationStatus.Success => ProductCompletionKind.TargetCompleted,
-            ProductOperationStatus.Warning when outcome.CommittedOutputs.Count > 0 => ProductCompletionKind.CompatibleCompleted,
             ProductOperationStatus.Cancelled => ProductCompletionKind.Cancelled,
             _ => ProductCompletionKind.NoOutput
         }) };

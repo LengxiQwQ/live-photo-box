@@ -124,8 +124,6 @@ public static partial class LivePhotoRepairService
         if (result.Status is "failed" or "skipped") lines.Add(result.Message);
         foreach (var reason in result.Limitations)
             lines.Add(Text("Repair_RemainingReason", "未完成／待确认原因：") + Text("Repair_Reason_" + reason.ReasonCode, reason.Explanation));
-        if (result.Status == "warning" && result.Limitations.Length == 0 && !result.Actions.Any(x => x.ReasonCode != null))
-            lines.Add(Text("Repair_RemainingReason", "未完成／待确认原因：") + result.Message);
         if (result.PublishedOutputs.Length == 0) lines.Add(Text("Repair_NoOutput", "输出：无，本次未生成文件。"));
         foreach (var output in result.PublishedOutputs) lines.Add(Text("Repair_OutputKind_" + output.Kind, output.Kind) + "：" + output.Path);
         if (result.HistoryRecorded == false) lines.Add(Text("Repair_HistoryMissing", "本项日志未保存；上面的实际媒体处理结果不变。"));

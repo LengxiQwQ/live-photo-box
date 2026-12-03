@@ -519,17 +519,10 @@ namespace LivePhotoBox.Controls.Merge
         {
             if (ViewModel is not { } vm) return;
             if (sender is not MenuFlyoutItem { Tag: string tag }) return;
-            if (tag == "Issues")
-            {
-                vm.ViewProblematicItems();
-                return;
-            }
-            vm.FilterIssuesOnly = false;
             vm.FilterStatus = tag switch
             {
                 "Pending" => ProcessStatus.Pending,
                 "Success" => ProcessStatus.Success,
-                "Warning" => ProcessStatus.Warning,
                 "Failed" => ProcessStatus.Failed,
                 _ => null
             };
@@ -562,22 +555,14 @@ namespace LivePhotoBox.Controls.Merge
                 mi.Padding = new Thickness(14, 10, 14, 10);
                 mi.MinHeight = 40;
 
-                if (tag == "Issues")
+                var itemStatus = tag switch
                 {
-                    mi.Icon = vm.FilterIssuesOnly ? CreateCheckIcon() : null;
-                }
-                else
-                {
-                    var itemStatus = tag switch
-                    {
-                        "Pending" => (ProcessStatus?)ProcessStatus.Pending,
-                        "Success" => (ProcessStatus?)ProcessStatus.Success,
-                        "Warning" => (ProcessStatus?)ProcessStatus.Warning,
-                        "Failed" => (ProcessStatus?)ProcessStatus.Failed,
-                        _ => null
-                    };
-                    mi.Icon = !vm.FilterIssuesOnly && itemStatus == currentStatus ? CreateCheckIcon() : null;
-                }
+                    "Pending" => (ProcessStatus?)ProcessStatus.Pending,
+                    "Success" => (ProcessStatus?)ProcessStatus.Success,
+                    "Failed" => (ProcessStatus?)ProcessStatus.Failed,
+                    _ => null
+                };
+                mi.Icon = itemStatus == currentStatus ? CreateCheckIcon() : null;
             }
         }
 
@@ -610,7 +595,7 @@ namespace LivePhotoBox.Controls.Merge
         {
             if (ViewModel is not { } vm) return;
             if (sender is not MenuFlyoutItem { DataContext: MergeTask task }) return;
-            if (task.Status is not (ProcessStatus.Success or ProcessStatus.Warning)) return;
+            if (task.Status != ProcessStatus.Success) return;
             if (!string.IsNullOrWhiteSpace(task.OutputPath) && File.Exists(task.OutputPath))
             {
                 FilePickerService.RevealInExplorer(task.OutputPath);

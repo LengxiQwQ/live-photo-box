@@ -437,7 +437,6 @@ function Classify-EntryLevel {
         $status = ([string]$Entry.Status).ToLowerInvariant()
     }
     if ($status -in @('merged', 'split', 'success', 'would-merge', 'would-split')) { return 'green' }
-    if ($status -eq 'warning') { return 'yellow' }
     return 'red'
 }
 
@@ -612,11 +611,9 @@ function Build-SelfExplainingStem {
         [Parameter(Mandatory)][string]$SampleBaseName,
         [Parameter(Mandatory)][string]$SourceDevice,
         [Parameter(Mandatory)][string]$SourceFormat,
-        [Parameter(Mandatory)][string]$TargetTag,
-        [bool]$IsWarning
+        [Parameter(Mandatory)][string]$TargetTag
     )
-    $warnSuffix = if ($IsWarning) { '__WARN' } else { '' }
-    return "${SampleBaseName}__SRC[${SourceDevice}-${SourceFormat}]__TO__${TargetTag}${warnSuffix}"
+    return "${SampleBaseName}__SRC[${SourceDevice}-${SourceFormat}]__TO__${TargetTag}"
 }
 
 function Resolve-UniqueStemForPair {
@@ -831,7 +828,6 @@ foreach ($sample in $selectedSamples) {
         $reusedFromLog = $true
         $mergeRun = [PSCustomObject]@{
             ExitCode   = if ($null -ne $cachedJson.files -and @($cachedJson.files | Where-Object { (Classify-EntryLevel $_) -eq 'red' }).Count -gt 0) { 1 }
-                         elseif ($null -ne $cachedJson.files -and @($cachedJson.files | Where-Object { (Classify-EntryLevel $_) -eq 'yellow' }).Count -gt 0) { 2 }
                          else { 0 }
             DurationMs = 0.0
         }
@@ -845,7 +841,6 @@ foreach ($sample in $selectedSamples) {
                 $reusedFromLog = $true
                 $mergeRun = [PSCustomObject]@{
                     ExitCode   = if (@($cachedJson.files | Where-Object { (Classify-EntryLevel $_) -eq 'red' }).Count -gt 0) { 1 }
-                                 elseif (@($cachedJson.files | Where-Object { (Classify-EntryLevel $_) -eq 'yellow' }).Count -gt 0) { 2 }
                                  else { 0 }
                     DurationMs = 0.0
                 }
@@ -904,7 +899,6 @@ foreach ($sample in $selectedSamples) {
 
     $variantRecords = New-Object System.Collections.ArrayList
     $greenCount   = 0
-    $yellowCount  = 0
     $redCount     = 0
     $skippedCount = 0
     $sampleArchivedFiles = 0
@@ -923,14 +917,12 @@ foreach ($sample in $selectedSamples) {
             $level = if ($skipSame) { 'skipped' } else { Classify-EntryLevel -Entry $entry }
             switch ($level) {
                 'green'   { $greenCount++ }
-                'yellow'  { $yellowCount++ }
                 'skipped' { $skippedCount++ }
                 default   { $redCount++ }
             }
 
             $diagStage = ''
             $diagCategory = ''
-            $isolationDir = ''
             $committedPaths = @()
             $finalPreservation = ''
             if ($null -ne $entry.PSObject.Properties['Outcome'] -and $null -ne $entry.Outcome) {
@@ -938,9 +930,6 @@ foreach ($sample in $selectedSamples) {
                 if ($null -ne $oc.PSObject.Properties['Diagnostic'] -and $null -ne $oc.Diagnostic) {
                     $diagStage = [string]$oc.Diagnostic.Stage
                     $diagCategory = [string]$oc.Diagnostic.Category
-                }
-                if ($null -ne $oc.PSObject.Properties['IsolationDirectory'] -and $null -ne $oc.IsolationDirectory) {
-                    $isolationDir = [string]$oc.IsolationDirectory
                 }
                 if ($null -ne $oc.PSObject.Properties['FinalTargetPreservation'] -and $null -ne $oc.FinalTargetPreservation) {
                     $finalPreservation = [string]$oc.FinalTargetPreservation
@@ -960,7 +949,7 @@ foreach ($sample in $selectedSamples) {
             }
 
             $destDir = Resolve-VariantDestinationDir -OutputsRoot $outputsRoot -Mode $GroupBy -TargetDevice $spec.TargetDevice -SampleId $sample.Id
-            $stemBase = Build-SelfExplainingStem -SampleBaseName $sample.BaseName -SourceDevice $sourceDevice -SourceFormat $sourceFormat -TargetTag $spec.TargetTag -IsWarning ($level -eq 'yellow')
+            $stemBase = Build-SelfExplainingStem -SampleBaseName $sample.BaseName -SourceDevice $sourceDevice -SourceFormat $sourceFormat -TargetTag $spec.TargetTag
             $archivedOutputs = @()
             $plannedStem = $stemBase
 
@@ -984,7 +973,7 @@ foreach ($sample in $selectedSamples) {
                 }
                 $archivedOutputs = $plannedOutputs
             }
-            elseif ($level -in @('green', 'yellow')) {
+            elseif ($level -eq 'green') {
                 $searchRoots = @($sampleStageParent, $outputsRoot)
                 $sourceFiles = @(Collect-EntrySourceFiles -Entry $entry -SearchRoots $searchRoots -PreviousArchivedMap $previousArchivedMap -SampleId $sample.Id -VariantKey $vKey)
                 if ($sourceFiles.Count -gt 0) {
@@ -1029,7 +1018,6 @@ foreach ($sample in $selectedSamples) {
                 ArchivedOutputs   = $archivedOutputs
                 PlannedStem       = $plannedStem
                 CommittedOutputs  = $committedPaths
-                IsolationDir      = $isolationDir
                 DiagnosticStage   = $diagStage
                 DiagnosticCat     = $diagCategory
                 Preservation      = $finalPreservation
@@ -1082,18 +1070,18 @@ foreach ($sample in $selectedSamples) {
             try { $parsedSplit = $splitRun.StdOut | ConvertFrom-Json } catch { }
         }
 
-        $sGreen = 0; $sYellow = 0; $sRed = 0
+        $sGreen = 0; $sRed = 0
         $splitEntries = @()
         if ($null -ne $parsedSplit -and $null -ne $parsedSplit.files) {
             foreach ($se in @($parsedSplit.files)) {
                 $lvl = Classify-EntryLevel -Entry $se
-                if ($lvl -eq 'green') { $sGreen++ } elseif ($lvl -eq 'yellow') { $sYellow++ } else { $sRed++ }
+                if ($lvl -eq 'green') { $sGreen++ } else { $sRed++ }
 
                 $splitTag = "Split[$([string]$se.Name)]"
                 $splitDestDir = Resolve-VariantDestinationDir -OutputsRoot $outputsRoot -Mode $GroupBy -TargetDevice 'Split' -SampleId $sample.Id
-                $splitBaseStem = Build-SelfExplainingStem -SampleBaseName $sample.BaseName -SourceDevice $sourceDevice -SourceFormat $sourceFormat -TargetTag $splitTag -IsWarning ($lvl -eq 'yellow')
+                $splitBaseStem = Build-SelfExplainingStem -SampleBaseName $sample.BaseName -SourceDevice $sourceDevice -SourceFormat $sourceFormat -TargetTag $splitTag
                 $splitArchived = @()
-                if (-not $DryRun -and $lvl -in @('green', 'yellow')) {
+                if (-not $DryRun -and $lvl -eq 'green') {
                     $splitSources = @(Collect-EntrySourceFiles -Entry $se -SearchRoots @($sampleStageParent, $outputsRoot) -PreviousArchivedMap $previousArchivedMap -SampleId $sample.Id -VariantKey "split|$([string]$se.Name)")
                     if ($splitSources.Count -gt 0) {
                         if (-not (Test-Path -LiteralPath $splitDestDir)) {
@@ -1127,7 +1115,6 @@ foreach ($sample in $selectedSamples) {
             ExitCode   = $splitRun.ExitCode
             DurationMs = $splitRun.DurationMs
             Green      = $sGreen
-            Yellow     = $sYellow
             Red        = $sRed
             Entries    = $splitEntries
         }
@@ -1138,9 +1125,9 @@ foreach ($sample in $selectedSamples) {
         Remove-Item -LiteralPath $sampleStageParent -Recurse -Force -ErrorAction SilentlyContinue
     }
 
-    $color = if ($redCount -gt 0) { 'Red' } elseif ($yellowCount -gt 0) { 'Yellow' } else { 'Green' }
-    Write-Host ("    Done in {0}s | src={1}/{2} | green={3}, yellow={4}, red={5}, skipped={6} | archived={7} ({8} MB)" -f `
-        [math]::Round($mergeRun.DurationMs / 1000.0, 1), $sourceDevice, $sourceFormat, $greenCount, $yellowCount, $redCount, $skippedCount, $sampleArchivedFiles, (Format-SizeMB $sampleArchivedBytes)) -ForegroundColor $color
+    $color = if ($redCount -gt 0) { 'Red' } else { 'Green' }
+    Write-Host ("    Done in {0}s | src={1}/{2} | green={3}, red={4}, skipped={5} | archived={6} ({7} MB)" -f `
+        [math]::Round($mergeRun.DurationMs / 1000.0, 1), $sourceDevice, $sourceFormat, $greenCount, $redCount, $skippedCount, $sampleArchivedFiles, (Format-SizeMB $sampleArchivedBytes)) -ForegroundColor $color
 
     if ($null -ne $parseError) {
         Write-Host "    JSON parse error: $parseError" -ForegroundColor Red
@@ -1159,7 +1146,6 @@ foreach ($sample in $selectedSamples) {
         MergeDurationS = [math]::Round($mergeRun.DurationMs / 1000.0, 2)
         MergeParseErr  = $parseError
         Green          = $greenCount
-        Yellow         = $yellowCount
         Red            = $redCount
         Skipped        = $skippedCount
         TotalVariants  = $variantRecords.Count
@@ -1182,7 +1168,6 @@ if (-not $DryRun) {
 $overallSw.Stop()
 
 $totalGreen   = 0
-$totalYellow  = 0
 $totalRed     = 0
 $totalSkipped = 0
 $totalCases   = 0
@@ -1190,7 +1175,6 @@ $totalFiles   = 0
 $totalBytes   = 0L
 foreach ($sr in $sampleResults) {
     $totalGreen   += [int]$sr.Green
-    $totalYellow  += [int]$sr.Yellow
     $totalRed     += [int]$sr.Red
     $totalSkipped += [int]$sr.Skipped
     $totalCases   += [int]$sr.TotalVariants
@@ -1200,13 +1184,12 @@ foreach ($sr in $sampleResults) {
 
 # Aggregate per target variant
 $variantSummary = foreach ($vk in $variantKeysOrdered) {
-    $vg = 0; $vy = 0; $vr = 0; $vs = 0
+    $vg = 0; $vr = 0; $vs = 0
     foreach ($sr in $sampleResults) {
         $match = $sr.Variants | Where-Object { $_.VariantKey -eq $vk } | Select-Object -First 1
         if ($null -ne $match) {
             switch ($match.Level) {
                 'green'   { $vg++ }
-                'yellow'  { $vy++ }
                 'skipped' { $vs++ }
                 default   { $vr++ }
             }
@@ -1218,10 +1201,9 @@ $variantSummary = foreach ($vk in $variantKeysOrdered) {
         TargetDevice = $spec.TargetDevice
         TargetTag    = $spec.TargetTag
         Green        = $vg
-        Yellow       = $vy
         Red          = $vr
         Skipped      = $vs
-        Total        = $vg + $vy + $vr + $vs
+        Total        = $vg + $vr + $vs
     }
 }
 
@@ -1231,12 +1213,11 @@ $discoveredDevices = @($sampleResults | ForEach-Object { $_.Variants } | ForEach
 $orderedDevices = @($deviceOrder | Where-Object { $discoveredDevices -contains $_ }) + @($discoveredDevices | Where-Object { $deviceOrder -notcontains $_ })
 
 $targetDeviceSummary = foreach ($dev in $orderedDevices) {
-    $dg = 0; $dy = 0; $dr = 0; $ds = 0; $df = 0; $db = 0L
+    $dg = 0; $dr = 0; $ds = 0; $df = 0; $db = 0L
     foreach ($sr in $sampleResults) {
         foreach ($v in @($sr.Variants | Where-Object { $_.TargetDevice -eq $dev })) {
             switch ($v.Level) {
                 'green'   { $dg++ }
-                'yellow'  { $dy++ }
                 'skipped' { $ds++ }
                 default   { $dr++ }
             }
@@ -1257,9 +1238,8 @@ $targetDeviceSummary = foreach ($dev in $orderedDevices) {
     }
     [PSCustomObject]@{
         TargetDevice  = $dev
-        Cases         = $dg + $dy + $dr + $ds
+        Cases         = $dg + $dr + $ds
         Green         = $dg
-        Yellow        = $dy
         Red           = $dr
         Skipped       = $ds
         ArchivedFiles = $df
@@ -1269,11 +1249,11 @@ $targetDeviceSummary = foreach ($dev in $orderedDevices) {
 }
 
 if ($IncludeSplitVariants) {
-    $sg = 0; $sy = 0; $srCount = 0; $sf = 0; $sb = 0L
+    $sg = 0; $srCount = 0; $sf = 0; $sb = 0L
     foreach ($sr in $sampleResults) {
         if ($null -ne $sr.Split -and $null -ne $sr.Split.Entries) {
             foreach ($se in @($sr.Split.Entries)) {
-                if ($se.Level -eq 'green') { $sg++ } elseif ($se.Level -eq 'yellow') { $sy++ } else { $srCount++ }
+                if ($se.Level -eq 'green') { $sg++ } else { $srCount++ }
                 if (-not $DryRun) {
                     foreach ($ao in @($se.ArchivedOutputs)) {
                         if (Test-Path -LiteralPath $ao -PathType Leaf) {
@@ -1292,9 +1272,8 @@ if ($IncludeSplitVariants) {
     }
     $targetDeviceSummary = @($targetDeviceSummary) + @([PSCustomObject]@{
         TargetDevice  = 'Split'
-        Cases         = $sg + $sy + $srCount
+        Cases         = $sg + $srCount
         Green         = $sg
-        Yellow        = $sy
         Red           = $srCount
         Skipped       = 0
         ArchivedFiles = $sf
@@ -1322,7 +1301,6 @@ $summaryObj = [PSCustomObject]@{
     Totals            = [PSCustomObject]@{
         Cases         = $totalCases
         Green         = $totalGreen
-        Yellow        = $totalYellow
         Red           = $totalRed
         Skipped       = $totalSkipped
         ArchivedFiles = $totalFiles
@@ -1362,7 +1340,7 @@ if (-not [string]::IsNullOrEmpty($cliExe)) {
 [void]$md.AppendLine("- **导出成品根目录**：``$outputsRoot``")
 [void]$md.AppendLine("- **归档模式**：``GroupBy=$GroupBy`` | ``ExcludeSameDevice=$([bool]$ExcludeSameDevice)`` | ``ReorganizeOnly=$([bool]$ReorganizeOnly)`` | ``DryRun=$([bool]$DryRun)``")
 [void]$md.AppendLine("- **总耗时**：$($summaryObj.TotalDurationS) s（并发 ``-j $Parallel``）")
-[void]$md.AppendLine("- **总计**：**$($sampleResults.Count)** 组样本 × **$($variantKeysOrdered.Count)** 变体 = **$totalCases** 个用例 → ✅ 绿灯 **$totalGreen** | 🟡 黄灯隔离 **$totalYellow** | ❌ 红灯失败 **$totalRed** | ⏭️ 跳过同设备 **$totalSkipped** | 归档文件 **$totalFiles** 个（$(Format-SizeMB $totalBytes) MB）")
+[void]$md.AppendLine("- **总计**：**$($sampleResults.Count)** 组样本 × **$($variantKeysOrdered.Count)** 变体 = **$totalCases** 个用例 → ✅ 通过 **$totalGreen** | ❌ 失败 **$totalRed** | ⏭️ 跳过同设备 **$totalSkipped** | 归档文件 **$totalFiles** 个（$(Format-SizeMB $totalBytes) MB）")
 if ($discovered.UnmatchedVideos.Count -gt 0) {
     [void]$md.AppendLine("- **未配对孤立视频**：$($discovered.UnmatchedVideos -join ', ')")
 }
@@ -1370,41 +1348,40 @@ if ($discovered.UnmatchedVideos.Count -gt 0) {
 
 [void]$md.AppendLine('## 1. 按目标手机目录汇总')
 [void]$md.AppendLine()
-[void]$md.AppendLine('| 目标目录/设备 | ✅ 绿 | 🟡 黄 | ❌ 红 | ⏭️ 跳过同设备 | 用例总数 | 归档文件数 | 体积(MB) | 输出路径 |')
-[void]$md.AppendLine('|---|---:|---:|---:|---:|---:|---:|---:|---|')
+[void]$md.AppendLine('| 目标目录/设备 | ✅ 通过 | ❌ 失败 | ⏭️ 跳过同设备 | 用例总数 | 归档文件数 | 体积(MB) | 输出路径 |')
+[void]$md.AppendLine('|---|---:|---:|---:|---:|---:|---:|---|')
 foreach ($tds in @($targetDeviceSummary)) {
-    [void]$md.AppendLine("| **$($tds.TargetDevice)** | $($tds.Green) | $($tds.Yellow) | $($tds.Red) | $($tds.Skipped) | $($tds.Cases) | $($tds.ArchivedFiles) | $($tds.ArchivedMB) | ``$($tds.OutputDir)`` |")
+    [void]$md.AppendLine("| **$($tds.TargetDevice)** | $($tds.Green) | $($tds.Red) | $($tds.Skipped) | $($tds.Cases) | $($tds.ArchivedFiles) | $($tds.ArchivedMB) | ``$($tds.OutputDir)`` |")
 }
 [void]$md.AppendLine()
 
 [void]$md.AppendLine('## 2. 按源样本汇总')
 [void]$md.AppendLine()
-[void]$md.AppendLine('| # | 源样本 | 识别源设备/格式 | 类型 | 耗时(s) | ✅ 绿 | 🟡 黄 | ❌ 红 | ⏭️ 跳过 | 归档文件 | 体积(MB) |')
-[void]$md.AppendLine('|---:|---|---|---|---:|---:|---:|---:|---:|---:|---:|')
+[void]$md.AppendLine('| # | 源样本 | 识别源设备/格式 | 类型 | 耗时(s) | ✅ 通过 | ❌ 失败 | ⏭️ 跳过 | 归档文件 | 体积(MB) |')
+[void]$md.AppendLine('|---:|---|---|---|---:|---:|---:|---:|---:|---:|')
 $rowNum = 0
 foreach ($sr in $sampleResults) {
     $rowNum++
-    [void]$md.AppendLine("| $rowNum | $(Format-MarkdownCell $sr.DisplayName) | ``$($sr.SourceDevice)-$($sr.SourceFormat)`` | $($sr.Kind) | $($sr.MergeDurationS) | $($sr.Green) | $($sr.Yellow) | $($sr.Red) | $($sr.Skipped) | $($sr.ProducedFiles) | $(Format-SizeMB $sr.ProducedBytes) |")
+    [void]$md.AppendLine("| $rowNum | $(Format-MarkdownCell $sr.DisplayName) | ``$($sr.SourceDevice)-$($sr.SourceFormat)`` | $($sr.Kind) | $($sr.MergeDurationS) | $($sr.Green) | $($sr.Red) | $($sr.Skipped) | $($sr.ProducedFiles) | $(Format-SizeMB $sr.ProducedBytes) |")
 }
 [void]$md.AppendLine()
 
 [void]$md.AppendLine('## 3. 按目标协议变体汇总（跨全部样本）')
 [void]$md.AppendLine()
-[void]$md.AppendLine('| 目标协议变体 | 简称标签 | ✅ 绿 | 🟡 黄 | ❌ 红 | ⏭️ 跳过 | 总样本 | 状态概览 |')
-[void]$md.AppendLine('|---|---|---:|---:|---:|---:|---:|---|')
+[void]$md.AppendLine('| 目标协议变体 | 简称标签 | ✅ 通过 | ❌ 失败 | ⏭️ 跳过 | 总样本 | 状态概览 |')
+[void]$md.AppendLine('|---|---|---:|---:|---:|---:|---|')
 foreach ($vs in $variantSummary) {
-    $badge = if ($vs.Red -eq 0 -and $vs.Yellow -eq 0 -and $vs.Green -gt 0) { '✅ 全通' }
-             elseif ($vs.Red -eq 0 -and ($vs.Green + $vs.Yellow) -gt 0) { '🟡 全可用(含隔离)' }
-             elseif ($vs.Green -eq 0 -and $vs.Yellow -eq 0 -and $vs.Red -eq 0) { '⏭️ 全跳过' }
-             elseif ($vs.Green -eq 0 -and $vs.Yellow -eq 0) { '❌ 全失败' }
-             else { '⚠️ 部分失败' }
-    [void]$md.AppendLine("| ``$($vs.VariantKey)`` | ``$($vs.TargetTag)`` | $($vs.Green) | $($vs.Yellow) | $($vs.Red) | $($vs.Skipped) | $($vs.Total) | $badge |")
+    $badge = if ($vs.Red -eq 0 -and $vs.Green -gt 0) { '✅ 全通' }
+             elseif ($vs.Green -eq 0 -and $vs.Red -eq 0) { '⏭️ 全跳过' }
+             elseif ($vs.Green -eq 0) { '❌ 全失败' }
+             else { '❌ 部分失败' }
+    [void]$md.AppendLine("| ``$($vs.VariantKey)`` | ``$($vs.TargetTag)`` | $($vs.Green) | $($vs.Red) | $($vs.Skipped) | $($vs.Total) | $badge |")
 }
 [void]$md.AppendLine()
 
 [void]$md.AppendLine('## 4. 全矩阵总览（目标变体 × 源样本）')
 [void]$md.AppendLine()
-[void]$md.AppendLine('> 图例：`✅` 通过 | `🟡` 黄灯隔离（文件名含 `__WARN`） | `❌` 失败 | `⏭️` 跳过同设备 | `—` 无记录')
+[void]$md.AppendLine('> 图例：`✅` 通过 | `❌` 失败 | `⏭️` 跳过同设备 | `—` 无记录')
 [void]$md.AppendLine()
 $headerCols = @('目标协议变体') + @($sampleResults | ForEach-Object { Format-MarkdownCell $_.SampleId })
 [void]$md.AppendLine('| ' + ($headerCols -join ' | ') + ' |')
@@ -1420,9 +1397,6 @@ foreach ($vk in $variantKeysOrdered) {
         elseif ($m.Level -eq 'green') {
             [void]$cells.Add('✅')
         }
-        elseif ($m.Level -eq 'yellow') {
-            [void]$cells.Add('🟡')
-        }
         elseif ($m.Level -eq 'skipped') {
             [void]$cells.Add('⏭️')
         }
@@ -1434,64 +1408,57 @@ foreach ($vk in $variantKeysOrdered) {
 }
 [void]$md.AppendLine()
 
-# Warnings & Failures details (exclude skipped-same-device)
-$nonGreen = New-Object System.Collections.ArrayList
+# Failures details (exclude skipped-same-device)
+$failures = New-Object System.Collections.ArrayList
 foreach ($sr in $sampleResults) {
     if ($null -ne $sr.MergeParseErr) {
-        [void]$nonGreen.Add([PSCustomObject]@{
-            Sample   = $sr.DisplayName
-            Variant  = '(CLI JSON Parse)'
-            Level    = 'red'
-            Status   = "exit=$($sr.MergeExitCode)"
-            Diag     = 'CliParseError'
-            Reason   = $sr.MergeParseErr
-            Isolated = ''
+        [void]$failures.Add([PSCustomObject]@{
+            Sample  = $sr.DisplayName
+            Variant = '(CLI JSON Parse)'
+            Status  = "exit=$($sr.MergeExitCode)"
+            Diag    = 'CliParseError'
+            Reason  = $sr.MergeParseErr
         })
     }
     foreach ($v in $sr.Variants) {
-        if ($v.Level -in @('yellow', 'red')) {
+        if ($v.Level -eq 'red') {
             $diag = if (-not [string]::IsNullOrWhiteSpace($v.DiagnosticStage) -or -not [string]::IsNullOrWhiteSpace($v.DiagnosticCat)) {
                 "$($v.DiagnosticStage)/$($v.DiagnosticCat)"
             } else { '' }
-            [void]$nonGreen.Add([PSCustomObject]@{
-                Sample   = $sr.DisplayName
-                Variant  = $v.VariantKey
-                Level    = $v.Level
-                Status   = $v.Status
-                Diag     = $diag
-                Reason   = $v.Reason
-                Isolated = $v.IsolationDir
+            [void]$failures.Add([PSCustomObject]@{
+                Sample  = $sr.DisplayName
+                Variant = $v.VariantKey
+                Status  = $v.Status
+                Diag    = $diag
+                Reason  = $v.Reason
             })
         }
     }
 }
 
-[void]$md.AppendLine("## 5. 黄灯隔离与红灯失败明细（共 $($nonGreen.Count) 项）")
+[void]$md.AppendLine("## 5. 失败明细（共 $($failures.Count) 项）")
 [void]$md.AppendLine()
-if ($nonGreen.Count -eq 0) {
-    [void]$md.AppendLine('全部已执行变体均为 ✅ 绿灯通过，无黄灯或失败项。')
+if ($failures.Count -eq 0) {
+    [void]$md.AppendLine('全部已执行变体均为 ✅ 通过，无失败项。')
 }
 else {
     [void]$md.AppendLine('### 5.1 按原因归类')
     [void]$md.AppendLine()
-    [void]$md.AppendLine('| 级别 | 诊断分类 | 次数 | 典型原因 |')
+    [void]$md.AppendLine('| 状态 | 诊断分类 | 次数 | 典型原因 |')
     [void]$md.AppendLine('|---|---|---:|---|')
-    $groups = @($nonGreen | Group-Object -Property { "$($_.Level)|$($_.Diag)|$($_.Reason)" } | Sort-Object Count -Descending)
+    $groups = @($failures | Group-Object -Property { "$($_.Diag)|$($_.Reason)" } | Sort-Object Count -Descending)
     foreach ($g in $groups) {
         $first = $g.Group[0]
-        $icon = if ($first.Level -eq 'yellow') { '🟡' } else { '❌' }
-        [void]$md.AppendLine("| $icon $($first.Status) | $(Format-MarkdownCell $first.Diag) | $($g.Count) | $(Format-MarkdownCell $first.Reason) |")
+        [void]$md.AppendLine("| ❌ $($first.Status) | $(Format-MarkdownCell $first.Diag) | $($g.Count) | $(Format-MarkdownCell $first.Reason) |")
     }
     [void]$md.AppendLine()
 
     [void]$md.AppendLine('### 5.2 逐项清单')
     [void]$md.AppendLine()
-    [void]$md.AppendLine('| 级别 | 源样本 | 目标变体 | 诊断分类 | 原因 | 隔离目录 |')
-    [void]$md.AppendLine('|---|---|---|---|---|---|')
-    foreach ($ng in $nonGreen) {
-        $icon = if ($ng.Level -eq 'yellow') { '🟡' } else { '❌' }
-        $iso = if ([string]::IsNullOrWhiteSpace($ng.Isolated)) { '' } else { "``$($ng.Isolated)``" }
-        [void]$md.AppendLine("| $icon $($ng.Status) | $(Format-MarkdownCell $ng.Sample) | ``$($ng.Variant)`` | $(Format-MarkdownCell $ng.Diag) | $(Format-MarkdownCell $ng.Reason) | $iso |")
+    [void]$md.AppendLine('| 状态 | 源样本 | 目标变体 | 诊断分类 | 原因 |')
+    [void]$md.AppendLine('|---|---|---|---|---|')
+    foreach ($ng in $failures) {
+        [void]$md.AppendLine("| ❌ $($ng.Status) | $(Format-MarkdownCell $ng.Sample) | ``$($ng.Variant)`` | $(Format-MarkdownCell $ng.Diag) | $(Format-MarkdownCell $ng.Reason) |")
     }
 }
 
@@ -1499,8 +1466,8 @@ $reportMdPath = Join-Path $resultsRoot 'report.md'
 Write-Utf8File -Path $reportMdPath -Content $md.ToString()
 
 Write-Host "`n=== SUMMARY ===" -ForegroundColor Cyan
-Write-Host ("Total: {0} cases | Green={1} | Yellow={2} | Red={3} | Skipped={4} | Archived={5} ({6} MB) | Time={7}s" -f `
-    $totalCases, $totalGreen, $totalYellow, $totalRed, $totalSkipped, $totalFiles, (Format-SizeMB $totalBytes), $summaryObj.TotalDurationS) -ForegroundColor White
+Write-Host ("Total: {0} cases | Green={1} | Red={2} | Skipped={3} | Archived={4} ({5} MB) | Time={6}s" -f `
+    $totalCases, $totalGreen, $totalRed, $totalSkipped, $totalFiles, (Format-SizeMB $totalBytes), $summaryObj.TotalDurationS) -ForegroundColor White
 Write-Host "Report:  $reportMdPath" -ForegroundColor Green
 Write-Host "Summary: $summaryJsonPath" -ForegroundColor Green
 Write-Host "Outputs: $outputsRoot" -ForegroundColor Green

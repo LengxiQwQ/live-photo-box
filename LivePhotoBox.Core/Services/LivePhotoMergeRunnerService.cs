@@ -264,7 +264,7 @@ namespace LivePhotoBox.Services
 
             {
 
-                foreach (var task in tasks.Where(t => t.Status is not (ProcessStatus.Success or ProcessStatus.Warning) && Blocked(t)))
+                foreach (var task in tasks.Where(t => t.Status != ProcessStatus.Success && Blocked(t)))
 
                 {
 
@@ -310,7 +310,7 @@ namespace LivePhotoBox.Services
 
                 int failed = initiallyFailed;
 
-                foreach (var task in tasks.Where(t => t.Status is not (ProcessStatus.Success or ProcessStatus.Warning) && !Blocked(t)))
+                foreach (var task in tasks.Where(t => t.Status != ProcessStatus.Success && !Blocked(t)))
 
                     onTaskCompleted?.Invoke(task, ProductOutcomeCompletion.Record(new ProductOperationOutcome {
 
@@ -334,7 +334,7 @@ namespace LivePhotoBox.Services
 
             long? previousBatchStart = null;
 
-            foreach (var batch in tasks.Where(task => task.Status is not (ProcessStatus.Success or ProcessStatus.Warning) && !Blocked(task)).Chunk(batchSize))
+            foreach (var batch in tasks.Where(task => task.Status != ProcessStatus.Success && !Blocked(task)).Chunk(batchSize))
 
             {
 
@@ -899,7 +899,6 @@ namespace LivePhotoBox.Services
                     Status = ProductOperationStatus.Success,
                     CompletionKind = ProductCompletionKind.TargetCompleted,
                     Warnings = warnings,
-                    IsolationDirectory = null,
                     PreparationSemantics = bundle.Semantics,
                     PreparationManifest = bundle.Manifest,
                     PreparationExecution = bundle.PreparationExecution,

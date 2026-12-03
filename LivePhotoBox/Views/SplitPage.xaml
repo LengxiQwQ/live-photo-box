@@ -85,8 +85,6 @@
                                  TotalVisible="{x:Bind ViewModel.FooterTotalVisible, Mode=OneWay}"
                                  SuccessCount="{x:Bind ViewModel.SuccessCount, Mode=OneWay}"
                                  SuccessVisible="{x:Bind ViewModel.FooterSuccessVisible, Mode=OneWay}"
-                                 WarningCount="{x:Bind ViewModel.WarningCount, Mode=OneWay}"
-                                 WarningVisible="{x:Bind ViewModel.FooterWarningVisible, Mode=OneWay}"
                                  FailedCount="{x:Bind ViewModel.FailedCount, Mode=OneWay}"
                                  FailedVisible="{x:Bind ViewModel.FooterFailedVisible, Mode=OneWay}"
                                  PendingCount="{x:Bind ViewModel.PendingCount, Mode=OneWay}"

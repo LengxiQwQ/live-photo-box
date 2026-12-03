@@ -21,15 +21,11 @@ namespace LivePhotoBox.Services
         internal sealed record RepairResult(string Status, string Message, string? Image = null, string? Video = null)
         {
             internal RepairLimitation[] Limitations { get; init; } = [];
-            internal string? IsolationDirectory { get; init; }
             internal bool? HistoryRecorded { get; init; }
             internal RepairActionResult[] Actions { get; init; } = [];
             internal RepairPublishedOutput[] PublishedOutputs => CreatePublishedOutputs(this);
-            internal string Completion => Status == "warning" ? PublishedOutputs.Length == 0 ? "not_completed" : "partial_or_unverified"
-                : Status == "success" ? "completed" : Status == "healthy" ? "not_needed" : Status;
-            internal string OutcomeKey => Status == "warning" ? PublishedOutputs.Length == 0 ? "warning_no_output"
-                : PublishedOutputs.All(x => x.Kind == "copy") ? "copied"
-                : "success" : Status;
+            internal string Completion => Status == "success" ? "completed" : Status == "healthy" ? "not_needed" : Status;
+            internal string OutcomeKey => Status;
             // Published members can have different actual actions even though
             // publication is decided for the whole pair.
             internal string? ImageStatus { get; init; }
@@ -37,7 +33,6 @@ namespace LivePhotoBox.Services
             internal ProcessStatus ProcessStatus => Status switch
             {
                 "success" or "healthy" or "copied" => Models.ProcessStatus.Success,
-                "warning" => Models.ProcessStatus.Success,
                 "failed" => Models.ProcessStatus.Failed,
                 _ => Models.ProcessStatus.Pending
             };
@@ -957,7 +952,7 @@ namespace LivePhotoBox.Services
             RepairResult result = analysis.IsVideo
                 ? await RepairVideoFileAsync(sourcePath, folder, true, true, false, false, options, token)
                 : await RepairImageFileAsync(sourcePath, folder, true, false, options, token);
-            return (result.Status is "success" or "copied" || (result.Status == "warning" && result.PublishedOutputs.Length != 0),
+            return (result.Status is "success" or "copied",
                 $"{result.Message} {result.Image} {result.Video}");
         }
 

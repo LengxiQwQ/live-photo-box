@@ -712,7 +712,7 @@ namespace LivePhotoBox.Cli.Commands
                     entry.ImageOutput = CommittedPath(outcome, "PrimaryImage"); entry.VideoOutput = CommittedPath(outcome, "MotionVideo");
                     entry.Reason = outcome.IsSuccess ? "" : outcome.Details; entry.HistoryWarning = outcome.HistoryWarning;
                     if (outcome.Status == ProductOperationStatus.Cancelled) { Interlocked.Exchange(ref cancelledOutcome, 1); return; }
-                    if (outcome.IsSuccess) Interlocked.Increment(ref ok); else if (outcome.Status != ProductOperationStatus.Warning) Interlocked.Increment(ref fail);
+                    if (outcome.IsSuccess) Interlocked.Increment(ref ok); else Interlocked.Increment(ref fail);
                     int count = Interlocked.Increment(ref completed);
                     if (!json) { Console.WriteLine($"[{count}/{variants.Length}] {entry.Status}  {v.Label}  {entry.Reason}"); PrintOutcome(outcome); }
                 }
@@ -729,9 +729,9 @@ namespace LivePhotoBox.Cli.Commands
             try { await Task.WhenAll(tasks); } catch (OperationCanceledException) { cancelled = true; }
             cancelled |= cancelledOutcome != 0;
             if (json) PrintJson(new { command = "split", mode = "all-variants", output = variantsDir,
-                status = cancelled ? "cancelled" : "completed", scanned = variants.Length, split = ok, failed = fail, warnings = entries.Count(e => e.Status == "warning"), files = entries });
+                status = cancelled ? "cancelled" : "completed", scanned = variants.Length, split = ok, failed = fail, files = entries });
             else Console.WriteLine($"{(cancelled ? "Cancelled" : "Done")}: {ok} SUCCESS, {fail} FAIL, {variants.Length} total");
-            return cancelled ? 130 : fail > 0 ? 1 : entries.Any(e => e.Status == "warning") ? 2 : 0;
+            return cancelled ? 130 : fail > 0 ? 1 : 0;
         }
 
         private static async Task<int> SplitBatchAsync(
@@ -982,13 +982,6 @@ namespace LivePhotoBox.Cli.Commands
                             task.Status = ProcessStatus.Cancelled;
                             return;
                         }
-                        if (outcome.Status == ProductOperationStatus.Warning)
-                        {
-                            task.Status = ProcessStatus.Warning;
-                            int count = Interlocked.Increment(ref completed);
-                            if (!json) CliConsole.WriteLine($"[{count}/{tasks.Count}] WARNING  {Path.GetFileName(task.SourcePath)}  ({outcome.Details})", CliConsole.Notice);
-                            return;
-                        }
                         if (!outcome.IsSuccess)
                         {
                             task.Status = ProcessStatus.Failed;
@@ -1104,9 +1097,8 @@ namespace LivePhotoBox.Cli.Commands
                 Console.Write(" FAIL, ");
                 CliConsole.Write(tasks.Count.ToString(), CliConsole.Highlight);
                 Console.WriteLine(" total");
-                Console.WriteLine($"{tasks.Count(t => t.Status == ProcessStatus.Warning)} exports completed with compatibility notes.");
             }
-            return (fail > 0 || afterFailed > 0 || hasScanErrors) ? 1 : tasks.Any(t => t.Status == ProcessStatus.Warning) ? 2 : 0;
+            return (fail > 0 || afterFailed > 0 || hasScanErrors) ? 1 : 0;
         }
 
         // 序列化 JSON 到 stdout（脚本模式 --json 用，方便脚本稳定解析，不受文件名长度/终端宽度影响）。
@@ -1132,8 +1124,7 @@ namespace LivePhotoBox.Cli.Commands
                 mode = "batch",
                 input,
                 output,
-                status = scanStatus == "cancelled" ? "cancelled" : (scanStatus == "failed" || failed > 0 || files.Any(f => f.AfterAction?.Status == "failed") || (scanDiagnostics != null && scanDiagnostics.Any(d => d.Severity == ScanDiagnosticSeverity.Error))) ? "failed" : files.Any(f => f.Status == "warning") ? "warning" : "completed",
-                warnings = files.Count(f => f.Status == "warning"),
+                status = scanStatus == "cancelled" ? "cancelled" : (scanStatus == "failed" || failed > 0 || files.Any(f => f.AfterAction?.Status == "failed") || (scanDiagnostics != null && scanDiagnostics.Any(d => d.Severity == ScanDiagnosticSeverity.Error))) ? "failed" : "completed",
                 afterFailed = files.Count(f => f.AfterAction?.Status == "failed"),
                 scanned,
                 split,
@@ -1181,7 +1172,7 @@ namespace LivePhotoBox.Cli.Commands
             public string ImageOutput { get; set; } = "";
             public string VideoOutput { get; set; } = "";
             public ProductOperationOutcome? Outcome { get; set; }
-            public string Color => Outcome?.Status == ProductOperationStatus.Cancelled ? "neutral" : Status is "merged" or "split" ? "green" : Status == "warning" ? "yellow" : Status is "failed" or "unsupported" ? "red" : "neutral";
+            public string Color => Outcome?.Status == ProductOperationStatus.Cancelled ? "neutral" : Status is "merged" or "split" ? "green" : Status is "failed" or "unsupported" ? "red" : "neutral";
             public string? HistoryWarning { get; set; }
             public MergeCommand.SourceActionResult? AfterAction { get; set; }
             public ProductCapabilityAssessment? Capability { get; set; }
@@ -1192,8 +1183,8 @@ namespace LivePhotoBox.Cli.Commands
         internal static object ProjectSingleOutcome(string input, ProductOperationOutcome outcome, ProductCapabilityAssessment? capability = null, object? afterAction = null) =>
             new { command = "split", mode = "single", input, imageOutput = CommittedPath(outcome, "PrimaryImage"),
                 videoOutput = CommittedPath(outcome, "MotionVideo"), status = OutcomeStatus(outcome),
-                color = outcome.Status == ProductOperationStatus.Cancelled ? "neutral" : outcome.IsSuccess ? "green" : outcome.Status == ProductOperationStatus.Warning ? "yellow" : "red",
-                isolationDirectory = outcome.IsolationDirectory, warnings = outcome.Warnings, reason = outcome.IsSuccess ? "" : outcome.Details, outcome, capability, afterAction, historyWarning = outcome.HistoryWarning };
+                color = outcome.Status == ProductOperationStatus.Cancelled ? "neutral" : outcome.IsSuccess ? "green" : "red",
+                warnings = outcome.Warnings, reason = outcome.IsSuccess ? "" : outcome.Details, outcome, capability, afterAction, historyWarning = outcome.HistoryWarning };
 
         private static void PrintOutcome(ProductOperationOutcome outcome)
         {

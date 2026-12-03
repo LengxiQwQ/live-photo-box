@@ -253,7 +253,7 @@ namespace LivePhotoBox.Services
 
                     Status = ProductOperationStatus.Success,
                     CompletionKind = ProductCompletionKind.TargetCompleted,
-                    Warnings = warnings, IsolationDirectory = null,
+                    Warnings = warnings,
 
                     PreparationSemantics = prepared?.Semantics,
 

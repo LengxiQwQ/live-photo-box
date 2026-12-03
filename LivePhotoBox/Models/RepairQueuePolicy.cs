@@ -11,9 +11,9 @@ internal static class RepairQueuePolicy
         string? actual = isImage ? result.ImageStatus : result.VideoStatus;
         if (actual != null) return actual;
         if (!isImage || !imageRepairDisabled || result.Status is "failed" or "planned") return result.Status;
-        // The pair may have been repaired/isolated, but these image bytes were
+        // The pair may have been repaired, but these image bytes were
         // deliberately left unchanged. Preserve the fact of publication.
-        return result.Image != null && result.Status is "success" or "warning" or "copied"
+        return result.Image != null && result.Status is "success" or "copied"
             ? "copied" : "skipped";
     }
 

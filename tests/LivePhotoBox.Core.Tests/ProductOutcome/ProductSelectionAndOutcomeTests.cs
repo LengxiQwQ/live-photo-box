@@ -429,7 +429,6 @@ public sealed class P8ProductOutcomeTests
         Assert.Equal(SourceInspectionStage.Metadata, split.Diagnostic.InspectionStage);
         Assert.Equal(SourceInspectionFailureCategory.Ambiguous, split.Diagnostic.InspectionCategory);
         Assert.Empty(split.CommittedOutputs);
-        Assert.Null(split.IsolationDirectory);
         Assert.True(File.Exists(committedMerge)); // Merge already committed; Split does not undo it.
         Assert.Equal(committedHash, Hash(committedMerge));
         Assert.Equal(imageHash, Hash(Image()));
@@ -752,15 +751,12 @@ public sealed class P9R8ProductIntegrationTests
     {
         using var folder = new P9TargetTestInputs.Folder(nameof(PostPublicationCleanupFailureRetainsCommittedOutputReceipt));
         string outputPath = Path.Combine(folder.Path, "target.jpg");
-        // 小米.jpg has EXIF Orientation=0 (RotationEvidence=Unknown); ProductExportAssessment.cs:18-19
-        // legitimately quarantines the published file under OutputDir_Quarantined\target.jpg.
-        string isolatedOutputPath = Path.Combine(folder.Path, "OutputDir_Quarantined", "target.jpg");
         string? workspaceRoot = null;
         var previous = MediaWorkspace.TestCleanupHook.Value;
         bool injected = false;
         MediaWorkspace.TestCleanupHook.Value = (_, root) =>
         {
-            if (injected || !File.Exists(isolatedOutputPath)) return;
+            if (injected || !File.Exists(outputPath)) return;
             workspaceRoot = root;
             injected = true;
             throw new IOException("Test post-publication workspace cleanup failure");
@@ -770,18 +766,13 @@ public sealed class P9R8ProductIntegrationTests
             var result = await LivePhotoMergeRunnerService.ProcessSinglePairWithOutcomeAsync(Source, "", "target", 1,
                 Options(folder.Path, outputPath), CancellationToken.None);
             Assert.True(injected);
-            // Aligned with 2a71d8f1 P2-04 (CleanupCompletion.cs:18-30 & MediaWorkspace.cs:385-388):
-            // post-publication cleanup limitation does not downgrade the committed quarantined Warning status
-            // to Failed; it records the cleanup warning and preserves both committed output receipt and workspace.
-            Assert.Equal(ProductOperationStatus.Warning, result.Status);
-            Assert.Null(result.SourceActionGuard);
+            Assert.Equal(ProductOperationStatus.Success, result.Status);
             Assert.Contains(result.Warnings, w => w.Contains("Test post-publication workspace cleanup failure", StringComparison.Ordinal));
             Assert.Contains("临时文件未能完全清理：", result.Diagnostic.Message, StringComparison.Ordinal);
-            Assert.Contains(isolatedOutputPath, result.Diagnostic.Message, StringComparison.Ordinal);
+            Assert.Contains(outputPath, result.Diagnostic.Message, StringComparison.Ordinal);
             var committed = Assert.Single(result.CommittedOutputs);
-            Assert.Equal(isolatedOutputPath, committed.Path);
-            Assert.False(File.Exists(outputPath));
-            Assert.Equal(Hash(isolatedOutputPath), committed.Sha256);
+            Assert.Equal(outputPath, committed.Path);
+            Assert.Equal(Hash(outputPath), committed.Sha256);
             Assert.True(Directory.Exists(workspaceRoot));
         }
         finally
@@ -803,22 +794,17 @@ public sealed class P9R8ProductIntegrationTests
         using var folder = new P9TargetTestInputs.Folder(nameof(OriginalSingleFilePublishesStructuredTargetAndBindsActualOutput));
         var result = await LivePhotoMergeRunnerService.ProcessSinglePairWithOutcomeAsync(Source, "", "target", 1,
             Options(folder.Path), CancellationToken.None);
-        // 小米.jpg has EXIF Orientation=0 (RotationEvidence=Unknown); ProductExportAssessment.cs:18-19
-        // legitimately returns Warning with ProductWarning_UnknownDirection and isolates into OutputDir_Quarantined.
-        Assert.Equal(ProductOperationStatus.Warning, result.Status);
-        Assert.Contains("ProductWarning_UnknownDirection", result.Details);
-        Assert.NotNull(result.IsolationDirectory);
+        Assert.Equal(ProductOperationStatus.Success, result.Status);
         Assert.Equal(new[] { Source }, result.Inputs);
         var output = Assert.Single(result.CommittedOutputs);
-        Assert.StartsWith(Path.GetFullPath(result.IsolationDirectory!) + Path.DirectorySeparatorChar,
+        Assert.StartsWith(Path.GetFullPath(folder.Path) + Path.DirectorySeparatorChar,
             Path.GetFullPath(output.Path), StringComparison.OrdinalIgnoreCase);
         Assert.Equal(Hash(output.Path), output.Sha256);
         Assert.Equal(new FileInfo(output.Path).Length, output.ByteLength);
         Assert.NotEmpty(result.PreparationManifest);
         Assert.Equal(ProductTargetPreservation.Unknown, result.FinalTargetPreservation);
         Assert.Equal(before, Hash(Source));
-        Assert.Empty(Directory.GetFiles(folder.Path));
-        Assert.Single(Directory.GetFiles(result.IsolationDirectory!));
+        Assert.Single(Directory.GetFiles(folder.Path));
     }
 
     [Theory]

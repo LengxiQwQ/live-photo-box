@@ -572,31 +572,6 @@ namespace LivePhotoBox.Views
 
         // ── 诊断与状态详情提示（严格分离，各司其职） ─────────────────
 
-        // 提取非阻塞兼容备注（如有）
-        private static string ExtractNoticeReason(RepairFileEntry? entry, string? details)
-        {
-            if (!string.IsNullOrWhiteSpace(details))
-            {
-                var lines = details.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-                foreach (var rawLine in lines)
-                {
-                    string line = rawLine.Trim();
-                    if (line.Contains("未完成／待确认原因：") || line.Contains("未完成/待确认原因："))
-                    {
-                        int colonIdx = line.IndexOf('：');
-                        if (colonIdx >= 0 && colonIdx + 1 < line.Length)
-                        {
-                            string reason = line[(colonIdx + 1)..].Trim();
-                            if (!string.IsNullOrEmpty(reason)) return reason;
-                        }
-                    }
-                }
-            }
-
-            return ResourceService.GetString("RepairTip_CompletedDesc")
-                ?? "已按修复规则成功修复并导出，原文件保持不变。";
-        }
-
         // 专属于“诊断结果”列的提示框：仅展示文件诊断发现了什么问题
         private static string FormatDiagnosisTip(RepairFileEntry? entry, ProcessStatus status, string rawDetails)
         {
@@ -680,15 +655,7 @@ namespace LivePhotoBox.Views
                 return string.Join(Environment.NewLine, lines);
             }
 
-            // 3. 修复完成（含兼容说明）
-            if (status == ProcessStatus.Warning || entry.ExecutionStatus is "warning")
-            {
-                lines.Add(statusPrefix + (ResourceService.GetString("Repair_Status_Completed") ?? "修复完成。"));
-                lines.Add(outcomePrefix + ExtractNoticeReason(entry, rawDetails));
-                return string.Join(Environment.NewLine, lines);
-            }
-
-            // 4. 修复失败（明确指出为什么失败）
+            // 3. 修复失败（明确指出为什么失败）
             if (status == ProcessStatus.Failed || entry.ExecutionStatus == "failed" || entry.IsDiagnosisError)
             {
                 lines.Add(statusPrefix + (ResourceService.GetString("Repair_Status_Failed") ?? "修复失败。"));

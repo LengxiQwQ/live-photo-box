@@ -75,7 +75,7 @@ internal sealed class ProductSourceActionGuard
 
     internal Exception? ValidationFailure(ProductOperationOutcome outcome, IEnumerable<string> paths, string? moveDirectory = null)
     {
-        if (!outcome.IsSuccess || outcome.IsolationDirectory is not null || !ReferenceEquals(outcome.SourceActionGuard, this))
+        if (!outcome.IsSuccess || !ReferenceEquals(outcome.SourceActionGuard, this))
             return new IOException("Source post-processing requires this operation's green completion receipt.");
         var requested = paths.Where(p => !string.IsNullOrWhiteSpace(p)).Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if (!requested.Order(StringComparer.OrdinalIgnoreCase).SequenceEqual(sources.Select(s => s.Path).Order(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase))
@@ -106,7 +106,7 @@ internal sealed class ProductSourceActionGuard
 
     internal Exception? SourceValidationFailure(ProductOperationOutcome outcome, string path)
     {
-        if (!outcome.IsSuccess || outcome.IsolationDirectory is not null || !ReferenceEquals(outcome.SourceActionGuard, this))
+        if (!outcome.IsSuccess || !ReferenceEquals(outcome.SourceActionGuard, this))
             return new IOException("Source post-processing requires this operation's green completion receipt.");
         string fullPath = Path.GetFullPath(path);
         var expected = sources.SingleOrDefault(s => string.Equals(s.Path, fullPath, StringComparison.OrdinalIgnoreCase));
@@ -121,7 +121,7 @@ internal sealed class ProductSourceActionGuard
 
     internal Exception? MoveFailure(ProductOperationOutcome outcome, string path, string destination)
     {
-        if (!outcome.IsSuccess || outcome.IsolationDirectory is not null || !ReferenceEquals(outcome.SourceActionGuard, this))
+        if (!outcome.IsSuccess || !ReferenceEquals(outcome.SourceActionGuard, this))
             return new IOException("Source post-processing requires this operation's green completion receipt.");
         string fullPath = Path.GetFullPath(path);
         var expected = sources.SingleOrDefault(s => string.Equals(s.Path, fullPath, StringComparison.OrdinalIgnoreCase));

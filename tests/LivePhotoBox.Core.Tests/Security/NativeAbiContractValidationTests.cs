@@ -311,8 +311,6 @@ public sealed class NativeEdgeValidationTests
     {
         using var workspace = new TestFixtureWorkspace();
         string normalTarget = workspace.AllocateFilePath("test-output", ".jpg");
-        string isolationDir = Path.Combine(workspace.RootDirectory, "Quarantined");
-        Directory.CreateDirectory(isolationDir);
 
         // Staged image has orientation 1
         byte[] validJpeg = BuildSyntheticJpegWithOrientation(false, 3, 1, 1);
@@ -332,116 +330,89 @@ public sealed class NativeEdgeValidationTests
                 return null;
             },
             expectations: expectations,
-            token: CancellationToken.None,
-            isolationDirectory: isolationDir);
+            token: CancellationToken.None);
 
-        // 内容校验失败应干净回滚并报错，既不写入目标路径，也不把不合规坏包塞进隔离目录。
+        // 内容校验失败应干净回滚并报错，不写入目标路径。
         Assert.False(File.Exists(normalTarget), "Normal target destination must not exist after validation failure.");
-        Assert.False(attempt.IsIsolatedCandidate);
         Assert.NotNull(attempt.Failure);
         Assert.IsType<TargetValidationException>(attempt.Failure);
         Assert.Null(attempt.Receipt);
-        Assert.Empty(Directory.GetFiles(isolationDir, "*", SearchOption.AllDirectories));
+        Assert.Empty(Directory.GetFiles(workspace.RootDirectory, "*", SearchOption.AllDirectories));
     }
 
     [Fact]
-    public async Task T1_PairIsolationRollback_WhenSecondFileFails_CleansUpFirstFile()
+    public async Task T1_PairPublicationRollback_WhenSecondFileFails_CleansUpFirstFile()
     {
         using var workspace = new TestFixtureWorkspace();
         string normalImage = workspace.AllocateFilePath("pair-target", ".jpg");
         string normalVideo = Path.ChangeExtension(normalImage, ".mov");
-        string isolationDir = Path.Combine(workspace.RootDirectory, "Quarantine");
-        Directory.CreateDirectory(isolationDir);
 
         byte[] imgBytes = [1, 2, 3, 4, 5];
         byte[] vidBytes = [6, 7, 8, 9, 10];
         string imgHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(imgBytes));
         string vidHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(vidBytes));
 
-        // Create proof with semantic failure to trigger isolation path
-        var proof = CreateCandidateProof(
+        var proof = CreatePairProof(
             (ulong)imgBytes.Length, imgHash,
-            (ulong)vidBytes.Length, vidHash,
-            "Semantic content doubt on dual-file pair");
+            (ulong)vidBytes.Length, vidHash);
 
-        // Occupy the destination of the companion video in isolation directory with a directory
-        // This causes the rename of slot 1 (video) to fail, testing rollback of slot 0 (image)
-        string blockedVideoCandidate = Path.Combine(isolationDir, Path.GetFileName(normalVideo));
-        Directory.CreateDirectory(blockedVideoCandidate);
+        // Occupy the companion video destination with a directory so slot 1 commit fails and rolls back slot 0.
+        Directory.CreateDirectory(normalVideo);
 
-        var attempt = await WindowsSplitOutputPublisher.TryPublishPairCandidateAsync(
+        var attempt = await WindowsSplitOutputPublisher.TryPublishPairTargetAsync(
             normalImage,
             normalVideo,
+            overwrite: false,
             writeImage: async (stream, ct) => { await stream.WriteAsync(imgBytes, ct); return null; },
             writeVideo: async (stream, ct) => { await stream.WriteAsync(vidBytes, ct); return null; },
-            candidate: proof,
+            expected: proof,
             completeTransport: () => null,
-            token: CancellationToken.None,
-            isolationDirectory: isolationDir);
+            token: CancellationToken.None);
 
-        // Publication must report failure
         Assert.NotNull(attempt.Failure);
-
-        // Neither normal targets nor isolated image candidate should exist
-        Assert.False(File.Exists(normalImage), "Normal image must not exist.");
-        Assert.False(File.Exists(normalVideo), "Normal video must not exist.");
-
-        // The image candidate file in isolation directory must have been rolled back cleanly
-        string isolatedImageCandidate = Path.Combine(isolationDir, Path.GetFileName(normalImage));
-        Assert.False(File.Exists(isolatedImageCandidate), "Isolated image candidate must be rolled back and deleted when video move fails.");
-
-        // Isolation directory must contain only our pre-created blocking directory and no orphan files
-        string[] orphanFiles = Directory.GetFiles(isolationDir);
-        Assert.Empty(orphanFiles);
+        Assert.False(File.Exists(normalImage), "Normal image must be rolled back when video publish fails.");
+        Assert.Empty(Directory.GetFiles(workspace.RootDirectory, "*", SearchOption.AllDirectories));
     }
 
     [Fact]
-    public async Task T2_TransportMismatch_FailsClosed_ZeroOutputInTargetOrQuarantine()
+    public async Task T2_TransportMismatch_FailsClosed_ZeroOutput()
     {
         using var workspace = new TestFixtureWorkspace();
         string normalTarget = workspace.AllocateFilePath("transport-test", ".jpg");
-        string isolationDir = Path.Combine(workspace.RootDirectory, "Quarantine");
-        Directory.CreateDirectory(isolationDir);
 
         byte[] stagedJpeg = BuildSyntheticJpegWithOrientation(false, 3, 1, 1);
         byte[] corruptProofBytes = [99, 99, 99];
         string corruptHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(corruptProofBytes));
 
         // Mismatched hash triggers TargetTransportMismatchException
-        var proof = CreateCandidateProof(
+        var proof = CreatePairProof(
             (ulong)stagedJpeg.Length, corruptHash,
-            10, corruptHash, "Content rejected");
+            10, corruptHash);
 
         string normalVideo = Path.ChangeExtension(normalTarget, ".mov");
         byte[] vidBytes = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
-        var attempt = await WindowsSplitOutputPublisher.TryPublishPairCandidateAsync(
+        var attempt = await WindowsSplitOutputPublisher.TryPublishPairTargetAsync(
             normalTarget,
             normalVideo,
+            overwrite: false,
             writeImage: async (stream, ct) => { await stream.WriteAsync(stagedJpeg, ct); return null; },
             writeVideo: async (stream, ct) => { await stream.WriteAsync(vidBytes, ct); return null; },
-            candidate: proof,
+            expected: proof,
             completeTransport: () => null,
-            token: CancellationToken.None,
-            isolationDirectory: isolationDir);
+            token: CancellationToken.None);
 
-        // Must fail closed (Red)
         Assert.NotNull(attempt.Failure);
-        Assert.False(attempt.IsIsolatedCandidate, "Transport mismatch must fail closed and NOT isolate candidate.");
+        Assert.IsType<TargetTransportMismatchException>(attempt.Failure);
         Assert.False(File.Exists(normalTarget), "Normal image must not exist.");
         Assert.False(File.Exists(normalVideo), "Normal video must not exist.");
-
-        // Quarantine must have ZERO files
-        if (Directory.Exists(isolationDir))
-        {
-            Assert.Empty(Directory.GetFiles(isolationDir));
-        }
+        Assert.Empty(Directory.GetFiles(workspace.RootDirectory, "*", SearchOption.AllDirectories));
     }
 
     [Theory]
     [InlineData(0)] // Validation failure rejects cleanly and preserves existing normal files.
-    [InlineData(1)] // Native stage retirement failure is also handled cleanly without creating quarantine files.
-    public async Task CandidatePair_RejectsCleanlyAndPreservesExistingTargets(int fault)
+    [InlineData(1)] // Native stage retirement failure is also handled cleanly without modifying existing files.
+    public async Task PairValidationFailure_RejectsCleanlyAndPreservesExistingTargets(int fault)
     {
         using var workspace = new TestFixtureWorkspace();
         string image = workspace.AllocateFilePath("normal", ".jpg");
@@ -449,22 +420,20 @@ public sealed class NativeEdgeValidationTests
         byte[] existing = [44, 55];
         File.WriteAllBytes(image, existing); File.WriteAllBytes(video, existing);
         byte[] img = [1, 2, 3], vid = [4, 5, 6, 7];
-        var proof = CreateCandidateProof((ulong)img.Length, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(img)),
-            (ulong)vid.Length, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(vid)), "Content doubtful");
-        string isolation = Path.Combine(workspace.RootDirectory, "isolated");
+        string wrongHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData([9, 9, 9]));
+        var proof = CreatePairProof((ulong)img.Length, wrongHash, (ulong)vid.Length, wrongHash);
         int releaseCalls = 0;
-        WindowsSplitOutputPublisher.PublicationAttempt attempt = await WindowsSplitOutputPublisher.TryPublishPairCandidateAsync(image, video,
+        WindowsSplitOutputPublisher.PublicationAttempt attempt = await WindowsSplitOutputPublisher.TryPublishPairTargetAsync(image, video,
+            overwrite: true,
             async (stream, ct) => { await stream.WriteAsync(img, ct); return null; },
             async (stream, ct) => { await stream.WriteAsync(vid, ct); return null; }, proof,
             () => { releaseCalls++; return fault == 1 ? new IOException("Injected Native retirement failure.") : null; },
-            CancellationToken.None, isolation);
+            CancellationToken.None);
 
         Assert.Equal(1, releaseCalls);
         Assert.Equal(existing, File.ReadAllBytes(image)); Assert.Equal(existing, File.ReadAllBytes(video));
-        Assert.False(attempt.IsIsolatedCandidate);
         Assert.NotNull(attempt.Failure);
-        Assert.IsType<TargetValidationException>(attempt.Failure);
-        Assert.False(Directory.Exists(isolation));
+        Assert.IsType<TargetTransportMismatchException>(attempt.Failure);
         Assert.Equal(2, Directory.GetFiles(workspace.RootDirectory, "*", SearchOption.AllDirectories).Length);
     }
 
@@ -482,18 +451,16 @@ public sealed class NativeEdgeValidationTests
         Assert.Equal(0u, count);
     }
 
-    private static unsafe NativeTargetCandidateProof CreateCandidateProof(ulong imageLength, string imageHash,
-        ulong videoLength, string videoHash, string reason)
+    private static unsafe NativeTargetPairProof CreatePairProof(ulong imageLength, string imageHash,
+        ulong videoLength, string videoHash)
     {
         var image = new NativeTargetWriterOutputV1 { ByteLength = imageLength };
         var video = new NativeTargetWriterOutputV1 { ByteLength = videoLength };
         Convert.FromHexString(imageHash).CopyTo(new Span<byte>(image.Sha256, 32));
         Convert.FromHexString(videoHash).CopyTo(new Span<byte>(video.Sha256, 32));
-        // Synthetic publisher fault injection stays in the test assembly. Production can
-        // acquire this failure-only capability only from the Native candidate query.
-        return (NativeTargetCandidateProof)Activator.CreateInstance(typeof(NativeTargetCandidateProof),
+        return (NativeTargetPairProof)Activator.CreateInstance(typeof(NativeTargetPairProof),
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
-            null, [image, video, reason], null)!;
+            null, [image, video], null)!;
     }
 
     private static byte[] BuildSyntheticJpegWithOrientation(bool bigEndian, ushort type, uint count, uint rawValue)

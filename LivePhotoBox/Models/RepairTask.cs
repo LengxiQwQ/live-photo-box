@@ -261,7 +261,7 @@ namespace LivePhotoBox.Models
                 entry.Status = new LivePhotoRepairService.RepairResult(outcome, "").ProcessStatus;
                 entry.PublishedOutputs = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(result.PublishedOutputs,
                     x => x.Role == (entry.IsImage ? "image" : "video")));
-                entry.ExecutionOutcomeKey = outcome == "warning" ? result.OutcomeKey : outcome;
+                entry.ExecutionOutcomeKey = outcome;
                 entry.Details = LivePhotoRepairService.DescribeResult(result) + System.Environment.NewLine +
                     ResourceService.Format("Repair_PairOutcome", ResourceService.GetString("Repair_Outcome_" + result.OutcomeKey));
             }
@@ -291,9 +291,6 @@ namespace LivePhotoBox.Models
             {
                 if (status == ProcessStatus.Failed || outcome == "failed")
                     return ResourceService.GetString("Repair_Status_Failed");
-                if (status == ProcessStatus.Warning || outcome == "warning" || outcome.StartsWith("isolated", System.StringComparison.Ordinal) ||
-                    System.Linq.Enumerable.Any(entry.PublishedOutputs, x => x.Kind.StartsWith("isolated", System.StringComparison.Ordinal)))
-                    return ResourceService.GetString("Repair_Status_Isolated");
                 if (outcome is "healthy" or "not_needed" or "copied" or "skipped" ||
                     (!entry.NeedsRepair && entry.AnalysisResult?.IssueType == RepairIssueType.Perfect) ||
                     entry?.NeedsRepair == false)
@@ -303,9 +300,6 @@ namespace LivePhotoBox.Models
 
             if (entry?.IsDiagnosisError == true || status == ProcessStatus.Failed)
                 return ResourceService.GetString("Repair_Status_Failed");
-
-            if (status == ProcessStatus.Warning)
-                return ResourceService.GetString("Repair_Status_Isolated");
 
             if (status == ProcessStatus.Success)
             {

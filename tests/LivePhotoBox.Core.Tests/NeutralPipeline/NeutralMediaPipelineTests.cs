@@ -2524,10 +2524,10 @@ public sealed class MediaGeneralityTests
         Assert.NotEqual(RepairIssueType.NonApple,paired.IssueType);
         File.Copy(image,Path.Combine(folder.Path,"duplicate.jpg"));
         var result=await LivePhotoRepairService.RepairImageFileAsync(image,Path.Combine(folder.Path,"out"),false,false,new(),default);
-        // LivePhotoRepairService.cs:194,244 treats ambiguous Apple pairing as a non-publishing warning
-        // ("Pairing is ambiguous; no video selected") rather than healthy/standalone or publishing output.
-        Assert.Equal("warning",result.Status);
-        Assert.Equal("warning_no_output",result.OutcomeKey);
+        // LivePhotoRepairService treats ambiguous Apple pairing without changes as healthy/non-publishing
+        // ("Pairing is ambiguous; no video selected") rather than publishing output.
+        Assert.Equal("healthy",result.Status);
+        Assert.Equal("healthy",result.OutcomeKey);
         Assert.Empty(result.PublishedOutputs);
         Assert.Null(result.Image);
         Assert.Contains("ambiguous",result.Message,StringComparison.OrdinalIgnoreCase);

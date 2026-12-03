@@ -49,11 +49,10 @@ namespace LivePhotoBox.Models
         #region Computed Properties
 
         // 任务失败且有错误详情时返回 true（用于 UI 显示错误图标）
-        public bool HasErrorDetails => Status is (ProcessStatus.Failed or ProcessStatus.Warning) && !string.IsNullOrWhiteSpace(Details);
+        public bool HasErrorDetails => Status == ProcessStatus.Failed && !string.IsNullOrWhiteSpace(Details);
 
-        // 仅绿色计为成功；黄色允许定位实际输出并查看告警详情，但不授权来源后处理。
         public bool IsSuccess => Status == ProcessStatus.Success;
-        public bool HasOutput => Status is ProcessStatus.Success or ProcessStatus.Warning;
+        public bool HasOutput => Status == ProcessStatus.Success;
 
         // 队列中显示的状态文字：失败时只显示"合成失败"（简短、不截断），
         // 完整错误详情在点击后弹出的 TeachingTip 中查看；其余状态沿用原详情文案。

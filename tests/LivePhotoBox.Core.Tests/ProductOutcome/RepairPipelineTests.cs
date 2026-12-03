@@ -143,23 +143,23 @@ public sealed class RepairExpectedResultTests
 public class RepairOutcomeTests
 {
     [Fact]
-    public void NoOutputWarningCannotClaimIsolation()
+    public void FailedRepairWithNoOutputReportsFailedWithoutPublishedOutputs()
     {
-        var result = new LivePhotoRepairService.RepairResult("warning", "Direction not completed")
+        var result = new LivePhotoRepairService.RepairResult("failed", "Direction not completed")
         { Actions = LivePhotoRepairService.ActionResults(new(), 0, 8, false) };
         Assert.Empty(result.PublishedOutputs);
-        Assert.Equal("warning_no_output", result.OutcomeKey);
-        Assert.Equal("not_completed", result.Completion);
+        Assert.Equal("failed", result.OutcomeKey);
+        Assert.Equal("failed", result.Completion);
         Assert.Equal("not_completed", result.Actions.Single(x => x.Action == "video_orientation").State);
         Assert.Equal("video_direction_unverified", result.Actions.Single(x => x.Action == "video_orientation").ReasonCode);
     }
 
     [Theory]
-    [InlineData(0u, "copy", "copied")]
-    [InlineData(2u, "repaired", "success")]
-    public void PublishedPartialAndUnchangedCopyHaveDifferentFacts(uint changed, string kind, string key)
+    [InlineData(0u, "copied", "copy", "copied")]
+    [InlineData(2u, "success", "repaired", "success")]
+    public void PublishedRepairedAndUnchangedCopyHaveDifferentFacts(uint changed, string status, string kind, string key)
     {
-        var result = new LivePhotoRepairService.RepairResult("warning", "video remains incomplete", Path.GetFullPath("opaque-name.jpg"))
+        var result = new LivePhotoRepairService.RepairResult(status, "completed", Path.GetFullPath("opaque-name.jpg"))
         { Actions = LivePhotoRepairService.ActionResults(new(), changed, 8, false) };
         Assert.Equal(kind, Assert.Single(result.PublishedOutputs).Kind);
         Assert.Equal(key, result.OutcomeKey);

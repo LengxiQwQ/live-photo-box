@@ -141,13 +141,12 @@ internal static class ProductOutcomeHistoryStore
 
     private static bool HasValidCommittedOutputs(ProductOperationOutcome value)
     {
-        if (value.Status is not (ProductOperationStatus.Success or ProductOperationStatus.Warning))
+        if (value.Status != ProductOperationStatus.Success)
             return value.CommittedOutputs.Count == 0 || value.CommittedOutputs.All(x => x.Role.StartsWith("Recovered") || x.Role == "OriginalUnconverted");
-        if (value.Status == ProductOperationStatus.Warning && value.Warnings.Count == 0) return false;
         // Validate the schema's terminal shape, without consulting current files or
         // promoting historical paths into current identity/preservation evidence.
         var outputs = value.CommittedOutputs;
-        if (outputs.Count == 0) return value.Status == ProductOperationStatus.Warning;
+        if (outputs.Count == 0) return false;
         bool rolesValid = value.Operation switch
         {
             ProductOperationKind.Split => (outputs.Count == 2 &&

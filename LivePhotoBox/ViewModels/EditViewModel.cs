@@ -1481,20 +1481,9 @@ namespace LivePhotoBox.ViewModels
 
                 LogService.FileOp($"Save copy completed: '{doc.PrimaryPath}' -> '{result.OutputImagePath}'", LogLevel.Info);
 
-                if (result.IsWarning)
-                {
-                    ((IEditExportProgressNotifier)this).NotifyWarning(
-                        string.IsNullOrWhiteSpace(result.Details)
-                            ? ResourceService.GetString("EditPage_ExportCleanupWarning")
-                            : result.Details,
-                        Path.GetDirectoryName(result.OutputImagePath));
-                }
-                else
-                {
-                    CompleteExportProgress(
-                        ResourceService.GetString("EditPage_SaveCopyComplete"),
-                        Path.GetDirectoryName(result.OutputImagePath));
-                }
+                CompleteExportProgress(
+                    ResourceService.GetString("EditPage_SaveCopyComplete"),
+                    Path.GetDirectoryName(result.OutputImagePath));
             }
             catch (Exception ex)
             {

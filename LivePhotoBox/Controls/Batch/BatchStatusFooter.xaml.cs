@@ -97,24 +97,6 @@ namespace LivePhotoBox.Controls.Batch
             set => SetValue(SuccessVisibleProperty, value);
         }
 
-        public static readonly DependencyProperty WarningCountProperty =
-            DependencyProperty.Register(nameof(WarningCount), typeof(int), typeof(BatchStatusFooter), new PropertyMetadata(0));
-
-        public int WarningCount
-        {
-            get => (int)GetValue(WarningCountProperty);
-            set => SetValue(WarningCountProperty, value);
-        }
-
-        public static readonly DependencyProperty WarningVisibleProperty =
-            DependencyProperty.Register(nameof(WarningVisible), typeof(Visibility), typeof(BatchStatusFooter), new PropertyMetadata(Visibility.Collapsed));
-
-        public Visibility WarningVisible
-        {
-            get => (Visibility)GetValue(WarningVisibleProperty);
-            set => SetValue(WarningVisibleProperty, value);
-        }
-
         public static readonly DependencyProperty FailedCountProperty =
             DependencyProperty.Register(nameof(FailedCount), typeof(int), typeof(BatchStatusFooter), new PropertyMetadata(0));
 

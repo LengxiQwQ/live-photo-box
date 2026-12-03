@@ -38,9 +38,6 @@ internal sealed record StructuredTargetWriteReceipt(
     internal string? VideoPath { get; init; }
     internal string? VideoSha256 { get; init; }
     internal long? VideoByteLength { get; init; }
-    internal bool IsIsolatedCandidate { get; init; }
-    internal string? IsolationDirectory { get; init; }
-    internal TargetValidationException? ValidationFailure { get; init; }
 }
 
 internal static class StructuredTargetWriterService
@@ -182,22 +179,16 @@ internal static class StructuredTargetWriterService
         if (target is 7 or 8)
         {
             string videoPath = Path.ChangeExtension(finalPath, target == 7 ? ".MOV" : ".MP4");
-            if (session.CandidateProof is null && !overwriteExisting && File.Exists(videoPath))
+            if (!overwriteExisting && File.Exists(videoPath))
                 return new(null, new IOException("The requested companion target already exists and overwrite was not authorized."));
             if (SourceAliasFailure(videoPath, bundle.PrimaryImage) is { } imageAliasFailure2) return new(null, imageAliasFailure2);
             if (SourceAliasFailure(videoPath, video) is { } videoAliasFailure2) return new(null, videoAliasFailure2);
-            WindowsSplitOutputPublisher.PublicationAttempt pairPublication;
-            if (session.CandidateProof is { } candidate)
-                pairPublication = await WindowsSplitOutputPublisher.TryPublishPairCandidateAsync(finalPath, videoPath,
-                    (stream, ct) => session.CopyMemberToAttemptAsync(0, stream, ct),
-                    (stream, ct) => session.CopyMemberToAttemptAsync(1, stream, ct),
-                    candidate, session.CompleteTransportAttempt, token).ConfigureAwait(false);
-            else if (session.PairProof is { } pairProof)
-                pairPublication = await WindowsSplitOutputPublisher.TryPublishPairTargetAsync(finalPath, videoPath, overwriteExisting,
-                    (stream, ct) => session.CopyMemberToAttemptAsync(0, stream, ct),
-                    (stream, ct) => session.CopyMemberToAttemptAsync(1, stream, ct),
-                    pairProof, session.CompleteTransportAttempt, token).ConfigureAwait(false);
-            else return new(null, new InvalidDataException("Native did not validate the target pair."));
+            if (session.PairProof is not { } pairProof)
+                return new(null, new InvalidDataException("Native did not validate the target pair."));
+            var pairPublication = await WindowsSplitOutputPublisher.TryPublishPairTargetAsync(finalPath, videoPath, overwriteExisting,
+                (stream, ct) => session.CopyMemberToAttemptAsync(0, stream, ct),
+                (stream, ct) => session.CopyMemberToAttemptAsync(1, stream, ct),
+                pairProof, session.CompleteTransportAttempt, token).ConfigureAwait(false);
 
             if (pairPublication.Failure is { } pairFailure)
             {
@@ -669,7 +660,6 @@ internal static class StructuredTargetWriterService
         private NativeTargetWriterOutputV1 _output;
         private NativeTargetWriterOutputV1 _videoOutput;
         internal NativeTargetPairProof? PairProof { get; private set; }
-        internal NativeTargetCandidateProof? CandidateProof { get; private set; }
         private NativeCompoundPrimary? _compound;
         private bool _compoundRetained;
 
@@ -743,28 +733,18 @@ internal static class StructuredTargetWriterService
                 }
                 else if (!TryRequire(NativeMethods.TargetWriterPrepareV2(_operation.Handle, &requestV2, out _plan), "prepare")) return;
                 if (_plan == 0) { Failure = new IOException("Native Writer did not issue a plan."); return; }
-                var stageResult = NativeMethods.TargetWriterStage(_operation.Handle, _plan);
-                if (stageResult != NativeResult.Ok)
-                {
-                    string diagnostic = _context.GetLastError() ?? "Native rejected the complete target content.";
-                    if (stageResult is NativeResult.InvalidArgument or NativeResult.Unsupported)
-                        CandidateProof = NativeTargetCandidateProof.TryObserve(_operation.Handle, _plan, diagnostic);
-                    if (CandidateProof is null) { TryRequire(stageResult, "stage"); return; }
-                }
+                if (!TryRequire(NativeMethods.TargetWriterStage(_operation.Handle, _plan), "stage")) return;
                 var status = new NativeTargetWriterStatusV1
                 { StructSize = (uint)sizeof(NativeTargetWriterStatusV1), Version = 1 };
                 NativeTargetWriterOutputV1* outputs = stackalloc NativeTargetWriterOutputV1[2];
                 for (int i = 0; i < 2; i++) outputs[i] = new NativeTargetWriterOutputV1
                     { StructSize = (uint)sizeof(NativeTargetWriterOutputV1), Version = 1 };
                 uint members = target is 7 or 8 ? 2u : 1u;
-                uint count;
-                var query = CandidateProof is null
-                    ? NativeMethods.TargetWriterGetOutputs(_operation.Handle, _plan, outputs, members, out count, ref status)
-                    : NativeMethods.TargetWriterGetCandidates(_operation.Handle, _plan, outputs, members, out count, ref status);
+                var query = NativeMethods.TargetWriterGetOutputs(_operation.Handle, _plan, outputs, members, out uint count, ref status);
                 if (!TryRequire(query, "query")) return;
                 var output = outputs[0];
-                if (count != members || status.State != (CandidateProof is null ? 2 : 6) || status.OutputCount != members ||
-                    status.FailureCategory != (CandidateProof is null ? 0 : 8) ||
+                if (count != members || status.State != 2 || status.OutputCount != members ||
+                    status.FailureCategory != 0 ||
                     output.StructSize != sizeof(NativeTargetWriterOutputV1) || output.Version != 1 ||
                     output.ArtifactRole != 0 || output.ArtifactIndex != 0 || output.TargetProfile != request.TargetProfile ||
                     output.TargetVersion != request.TargetVersion || output.Generation != status.Generation || output.StageId == 0 ||
@@ -774,12 +754,9 @@ internal static class StructuredTargetWriterService
                 _output = output;
                 if (members == 2)
                 {
-                    if (CandidateProof is null)
-                    {
-                        var pairObservation = NativeTargetPairProof.TryObserve(_operation.Handle, _plan);
-                        if (pairObservation.Failure is { } pairFailure) { Failure = pairFailure; return; }
-                        PairProof = pairObservation.Proof!;
-                    }
+                    var pairObservation = NativeTargetPairProof.TryObserve(_operation.Handle, _plan);
+                    if (pairObservation.Failure is { } pairFailure) { Failure = pairFailure; return; }
+                    PairProof = pairObservation.Proof!;
                     _videoOutput = outputs[1];
                     if (_videoOutput.ArtifactIndex != 1 || _videoOutput.ArtifactRole != 1 ||
                         _videoOutput.Generation != output.Generation || _videoOutput.TargetProfile != target ||
@@ -852,10 +829,7 @@ internal static class StructuredTargetWriterService
         {
             fixed (byte* bytes = buffer)
             {
-                uint read;
-                var result = CandidateProof is null
-                    ? NativeMethods.TargetWriterReadStage(_operation.Handle, _plan, stage, offset, bytes, (uint)buffer.Length, out read)
-                    : NativeMethods.TargetWriterReadCandidate(_operation.Handle, _plan, stage, offset, bytes, (uint)buffer.Length, out read);
+                var result = NativeMethods.TargetWriterReadStage(_operation.Handle, _plan, stage, offset, bytes, (uint)buffer.Length, out uint read);
                 if (!TryRequire(result, "read pair member")) return Failure;
                 if (read != buffer.Length) return new EndOfStreamException("Target pair transport was incomplete.");
             }

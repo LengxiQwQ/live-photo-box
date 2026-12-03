@@ -169,7 +169,6 @@ namespace LivePhotoBox.Models
                     !NeedsRepair)
                 {
                     if (ExecutionStatus is "failed") return ProcessStatus.Failed;
-                    if (ExecutionStatus is "warning") return ProcessStatus.Warning;
                     return ProcessStatus.Success;
                 }
 

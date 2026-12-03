@@ -207,27 +207,8 @@ public sealed class ExistingTargetInputRegressionTests
             new LivePhotoMergeRunOptions { OutputProfile = profile, OutputDirectory = outputDir.RootDirectory }, CancellationToken.None);
         var committed = Assert.Single(outcome.CommittedOutputs);
         Assert.True(File.Exists(committed.Path), outcome.Details);
-        if (name == "三星.heic")
-        {
-            // 三星.heic declares an out-of-range firmware cover timestamp (4.25s vs 2.69s video),
-            // so BestEffort legitimately emits a yellow-light quarantined export rather than green Success.
-            Assert.Equal(ProductOperationStatus.Warning, outcome.Status);
-            Assert.Equal(ProductCompletionKind.CompatibleCompleted, outcome.CompletionKind);
-            Assert.True(outcome.HasUsableOutputs, outcome.Details);
-            Assert.NotEmpty(outcome.Warnings);
-            Assert.NotNull(outcome.IsolationDirectory);
-            string outputPrefix = Path.GetFullPath(outputDir.RootDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            string isolationFull = Path.GetFullPath(outcome.IsolationDirectory!);
-            Assert.StartsWith(outputPrefix, isolationFull, StringComparison.OrdinalIgnoreCase);
-            string isolationPrefix = isolationFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            Assert.StartsWith(isolationPrefix, Path.GetFullPath(committed.Path), StringComparison.OrdinalIgnoreCase);
-        }
-        else
-        {
-            Assert.True(outcome.IsSuccess, outcome.Details);
-            Assert.Equal(ProductCompletionKind.TargetCompleted, outcome.CompletionKind);
-            Assert.Null(outcome.IsolationDirectory);
-        }
+        Assert.True(outcome.IsSuccess, outcome.Details);
+        Assert.Equal(ProductCompletionKind.TargetCompleted, outcome.CompletionKind);
     }
 
     [Theory]

@@ -260,7 +260,7 @@ namespace LivePhotoBox.Cli.Commands
 
             using var batchContext = new RepairBatchContext();
             var results = new List<object>();
-            int succeeded = 0, failed = 0, skipped = 0, warned = 0, planned = 0, copied = 0, healthy = 0, cancelled = 0;
+            int succeeded = 0, failed = 0, skipped = 0, planned = 0, copied = 0, healthy = 0, cancelled = 0;
             bool wasCancelled = ct.IsCancellationRequested;
             foreach (string file in files)
             {
@@ -296,7 +296,6 @@ namespace LivePhotoBox.Cli.Commands
                     case "success": succeeded++; break;
                     case "healthy": healthy++; break;
                     case "failed": failed++; break;
-                    case "warning": warned++; break;
                     case "planned": planned++; break;
                     case "copied": copied++; break;
                     default: skipped++; break;
@@ -304,7 +303,6 @@ namespace LivePhotoBox.Cli.Commands
                 string? color = result.Status switch
                 {
                     "success" or "healthy" => "green",
-                    "warning" => "yellow",
                     "failed" => "red",
                     _ => null
                 };
@@ -315,10 +313,10 @@ namespace LivePhotoBox.Cli.Commands
             }
 
             if (json)
-                Console.WriteLine(JsonSerializer.Serialize(new { succeeded, failed, skipped, warned, planned, copied, healthy, cancelled = wasCancelled || ct.IsCancellationRequested, cancelledCount = cancelled, scanErrors, results }));
+                Console.WriteLine(JsonSerializer.Serialize(new { succeeded, failed, skipped, planned, copied, healthy, cancelled = wasCancelled || ct.IsCancellationRequested, cancelledCount = cancelled, scanErrors, results }));
             else
-                Console.WriteLine($"Repaired: {succeeded}, warning: {warned}, failed: {failed}, skipped: {skipped}, planned: {planned}, copied: {copied}, healthy: {healthy}, cancelled: {cancelled}, scan errors: {scanErrors.Count}");
-            return wasCancelled || ct.IsCancellationRequested ? 130 : failed != 0 || scanErrors.Count != 0 ? 1 : warned != 0 ? 2 : 0;
+                Console.WriteLine($"Repaired: {succeeded}, failed: {failed}, skipped: {skipped}, planned: {planned}, copied: {copied}, healthy: {healthy}, cancelled: {cancelled}, scan errors: {scanErrors.Count}");
+            return wasCancelled || ct.IsCancellationRequested ? 130 : failed != 0 || scanErrors.Count != 0 ? 1 : 0;
         }
     }
 }

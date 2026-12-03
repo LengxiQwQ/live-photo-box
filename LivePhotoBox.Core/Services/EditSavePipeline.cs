@@ -36,7 +36,6 @@ public sealed class EditSaveResult
     public required OutputProfile AppliedProfile { get; init; }
     public long? AppliedKeyPhotoTimestampUs { get; init; }
     public bool VideoReencoded { get; init; }
-    public bool IsWarning { get; init; }
     public string? Details { get; init; }
     internal ProductOperationOutcome? Outcome { get; init; }
 }
@@ -573,7 +572,6 @@ public static class EditSavePipeline
             AppliedProfile = profile,
             AppliedKeyPhotoTimestampUs = keyPhotoTimestampUs,
             VideoReencoded = evaluation.RequiresVideoReencode,
-            IsWarning = outcome.Status == ProductOperationStatus.Warning || !string.IsNullOrEmpty(outcome.IsolationDirectory),
             Details = outcome.Details,
             Outcome = outcome
         };

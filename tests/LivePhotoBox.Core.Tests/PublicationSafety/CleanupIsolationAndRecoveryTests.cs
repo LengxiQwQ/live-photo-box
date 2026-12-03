@@ -47,7 +47,6 @@ public sealed class CleanupCompletionTests
             if (insertForeignFile)
             {
                 Assert.Equal("success", result.Status);
-                Assert.Null(result.IsolationDirectory);
                 Assert.Equal("repaired", Assert.Single(result.PublishedOutputs).Kind);
                 Assert.Contains(result.Image!, LivePhotoRepairService.DescribeResult(result));
                 Assert.Contains(workspaceRoot!, result.Message);
@@ -56,7 +55,6 @@ public sealed class CleanupCompletionTests
             else
             {
                 Assert.Equal("success", result.Status);
-                Assert.Null(result.IsolationDirectory);
                 Assert.False(Directory.Exists(workspaceRoot));
             }
         }
@@ -88,7 +86,6 @@ public sealed class CleanupCompletionTests
             Assert.Equal(ProductOperationStatus.Success, outcome.Status);
             Assert.Equal(ProductCompletionKind.TargetCompleted, outcome.CompletionKind);
             Assert.NotNull(outcome.SourceActionGuard);
-            Assert.Null(outcome.IsolationDirectory);
             Assert.Equal(2, outcome.CommittedOutputs.Count);
             Assert.All(outcome.CommittedOutputs, artifact =>
             {

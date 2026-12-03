@@ -1659,12 +1659,12 @@ namespace LivePhotoBox.ViewModels
         {
             var entries = Tasks.SelectMany(t => t.Entries).ToArray();
             return ResourceService.Format("Repair_ResultSummary", entries.Length,
-                entries.Count(e => e.ExecutionStatus == "success" && !e.PublishedOutputs.Any(x => x.Kind.StartsWith("isolated", StringComparison.Ordinal))),
+                entries.Count(e => e.ExecutionStatus == "success"),
                 entries.Count(e => e.ExecutionStatus == "healthy"),
-                entries.Count(e => e.PublishedOutputs.Any(x => x.Kind == "isolated_repaired")),
-                entries.Count(e => e.ExecutionStatus == "warning" && e.PublishedOutputs.Length == 0),
+                0,
+                0,
                 entries.Count(e => e.PublishedOutputs.Any(x => x.Kind == "copy")),
-                entries.Count(e => e.PublishedOutputs.Any(x => x.Kind == "isolated_copy")),
+                0,
                 entries.Count(e => e.ExecutionStatus == "skipped"),
                 entries.Count(e => e.Status == ProcessStatus.Failed),
                 entries.Count(e => e.ExecutionStatus == null && e.Status != ProcessStatus.Failed));
@@ -1695,7 +1695,7 @@ namespace LivePhotoBox.ViewModels
                     await Task.Run(() => PauseEvent.Wait(token), token);
                     foreach (var entry in task.Entries)
                     {
-                        if (entry.AnalysisResult is not { } prior || entry.ExecutionStatus is "success" or "warning") continue;
+                        if (entry.AnalysisResult is not { } prior || entry.ExecutionStatus == "success") continue;
                         entry.AnalysisResult = await LivePhotoRepairService.SupplementAnalysisAsync(entry.FilePath, prior,
                             RepairQueuePolicy.OptionsFor(options,entry.IsImageRepairDisabled),!allDevices,token);
                         entry.NeedsRepair = entry.AnalysisResult.NeedsRepair;

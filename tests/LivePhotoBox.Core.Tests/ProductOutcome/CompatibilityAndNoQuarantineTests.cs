@@ -124,7 +124,6 @@ public sealed class CompatibilityAndNoQuarantineTests
 
         Assert.Equal(ProductOperationStatus.Success, outcome.Status);
         Assert.True(outcome.IsSuccess, outcome.Details);
-        Assert.Null(outcome.IsolationDirectory);
         Assert.False(Directory.Exists(Path.Combine(outputDir, "Quarantine")));
         string exportedPath = Assert.Single(outcome.CommittedOutputs).Path;
         Assert.Equal(Path.GetFullPath(outputDir), Path.GetFullPath(Path.GetDirectoryName(exportedPath)!), StringComparer.OrdinalIgnoreCase);
@@ -160,7 +159,6 @@ public sealed class CompatibilityAndNoQuarantineTests
 
         Assert.Equal(ProductOperationStatus.Success, outcome.Status);
         Assert.True(outcome.IsSuccess, outcome.Details);
-        Assert.Null(outcome.IsolationDirectory);
         Assert.False(Directory.Exists(Path.Combine(outputDir, "Quarantine")));
         var heicOutput = Assert.Single(outcome.CommittedOutputs, x => x.Path.EndsWith(".heic", StringComparison.OrdinalIgnoreCase));
         Assert.True(File.Exists(heicOutput.Path) && new FileInfo(heicOutput.Path).Length > 0);
@@ -213,7 +211,6 @@ public sealed class CompatibilityAndNoQuarantineTests
 
             Assert.Equal(ProductOperationStatus.Success, outcome.Status);
             Assert.True(outcome.IsSuccess, outcome.Details);
-            Assert.Null(outcome.IsolationDirectory);
             Assert.False(Directory.Exists(Path.Combine(outDir, "Quarantine")));
         }
     }
@@ -253,7 +250,6 @@ public sealed class CompatibilityAndNoQuarantineTests
 
         Assert.Equal(ProductOperationStatus.Success, outcome.Status);
         Assert.True(outcome.IsSuccess, outcome.Details);
-        Assert.Null(outcome.IsolationDirectory);
         Assert.False(Directory.Exists(Path.Combine(outputDir, "Quarantine")));
         string exportedPath = Assert.Single(outcome.CommittedOutputs).Path;
         Assert.Equal(Path.GetFullPath(outputDir), Path.GetFullPath(Path.GetDirectoryName(exportedPath)!), StringComparer.OrdinalIgnoreCase);

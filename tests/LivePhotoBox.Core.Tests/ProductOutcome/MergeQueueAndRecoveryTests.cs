@@ -158,14 +158,11 @@ public sealed class P8MergeQueueTests
             Assert.Equal(new[] { output }, Directory.GetFiles(workspace.RootDirectory, "*", SearchOption.AllDirectories));
         else
         {
-            Assert.Equal(ProductCompletionKind.RecoveredMedia, result.CompletionKind);
-            Assert.Equal(2, result.CommittedOutputs.Count);
+            Assert.Equal(ProductOperationStatus.Failed, result.Status);
+            Assert.Equal(ProductCompletionKind.NoOutput, result.CompletionKind);
+            Assert.Empty(result.CommittedOutputs);
             Assert.Null(result.SourceActionGuard);
-            Assert.NotNull(result.IsolationDirectory);
-            Assert.All(result.CommittedOutputs, artifact =>
-                Assert.StartsWith(Path.GetFullPath(result.IsolationDirectory!) + Path.DirectorySeparatorChar,
-                    Path.GetFullPath(artifact.Path), StringComparison.OrdinalIgnoreCase));
-            Assert.Equal(3,Directory.GetFiles(workspace.RootDirectory,"*",SearchOption.AllDirectories).Length);
+            Assert.Equal(new[] { output }, Directory.GetFiles(workspace.RootDirectory, "*", SearchOption.AllDirectories));
         }
     }
 
@@ -264,7 +261,7 @@ public sealed class PhoneMediaRecoveryTests
             (task, outcome, count) => { outcomes.Add(task.Index, outcome); counts.Add(count); });
         Assert.Equal(ProductCompletionKind.NoOutput, outcomes[1].CompletionKind);
         Assert.Empty(outcomes[1].CommittedOutputs);
-        Assert.Contains(outcomes[2].CompletionKind!.Value, new[] { ProductCompletionKind.TargetCompleted, ProductCompletionKind.CompatibleCompleted });
+        Assert.Equal(ProductCompletionKind.TargetCompleted, outcomes[2].CompletionKind);
         Assert.Contains(outcomes[2].CommittedOutputs, x => x.Role == "TargetLivePhoto");
         Assert.Equal(new[] { 1, 2 }, counts);
         Assert.Equal(before, SHA256.HashData(File.ReadAllBytes(good)));
@@ -298,7 +295,6 @@ public sealed class PhoneMediaRecoveryTests
         Assert.Equal(ProductCompletionKind.NoOutput, result.CompletionKind);
         Assert.Empty(result.CommittedOutputs);
         Assert.Null(result.SourceActionGuard);
-        Assert.Null(result.IsolationDirectory);
         for (int i = 0; i < 2; i++) Assert.Equal(before[i], SHA256.HashData(File.ReadAllBytes(new[] { image, video }[i])));
     }
 

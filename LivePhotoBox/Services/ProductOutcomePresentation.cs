@@ -8,8 +8,6 @@ namespace LivePhotoBox.Services;
 // Presentation only. Historical execution diagnostics never authorize a writer.
 internal static class ProductOutcomePresentation
 {
-    internal static string WarningSummary(int count) => count > 0 ? " · " + ResourceService.Format("ProductWarning_Count", count) : string.Empty;
-
     internal static string Status(ProductOperationOutcome outcome)
     {
         string status = outcome.CompletionKind is ProductCompletionKind.RecoveredMedia or ProductCompletionKind.OriginalSaved or ProductCompletionKind.NoOutput

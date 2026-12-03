@@ -1014,7 +1014,7 @@ namespace LivePhotoBox.Cli.Commands
                     ((CliMergeTask)task).Outcome = outcome;
                     bool success = outcome.IsSuccess;
                     string details = outcome.Details;
-                    task.Status = outcome.Status == ProductOperationStatus.Cancelled ? ProcessStatus.Cancelled : outcome.Status == ProductOperationStatus.Warning ? ProcessStatus.Warning : success ? ProcessStatus.Success : ProcessStatus.Failed;
+                    task.Status = outcome.Status == ProductOperationStatus.Cancelled ? ProcessStatus.Cancelled : success ? ProcessStatus.Success : ProcessStatus.Failed;
                     task.Details = outcome.Details;
                     var entry = json ? jsonFiles[task.Index - 1] : null;
                     if (entry != null) { entry.Outcome = outcome; entry.Output = CommittedPath(outcome); entry.HistoryWarning = outcome.HistoryWarning; entry.NotCarried = outcome.NotCarried; }
@@ -1024,12 +1024,7 @@ namespace LivePhotoBox.Cli.Commands
                         if (entry != null) { entry.Status = "cancelled"; entry.Reason = details; }
                         return;
                     }
-                    if (outcome.Status == ProductOperationStatus.Warning)
-                    {
-                        if (entry != null) { entry.Status = "warning"; entry.Reason = details; }
-                        if (!json) CliConsole.WriteLine($"[{completed}/{tasks.Count}] WARNING  {Path.GetFileName(task.ImagePath)}  ({details})", CliConsole.Notice);
-                    }
-                    else if (success)
+                    if (success)
                     {
                         Interlocked.Increment(ref ok);
                         if (entry != null) entry.Status = "merged";
@@ -1124,11 +1119,10 @@ namespace LivePhotoBox.Cli.Commands
                 Console.Write(" FAIL, ");
                 CliConsole.Write(tasks.Count.ToString(), CliConsole.Highlight);
                 Console.WriteLine(" total");
-                Console.WriteLine($"{tasks.Count(t => t.Status == ProcessStatus.Warning)} exports completed with compatibility notes.");
                 if (afterFailed > 0) CliConsole.WriteErrorLine($"Source post-processing failed for {afterFailed} pair(s); converted outputs are retained.");
                 if (afterCancelled) CliConsole.WriteErrorLine("Source post-processing cancelled; converted outputs are retained.");
             }
-            return afterCancelled ? 130 : (fail > 0 || afterFailed > 0 || hasScanErrors) ? 1 : tasks.Any(t => t.Status == ProcessStatus.Warning) ? 2 : 0;
+            return afterCancelled ? 130 : (fail > 0 || afterFailed > 0 || hasScanErrors) ? 1 : 0;
         }
 
         internal sealed class SourceActionFile
@@ -1219,8 +1213,7 @@ namespace LivePhotoBox.Cli.Commands
                 targetSupport = "experimental-device-acceptance-pending",
                 input,
                 output,
-                status = afterCancelled || scanStatus == "cancelled" ? "cancelled" : (scanStatus == "failed" || failed > 0 || afterFailed > 0 || (scanDiagnostics != null && scanDiagnostics.Any(d => d.Severity == ScanDiagnosticSeverity.Error))) ? "failed" : files.Any(f => f.Status == "warning") ? "warning" : "completed",
-                warnings = files.Count(f => f.Status == "warning"),
+                status = afterCancelled || scanStatus == "cancelled" ? "cancelled" : (scanStatus == "failed" || failed > 0 || afterFailed > 0 || (scanDiagnostics != null && scanDiagnostics.Any(d => d.Severity == ScanDiagnosticSeverity.Error))) ? "failed" : "completed",
                 scanned,
                 merged,
                 failed,
@@ -1257,7 +1250,7 @@ namespace LivePhotoBox.Cli.Commands
             public string Output { get; set; } = "";
             public SourceActionResult? AfterAction { get; set; }
             public ProductOperationOutcome? Outcome { get; set; }
-            public string Color => Outcome?.Status == ProductOperationStatus.Cancelled ? "neutral" : Status is "merged" or "split" ? "green" : Status == "warning" ? "yellow" : Status is "failed" or "unsupported" ? "red" : "neutral";
+            public string Color => Outcome?.Status == ProductOperationStatus.Cancelled ? "neutral" : Status is "merged" or "split" ? "green" : Status is "failed" or "unsupported" ? "red" : "neutral";
             public string? HistoryWarning { get; set; }
             public IReadOnlyList<NotCarriedItem> NotCarried { get; set; } = [];
             public ProductCapabilityAssessment? Capability { get; set; }
@@ -1267,8 +1260,8 @@ namespace LivePhotoBox.Cli.Commands
         private static string CommittedPath(ProductOperationOutcome outcome) => outcome.HasUsableOutputs ? outcome.CommittedOutputs.FirstOrDefault()?.Path ?? "" : "";
         internal static object ProjectSingleOutcome(string image, string video, ProductOperationOutcome outcome, ProductCapabilityAssessment? capability = null, object? afterAction = null) =>
             new { command = "merge", mode = "single", targetSupport = "experimental-device-acceptance-pending", image, video, output = CommittedPath(outcome), status = OutcomeStatus(outcome),
-                color = outcome.Status == ProductOperationStatus.Cancelled ? "neutral" : outcome.IsSuccess ? "green" : outcome.Status == ProductOperationStatus.Warning ? "yellow" : "red",
-                isolationDirectory = outcome.IsolationDirectory, warnings = outcome.Warnings, reason = outcome.IsSuccess ? "" : outcome.Details, outcome, notCarried = outcome.NotCarried, capability, afterAction, historyWarning = outcome.HistoryWarning };
+                color = outcome.Status == ProductOperationStatus.Cancelled ? "neutral" : outcome.IsSuccess ? "green" : "red",
+                warnings = outcome.Warnings, reason = outcome.IsSuccess ? "" : outcome.Details, outcome, notCarried = outcome.NotCarried, capability, afterAction, historyWarning = outcome.HistoryWarning };
 
         private static void PrintOutcome(ProductOperationOutcome outcome)
         {
@@ -1347,7 +1340,7 @@ namespace LivePhotoBox.Cli.Commands
                     entry.Outcome = outcome; entry.Status = OutcomeStatus(outcome); entry.Output = CommittedPath(outcome);
                     entry.Reason = outcome.IsSuccess ? "" : outcome.Details; entry.HistoryWarning = outcome.HistoryWarning; entry.NotCarried = outcome.NotCarried;
                     if (outcome.Status == ProductOperationStatus.Cancelled) { Interlocked.Exchange(ref cancelledOutcome, 1); return; }
-                    if (outcome.IsSuccess) Interlocked.Increment(ref ok); else if (outcome.Status != ProductOperationStatus.Warning) Interlocked.Increment(ref fail);
+                    if (outcome.IsSuccess) Interlocked.Increment(ref ok); else Interlocked.Increment(ref fail);
                     int count = Interlocked.Increment(ref completed);
                     if (!json) { Console.WriteLine($"[{count}/{combos.Count}] {entry.Status}  {c.Label}  {entry.Reason}"); PrintOutcome(outcome); }
                 }
@@ -1363,11 +1356,10 @@ namespace LivePhotoBox.Cli.Commands
             bool cancelled = false;
             try { await Task.WhenAll(tasks); } catch (OperationCanceledException) { cancelled = true; }
             cancelled |= cancelledOutcome != 0;
-            int warnings = entries.Count(e => e.Status == "warning");
             if (json) PrintJson(new { command = "merge", mode = "all-variants", targetSupport = "experimental-device-acceptance-pending", output = variantsDir,
-                status = cancelled ? "cancelled" : "completed", scanned = combos.Count, merged = ok, failed = fail, warnings, files = entries });
-            else Console.WriteLine($"{(cancelled ? "Cancelled" : "Done")}: {ok} SUCCESS, {warnings} WARNING, {fail} FAIL, {combos.Count} total");
-            return cancelled ? 130 : fail > 0 ? 1 : warnings > 0 ? 2 : 0;
+                status = cancelled ? "cancelled" : "completed", scanned = combos.Count, merged = ok, failed = fail, files = entries });
+            else Console.WriteLine($"{(cancelled ? "Cancelled" : "Done")}: {ok} SUCCESS, {fail} FAIL, {combos.Count} total");
+            return cancelled ? 130 : fail > 0 ? 1 : 0;
         }
 
         private static StructuredMergeOptions ApplyTargetVersion(StructuredMergeOptions options, string? version) =>

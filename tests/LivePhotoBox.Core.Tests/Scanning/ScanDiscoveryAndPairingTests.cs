@@ -315,18 +315,18 @@ namespace LivePhotoBox.Core.Tests.Media
 
         [Fact]
         [Trait("Category","RealSamples")]
-        public async Task CompositionRerun_AvoidsOccupiedIsolationOutput_WithoutOverwriting()
+        public async Task CompositionRerun_AvoidsOccupiedOutput_WithoutOverwriting()
         {
             using var ws=new TestFixtureWorkspace();
             var options=new LivePhotoMergeRunOptions { OutputDirectory=Path.Combine(ws.RootDirectory,"out"), KeyPhotoTimestampUs=10_000_000,
                 OutputProfile=OutputProfile.Create(TargetProtocol.GoogleMotionPhotoV2,OutputMediaFormat.JpegMp4) };
             string image=TestSampleResolver.ResolveSample("oppo.jpg"),video=TestSampleResolver.ResolveSample("vivo双文件.mp4");
             var first=await LivePhotoMergeRunnerService.ProcessSinglePairWithOutcomeAsync(image,video,"chosen",1,options,default);
-            Assert.Equal(ProductOperationStatus.Warning,first.Status);
+            Assert.Equal(ProductOperationStatus.Success,first.Status);
             var before=Assert.Single(first.CommittedOutputs);
             var digest=System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(before.Path));
             var second=await LivePhotoMergeRunnerService.ProcessSinglePairWithOutcomeAsync(image,video,"chosen",1,options,default);
-            Assert.Equal(ProductOperationStatus.Warning,second.Status);
+            Assert.Equal(ProductOperationStatus.Success,second.Status);
             Assert.NotEqual(before.Path,Assert.Single(second.CommittedOutputs).Path);
             Assert.Equal(digest,System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(before.Path)));
         }

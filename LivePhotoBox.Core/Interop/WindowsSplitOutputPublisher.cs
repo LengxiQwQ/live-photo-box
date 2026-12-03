@@ -55,28 +55,7 @@ internal sealed record SplitPublicationTraceEvent(
 /// </summary>
 internal static partial class WindowsSplitOutputPublisher
 {
-    internal sealed record PublicationAttempt(PublishedOwnedFile? Receipt, Exception? Failure)
-    {
-        internal bool IsIsolatedCandidate { get; init; }
-        internal string? IsolationDirectory { get; init; }
-        internal string? CompanionIsolatedPath { get; init; }
-    }
-
-    internal static string AllocateCandidatePath(string directory, string fileName)
-    {
-        string fullDir = Path.GetFullPath(directory);
-        if (!Directory.Exists(fullDir)) Directory.CreateDirectory(fullDir);
-        string target = Path.Combine(fullDir, fileName);
-        if (!File.Exists(target)) return target;
-        string stem = Path.GetFileNameWithoutExtension(fileName);
-        string ext = Path.GetExtension(fileName);
-        for (int i = 1; i < 10000; i++)
-        {
-            string candidate = Path.Combine(fullDir, $"{stem} ({i}){ext}");
-            if (!File.Exists(candidate)) return candidate;
-        }
-        return Path.Combine(fullDir, $"{stem}-{Guid.NewGuid():N}{ext}");
-    }
+    internal sealed record PublicationAttempt(PublishedOwnedFile? Receipt, Exception? Failure);
     private const int BufferSize = 128 * 1024;
     private const int FileRenameInfoClass = 3;
     private const int FileDispositionInfoClass = 4;
@@ -169,30 +148,21 @@ internal static partial class WindowsSplitOutputPublisher
 
     internal static Task<PublicationAttempt> TryPublishPairTargetAsync(string imagePath, string videoPath, bool overwrite,
         Func<Stream, CancellationToken, Task<Exception?>> writeImage, Func<Stream, CancellationToken, Task<Exception?>> writeVideo,
-        NativeTargetPairProof expected, Func<Exception?> completeTransport, CancellationToken token,
-        string? isolationDirectory = null)
+        NativeTargetPairProof expected, Func<Exception?> completeTransport, CancellationToken token)
         => TryPublishPairCoreAsync(imagePath, videoPath, overwrite, writeImage, writeVideo,
             (image, video, ct) => DualFileTargetValidator.ValidationFailure(image, video, expected, ct),
-            completeTransport, token, isolationDirectory);
-
-    internal static Task<PublicationAttempt> TryPublishPairCandidateAsync(string imagePath, string videoPath,
-        Func<Stream, CancellationToken, Task<Exception?>> writeImage, Func<Stream, CancellationToken, Task<Exception?>> writeVideo,
-        NativeTargetCandidateProof candidate, Func<Exception?> completeTransport, CancellationToken token,
-        string? isolationDirectory = null)
-        => TryPublishPairCoreAsync(imagePath, videoPath, false, writeImage, writeVideo,
-            candidate.ValidationFailure, completeTransport, token, isolationDirectory);
+            completeTransport, token);
 
     private static async Task<PublicationAttempt> TryPublishPairCoreAsync(string imagePath, string videoPath, bool overwrite,
         Func<Stream, CancellationToken, Task<Exception?>> writeImage, Func<Stream, CancellationToken, Task<Exception?>> writeVideo,
         Func<TargetPublicationStage, TargetPublicationStage, CancellationToken, Exception?> validate,
-        Func<Exception?> completeTransport, CancellationToken token, string? isolationDirectory)
+        Func<Exception?> completeTransport, CancellationToken token)
     {
         using var transaction = new SplitOutputPublicationTransaction(imagePath, videoPath, overwrite, TestHook.Value);
         try
         {
             if (await transaction.PreparePairTargetAsync(writeImage, writeVideo, validate, token).ConfigureAwait(false) is { } preparationFailure)
             {
-                // 目标校验不通过时先清理/回收 Native 暂存句柄再回滚并报错，不再把不合规候选写入 Quarantine 隔离目录。
                 try { _ = completeTransport(); } catch { }
                 return await Failed(preparationFailure).ConfigureAwait(false);
             }
@@ -234,11 +204,10 @@ internal static partial class WindowsSplitOutputPublisher
     }
 
     internal static Task<PublicationAttempt> TryPublishTargetAsync(string finalPath, bool overwriteExisting,
-        Func<Stream,CancellationToken,Task<Exception?>> writeStageAsync, TargetValidationExpectations expectations, CancellationToken token,
-        string? isolationDirectory = null)
+        Func<Stream,CancellationToken,Task<Exception?>> writeStageAsync, TargetValidationExpectations expectations, CancellationToken token)
         => TryPublishSingleCoreAsync(finalPath,overwriteExisting,writeStageAsync,
             (stage,cancellation)=>Task.FromResult(NativeTargetValidator.TryValidateStage(stage,expectations,cancellation).Failure),
-            TestHook.Value,token, isolationDirectory);
+            TestHook.Value,token);
 
     private static async Task<PublishedOwnedFile> PublishSingleCoreAsync(
         string finalPath,
@@ -259,8 +228,7 @@ internal static partial class WindowsSplitOutputPublisher
     private static async Task<PublicationAttempt> TryPublishSingleCoreAsync(
         string finalPath, bool overwriteExisting, Func<Stream,CancellationToken,Task<Exception?>> writeStageAsync,
         Func<TargetPublicationStage,CancellationToken,Task<Exception?>>? validateStageAsync,
-        Func<SplitPublicationTraceEvent,CancellationToken,Task>? testHook, CancellationToken token,
-        string? isolationDirectory = null)
+        Func<SplitPublicationTraceEvent,CancellationToken,Task>? testHook, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(writeStageAsync);
         using var transaction = new SplitOutputPublicationTransaction(
@@ -271,10 +239,7 @@ internal static partial class WindowsSplitOutputPublisher
         try
         {
             if (await transaction.PrepareSingleAsync(writeStageAsync, validateStageAsync, token).ConfigureAwait(false) is { } refusal)
-            {
-                // 目标校验不通过时直接回滚并报错，不再把不合规候选写入 Quarantine 隔离目录。
                 return await Failed(refusal).ConfigureAwait(false);
-            }
             if(await transaction.CommitAsync(token).ConfigureAwait(false) is { } commitFailure)return await Failed(commitFailure).ConfigureAwait(false);
             return new(transaction.SingleReceipt!,null);
         }
@@ -589,81 +554,6 @@ internal static partial class WindowsSplitOutputPublisher
             }
             finally { foreach (var seal in seals) seal.Dispose(); }
         }
-
-        public Task<Exception?> CommitIsolatedAsync(string path, CancellationToken token)
-            => CommitIsolatedCoreAsync([path], token);
-
-        public Task<Exception?> CommitPairIsolatedAsync(string image, string video, CancellationToken token)
-            => CommitIsolatedCoreAsync([image, video], token);
-
-        private async Task<Exception?> CommitIsolatedCoreAsync(string[] paths, CancellationToken token)
-        {
-            if (_slots.Count != paths.Length || _slots.Any(slot => slot.Stage?.Sha256 is null))
-                return new IOException("Isolation requires all complete sealed stages.");
-            foreach (var slot in _slots)
-                if (OwnedFileMismatch(slot.Stage!, slot.Stage!.Length, slot.Stage.Sha256!, token) is { } sealFailure)
-                    return sealFailure;
-            if (OutputDirectoryAttempt.Ensure(Path.GetDirectoryName(Path.GetFullPath(paths[0]))!) is { } directoryFailure)
-                return directoryFailure;
-
-            // Isolated failure-artifact publication uses the same journal, rollback and exact-object
-            // commit barriers as normal output. Its stages must live beside its own journal for crash recovery.
-            using var isolated = new SplitOutputPublicationTransaction(paths, false, _testHook);
-            try
-            {
-                Exception? preparation = paths.Length == 1
-                    ? await isolated.PrepareSingleAsync((stream, ct) => CopyHeldCandidateAsync(0, stream, ct),
-                        (stage, ct) => Task.FromResult(CopySealFailure(0, stage, ct)), token).ConfigureAwait(false)
-                    : await isolated.PreparePairTargetAsync(
-                        (stream, ct) => CopyHeldCandidateAsync(0, stream, ct),
-                        (stream, ct) => CopyHeldCandidateAsync(1, stream, ct),
-                        (image, video, ct) => CopySealFailure(0, image, ct) ?? CopySealFailure(1, video, ct), token).ConfigureAwait(false);
-                if (preparation is not null) return Failed(preparation);
-                // No failure-prone source-stage cleanup may occur after final publication.
-                foreach (var slot in _slots)
-                    if (RetireOwnedFile(slot.Stage!, "isolated source stage") is { } retirementFailure)
-                        return Failed(retirementFailure);
-                if (await isolated.CommitAsync(token).ConfigureAwait(false) is { } commitFailure)
-                    return Failed(commitFailure);
-                var first = isolated._slots[0];
-                SingleReceipt = new PublishedOwnedFile(first.FinalPath, first.FinalIdentity!, first.FinalLength!.Value, first.FinalSha256!);
-                _committed = true;
-                return null;
-            }
-            catch (Exception failure) { return Failed(failure); }
-
-            Exception Failed(Exception failure)
-            {
-                var rollback = isolated.Rollback();
-                return rollback is null ? failure : new AggregateException("Isolation rollback failed.", failure, rollback);
-            }
-        }
-
-        private Exception? CopySealFailure(int index, TargetPublicationStage copy, CancellationToken token)
-        {
-            if (token.IsCancellationRequested) return new OperationCanceledException(token);
-            var original = _slots[index].Stage!;
-            return copy.ByteLength == original.Length && copy.Sha256 == original.Sha256
-                ? null : new TargetTransportMismatchException("Isolation copy differs from the sealed candidate.");
-        }
-
-        private Task<Exception?> CopyHeldCandidateAsync(int index, Stream destination, CancellationToken token)
-            => Task.Run<Exception?>(() =>
-            {
-                var stage = _slots[index].Stage!;
-                byte[] buffer = new byte[BufferSize];
-                for (long offset = 0; offset < stage.Length;)
-                {
-                    if (token.IsCancellationRequested) return new OperationCanceledException(token);
-                    int count = (int)Math.Min(buffer.Length, stage.Length - offset);
-                    int read = RandomAccess.Read(stage.Handle, buffer.AsSpan(0, count), offset);
-                    if (read == 0) return new EndOfStreamException("Sealed candidate copy was incomplete.");
-                    if (TransactionStreamWriteAttempt.Write(destination, buffer.AsSpan(0, read), token, offset) is { } failure)
-                        return failure;
-                    offset += read;
-                }
-                return null;
-            }, CancellationToken.None);
 
         public async Task<Exception?> CommitAsync(CancellationToken token)
         {

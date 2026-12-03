@@ -163,7 +163,6 @@ namespace LivePhotoBox.ViewModels
         public int PendingCount => Tasks.Count(t => t.Status == ProcessStatus.Pending);
         public int ProcessingCount => Tasks.Count(t => t.Status == ProcessStatus.Processing);
         public int SuccessCount => Tasks.Count(t => t.Status == ProcessStatus.Success);
-        public int WarningCount => Tasks.Count(t => t.Status == ProcessStatus.Warning);
         public int FailedCount => Tasks.Count(t => t.Status == ProcessStatus.Failed);
         // 已取消 = 尚未开始即被取消（Cancelled 状态）+ 处理中被打断被取消（IsCancelled 标记，
         // 保留 Processing 状态显示、颜色中性）。
@@ -243,7 +242,7 @@ namespace LivePhotoBox.ViewModels
                 if (_splitStoppedByUser)
                     return ResourceService.GetString("Status_StoppedSimple");
                 if (_splitDone && Progress >= 100)
-                    return ResourceService.GetString("Status_DoneSimple") + ProductOutcomePresentation.WarningSummary(WarningCount);
+                    return ResourceService.GetString("Status_DoneSimple");
                 // Idle / Ready — 使用 SetStatus 设置的文字
                 return Status;
             }
@@ -253,7 +252,6 @@ namespace LivePhotoBox.ViewModels
 
         public Visibility FooterTotalVisible => TotalCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         public Visibility FooterSuccessVisible => SuccessCount > 0 ? Visibility.Visible : Visibility.Collapsed;
-        public Visibility FooterWarningVisible => WarningCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         public Visibility FooterFailedVisible => FailedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         public Visibility FooterUnprocessedVisible => (!_splitStoppedByUser && PendingCount > 0) ? Visibility.Visible : Visibility.Collapsed;
         public Visibility FooterCancelledVisible => (_splitStoppedByUser && CancelledCount > 0) ? Visibility.Visible : Visibility.Collapsed;
@@ -264,7 +262,6 @@ namespace LivePhotoBox.ViewModels
             OnPropertyChanged(nameof(ProcessingCount));
             OnPropertyChanged(nameof(SuccessCount));
             OnPropertyChanged(nameof(FailedCount));
-            OnPropertyChanged(nameof(WarningCount));
             OnPropertyChanged(nameof(CancelledCount));
             OnPropertyChanged(nameof(ActiveTaskCountText));
             OnPropertyChanged(nameof(ElapsedTimeText));
@@ -275,7 +272,6 @@ namespace LivePhotoBox.ViewModels
             OnPropertyChanged(nameof(FooterTotalVisible));
             OnPropertyChanged(nameof(FooterSuccessVisible));
             OnPropertyChanged(nameof(FooterFailedVisible));
-            OnPropertyChanged(nameof(FooterWarningVisible));
             OnPropertyChanged(nameof(FooterUnprocessedVisible));
             OnPropertyChanged(nameof(FooterCancelledVisible));
         }
@@ -382,18 +378,7 @@ namespace LivePhotoBox.ViewModels
         [ObservableProperty]
         private ProcessStatus? _filterStatus;
 
-        // 仅筛选需确认与失败的问题项
-        [ObservableProperty]
-        private bool _filterIssuesOnly;
-
-        partial void OnFilterIssuesOnlyChanged(bool value)
-        {
-            if (value) _filterStatus = null;
-            RefreshTaskView();
-            OnPropertyChanged(nameof(FilterStatus));
-        }
-
-        // 批次完成时是否存在需确认或失败项
+        // 批次完成时是否存在失败项
         [ObservableProperty]
         private bool _hasProblematicItems;
 
@@ -404,21 +389,12 @@ namespace LivePhotoBox.ViewModels
         public void ViewProblematicItems()
         {
             SearchFilterText = string.Empty;
-            FilterStatus = null;
-            FilterIssuesOnly = true;
+            FilterStatus = ProcessStatus.Failed;
         }
 
         partial void OnSearchFilterTextChanged(string value) => RefreshTaskView();
         partial void OnSortIndexChanged(int value) => RefreshTaskView();
-        partial void OnFilterStatusChanged(ProcessStatus? value)
-        {
-            if (value.HasValue)
-            {
-                _filterIssuesOnly = false;
-                OnPropertyChanged(nameof(FilterIssuesOnly));
-            }
-            RefreshTaskView();
-        }
+        partial void OnFilterStatusChanged(ProcessStatus? value) => RefreshTaskView();
 
         public BulkObservableCollection<SplitTask> DisplayTasks { get; } = [];
 
@@ -462,9 +438,7 @@ namespace LivePhotoBox.ViewModels
                     t.SourceFileName.Contains(s, StringComparison.OrdinalIgnoreCase));
             }
 
-            if (FilterIssuesOnly)
-                query = query.Where(t => t.Status is ProcessStatus.Warning or ProcessStatus.Failed);
-            else if (FilterStatus.HasValue)
+            if (FilterStatus.HasValue)
                 query = query.Where(t => t.Status == FilterStatus.Value);
 
             query = !sort ? query : SortIndex switch
@@ -967,14 +941,14 @@ namespace LivePhotoBox.ViewModels
                     int failed = Tasks.Count(t => t.Status == ProcessStatus.Failed);
                     double elapsed = _stopwatch.Elapsed.TotalSeconds;
 
-                    SetStatus("Status_SplitCompletedSummaryWithWarnings", total, elapsed, succeeded, failed, WarningCount);
+                    SetStatus("Status_SplitCompletedSummary", total, elapsed, succeeded, failed);
                     LogService.Split($"Split completed: {succeeded} succeeded, {failed} failed in {elapsed:F1}s");
 
                     // 批量处理完成 → 弹系统通知（便携/注册失败渠道静默跳过）
                     NotificationService.ShowBatchCompleted(
                         ResourceService.GetString("Notif_Feature_Split"), succeeded, failed, elapsed, OutputDirectory);
                 }
-                HasProblematicItems = Tasks.Any(t => t.Status is ProcessStatus.Warning or ProcessStatus.Failed);
+                HasProblematicItems = Tasks.Any(t => t.Status == ProcessStatus.Failed);
                 OnPropertyChanged(nameof(ProblematicItemsActionVisible));
             }
             OnPropertyChanged(nameof(ActionBtnText));
@@ -1005,10 +979,8 @@ namespace LivePhotoBox.ViewModels
             ResetScanResults();
             ThumbnailService.ClearCache();
             _filterStatus = null;
-            _filterIssuesOnly = false;
             _hasProblematicItems = false;
             OnPropertyChanged(nameof(FilterStatus));
-            OnPropertyChanged(nameof(FilterIssuesOnly));
             OnPropertyChanged(nameof(HasProblematicItems));
             OnPropertyChanged(nameof(ProblematicItemsActionVisible));
             SetStatus("SplitPage_Status_Cleared");
@@ -1140,7 +1112,7 @@ namespace LivePhotoBox.ViewModels
             var targetProtocol = MatchProtocolType;
             var discoveryMode = DiscoveryScanMode.SplitOnly;
             var retainedFiles = replace ? Array.Empty<string>() : LivePhotoScanSupport.RetainSelections(
-                (_lastScanScope?.ExplicitFiles ?? Array.Empty<string>()).Concat(oldTasks.Where(t => t.Status is not (ProcessStatus.Success or ProcessStatus.Warning))
+                (_lastScanScope?.ExplicitFiles ?? Array.Empty<string>()).Concat(oldTasks.Where(t => t.Status != ProcessStatus.Success)
                     .SelectMany(t => new[] {t.SourcePath,t.SecondaryPath}).Where(p=>p!=null).Select(p=>p!))
                     .Concat(ScanDiagnostics.Where(d=>d.IsImage||d.IsVideo).SelectMany(d=>d.RelatedPaths.Prepend(d.PrimaryPath)))).ToArray();
             var options = new MergeScanOptions
@@ -1186,7 +1158,7 @@ namespace LivePhotoBox.ViewModels
                     foreach (var item in selected.Where(i => targetProtocol != null && MapNativeProtocol(i.Protocol) != targetProtocol.Value))
                         diagnostics.Add(LivePhotoScanSupport.Info(item.FilePath, "ProtocolFiltered", "This source protocol is not selected."));
                     selected.RemoveAll(i => targetProtocol != null && MapNativeProtocol(i.Protocol) != targetProtocol.Value);
-                    var updated = replace ? new List<SplitTask>() : oldTasks.Where(t => t.Status is ProcessStatus.Success or ProcessStatus.Warning).ToList();
+                    var updated = replace ? new List<SplitTask>() : oldTasks.Where(t => t.Status == ProcessStatus.Success).ToList();
                     var includedPaths = updated.Select(t => t.SourcePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
                     foreach (var item in selected)
                     {
@@ -1358,7 +1330,7 @@ namespace LivePhotoBox.ViewModels
                 var stack = new StackPanel { Spacing = 12 };
                 stack.Children.Add(new TextBlock
                 {
-                    Text = ResourceService.Format("Msg_SplitCompletedSummary", total, succeeded, failed) + ProductOutcomePresentation.WarningSummary(WarningCount),
+                    Text = ResourceService.Format("Msg_SplitCompletedSummary", total, succeeded, failed),
                     FontSize = 16,
                     TextWrapping = TextWrapping.Wrap
                 });
@@ -1390,12 +1362,12 @@ namespace LivePhotoBox.ViewModels
                 int total = Tasks.Count;
                 int succeeded = Tasks.Count(t => t.Status == ProcessStatus.Success);
                 int failed = Tasks.Count(t => t.Status == ProcessStatus.Failed);
-                int unprocessed = total - succeeded - failed - WarningCount;
+                int unprocessed = total - succeeded - failed;
 
                 var stack = new StackPanel { Spacing = 12 };
                 stack.Children.Add(new TextBlock
                 {
-                    Text = ResourceService.Format("Msg_SplitCancelledSummary", total, succeeded, failed, unprocessed) + ProductOutcomePresentation.WarningSummary(WarningCount),
+                    Text = ResourceService.Format("Msg_SplitCancelledSummary", total, succeeded, failed, unprocessed),
                     FontSize = 16,
                     TextWrapping = TextWrapping.Wrap
                 });
@@ -1636,7 +1608,7 @@ namespace LivePhotoBox.ViewModels
                 int total = Tasks.Count;
                 int succeeded = Tasks.Count(t => t.Status == ProcessStatus.Success);
                 int failed = Tasks.Count(t => t.Status == ProcessStatus.Failed);
-                int unprocessed = total - succeeded - failed - WarningCount;
+                int unprocessed = total - succeeded - failed;
                 double elapsed = _stopwatch.Elapsed.TotalSeconds;
                 LogService.Split($"Processing cancelled by user after {elapsed:F1}s, completed {_completedTasksCount}/{TotalCount}");
                 SetStatus("Status_SplitStoppedSummary", total, elapsed, succeeded, failed, unprocessed);
@@ -1761,7 +1733,7 @@ namespace LivePhotoBox.ViewModels
         // 更新任务完成状态（成功/失败），如果所有任务完成则触发 ProcessingCompletedForScroll 事件。
         private void UpdateTaskCompleted(SplitTask task, bool isSuccess, string detailMessage, int completedCount)
         {
-            task.Status = task.LastOutcome?.Status == ProductOperationStatus.Warning ? ProcessStatus.Warning : isSuccess ? ProcessStatus.Success : ProcessStatus.Failed;
+            task.Status = isSuccess ? ProcessStatus.Success : ProcessStatus.Failed;
             task.ProgressText = isSuccess ? "100%" : "0%";
             task.Details = detailMessage;
             NotifyStatsChanged();

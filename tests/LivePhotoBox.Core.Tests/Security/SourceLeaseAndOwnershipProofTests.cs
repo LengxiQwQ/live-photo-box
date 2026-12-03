@@ -394,7 +394,7 @@ public sealed class ProductSourceActionGuardTests
         var guard = ProductSourceActionGuard.Capture([input], artifacts);
         var outcome = new ProductOperationOutcome { Status = ProductOperationStatus.Success,
             Inputs = [input], CommittedOutputs = artifacts, SourceActionGuard = guard };
-        Assert.Throws<IOException>(() => guard.Validate(outcome with { Status = ProductOperationStatus.Warning }, [input]));
+        Assert.Throws<IOException>(() => guard.Validate(outcome with { Status = ProductOperationStatus.Failed }, [input]));
         Assert.Throws<IOException>(() => guard.Validate(outcome with { SourceActionGuard = null }, [input]));
         File.WriteAllText(output, "changed output");
         Assert.Throws<IOException>(() => guard.Validate(outcome, [input]));
