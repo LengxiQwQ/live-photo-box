@@ -30,7 +30,7 @@ namespace LivePhotoBox.Cli.Commands
         private static readonly bool[] MergeSupported =
             [false, false, false, false, false, false, false, false, false];
 
-        // Rebuilt exposes only the protocol-free neutral split path; target writers are deferred to P9.
+        // Split protocol catalog: protocol-free neutral split plus Apple and legacy vivo dual-file split.
         private static readonly (string Name, string Devices, bool Supported)[] SplitProtocols =
         [
             ("None (split only)",  "Protocol-free media", true),

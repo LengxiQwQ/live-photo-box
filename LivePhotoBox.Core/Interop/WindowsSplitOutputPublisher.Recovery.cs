@@ -287,16 +287,6 @@ internal static partial class WindowsSplitOutputPublisher
         }
     }
 
-    private static WindowsFileIdentity CaptureDirectoryIdentity(string directory)
-    {
-        using var handle = CreateFileW(directory, GenericRead | FileReadAttributes, 7, IntPtr.Zero,
-            OpenExisting, OpenReparsePoint | 0x02000000, IntPtr.Zero);
-        if (handle.IsInvalid) throw new IOException("Recovery directory cannot be pinned.");
-        var identity = WindowsFileIdentity.Capture(handle);
-        if (identity.IsReparsePoint) throw new IOException("Recovery directory is a link.");
-        return identity;
-    }
-
     private static Exception? ValidateRecoveryRecordFailure(RecoveryRecord record)
     {
         if (record.Version != 1 || record.Slots is not { Length: >= 1 and <= 2 } || string.IsNullOrWhiteSpace(record.Directory) ||
@@ -390,18 +380,6 @@ internal static partial class WindowsSplitOutputPublisher
         finally { foreach (var pin in pins.AsEnumerable().Reverse()) pin.Dispose(); }
     }
 
-    private static void WriteRecoveryCompletion(string path)
-    {
-        string pending = path + ".done-preparing-" + Guid.NewGuid().ToString("N");
-        using (var output = new FileStream(pending, FileMode.CreateNew, FileAccess.Write,
-            FileShare.None, 4096, FileOptions.WriteThrough))
-        {
-            output.Write(SealRecovery(System.Text.Encoding.UTF8.GetBytes(path)));
-            output.Flush(true);
-        }
-        File.Move(pending, path + ".done");
-    }
-
     private static SafeFileHandle OpenRecoveryHandle(string path, uint access, uint share)
     {
         // Windows can signal process exit before all delete-pending filesystem
@@ -486,11 +464,6 @@ internal static partial class WindowsSplitOutputPublisher
     [DllImport("kernel32.dll", EntryPoint = "SetFilePointerEx", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool RecoverySeek(SafeFileHandle handle, long offset, out long actual, uint origin);
-
-    private static void DeleteRecoveryCopy(RecoveryCopy copy)
-    {
-        if (TryDeleteRecoveryCopy(copy) is { } failure) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
-    }
 
     private static Exception? TryDeleteRecoveryCopy(RecoveryCopy copy)
     {

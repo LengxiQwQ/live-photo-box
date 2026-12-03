@@ -202,7 +202,6 @@ namespace LivePhotoBox.Services
         };
         private static bool Confirmed(SourceMediaFacts facts, Candidate video, SourceProtocol protocol) =>
             facts.Protocol == protocol && facts.PrimaryImage.IsPresent && facts.MotionVideo is { IsPresent: true, SourceIndex: 1 };
-        private static bool IsUnbound(SourceMediaFacts? facts) => facts is { Protocol: SourceProtocol.NonLive } && string.IsNullOrEmpty(facts.PairingIdentifier);
         private static LivePhotoFilePairInfo Pair(Candidate image, Candidate video, SourceMediaFacts facts) => new()
         {
             BaseName = Path.GetFileNameWithoutExtension(image.Path), ImagePath = image.Path, VideoPath = video.Path,

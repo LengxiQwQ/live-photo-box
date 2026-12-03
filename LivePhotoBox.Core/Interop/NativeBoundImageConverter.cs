@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
@@ -26,6 +27,10 @@ internal static class NativeBoundImageConverter
             if(result.Attempt.ResultCode==NativeResult.Unsupported)throw new NotSupportedException(result.Attempt.Diagnostic);
             throw new InvalidDataException(result.Attempt.Diagnostic);
         }
+        if(result.Attempt.OutputEvidenceFailure is { } failure)
+            ExceptionDispatchInfo.Capture(failure).Throw();
+        if(result.Proof is null)
+            throw new InvalidDataException("Bound image conversion completed without validated proof.");
         return result;
     }
     internal static Task<NativeBoundImageAttempt> TryConvertAsync(MediaArtifact source,string output,int quality,CancellationToken token)=>

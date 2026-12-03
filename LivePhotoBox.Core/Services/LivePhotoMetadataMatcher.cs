@@ -206,9 +206,9 @@ namespace LivePhotoBox.Services
         }
 
         /// <summary>
-        /// Compatibility surface for the deferred P10 Repair page. Repair DTOs
-        /// are not P1 protocol authority, so this method deliberately produces
-        /// no confirmed pairs. P10 must use Native dual-file inspection.
+        /// Compatibility surface for legacy Repair analysis callers. Repair analysis DTOs
+        /// are not protocol authority, so this method deliberately produces
+        /// no confirmed pairs; callers must use Native dual-file inspection.
         /// </summary>
         public static MetadataMatchOutput MatchFromAnalysis(
             IReadOnlyList<(string path, RepairAnalysisResult analysis)> images,

@@ -296,14 +296,6 @@ internal static class ConvertCommand
         return publication.Failure != null && cleanupFailure != null ? new AggregateException("Convert publication and cleanup failed.", publication.Failure, cleanupFailure) : publication.Failure ?? cleanupFailure;
     }
 
-    private static VideoCodec ParseCodec(string value) => value.Trim().ToLowerInvariant() switch
-    {
-        "copy" => VideoCodec.Copy,
-        "h264" or "avc" => VideoCodec.H264,
-        "hevc" or "h265" => VideoCodec.Hevc,
-        _ => throw new ArgumentException("Video codec must be copy, h264, or hevc.")
-    };
-
     private static bool TryGetImageContainer(string extension, out ImageContainer container)
     {
         container = extension.ToLowerInvariant() switch

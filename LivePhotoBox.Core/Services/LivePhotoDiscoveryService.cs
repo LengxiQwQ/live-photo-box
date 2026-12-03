@@ -132,14 +132,6 @@ namespace LivePhotoBox.Services
                 return new() { Items = items, Diagnostics = diagnostics, Status = ScanOperationStatus.Failed, IsPartial = true };
             }
         }
-        private static bool SameDiagnostic(ScanDiagnostic left, ScanDiagnostic right) =>
-            left.DiagnosticCode == right.DiagnosticCode && left.Severity == right.Severity && left.Stage == right.Stage &&
-            string.Equals(left.PrimaryPath, right.PrimaryPath, StringComparison.OrdinalIgnoreCase) &&
-            left.RelatedPaths.SequenceEqual(right.RelatedPaths, StringComparer.OrdinalIgnoreCase) &&
-            left.GroupKey == right.GroupKey && left.MessageKey == right.MessageKey &&
-            (left.MessageArgs ?? Array.Empty<object>()).SequenceEqual(right.MessageArgs ?? Array.Empty<object>()) &&
-            left.Summary == right.Summary && left.RawCategory == right.RawCategory &&
-            left.RawStage == right.RawStage && left.RawCapability == right.RawCapability && left.LogMessage == right.LogMessage;
         private static void ApplySingleFacts(LivePhotoDiscoveryItem item, SourceMediaFacts facts)
         {
             item.Protocol = facts.Protocol;

@@ -53,37 +53,40 @@ namespace LivePhotoBox.Cli.Infrastructure
             if (uninstallRoot is null)
                 return false;
 
-            try
+            using (uninstallRoot)
             {
-                foreach (var subKeyName in uninstallRoot.GetSubKeyNames())
+                try
                 {
-                    using var subKey = uninstallRoot.OpenSubKey(subKeyName);
-                    if (subKey is null)
-                        continue;
+                    foreach (var subKeyName in uninstallRoot.GetSubKeyNames())
+                    {
+                        using var subKey = uninstallRoot.OpenSubKey(subKeyName);
+                        if (subKey is null)
+                            continue;
 
-                    // 只有 WinGet 会写这个值；不存在则跳过
-                    var packageId = subKey.GetValue("WinGetPackageIdentifier") as string;
-                    if (!string.Equals(packageId, PackageId, StringComparison.OrdinalIgnoreCase))
-                        continue;
+                        // 只有 WinGet 会写这个值；不存在则跳过
+                        var packageId = subKey.GetValue("WinGetPackageIdentifier") as string;
+                        if (!string.Equals(packageId, PackageId, StringComparison.OrdinalIgnoreCase))
+                            continue;
 
-                    // 交叉验证：该 ARP 条目管理的确实是当前这份拷贝
-                    if (PathMatches(subKey.GetValue("InstallLocation") as string, baseDirectory))
-                        return true;
-                    if (PathMatches(
-                            Path.GetDirectoryName(subKey.GetValue("TargetFullPath") as string),
-                            baseDirectory))
-                        return true;
+                        // 交叉验证：该 ARP 条目管理的确实是当前这份拷贝
+                        if (PathMatches(subKey.GetValue("InstallLocation") as string, baseDirectory))
+                            return true;
+                        if (PathMatches(
+                                Path.GetDirectoryName(subKey.GetValue("TargetFullPath") as string),
+                                baseDirectory))
+                            return true;
+                    }
                 }
-            }
-            catch (System.Security.SecurityException)
-            {
-                // 无权限读取注册表时不做判定，保持与“非 WinGet 安装”一致
-            }
-            catch (UnauthorizedAccessException)
-            {
-            }
+                catch (System.Security.SecurityException)
+                {
+                    // 无权限读取注册表时不做判定，保持与“非 WinGet 安装”一致
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
 
-            return false;
+                return false;
+            }
         }
 
         private static bool PathMatches(string? path, string baseDirectory)

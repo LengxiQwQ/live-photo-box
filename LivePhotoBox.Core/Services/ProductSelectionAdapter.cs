@@ -53,7 +53,7 @@ public static class ProductSelectionAdapter
         };
     }
 
-    // Only the temporary P8 writer adapter uses this reverse mapping. P9 replaces it.
+    // Reverse mapping from typed target/format selections to writer ordinals.
     internal static int WriterProtocol(TargetProtocol target) => target switch
     {
         TargetProtocol.MotionPhotoFusion => 0,

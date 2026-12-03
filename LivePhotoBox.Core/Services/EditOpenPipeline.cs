@@ -211,8 +211,9 @@ public sealed class EditOpenPipeline : IDisposable
             }
             return false;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            LogService.Error($"[EditOpenPipeline] OpenMediaAsync failed for '{primaryPath}': {ex.Message}", ex, LogSource.System);
             if (myGen == Volatile.Read(ref _generation))
             {
                 FailClosed();
@@ -264,7 +265,10 @@ public sealed class EditOpenPipeline : IDisposable
                         .Where(f => IsSupportedMedia(Path.GetExtension(f)));
                     allFiles.AddRange(files);
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    LogService.Warn($"[EditOpenPipeline] Failed to enumerate directory '{p}': {ex.Message}", ex.ToString(), LogSource.System);
+                }
             }
             else if (File.Exists(p) && IsSupportedMedia(Path.GetExtension(p)))
             {
@@ -300,7 +304,14 @@ public sealed class EditOpenPipeline : IDisposable
                         break;
                     }
                 }
-                catch { }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    LogService.Debug($"[EditOpenPipeline] Dual-file inspect failed for '{imagePath}' and '{videoPath}': {ex.Message}", LogSource.System);
+                }
             }
         }
 
@@ -342,7 +353,14 @@ public sealed class EditOpenPipeline : IDisposable
                         appendedLen = motionVideo.ByteLength;
                     }
                 }
-                catch { }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    LogService.Debug($"[EditOpenPipeline] Single-file inspect failed for '{path}': {ex.Message}", LogSource.System);
+                }
             }
 
             long size = 0;

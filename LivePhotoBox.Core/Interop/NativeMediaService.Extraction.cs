@@ -390,42 +390,4 @@ public static partial class NativeMediaService
             path = path[4..];
         return Path.GetFullPath(path);
     }
-
-    private static SafeFileHandle OpenExtractionReceiptReadHandle(string path)
-    {
-        SafeFileHandle handle = CreateFileForExtractionReceipt(
-            path,
-            GenericRead,
-            FileShareRead | FileShareWrite | FileShareDelete,
-            IntPtr.Zero,
-            OpenExisting,
-            OpenReparsePoint,
-            IntPtr.Zero);
-        if (handle.IsInvalid)
-        {
-            int error = Marshal.GetLastWin32Error();
-            handle.Dispose();
-            throw new System.ComponentModel.Win32Exception(
-                error,
-                $"Unable to open Native extraction receipt path '{path}' read-only.");
-        }
-        return handle;
-    }
-
-    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern SafeFileHandle CreateFileForExtractionReceipt(
-        string fileName,
-        uint desiredAccess,
-        uint shareMode,
-        IntPtr securityAttributes,
-        uint creationDisposition,
-        uint flagsAndAttributes,
-        IntPtr templateFile);
-
-    private const uint GenericRead = 0x80000000;
-    private const uint FileShareRead = 0x00000001;
-    private const uint FileShareWrite = 0x00000002;
-    private const uint FileShareDelete = 0x00000004;
-    private const uint OpenExisting = 3;
-    private const uint OpenReparsePoint = 0x00200000;
 }

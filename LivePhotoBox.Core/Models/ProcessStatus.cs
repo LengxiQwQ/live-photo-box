@@ -13,7 +13,7 @@ namespace LivePhotoBox.Models
         Failed,
         // 任务被用户取消
         Cancelled,
-        // 可安全导出，但仍有未确认部分；输出位于隔离目录。
+        // 导出成功，但存在非阻塞兼容适配或提醒警告。
         Warning
     }
 }

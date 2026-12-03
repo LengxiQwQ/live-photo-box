@@ -619,14 +619,6 @@ internal static class StructuredTargetWriterService
     }
 }
 
-    private static void RequireManifest(NeutralMediaBundle bundle, MediaArtifact artifact)
-    {
-        if(ManifestFailure(bundle,artifact) is { } failure) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
-    }
-    private static void RejectSourceAlias(string finalPath, MediaArtifact artifact)
-    {
-        if(SourceAliasFailure(finalPath,artifact) is { } failure) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
-    }
     private static Exception? ManifestFailure(NeutralMediaBundle bundle, MediaArtifact artifact)
     {
         if (artifact.FileIdentity is null || artifact.ByteLength <= 0 || artifact.SourceOffset != 0 ||
@@ -897,14 +889,6 @@ internal static class StructuredTargetWriterService
                 : result == NativeResult.Unsupported ? new NotSupportedException(message)
                 : new IOException(message);
             return false;
-        }
-
-        private void Require(NativeResult result, string stage)
-        {
-            if (result == NativeResult.Ok) return;
-            if (result == NativeResult.Cancelled) throw new OperationCanceledException("Native target Writer cancelled at " + stage);
-            if (result == NativeResult.Unsupported) throw new NotSupportedException($"Native target Writer unsupported at {stage}: {_context.GetLastError()}");
-            throw new IOException($"Native target Writer failed at {stage}: {result}; {_context.GetLastError()}");
         }
 
         private static unsafe NativeTargetWriterArtifactV1 Bind(MediaArtifact artifact, uint role)

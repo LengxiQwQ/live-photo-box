@@ -385,27 +385,4 @@ internal static class ImagePostValidator
         byte[] hash = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
         return Convert.ToHexString(hash);
     }
-
-    private static async Task<string> ComputeRangeSha256Async(string path, long offset, long length,
-        CancellationToken cancellationToken)
-    {
-        if (offset < 0 || length <= 0) throw new InvalidDataException("GainMap byte range is invalid.");
-        await using FileStream stream = new(path, FileMode.Open, FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete);
-        if (offset > stream.Length || length > stream.Length - offset)
-            throw new InvalidDataException("GainMap byte range exceeds the converted JPEG file.");
-        stream.Position = offset;
-        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        byte[] buffer = new byte[64 * 1024];
-        long remaining = length;
-        while (remaining > 0)
-        {
-            int read = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)), cancellationToken)
-                .ConfigureAwait(false);
-            if (read == 0) throw new EndOfStreamException("GainMap JPEG ended before its inspected byte range.");
-            hash.AppendData(buffer, 0, read);
-            remaining -= read;
-        }
-        return Convert.ToHexString(hash.GetHashAndReset());
-    }
 }

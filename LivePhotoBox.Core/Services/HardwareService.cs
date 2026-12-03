@@ -63,7 +63,7 @@ namespace LivePhotoBox.Services
                 }
 
                 // 检测 GPU（按性能排序：NVIDIA > AMD > Intel > 其他）
-                // 先通过 WMI 获取 GPU 列表，再用 FFmpeg 验证编码器是否真正可用
+                // 先通过 WMI 获取 GPU 列表，再通过 Native 探测可用硬件编码器
                 var gpus = DetectGpus();
                 gpus = gpus.OrderByDescending(g => GetGpuPerformanceScore(g.Name)).ToList();
                 hardware.AddRange(gpus);
@@ -130,7 +130,7 @@ namespace LivePhotoBox.Services
             }
         }
 
-        // 使用 WMI 检测 GPU，并用 FFmpeg 验证编码器是否真正可用
+        // 使用 WMI 检测 GPU，并通过 Native 探测可用硬件编码器
         private static List<HardwareInfo> DetectGpus()
         {
             var gpus = new List<HardwareInfo>();

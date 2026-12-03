@@ -665,8 +665,8 @@ namespace LivePhotoBox.Cli.Commands
         }
 
         // ══════════════════════════════════════════════════════════════
-        //  --all-variants: 从单个单文件实况照片导出全部拆分变体
-        //  （Apple 双文件 / vivo 双文件 / 无协议 keep 原样，各一组同名图片+视频）
+        //  --all-variants: 从单个实况照片导出全部 4 种无协议拆分变体
+        //  （keep 原样 / JPG+MOV / HEIC+MOV / JPG+MP4，各一组同名图片+视频）
         // ══════════════════════════════════════════════════════════════
 
         private static async Task<int> RunSplitAllVariantsAsync(

@@ -396,7 +396,7 @@ public sealed class ExtractorTransactionTests
         {
             try
             {
-                // 1. Attempt open for write
+                // 1. Exclusive write handle must be rejected while Native holds the source handle open.
                 try
                 {
                     using var fs = new FileStream(s_singleStreamSourcePath, FileMode.Open, FileAccess.Write, FileShare.None);
@@ -404,21 +404,16 @@ public sealed class ExtractorTransactionTests
                 }
                 catch (IOException) { }
 
-                // 2. Attempt delete
-                try
+                // 2. Shared read (OneDrive / AV / Explorer preview) must succeed under FILE_SHARE_READ|WRITE|DELETE.
+                using (var sharedRead = new FileStream(
+                    s_singleStreamSourcePath,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete))
                 {
-                    File.Delete(s_singleStreamSourcePath);
-                    return;
+                    if (sharedRead.Length <= 0)
+                        return;
                 }
-                catch (IOException) { }
-
-                // 3. Attempt rename/move
-                try
-                {
-                    File.Move(s_singleStreamSourcePath, s_singleStreamSourcePath + ".renamed");
-                    return;
-                }
-                catch (IOException) { }
 
                 Interlocked.Increment(ref s_singleStreamProbesPassed);
             }
@@ -478,7 +473,7 @@ public sealed class ExtractorTransactionTests
         {
             try
             {
-                // Probe primary
+                // Probe primary: exclusive write rejected while handle held, shared read allowed (OneDrive/AV compatibility)
                 try
                 {
                     using var fs = new FileStream(s_dualPrimaryPath, FileMode.Open, FileAccess.Write, FileShare.None);
@@ -486,21 +481,17 @@ public sealed class ExtractorTransactionTests
                 }
                 catch (IOException) { }
 
-                try
+                using (var sharedPrimary = new FileStream(
+                    s_dualPrimaryPath,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete))
                 {
-                    File.Delete(s_dualPrimaryPath);
-                    return;
+                    if (sharedPrimary.Length <= 0)
+                        return;
                 }
-                catch (IOException) { }
 
-                try
-                {
-                    File.Move(s_dualPrimaryPath, s_dualPrimaryPath + ".renamed");
-                    return;
-                }
-                catch (IOException) { }
-
-                // Probe secondary
+                // Probe secondary: exclusive write rejected while handle held, shared read allowed
                 try
                 {
                     using var fs = new FileStream(s_dualSecondaryPath, FileMode.Open, FileAccess.Write, FileShare.None);
@@ -508,19 +499,15 @@ public sealed class ExtractorTransactionTests
                 }
                 catch (IOException) { }
 
-                try
+                using (var sharedSecondary = new FileStream(
+                    s_dualSecondaryPath,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete))
                 {
-                    File.Delete(s_dualSecondaryPath);
-                    return;
+                    if (sharedSecondary.Length <= 0)
+                        return;
                 }
-                catch (IOException) { }
-
-                try
-                {
-                    File.Move(s_dualSecondaryPath, s_dualSecondaryPath + ".renamed");
-                    return;
-                }
-                catch (IOException) { }
 
                 Interlocked.Increment(ref s_dualStreamProbesPassed);
             }

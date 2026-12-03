@@ -27,7 +27,7 @@ public enum OutputMediaFormat
     HeicMp4Hevc
 }
 
-/// <summary>A validated target selection. P9 can replace writers without changing product callers.</summary>
+/// <summary>A validated target selection decoupled from concrete protocol writers.</summary>
 public sealed record OutputProfile
 {
     public TargetProtocol TargetProtocol { get; }
@@ -83,7 +83,7 @@ public sealed record OutputProfile
         { ImageContainer = image, VideoContainer = video, VideoCodec = codec };
 }
 
-/// <summary>Protocol-free split selection. Target writing belongs to Merge/P9.</summary>
+/// <summary>Split output format selection covering protocol-free media and dual-file split targets.</summary>
 public enum SplitMediaFormat { KeepSource, JpegMov, HeicMov, JpegMp4, AppleJpegMov, AppleHeicMov, VivoJpegMp4 }
 
 public static class SplitMediaRequirements

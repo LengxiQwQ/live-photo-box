@@ -211,8 +211,9 @@ public sealed class ExternalEditSession : IDisposable
         {
             throw;
         }
-        catch
+        catch (Exception ex)
         {
+            LogService.Warn($"[ExternalEdit] Session {SessionId} check failed for '{WorkingFilePath}': {ex.Message}", ex.ToString(), LogSource.System);
             return null;
         }
         finally

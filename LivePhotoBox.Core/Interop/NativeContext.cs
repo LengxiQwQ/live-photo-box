@@ -315,7 +315,7 @@ internal sealed class NativeContext : IDisposable
         }
 
         if (res == NativeResult.InvalidArgument && ReadInspectionFailure() is { } failure)
-            throw failure.ToException();
+            return failure.ToException();
 
         string? msg = GetLastError();
         if (!string.IsNullOrWhiteSpace(msg))

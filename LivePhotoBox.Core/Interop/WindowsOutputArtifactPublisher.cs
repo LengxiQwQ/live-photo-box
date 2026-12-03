@@ -24,8 +24,6 @@ internal sealed record WindowsOutputArtifactCopySource(
 /// </summary>
 internal static class WindowsOutputArtifactPublisher
 {
-    private const int BufferSize = 128 * 1024;
-
     internal static async Task PublishCopyAsync(MediaArtifact artifact,string finalPath,bool overwriteExisting,CancellationToken token,
         Func<SplitPublicationTraceEvent,CancellationToken,Task>? testHook=null,Action<WindowsOutputArtifactCopySource>? sourceCaptured=null)
     {
@@ -65,59 +63,4 @@ internal static class WindowsOutputArtifactPublisher
             return null;
         },testHook,token).ConfigureAwait(false);
     }
-
-    private static async Task<string> ComputeSha256Async(FileStream stream, CancellationToken token)
-    {
-        stream.Position = 0;
-        byte[] hash = await SHA256.HashDataAsync(stream, token).ConfigureAwait(false);
-        stream.Position = 0;
-        return Convert.ToHexString(hash);
-    }
-
-    private static SafeFileHandle OpenReadOnlyNoWriteShare(string path)
-    {
-        SafeFileHandle handle = CreateFileW(
-            path,
-            GenericRead,
-            FileShare.Read,
-            IntPtr.Zero,
-            OpenExisting,
-            OpenReparsePoint | SequentialScan,
-            IntPtr.Zero);
-        if (handle.IsInvalid)
-        {
-            int error = Marshal.GetLastWin32Error();
-            handle.Dispose();
-            throw new IOException(
-                $"Unable to open converter source artifact '{path}' as a held read-only, non-reparse object.",
-                new Win32Exception(error));
-        }
-        return handle;
-    }
-
-    private static SafeFileHandle CreateFileW(
-        string fileName,
-        uint desiredAccess,
-        FileShare shareMode,
-        IntPtr securityAttributes,
-        uint creationDisposition,
-        uint flagsAndAttributes,
-        IntPtr templateFile) =>
-        NativeCreateFileW(LivePhotoBox.Interop.WindowsNativePath.Extended(fileName), desiredAccess, shareMode,
-            securityAttributes, creationDisposition, flagsAndAttributes, templateFile);
-
-    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern SafeFileHandle NativeCreateFileW(
-        string fileName,
-        uint desiredAccess,
-        FileShare shareMode,
-        IntPtr securityAttributes,
-        uint creationDisposition,
-        uint flagsAndAttributes,
-        IntPtr templateFile);
-
-    private const uint GenericRead = 0x80000000;
-    private const uint OpenExisting = 3;
-    private const uint OpenReparsePoint = 0x00200000;
-    private const uint SequentialScan = 0x08000000;
 }

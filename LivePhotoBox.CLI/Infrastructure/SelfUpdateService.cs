@@ -160,6 +160,7 @@ namespace LivePhotoBox.Cli.Infrastructure
             }
             catch (Exception ex)
             {
+                LogService.Error($"[Update] Update failed: {ex.Message}", ex, LogSource.System);
                 CliConsole.WriteErrorWithHint(
                     $"Error: Update failed. {UpdateCheckService.DescribeError(ex)}",
                     "Try again later, or download the release manually from the GitHub releases page.");

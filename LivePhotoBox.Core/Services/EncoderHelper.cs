@@ -66,55 +66,6 @@ namespace LivePhotoBox.Services
 
         // ── 设置读写 ────────────────────────────────────
 
-        // 从设置中读取指定 codec 的已保存编码器。
-        // 自动处理旧版 SplitHardwareEncoder → SplitEncoder_hevc 迁移。
-        // 如果编码器已保存但当前 FFmpeg 不可用，返回 null（触发上层重新检测）。
-        public static string? GetSavedEncoder(string codec)
-        {
-            string key = $"SplitEncoder_{codec}";
-            string? encoder = AppSettingsService.GetValue<string?>(key, null);
-
-            if (!string.IsNullOrEmpty(encoder))
-            {
-                return IsEncoderAvailable(encoder) ? encoder : null;
-            }
-
-            // HEVC 缺失时尝试从旧版 SplitHardwareEncoder 迁移
-            if (codec == "hevc")
-            {
-                string? legacyH264 = AppSettingsService.GetValue<string?>("SplitHardwareEncoder", null);
-                if (!string.IsNullOrEmpty(legacyH264) && legacyH264.StartsWith("h264_", StringComparison.OrdinalIgnoreCase))
-                {
-                    string migrated = "hevc" + legacyH264.Substring(4);
-                    if (IsEncoderAvailable(migrated))
-                    {
-                        AppSettingsService.SetValue(key, migrated);
-                        LogService.Info($"EncoderHelper: migrated legacy '{legacyH264}' → '{migrated}'", LogSource.System);
-                        return migrated;
-                    }
-                }
-            }
-
-            return null;
-        }
-
-        // 自动检测指定 codec 的可用硬件编码器（spawn ffmpeg -encoders）。
-        // 优先级：NVENC > AMF > QSV > VAAPI。
-        // 如果没有任何可用的硬件编码器返回 null。
-        public static string? DetectHardwareEncoderForCodec(string codec)
-        {
-            string[] candidates = codec == "h264"
-                ? new[] { "h264_nvenc", "h264_amf", "h264_qsv", "h264_vaapi" }
-                : new[] { "hevc_nvenc", "hevc_amf", "hevc_qsv", "hevc_vaapi" };
-
-            foreach (var candidate in candidates)
-            {
-                if (IsEncoderAvailable(candidate))
-                    return candidate;
-            }
-            return null;
-        }
-
         // 根据一个 codec 的编码器，同时保存两个 codec 的设置。
         // 例如传入 h264_nvenc → 存 SplitEncoder_h264=h264_nvenc, SplitEncoder_hevc=hevc_nvenc。
         // 防止切换 GPU 后另一个 codec 残留旧设置。

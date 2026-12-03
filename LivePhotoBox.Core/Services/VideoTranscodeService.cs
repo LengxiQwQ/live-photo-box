@@ -32,9 +32,6 @@ namespace LivePhotoBox.Services
             internal bool WasTranscoded { get; set; }
         }
 
-        // 检查编码器是否可用（外部 FFmpeg 已移除，返回 false）
-        private static bool IsEncoderAvailable(string encoder) => false;
-
         // 快速容器转换（Remux）- 通过 Native VideoConverter 转换
         public static async Task<TranscodeResult> RemuxAsync(
             string inputPath,

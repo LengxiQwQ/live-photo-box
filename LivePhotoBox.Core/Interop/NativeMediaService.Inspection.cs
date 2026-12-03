@@ -321,11 +321,6 @@ public static partial class NativeMediaService
             return Task.FromResult(new InspectionPlanAttempt(null, new OperationCanceledException(cancellationToken)));
         ArgumentNullException.ThrowIfNull(primaryPath);
 
-        if (secondaryPath is not null)
-        {
-
-        }
-
         return Task.Run<InspectionPlanAttempt>(() =>
         {
             NativeContext ctx = NativeContext.Create(cancellationToken);
@@ -425,11 +420,6 @@ public static partial class NativeMediaService
         if (cancellationToken.IsCancellationRequested)
             return Task.FromResult(new InspectionPlanAttempt(null, new OperationCanceledException(cancellationToken)));
         ArgumentNullException.ThrowIfNull(primaryPath);
-
-        if (secondaryPath is not null)
-        {
-
-        }
 
         return Task.Run<InspectionPlanAttempt>(() =>
         {

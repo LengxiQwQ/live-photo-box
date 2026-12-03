@@ -606,8 +606,8 @@ internal static partial class WindowsSplitOutputPublisher
             if (OutputDirectoryAttempt.Ensure(Path.GetDirectoryName(Path.GetFullPath(paths[0]))!) is { } directoryFailure)
                 return directoryFailure;
 
-            // Quarantine uses the same journal, rollback and exact-object commit barriers as
-            // normal output. Its stages must live beside its own journal for crash recovery.
+            // Isolated failure-artifact publication uses the same journal, rollback and exact-object
+            // commit barriers as normal output. Its stages must live beside its own journal for crash recovery.
             using var isolated = new SplitOutputPublicationTransaction(paths, false, _testHook);
             try
             {
@@ -1276,45 +1276,6 @@ internal static partial class WindowsSplitOutputPublisher
         return (null,new IOException($"Unable to allocate a unique transaction-owned Split {role} name in '{directory}'."));
     }
 
-    private static SafeFileHandle OpenBaselineTarget(string path)
-    {
-        SafeFileHandle handle = CreateFileW(
-            path,
-            GenericRead | FileReadAttributes,
-            FileShareRead,
-            IntPtr.Zero,
-            OpenExisting,
-            OpenReparsePoint,
-            IntPtr.Zero);
-        if (!handle.IsInvalid)
-            return handle;
-
-        int error = Marshal.GetLastWin32Error();
-        handle.Dispose();
-        if (error is ErrorFileNotFound or ErrorPathNotFound)
-            return new SafeFileHandle(IntPtr.Zero, ownsHandle: false);
-
-        throw BuildIOException($"Unable to capture existing Split target '{path}'.", error);
-    }
-
-    private static SafeFileHandle OpenMutationTarget(string path)
-    {
-        SafeFileHandle handle = CreateFileW(
-            path,
-            GenericRead | GenericWrite | FileReadAttributes,
-            shareMode: 0,
-            IntPtr.Zero,
-            OpenExisting,
-            OpenReparsePoint,
-            IntPtr.Zero);
-        if (!handle.IsInvalid)
-            return handle;
-
-        int error = Marshal.GetLastWin32Error();
-        handle.Dispose();
-        throw BuildIOException($"Unable to acquire the exclusive Split mutation handle for '{path}'.", error);
-    }
-
     private static async Task<Exception?> CopySourceToStageAsync(string sourcePath,TransactionFile stage,CancellationToken token)
     {
         using(var borrowed=new SafeFileHandle(stage.Handle.DangerousGetHandle(),ownsHandle:false))
@@ -1331,17 +1292,6 @@ internal static partial class WindowsSplitOutputPublisher
         if (hash.Failure is { } hashFailure) return hashFailure;
         stage.Sha256=hash.Sha256!;
         return null;
-    }
-
-    private static void CopyHandleBytes(
-        SafeFileHandle source,
-        SafeFileHandle destination,
-        long length,
-        string destinationDescription,
-        CancellationToken token)
-    {
-        if (CopyHandleBytesFailure(source, destination, length, destinationDescription, token) is { } failure)
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
     private static Exception? CopyHandleBytesFailure(
@@ -1364,12 +1314,6 @@ internal static partial class WindowsSplitOutputPublisher
         return FlushFailure(destination, destinationDescription);
     }
 
-    private static void VerifyOwnedFileMatches(TransactionFile file, long expectedLength, string expectedSha256, CancellationToken token)
-    {
-        if (OwnedFileMismatch(file, expectedLength, expectedSha256, token) is { } failure)
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
-    }
-
     private static Exception? OwnedFileMismatch(TransactionFile file, long expectedLength, string expectedSha256, CancellationToken token)
     {
         if (token.IsCancellationRequested) return new OperationCanceledException(token);
@@ -1386,13 +1330,6 @@ internal static partial class WindowsSplitOutputPublisher
         return null;
     }
 
-    private static string ComputeSha256(SafeFileHandle handle, long length, string description, CancellationToken token)
-    {
-        var attempt = MediaFileHashAttempt.ComputeHeld(handle, length, token);
-        if (attempt.Failure is { } failure) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
-        return attempt.Sha256!;
-    }
-
     private static (WindowsFileIdentity? Identity, Exception? Failure) TryCaptureRegularFile(
         SafeFileHandle handle, string path, uint? requiredLinkCount)
     {
@@ -1403,19 +1340,6 @@ internal static partial class WindowsSplitOutputPublisher
         if (requiredLinkCount.HasValue && identity.LinkCount != requiredLinkCount.Value)
             return (null, new IOException($"Split transaction object '{path}' has link count {identity.LinkCount}; expected {requiredLinkCount.Value}."));
         return (identity, null);
-    }
-
-    private static WindowsFileIdentity CaptureAndValidateRegularFile(
-        SafeFileHandle handle,
-        string path,
-        uint? requiredLinkCount)
-    {
-        WindowsFileIdentity identity = WindowsFileIdentity.Capture(handle);
-        if (identity.IsReparsePoint || (identity.FileAttributes & FileAttributeDirectory) != 0)
-            throw new IOException($"Split transaction object '{path}' is not a regular non-reparse file.");
-        if (requiredLinkCount.HasValue && identity.LinkCount != requiredLinkCount.Value)
-            throw new IOException($"Split transaction object '{path}' has link count {identity.LinkCount}; expected {requiredLinkCount.Value}.");
-        return identity;
     }
 
     private static bool SameObjectAndAttributes(WindowsFileIdentity expected, WindowsFileIdentity actual) =>
@@ -1434,12 +1358,6 @@ internal static partial class WindowsSplitOutputPublisher
         return length;
     }
 
-    private static void SetLength(SafeFileHandle handle, long length, string description)
-    {
-        if (SetLengthFailure(handle, length, description) is { } failure)
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
-    }
-
     private static Exception? SetLengthFailure(SafeFileHandle handle, long length, string description)
     {
         var endOfFile = new FileEndOfFileInfo { EndOfFile = length };
@@ -1455,18 +1373,8 @@ internal static partial class WindowsSplitOutputPublisher
         return null;
     }
 
-    private static void Flush(SafeFileHandle handle, string description)
-    {
-        if (FlushFailure(handle, description) is { } failure) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
-    }
-
     private static Exception? FlushFailure(SafeFileHandle handle, string description)
         => FlushFileBuffers(handle) ? null : BuildIOException($"Unable to flush Split file object '{description}' to disk.", Marshal.GetLastWin32Error());
-
-    private static void RenameNoReplaceThroughHandle(SafeFileHandle handle,string finalPath)
-    {
-        if(RenameNoReplaceFailure(handle,finalPath) is { } failure)System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
-    }
 
     private static IOException? RenameNoReplaceFailure(SafeFileHandle handle, string finalPath)
     {

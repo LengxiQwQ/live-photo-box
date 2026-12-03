@@ -104,7 +104,7 @@ namespace LivePhotoBox.Services
         // before any logging calls.
         // Actions:
         // 1. Creates the Logs directory
-        // 2. Rotates old log files (keeps last 15) and dumps (keeps last 5)
+        // 2. Rotates old log files (keeps last 100) and dumps (keeps last 5)
         // 3. Detects whether the previous session crashed
         // 4. Opens a new log file for this session
         // 5. Starts the background flush loop

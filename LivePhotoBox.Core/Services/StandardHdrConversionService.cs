@@ -9,9 +9,9 @@ namespace LivePhotoBox.Services;
 
 /// <summary>
 /// Compatibility façade for legacy callers. GainMap observation is delegated
-/// to the project Native Inspector. Conversion remains unavailable here until
-/// the explicit R3 Native semantic operation is wired; this façade must never
-/// downgrade into ordinary SDR conversion or managed pixel math.
+/// to the project Native Inspector. Conversion remains explicitly refused here
+/// (standard HDR semantic conversion is handled by <see cref="LivePhotoBox.Media.Image.ImageConverter"/>);
+/// this façade must never downgrade into ordinary SDR conversion or managed pixel math.
 /// </summary>
 public static class StandardHdrConversionService
 {
@@ -55,6 +55,6 @@ public static class StandardHdrConversionService
         if (!File.Exists(sourcePath))
             return Task.FromException<string>(new FileNotFoundException("HDR source was not found.", sourcePath));
         return Task.FromException<string>(new NotSupportedException(
-            $"{route} requires the explicit Native P5-R3 semantic conversion path; no SDR or managed fallback is permitted."));
+            $"{route} requires the explicit Native semantic conversion path via ImageConverter; no SDR or managed fallback is permitted."));
     }
 }
