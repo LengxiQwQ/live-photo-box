@@ -126,17 +126,17 @@ lpb_result resolve_unspecified_jpeg_orientation_file(lpb_context* context,const 
             set_error(context,diagnostic.c_str());return LPB_RESULT_UNSUPPORTED;
         }
         target_primary_observation before;std::string error;
-        if(!observe_target_primary(bytes,before,error)||before.container!=LPB_IMAGE_CONTAINER_JPEG||before.orientation!=0||
+        if(!observe_target_primary(bytes,before,error)||before.container!=LPB_IMAGE_CONTAINER_JPEG||!before.jpeg.exif.orientation_unspecified||
             before.exif_payload.empty()||before.has_video||target_primary_has_live_binding(before)||before.xmp.foreign_claim||
             !before.extended_xml.empty()||before.jpeg.metadata_after_scan||observe_target_neutral_exif(before.exif_payload)!=LPB_RESULT_OK) {
             const std::string diagnostic="[Unsupported] Explicit stored-pixel resolution requires a neutral JPEG with one unspecified primary Exif orientation. "+error+
-                " [orientation="+std::to_string(before.orientation)+", container="+std::to_string(before.container)+"]";
+                " [orientation="+std::to_string(before.orientation)+", unspecified="+std::to_string(before.jpeg.exif.orientation_unspecified?1:0)+", container="+std::to_string(before.container)+"]";
             set_error(context,diagnostic.c_str());return LPB_RESULT_UNSUPPORTED;
         }
         // The complete TIFF walker already rejects table/value overlap, cyclic
         // pointers and duplicate tags. A raw offset match grants no authority.
         exif_observation exif;uint32_t unknown=1;jpeg_observation_failure failure{};
-        if(!observe_exif(before.exif_payload,unknown,exif,failure,true,true)||unknown!=0) {
+        if(!observe_exif(before.exif_payload,unknown,exif,failure,true,true)||!exif.orientation_unspecified) {
             set_error(context,"[Unsupported] Stored-direction complete TIFF ownership is invalid or not unspecified.");return LPB_RESULT_UNSUPPORTED;
         }
         auto mapped_exif=before.exif_payload;auto tiff=std::span<uint8_t>(mapped_exif).subspan(6);const bool be=exif.big_endian;
@@ -176,7 +176,7 @@ lpb_result resolve_unspecified_jpeg_orientation_file(lpb_context* context,const 
             std::copy(mapped_exif.begin(),mapped_exif.end(),resolved.begin()+static_cast<ptrdiff_t>(marker.payload));return true;
         })||matches!=1||end!=before.encoding_boundary||resolved.size()!=bytes.size())return LPB_RESULT_UNSUPPORTED;
         target_primary_observation actual;
-        if(!observe_target_primary(resolved,actual,error)||actual.orientation!=1||actual.exif_payload!=mapped_exif||
+        if(!observe_target_primary(resolved,actual,error)||actual.orientation!=1||actual.jpeg.exif.orientation_unspecified||actual.exif_payload!=mapped_exif||
             actual.width!=before.width||actual.height!=before.height||actual.standard_xml!=before.standard_xml||
             actual.auxiliaries.size()!=before.auxiliaries.size()||target_primary_has_live_binding(actual))return LPB_RESULT_INVALID_ARGUMENT;
         jpeg_rgb_image decoded_before,decoded_after;

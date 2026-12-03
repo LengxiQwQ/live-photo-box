@@ -290,6 +290,64 @@ namespace LivePhotoBox.Core.Tests.Media
             finally { Assert.Equal(hash, Hash(source)); if(secondary is not null)Assert.Equal(secondaryHash,Hash(secondary)); }
         }
 
+        [Fact]
+        [Trait("Category", "RealSamples")]
+        public async Task OriginalModernVivoBestEffortToLegacyDualFileKeepsTrailingUuidAtEofAndSucceeds()
+        {
+            string source = Path.Combine(W2EvidencePaths.CacheRoot, "vivo.jpg");
+            Assert.True(File.Exists(source), "Required original vivo X300 sample is missing.");
+            string hash = Hash(source);
+            using var workspace = new TestFixtureWorkspace();
+            string outDir = Path.Combine(workspace.RootDirectory, "vivo_legacy_out");
+            Directory.CreateDirectory(outDir);
+            try
+            {
+                var outcome = await LivePhotoMergeRunnerService.ProcessSinglePairWithOutcomeAsync(
+                    source,
+                    null,
+                    "vivo_legacy",
+                    1,
+                    new LivePhotoMergeRunOptions
+                    {
+                        OutputDirectory = outDir,
+                        OutputProfile = OutputProfile.Create(TargetProtocol.VivoLegacyDualFile, OutputMediaFormat.JpegMp4)
+                    },
+                    CancellationToken.None);
+
+                Assert.Equal(ProductOperationStatus.Success, outcome.Status);
+                Assert.True(outcome.IsSuccess, outcome.Details);
+                Assert.Null(outcome.IsolationDirectory);
+                var imageOut = Assert.Single(outcome.CommittedOutputs, x => x.Role == "PrimaryImage");
+                var videoOut = Assert.Single(outcome.CommittedOutputs, x => x.Role == "MotionVideo");
+                Assert.True(File.Exists(imageOut.Path) && new FileInfo(imageOut.Path).Length > 0);
+                Assert.True(File.Exists(videoOut.Path) && new FileInfo(videoOut.Path).Length > 0);
+
+                // Verify top-level MP4 box layout: final box must be vivoMediaExtInfo uuid at EOF (no mdat after uuid).
+                byte[] mp4 = File.ReadAllBytes(videoOut.Path);
+                int pos = 0;
+                string lastType = "";
+                string lastUserType = "";
+                while (pos + 8 <= mp4.Length)
+                {
+                    uint sz32 = BinaryPrimitives.ReadUInt32BigEndian(mp4.AsSpan(pos, 4));
+                    string typ = Encoding.ASCII.GetString(mp4, pos + 4, 4);
+                    long sz = sz32 == 1 ? (long)BinaryPrimitives.ReadUInt64BigEndian(mp4.AsSpan(pos + 8, 8)) : (sz32 == 0 ? mp4.Length - pos : sz32);
+                    int hdr = sz32 == 1 ? 16 : 8;
+                    Assert.True(sz >= hdr && pos + sz <= mp4.Length);
+                    lastType = typ;
+                    lastUserType = (typ == "uuid" && sz >= hdr + 16) ? Encoding.ASCII.GetString(mp4, pos + hdr, 16) : "";
+                    pos += (int)sz;
+                }
+                Assert.Equal(mp4.Length, pos);
+                Assert.Equal("uuid", lastType);
+                Assert.Equal("vivoMediaExtInfo", lastUserType);
+            }
+            finally
+            {
+                Assert.Equal(hash, Hash(source));
+            }
+        }
+
         [Theory]
         [Trait("Category","RealSamples")]
         [InlineData("红米老款-GV1.JPG",null,"target-padding")]

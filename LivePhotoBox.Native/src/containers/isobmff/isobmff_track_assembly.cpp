@@ -4,6 +4,28 @@ namespace lpb::media {
 
 using namespace isobmff_detail;
 
+namespace {
+// Locate where trailing top-level metadata boxes (uuid/meta/udta) begin after
+// moov_end, with no mdat/media boxes following them. Newly appended mdat
+// payloads are inserted before this split so trailing top-level UUIDs (such as
+// vivoMediaExtInfo) remain at EOF after all mdats.
+size_t trailing_top_metadata_split(std::span<const uint8_t> data, size_t moov_end) noexcept {
+    if (moov_end >= data.size()) return data.size();
+    static_boxes tail_boxes;
+    if (!children_of(data, moov_end, data.size(), tail_boxes)) return data.size();
+    size_t split = data.size();
+    for (size_t i = tail_boxes.size(); i > 0U; --i) {
+        const auto& b = tail_boxes[i - 1U];
+        if (box_type(data, b.start, "uuid") || box_type(data, b.start, "meta") || box_type(data, b.start, "udta")) {
+            split = b.start;
+        } else {
+            break;
+        }
+    }
+    return split;
+}
+} // namespace
+
 bool isobmff_audio_tracks_requiring_aac(std::span<const uint8_t> source, std::vector<uint32_t>& ids) noexcept {
     ids.clear();
     try {
@@ -145,10 +167,11 @@ bool replace_isobmff_audio_track(std::span<const uint8_t> source,uint32_t id,
         uint64_t payload_size=0;
         for(const auto& c:table.chunks)if(!safe_add_u64(payload_size,c.size,payload_size))return false;
         const uint64_t header=payload_size<=UINT32_MAX-8U?8U:16U;
+        const size_t tail_split=trailing_top_metadata_split(source,sf.moov_end);
         uint64_t payload_at=0;
         uint64_t total_without_audio=0;
-        if(sf.moov_end-sf.moov_start>source.size()||
-            !safe_add_u64(source.size()-(sf.moov_end-sf.moov_start),movie.size(),total_without_audio)||
+        if(sf.moov_end-sf.moov_start>tail_split||
+            !safe_add_u64(tail_split-(sf.moov_end-sf.moov_start),movie.size(),total_without_audio)||
             !safe_add_u64(total_without_audio,header,payload_at))return false;
         std::vector<uint8_t> payload;
         for(size_t i=0;i<table.chunks.size();++i) {
@@ -163,11 +186,12 @@ bool replace_isobmff_audio_track(std::span<const uint8_t> source,uint32_t id,
         const size_t mb=m+mv.header_size;const auto version=movie[mb];
         if(version>1U||!write_movie_duration_field(movie.data()+mb+(version?24U:16U),version?8U:4U,duration))return false;
         output.insert(output.end(),source.begin(),source.begin()+sf.moov_start);
-        output.insert(output.end(),movie.begin(),movie.end());output.insert(output.end(),source.begin()+sf.moov_end,source.end());
+        output.insert(output.end(),movie.begin(),movie.end());output.insert(output.end(),source.begin()+sf.moov_end,source.begin()+tail_split);
         const size_t tail=output.size();output.resize(tail+size_t(header));
         write_u32(output.data()+tail,header==8U?uint32_t(payload_size+8U):1U);std::memcpy(output.data()+tail+4U,"mdat",4U);
         if(header==16U)write_u64(output.data()+tail+8U,payload_size+16U);
         output.insert(output.end(),payload.begin(),payload.end());
+        output.insert(output.end(),source.begin()+tail_split,source.end());
         file_record final{};if(!parse_file(output,final)||final.tracks.size()!=sf.tracks.size())return false;
         isobmff_track_graph graph{};
         if(!inspect_isobmff_track_graph(std::span<const uint8_t>(output).subspan(final.moov_start,final.moov_end-final.moov_start),graph))return false;
@@ -268,10 +292,11 @@ bool replace_isobmff_main_video(std::span<const uint8_t> source,
         uint64_t payload_size=0;
         for(const auto& c:table.chunks)if(!safe_add_u64(payload_size,c.size,payload_size))return false;
         const uint64_t header=payload_size<=UINT32_MAX-8U?8U:16U;
+        const size_t tail_split=trailing_top_metadata_split(source,sf.moov_end);
         uint64_t payload_at=0;
         uint64_t total_without_audio=0;
-        if(sf.moov_end-sf.moov_start>source.size()||
-            !safe_add_u64(source.size()-(sf.moov_end-sf.moov_start),movie.size(),total_without_audio)||
+        if(sf.moov_end-sf.moov_start>tail_split||
+            !safe_add_u64(tail_split-(sf.moov_end-sf.moov_start),movie.size(),total_without_audio)||
             !safe_add_u64(total_without_audio,header,payload_at))return false;
         std::vector<uint8_t> payload;
         for(size_t i=0;i<table.chunks.size();++i) {
@@ -286,11 +311,12 @@ bool replace_isobmff_main_video(std::span<const uint8_t> source,
         const size_t mb=m+mv.header_size;const auto version=movie[mb];
         if(version>1U||!write_movie_duration_field(movie.data()+mb+(version?24U:16U),version?8U:4U,duration))return false;
         output.insert(output.end(),source.begin(),source.begin()+sf.moov_start);
-        output.insert(output.end(),movie.begin(),movie.end());output.insert(output.end(),source.begin()+sf.moov_end,source.end());
+        output.insert(output.end(),movie.begin(),movie.end());output.insert(output.end(),source.begin()+sf.moov_end,source.begin()+tail_split);
         const size_t tail=output.size();output.resize(tail+size_t(header));
         write_u32(output.data()+tail,header==8U?uint32_t(payload_size+8U):1U);std::memcpy(output.data()+tail+4U,"mdat",4U);
         if(header==16U)write_u64(output.data()+tail+8U,payload_size+16U);
         output.insert(output.end(),payload.begin(),payload.end());
+        output.insert(output.end(),source.begin()+tail_split,source.end());
         file_record final{};if(!parse_file(output,final,{},true)||final.tracks.size()!=sf.tracks.size())return false;
         isobmff_track_graph graph{};
         if(!inspect_isobmff_track_graph(std::span<const uint8_t>(output).subspan(final.moov_start,final.moov_end-final.moov_start),graph))return false;
@@ -506,11 +532,12 @@ bool preserve_isobmff_additional_tracks(std::span<const uint8_t> source,
         if (expanded_size>UINT32_MAX || max_id==UINT32_MAX) return false;
         const int64_t growth=int64_t(expanded_size)-int64_t(target.moov_end-target.moov_start);
         if (growth && !shift_chunk_offsets(movie,0U,target.moov_end,growth)) return false;
+        const size_t tail_split=trailing_top_metadata_split(stage,target.moov_end);
         uint64_t payload_at=0;
         const uint64_t header=payload_size<=UINT32_MAX-8U?8U:16U;
-        if (growth < 0 && uint64_t(-growth)>stage.size()) return false;
-        if(growth<0)payload_at=stage.size()-uint64_t(-growth);
-        else if(!safe_add_u64(stage.size(),uint64_t(growth),payload_at))return false;
+        if (growth < 0 && uint64_t(-growth)>tail_split) return false;
+        if(growth<0)payload_at=tail_split-uint64_t(-growth);
+        else if(!safe_add_u64(tail_split,uint64_t(growth),payload_at))return false;
         if(!safe_add_u64(payload_at,header,payload_at))return false;
         std::vector<uint8_t> payload;
         if(payload_size>SIZE_MAX || payload_size>payload.max_size())return false;
@@ -552,7 +579,7 @@ bool preserve_isobmff_additional_tracks(std::span<const uint8_t> source,
         if(!write_movie_duration_field(movie.data()+dur,version?8U:4U,duration))return false;
         output.insert(output.end(),stage.begin(),stage.begin()+target.moov_start);
         output.insert(output.end(),movie.begin(),movie.end());
-        output.insert(output.end(),stage.begin()+target.moov_end,stage.end());
+        output.insert(output.end(),stage.begin()+target.moov_end,stage.begin()+tail_split);
         if(!payload.empty()) {
             const size_t at=output.size();output.resize(at+size_t(header));
             write_u32(output.data()+at,header==8U?uint32_t(payload.size()+8U):1U);
@@ -560,6 +587,7 @@ bool preserve_isobmff_additional_tracks(std::span<const uint8_t> source,
             if(header==16U)write_u64(output.data()+at+8U,payload.size()+16U);
             output.insert(output.end(),payload.begin(),payload.end());
         }
+        output.insert(output.end(),stage.begin()+tail_split,stage.end());
         // Carry already-cleaned top-level ordinary owners. No payload is
         // interpreted as a path or as further mutation authority.
         static_boxes top_source,top_target;

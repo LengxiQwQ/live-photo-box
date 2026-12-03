@@ -377,7 +377,7 @@ lpb_result vivo_pair(lpb_context* ctx, const std::vector<uint8_t>& image,
     std::string ordinary;
     if(clean!=video) {
         lpb::media::vivo_modern_inventory metadata;
-        if(!lpb::media::observe_vivo_modern(video,metadata)||!metadata.found||metadata.binding||metadata.box_end!=video.size()) {
+        if(!lpb::media::observe_vivo_modern(video,metadata)||!metadata.found||metadata.binding) {
             set_error(ctx,"Input contains an unverified or live-bound vivo UUID.");return LPB_RESULT_UNSUPPORTED;
         }
         for(const auto& member:metadata.members) {

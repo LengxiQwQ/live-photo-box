@@ -66,17 +66,18 @@ bool observe_exif(std::span<const uint8_t> bytes,uint32_t& orientation,exif_obse
      if(!image_ifds.count(offset))return false;
      if((entry.type!=3&&entry.type!=4)||entry.count!=1){
       if(!allow_unknown_orientation)return false;
-      if(offset==out.ifd0_offset)orientation=1;
+      if(offset==out.ifd0_offset){orientation=1;out.orientation_unspecified=true;}
      }else{
       const uint32_t value=entry.type==4?u32(entry.absolute_pos+8):u16(entry.absolute_pos+8);
       if(value==0){
-       // 常见相机/编辑器会将未指定方向写成 0，在允许宽松方向解析时按默认正向 1 兼容处理。
-       if(offset==out.ifd0_offset)orientation=allow_unknown_orientation?1u:0u;
+       // 常见相机/编辑器会将未指定方向写成 0，在允许宽松方向解析时按默认正向 1 兼容处理，
+       // 同时保留 orientation_unspecified 供显式方向归一化流程识别并改写为标准值 1。
        if(!allow_unknown_orientation)return false;
+       if(offset==out.ifd0_offset){orientation=1;out.orientation_unspecified=true;}
       }else if(value<1||value>8){
        if(!allow_unknown_orientation)return false;
-       if(offset==out.ifd0_offset)orientation=1;
-      }else if(offset==out.ifd0_offset)orientation=value;
+       if(offset==out.ifd0_offset){orientation=1;out.orientation_unspecified=true;}
+      }else if(offset==out.ifd0_offset){orientation=value;out.orientation_unspecified=false;}
      }
     }
     if(entry.tag==0x8769||entry.tag==0x8825||entry.tag==0xa005){

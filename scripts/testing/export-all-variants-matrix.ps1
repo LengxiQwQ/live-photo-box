@@ -94,7 +94,7 @@ if ($ReorganizeOnly -and $DryRun) {
 function Write-Utf8File {
     param(
         [Parameter(Mandatory)][string]$Path,
-        [Parameter(Mandatory)][string]$Content
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Content
     )
     $parent = Split-Path -Path $Path -Parent
     if (-not [string]::IsNullOrEmpty($parent) -and -not (Test-Path -LiteralPath $parent)) {
@@ -176,43 +176,86 @@ function Resolve-CliExecutable {
         [string]$Config,
         [bool]$ShouldBuild
     )
+    $selected = ''
     if (-not [string]::IsNullOrWhiteSpace($ExplicitPath)) {
         if (-not (Test-Path -LiteralPath $ExplicitPath -PathType Leaf)) {
             throw "Specified -CliPath does not exist: $ExplicitPath"
         }
-        return (Resolve-Path -LiteralPath $ExplicitPath).Path
+        $selected = (Resolve-Path -LiteralPath $ExplicitPath).Path
     }
+    else {
+        $cliProj = Join-Path $repoRoot 'LivePhotoBox.CLI\LivePhotoBox.CLI.csproj'
+        $x64Cand = Join-Path $repoRoot "LivePhotoBox.CLI\bin\x64\$Config\net9.0-windows10.0.19041.0\lpb.exe"
+        $anyCand = Join-Path $repoRoot "LivePhotoBox.CLI\bin\$Config\net9.0-windows10.0.19041.0\lpb.exe"
+        $candidates = @($x64Cand, $anyCand)
 
-    $cliProj = Join-Path $repoRoot 'LivePhotoBox.CLI\LivePhotoBox.CLI.csproj'
-    if ($ShouldBuild) {
-        Write-Host "==> Building LivePhotoBox.CLI ($Config x64)..." -ForegroundColor Cyan
-        & dotnet build $cliProj -c $Config -p:Platform=x64 --nologo
-        if ($LASTEXITCODE -ne 0) {
-            throw "Failed to build LivePhotoBox.CLI ($Config x64)."
+        if ($ShouldBuild) {
+            Write-Host "==> Building LivePhotoBox.CLI ($Config x64)..." -ForegroundColor Cyan
+            & dotnet build $cliProj -c $Config -p:Platform=x64 --nologo
+            if ($LASTEXITCODE -ne 0) {
+                throw "Failed to build LivePhotoBox.CLI ($Config x64)."
+            }
+            if (Test-Path -LiteralPath $x64Cand -PathType Leaf) {
+                $selected = $x64Cand
+            }
+        }
+
+        if ([string]::IsNullOrEmpty($selected)) {
+            $existing = @($candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | ForEach-Object { Get-Item -LiteralPath $_ } | Sort-Object LastWriteTimeUtc -Descending)
+            if ($existing.Count -gt 0) {
+                $selected = $existing[0].FullName
+            }
+        }
+
+        if ([string]::IsNullOrEmpty($selected)) {
+            Write-Host "==> Built lpb.exe not found; building LivePhotoBox.CLI ($Config x64)..." -ForegroundColor Yellow
+            & dotnet build $cliProj -c $Config -p:Platform=x64 --nologo
+            if ($LASTEXITCODE -ne 0) {
+                throw "Failed to build LivePhotoBox.CLI ($Config x64)."
+            }
+            $existing = @($candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | ForEach-Object { Get-Item -LiteralPath $_ } | Sort-Object LastWriteTimeUtc -Descending)
+            if ($existing.Count -gt 0) {
+                $selected = $existing[0].FullName
+            }
+        }
+        if ([string]::IsNullOrEmpty($selected)) {
+            throw "Could not locate built lpb.exe under LivePhotoBox.CLI\bin for configuration '$Config'."
         }
     }
 
-    $candidates = @(
-        (Join-Path $repoRoot "LivePhotoBox.CLI\bin\x64\$Config\net9.0-windows10.0.19041.0\lpb.exe"),
-        (Join-Path $repoRoot "LivePhotoBox.CLI\bin\$Config\net9.0-windows10.0.19041.0\lpb.exe")
-    )
-    foreach ($cand in $candidates) {
-        if (Test-Path -LiteralPath $cand -PathType Leaf) {
-            return $cand
+    # Warn if selected CLI/Core or Native binaries appear older than their corresponding source files
+    try {
+        $binDir = Split-Path -Path $selected -Parent
+        $managedBins = @($selected, (Join-Path $binDir 'LivePhotoBox.Core.dll')) |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | ForEach-Object { Get-Item -LiteralPath $_ }
+        if ($managedBins.Count -gt 0) {
+            $oldestManaged = ($managedBins | Sort-Object LastWriteTimeUtc | Select-Object -First 1)
+            $managedDirs = @('LivePhotoBox.Core', 'LivePhotoBox.CLI') |
+                ForEach-Object { Join-Path $repoRoot $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Container }
+            $newestManagedSrc = $managedDirs | ForEach-Object {
+                Get-ChildItem -LiteralPath $_ -Recurse -File -Include '*.cs' -ErrorAction SilentlyContinue |
+                    Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' }
+            } | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+            if ($null -ne $newestManagedSrc -and $oldestManaged.LastWriteTimeUtc -lt $newestManagedSrc.LastWriteTimeUtc.AddSeconds(-2)) {
+                Write-Warning ("Selected managed binary '{0}' ({1:yyyy-MM-dd HH:mm:ss}) is older than source '{2}' ({3:yyyy-MM-dd HH:mm:ss}). Consider passing -Build to rebuild latest binaries." -f $oldestManaged.Name, $oldestManaged.LastWriteTime, $newestManagedSrc.Name, $newestManagedSrc.LastWriteTime)
+            }
+        }
+        $nativeDllPath = Join-Path $binDir 'LivePhotoBox.Native.dll'
+        if (Test-Path -LiteralPath $nativeDllPath -PathType Leaf) {
+            $nativeBin = Get-Item -LiteralPath $nativeDllPath
+            $nativeDirs = @('LivePhotoBox.Native\src', 'LivePhotoBox.Native\include') |
+                ForEach-Object { Join-Path $repoRoot $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Container }
+            $newestNativeSrc = $nativeDirs | ForEach-Object {
+                Get-ChildItem -LiteralPath $_ -Recurse -File -Include '*.cpp','*.h','*.hpp' -ErrorAction SilentlyContinue
+            } | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+            if ($null -ne $newestNativeSrc -and $nativeBin.LastWriteTimeUtc -lt $newestNativeSrc.LastWriteTimeUtc.AddSeconds(-2)) {
+                Write-Warning ("Selected Native binary '{0}' ({1:yyyy-MM-dd HH:mm:ss}) is older than source '{2}' ({3:yyyy-MM-dd HH:mm:ss}). Consider passing -Build to rebuild latest binaries." -f $nativeBin.Name, $nativeBin.LastWriteTime, $newestNativeSrc.Name, $newestNativeSrc.LastWriteTime)
+            }
         }
     }
-
-    Write-Host "==> Built lpb.exe not found; building LivePhotoBox.CLI ($Config x64)..." -ForegroundColor Yellow
-    & dotnet build $cliProj -c $Config -p:Platform=x64 --nologo
-    if ($LASTEXITCODE -ne 0) {
-        throw "Failed to build LivePhotoBox.CLI ($Config x64)."
+    catch {
     }
-    foreach ($cand in $candidates) {
-        if (Test-Path -LiteralPath $cand -PathType Leaf) {
-            return $cand
-        }
-    }
-    throw "Could not locate built lpb.exe under LivePhotoBox.CLI\bin for configuration '$Config'."
+    return $selected
 }
 
 function Sync-SampleCache {
@@ -1303,6 +1346,17 @@ $md = New-Object System.Text.StringBuilder
 [void]$md.AppendLine("- **生成时间 (UTC)**：$($summaryObj.GeneratedAtUtc)")
 if (-not [string]::IsNullOrEmpty($cliExe)) {
     [void]$md.AppendLine("- **CLI 路径**：``$cliExe``")
+    $binDirForReport = Split-Path -Path $cliExe -Parent
+    $binMeta = @('lpb.exe', 'LivePhotoBox.Core.dll', 'LivePhotoBox.Native.dll') | ForEach-Object {
+        $bp = Join-Path $binDirForReport $_
+        if (Test-Path -LiteralPath $bp -PathType Leaf) {
+            $bi = Get-Item -LiteralPath $bp
+            "{0}={1:yyyy-MM-dd HH:mm:ss}" -f $_, $bi.LastWriteTime
+        }
+    }
+    if ($binMeta.Count -gt 0) {
+        [void]$md.AppendLine("- **二进制构建时间**：``$($binMeta -join ' | ')``")
+    }
 }
 [void]$md.AppendLine("- **原始样本目录（只读）**：``$inputRootFull``")
 [void]$md.AppendLine("- **导出成品根目录**：``$outputsRoot``")

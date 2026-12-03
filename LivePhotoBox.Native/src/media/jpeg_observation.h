@@ -15,7 +15,7 @@ struct jpeg_observation_options {
  bool allow_mpf_attribute_only_secondary{};
 };
 struct exif_observation {
- bool big_endian{},opaque_metadata{},has_user_comment{};
+ bool big_endian{},opaque_metadata{},has_user_comment{},orientation_unspecified{};
  uint32_t ifd0_offset{},exif_ifd_offset{};
  uint16_t user_comment_type{};
  uint32_t user_comment_count{};
