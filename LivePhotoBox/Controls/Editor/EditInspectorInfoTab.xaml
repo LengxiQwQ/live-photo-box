@@ -12,7 +12,7 @@
     <ScrollViewer
         VerticalScrollBarVisibility="Auto"
         HorizontalScrollBarVisibility="Disabled">
-        <StackPanel x:Name="RootContentPanel" Padding="14,12,22,16" Spacing="16">
+        <StackPanel x:Name="RootContentPanel" Padding="12,10,12,14" Spacing="12">
 
             <!-- 分组 1：文件与协议概览 -->
             <StackPanel Spacing="8">
@@ -531,9 +531,9 @@
                 HorizontalAlignment="Stretch"
                 HorizontalContentAlignment="Stretch"
                 Padding="12,10"
-                CornerRadius="8"
+                CornerRadius="6"
                 Background="{ThemeResource StudioAssetRowBackgroundBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderBrush="{ThemeResource StudioCardBorderBrush}"
                 IsExpanded="False"
                 Visibility="{x:Bind ViewModel.HasContainerTechnicalDetails, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
                 <Expander.Header>

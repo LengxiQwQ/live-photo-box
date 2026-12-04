@@ -94,6 +94,56 @@ public static class EditSavePipeline
     }
 
     /// <summary>
+    /// 根据当前打开文档与草稿（含制作模式下替换的封面/视频与默认协议规则），解析最终目标 OutputProfile。
+    /// </summary>
+    public static OutputProfile ResolveEffectiveOutputProfile(EditDocument document, EditDraftState draft)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(draft);
+
+        bool isSourceVideo = document.MediaKind == EditMediaKind.Video;
+        ImageContainer img = !string.IsNullOrWhiteSpace(draft.ReplacedCoverPath)
+            ? InferImageContainerFromPath(draft.ReplacedCoverPath)
+            : (isSourceVideo || document.ImageContainer == ImageContainer.Unknown
+                ? ImageContainer.Jpeg
+                : document.ImageContainer);
+
+        VideoContainer vid = !string.IsNullOrWhiteSpace(draft.ReplacedVideoPath)
+            ? InferVideoContainerFromPath(draft.ReplacedVideoPath)
+            : (document.VideoContainer != VideoContainer.Unknown
+                ? document.VideoContainer
+                : (isSourceVideo ? InferVideoContainerFromPath(document.PrimaryPath) : VideoContainer.Unknown));
+
+        TargetProtocol? requestedProtocol = draft.TargetProtocol;
+        if (!document.IsLivePhoto && requestedProtocol is null)
+            requestedProtocol = TargetProtocol.GoogleMotionPhotoV2;
+
+        return ResolveOutputProfile(
+            document.SourceProtocol,
+            img,
+            vid,
+            requestedProtocol,
+            draft.TargetMediaFormat);
+    }
+
+    private static ImageContainer InferImageContainerFromPath(string? path)
+    {
+        string ext = Path.GetExtension(path ?? string.Empty);
+        return ext.Equals(".heic", StringComparison.OrdinalIgnoreCase) ||
+               ext.Equals(".heif", StringComparison.OrdinalIgnoreCase)
+            ? ImageContainer.Heic
+            : ImageContainer.Jpeg;
+    }
+
+    private static VideoContainer InferVideoContainerFromPath(string? path)
+    {
+        string ext = Path.GetExtension(path ?? string.Empty);
+        return ext.Equals(".mov", StringComparison.OrdinalIgnoreCase)
+            ? VideoContainer.Mov
+            : VideoContainer.Mp4;
+    }
+
+    /// <summary>
     /// 获取目标配置文件推荐的输出主图扩展名。
     /// </summary>
     public static string GetRecommendedOutputExtension(OutputProfile profile)
@@ -309,35 +359,58 @@ public static class EditSavePipeline
         if (!request.OverwriteExisting && File.Exists(fullOutputImage))
             throw new IOException($"Output file already exists: '{fullOutputImage}'.");
 
-        var facts = await new SourceInspector()
-            .InspectAsync(fullSourceImage, fullSourceVideo, token)
-            .ConfigureAwait(false);
+        bool isSourceVideo = request.Document.MediaKind == EditMediaKind.Video;
+        SourceMediaFacts? facts = null;
+        SourceProtocol sourceProtocol = SourceProtocol.NonLive;
+        bool sourceIsLive = false;
 
-        bool sourceIsLive = facts.Protocol is not (SourceProtocol.Unknown or SourceProtocol.NonLive) &&
-                            facts.PrimaryImage is { IsPresent: true } &&
-                            facts.MotionVideo is { IsPresent: true };
-
-        if (!sourceIsLive && fullReplacedVideo is null)
+        if (isSourceVideo)
         {
-            throw new InvalidDataException(
-                $"Source '{fullSourceImage}' is not a complete live photo and no replacement motion video was provided.");
+            bool hasSelectedFrameCover = request.Draft.SelectedCoverFrameIndex.HasValue ||
+                                         request.Draft.SelectedCoverTimestampUs.HasValue;
+            if (fullReplacedCover is null && !hasSelectedFrameCover)
+            {
+                throw new InvalidDataException(
+                    $"Standalone video '{fullSourceImage}' requires a cover photo or a selected video frame.");
+            }
+        }
+        else
+        {
+            facts = await new SourceInspector()
+                .InspectAsync(fullSourceImage, fullSourceVideo, token)
+                .ConfigureAwait(false);
+
+            sourceProtocol = facts.Protocol;
+            sourceIsLive = sourceProtocol is not (SourceProtocol.Unknown or SourceProtocol.NonLive) &&
+                           facts.PrimaryImage is { IsPresent: true } &&
+                           facts.MotionVideo is { IsPresent: true };
+
+            if (!sourceIsLive && fullReplacedVideo is null)
+            {
+                throw new InvalidDataException(
+                    $"Source '{fullSourceImage}' is not a complete live photo and no replacement motion video was provided.");
+            }
         }
 
         TargetProtocol? effectiveRequestedProtocol = request.Draft.TargetProtocol;
         if (!sourceIsLive && effectiveRequestedProtocol is null)
             effectiveRequestedProtocol = TargetProtocol.GoogleMotionPhotoV2;
 
-        VideoContainer sourceVideoContainer = facts.MotionVideo?.Container ?? VideoContainer.Unknown;
-        if (fullReplacedVideo is not null)
-        {
-            sourceVideoContainer = Path.GetExtension(fullReplacedVideo).Equals(".mov", StringComparison.OrdinalIgnoreCase)
-                ? VideoContainer.Mov
-                : VideoContainer.Mp4;
-        }
+        ImageContainer sourceImageContainer = fullReplacedCover is not null
+            ? InferImageContainerFromPath(fullReplacedCover)
+            : (isSourceVideo
+                ? ImageContainer.Jpeg
+                : facts!.PrimaryImage.Container);
+
+        VideoContainer sourceVideoContainer = fullReplacedVideo is not null
+            ? InferVideoContainerFromPath(fullReplacedVideo)
+            : (isSourceVideo
+                ? InferVideoContainerFromPath(fullSourceImage)
+                : (facts!.MotionVideo?.Container ?? VideoContainer.Unknown));
 
         (OutputProfile profile, StructuredMergeOptions structuredOptions) = ResolveOutputProfileWithOptions(
-            facts.Protocol,
-            facts.PrimaryImage.Container,
+            sourceProtocol,
+            sourceImageContainer,
             sourceVideoContainer,
             effectiveRequestedProtocol,
             request.Draft.TargetMediaFormat);
@@ -438,15 +511,51 @@ public static class EditSavePipeline
             {
                 primaryImageInputPath = cleanImagePath;
 
-                if (fullReplacedVideo is null && facts.Timing.CoverTimestampUs > 0)
+                if (fullReplacedVideo is null && facts?.Timing.CoverTimestampUs > 0)
                     keyPhotoTimestampUs = facts.Timing.CoverTimestampUs;
             }
         }
         else
         {
-            cleanVideoPath = fullReplacedVideo!;
-            primaryImageInputPath = fullReplacedCover ?? fullSourceImage;
-            keyPhotoTimestampUs = null;
+            cleanVideoPath = fullReplacedVideo ?? (isSourceVideo
+                ? fullSourceImage
+                : throw new InvalidDataException($"No motion video was provided for '{fullSourceImage}'."));
+
+            if (fullReplacedCover is not null)
+            {
+                primaryImageInputPath = fullReplacedCover;
+                keyPhotoTimestampUs = null;
+            }
+            else if (request.Draft.SelectedCoverFrameIndex.HasValue || request.Draft.SelectedCoverTimestampUs.HasValue)
+            {
+                ImageContainer coverContainer = profile.MediaRequirement.ImageContainer;
+                string coverExt = coverContainer == ImageContainer.Heic ? ".heic" : ".jpg";
+                string extractedCoverPath = Path.Combine(workspace.RootDirectory, "draft_cover_frame" + coverExt);
+                var extractAttempt = await NativeMediaService.TryExtractVideoFrameAsync(
+                    cleanVideoPath,
+                    extractedCoverPath,
+                    coverContainer,
+                    request.Draft.SelectedCoverTimestampUs ?? 0L,
+                    request.Draft.SelectedCoverFrameIndex ?? -1,
+                    metadataSourceImagePath: isSourceVideo ? null : fullSourceImage,
+                    maxDimension: 0,
+                    quality: 95,
+                    token: token).ConfigureAwait(false);
+
+                if (!extractAttempt.Succeeded)
+                {
+                    throw extractAttempt.Failure ?? new InvalidOperationException(
+                        extractAttempt.Diagnostic ?? "Native video frame extraction failed.");
+                }
+
+                primaryImageInputPath = extractedCoverPath;
+                keyPhotoTimestampUs = extractAttempt.Info?.SelectedPtsUs;
+            }
+            else
+            {
+                primaryImageInputPath = fullSourceImage;
+                keyPhotoTimestampUs = null;
+            }
         }
 
         if (!string.IsNullOrEmpty(cleanVideoPath) &&

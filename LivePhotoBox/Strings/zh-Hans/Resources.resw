@@ -2815,7 +2815,7 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
     <value>原始封面</value>
   </data>
   <data name="EditPage_InspectorCurrentCoverLabel.Text" xml:space="preserve">
-    <value>当前封面</value>
+    <value>封面照片</value>
   </data>
   <data name="EditPage_InspectorOriginalCoverLabel.Text" xml:space="preserve">
     <value>原始封面</value>
@@ -3115,7 +3115,7 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
     <value>释放以浏览此文件夹</value>
   </data>
   <data name="EditPage_DropToView.Text" xml:space="preserve">
-    <value>释放以查看此文件</value>
+    <value>释放以查看或自动配对实况照片</value>
   </data>
   <data name="EditPage_DetailPropsPlaceholder.Text" xml:space="preserve">
     <value>更改文件属性（即将推出）</value>
@@ -3340,19 +3340,19 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
     <value>或将文件拖拽到此处</value>
   </data>
   <data name="EditPage_PreviewEmptyHint_Title.Text" xml:space="preserve">
-    <value>拖拽实况照片到此处</value>
+    <value>拖拽实况照片或素材到此处</value>
   </data>
   <data name="EditPage_PreviewEmptyHint_Subtitle.Text" xml:space="preserve">
-    <value>支持单文件实况照片或双文件（照片 + 视频）配对</value>
+    <value>支持打开单/双文件实况，也可在右侧分别选入封面和视频制作实况</value>
   </data>
   <data name="EditPage_PreviewEmptyHint_Formats.Text" xml:space="preserve">
     <value>支持格式：JPG, JPEG, HEIC, HEIF, MP4, MOV</value>
   </data>
   <data name="EditPage_SelectFilesButton.AutomationProperties.Name" xml:space="preserve">
-    <value>选择文件</value>
+    <value>打开实况照片</value>
   </data>
   <data name="EditPage_SelectFilesLabel.Text" xml:space="preserve">
-    <value>选择文件</value>
+    <value>打开实况照片</value>
   </data>
   <data name="EditPage_TimelineEmptyHint.Text" xml:space="preserve">
     <value>选择实况照片后查看逐帧预览</value>
@@ -4886,8 +4886,8 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
   <data name="EditPage_SaveCopyInProgress" xml:space="preserve"><value>正在保存副本…</value></data>
   <data name="EditPage_SaveCopyComplete" xml:space="preserve"><value>副本已保存</value></data>
   <data name="EditPage_SaveCopyFailed" xml:space="preserve"><value>保存副本失败</value></data>
-  <data name="EditPage_OpenFilesLabel.Text" xml:space="preserve"><value>打开文件</value></data>
-  <data name="EditPage_OpenFilesBtn.ToolTipService.ToolTip" xml:space="preserve"><value>打开实况照片或双文件 (Ctrl+O)</value></data>
+  <data name="EditPage_OpenFilesLabel.Text" xml:space="preserve"><value>打开实况照片</value></data>
+  <data name="EditPage_OpenFilesBtn.ToolTipService.ToolTip" xml:space="preserve"><value>打开现成实况照片（单/双文件均自动配对）(Ctrl+O)</value></data>
   <data name="EditPage_BadgeDualFile" xml:space="preserve"><value>双文件</value></data>
   <data name="EditPage_BadgeSingleFile" xml:space="preserve"><value>单文件</value></data>
   <data name="EditPage_DiagnosticBadgeNotice" xml:space="preserve"><value>兼容提示</value></data>
@@ -4973,4 +4973,30 @@ JPEG 在可完整无损变换时转正；HEIC 按明确的容器显示方向纠�
   <data name="EditPage_ReencodeReasonFrames" xml:space="preserve"><value>帧编辑</value></data>
   <data name="EditPage_ReencodeReasonFormat" xml:space="preserve"><value>格式</value></data>
   <data name="EditPage_ReencodeReasonSep" xml:space="preserve"><value>、</value></data>
+  <data name="EditPage_SlotEmptyCoverTitle.Text" xml:space="preserve"><value>封面照片</value></data>
+  <data name="EditPage_SlotEmptyCoverHint.Text" xml:space="preserve"><value>点击选择或拖入静图以制作实况</value></data>
+  <data name="EditPage_SlotEmptyVideoTitle.Text" xml:space="preserve"><value>动态视频</value></data>
+  <data name="EditPage_SlotEmptyVideoHint.Text" xml:space="preserve"><value>点击选择或拖入视频以制作实况</value></data>
+  <data name="EditPage_UseVideoFrameAsCoverLabel.Text" xml:space="preserve"><value>用当前视频帧作为封面</value></data>
+  <data name="EditPage_SuggestedCompanionLinkLabel.Text" xml:space="preserve"><value>关联</value></data>
+  <data name="EditPage_SuggestedCompanionDismissBtn.ToolTipService.ToolTip" xml:space="preserve"><value>忽略提示</value></data>
+  <data name="EditPage_SuggestedCompanionDismissBtn.AutomationProperties.Name" xml:space="preserve"><value>忽略提示</value></data>
+  <data name="EditPage_DropAddVideoToCompose" xml:space="preserve"><value>松开以添加动态视频，组合为实况照片</value></data>
+  <data name="EditPage_DropAddPhotoToCompose" xml:space="preserve"><value>松开以添加封面照片，组合为实况照片</value></data>
+  <data name="EditPage_DropOpenOrComposePair" xml:space="preserve"><value>释放以打开或组合为实况照片</value></data>
+  <data name="EditPage_CreateLivePhotoLabel" xml:space="preserve"><value>制作并保存</value></data>
+  <data name="EditPage_TargetProtocolDefaultCreate" xml:space="preserve"><value>默认 (Google Motion Photo v2)</value></data>
+  <data name="EditPage_CoverAddedStatus" xml:space="preserve"><value>已添加：{0}</value></data>
+  <data name="EditPage_ComposingLiveBadge" xml:space="preserve"><value>实况合成中</value></data>
+  <data name="EditPage_MorphologyComposed" xml:space="preserve"><value>双轨合成</value></data>
+  <data name="EditPage_ProtocolComposedLine" xml:space="preserve"><value>待合成实况照片（可自由选择输出协议）</value></data>
+  <data name="EditPage_ProtocolStandaloneVideo" xml:space="preserve"><value>独立视频（补充封面或选帧可制作实况）</value></data>
+  <data name="EditPage_VideoFrameCoverSpec" xml:space="preserve"><value>来自视频抽帧</value></data>
+  <data name="EditPage_VideoFrameCoverHint" xml:space="preserve"><value>保存副本时从当前视频帧生成</value></data>
+  <data name="EditPage_InspectorRestoreAction" xml:space="preserve"><value>还原</value></data>
+  <data name="EditPage_InspectorRemoveAction" xml:space="preserve"><value>移除</value></data>
+  <data name="EditPage_SuggestedCompanionVideoFmt" xml:space="preserve"><value>同目录发现同名视频：{0}</value></data>
+  <data name="EditPage_SuggestedCompanionPhotoFmt" xml:space="preserve"><value>同目录发现同名照片：{0}</value></data>
+  <data name="EditPage_OpenFailedTitle" xml:space="preserve"><value>无法打开所选文件</value></data>
+  <data name="EditPage_OpenFailedMessage" xml:space="preserve"><value>请确认文件完整且为受支持的图片（JPG / HEIC）或视频（MP4 / MOV）格式。</value></data>
 </root>

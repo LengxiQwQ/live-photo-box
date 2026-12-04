@@ -2815,7 +2815,7 @@ Then click "Start Split".</value>
     <value>Original cover</value>
   </data>
   <data name="EditPage_InspectorCurrentCoverLabel.Text" xml:space="preserve">
-    <value>Current cover</value>
+    <value>Cover Photo</value>
   </data>
   <data name="EditPage_InspectorOriginalCoverLabel.Text" xml:space="preserve">
     <value>Original cover</value>
@@ -3115,7 +3115,7 @@ Then click "Start Split".</value>
     <value>Drop to browse this folder</value>
   </data>
   <data name="EditPage_DropToView.Text" xml:space="preserve">
-    <value>Drop to view this file</value>
+    <value>Drop to open or auto-pair Live Photo</value>
   </data>
   <data name="EditPage_DetailPropsPlaceholder.Text" xml:space="preserve">
     <value>Change File Properties (coming soon)</value>
@@ -3340,19 +3340,19 @@ Then click "Start Split".</value>
     <value>or drag files here</value>
   </data>
   <data name="EditPage_PreviewEmptyHint_Title.Text" xml:space="preserve">
-    <value>Drag Live Photos here</value>
+    <value>Drop Live Photos or Media Here</value>
   </data>
   <data name="EditPage_PreviewEmptyHint_Subtitle.Text" xml:space="preserve">
-    <value>Supports single-file motion photos or dual-file (photo + video) pairs</value>
+    <value>Open single/dual-file Live Photos or compose with Cover + Video slots on the right</value>
   </data>
   <data name="EditPage_PreviewEmptyHint_Formats.Text" xml:space="preserve">
     <value>Supported formats: JPG, JPEG, HEIC, HEIF, MP4, MOV</value>
   </data>
   <data name="EditPage_SelectFilesButton.AutomationProperties.Name" xml:space="preserve">
-    <value>Select files</value>
+    <value>Open Live Photo</value>
   </data>
   <data name="EditPage_SelectFilesLabel.Text" xml:space="preserve">
-    <value>Select Files</value>
+    <value>Open Live Photo</value>
   </data>
   <data name="EditPage_TimelineEmptyHint.Text" xml:space="preserve">
     <value>Select a Live Photo to view frames</value>
@@ -4844,8 +4844,8 @@ Inputs: {1}
   <data name="EditPage_SaveCopyInProgress" xml:space="preserve"><value>Saving copy…</value></data>
   <data name="EditPage_SaveCopyComplete" xml:space="preserve"><value>Copy saved</value></data>
   <data name="EditPage_SaveCopyFailed" xml:space="preserve"><value>Failed to save copy</value></data>
-  <data name="EditPage_OpenFilesLabel.Text" xml:space="preserve"><value>Open</value></data>
-  <data name="EditPage_OpenFilesBtn.ToolTipService.ToolTip" xml:space="preserve"><value>Open Live Photo or paired files (Ctrl+O)</value></data>
+  <data name="EditPage_OpenFilesLabel.Text" xml:space="preserve"><value>Open Live Photo</value></data>
+  <data name="EditPage_OpenFilesBtn.ToolTipService.ToolTip" xml:space="preserve"><value>Open Live Photo (auto-pairs dual files in the same folder) (Ctrl+O)</value></data>
   <data name="EditPage_BadgeDualFile" xml:space="preserve"><value>Dual-file</value></data>
   <data name="EditPage_BadgeSingleFile" xml:space="preserve"><value>Single-file</value></data>
   <data name="EditPage_DiagnosticBadgeNotice" xml:space="preserve"><value>Notice</value></data>
@@ -4931,4 +4931,30 @@ Inputs: {1}
   <data name="EditPage_ReencodeReasonFrames" xml:space="preserve"><value>Frames</value></data>
   <data name="EditPage_ReencodeReasonFormat" xml:space="preserve"><value>Format</value></data>
   <data name="EditPage_ReencodeReasonSep" xml:space="preserve"><value>, </value></data>
+  <data name="EditPage_SlotEmptyCoverTitle.Text" xml:space="preserve"><value>Cover Photo</value></data>
+  <data name="EditPage_SlotEmptyCoverHint.Text" xml:space="preserve"><value>Click or drop a still image here</value></data>
+  <data name="EditPage_SlotEmptyVideoTitle.Text" xml:space="preserve"><value>Motion Video</value></data>
+  <data name="EditPage_SlotEmptyVideoHint.Text" xml:space="preserve"><value>Click or drop a video clip here</value></data>
+  <data name="EditPage_UseVideoFrameAsCoverLabel.Text" xml:space="preserve"><value>Use current video frame as cover</value></data>
+  <data name="EditPage_SuggestedCompanionLinkLabel.Text" xml:space="preserve"><value>Link</value></data>
+  <data name="EditPage_SuggestedCompanionDismissBtn.ToolTipService.ToolTip" xml:space="preserve"><value>Dismiss suggestion</value></data>
+  <data name="EditPage_SuggestedCompanionDismissBtn.AutomationProperties.Name" xml:space="preserve"><value>Dismiss suggestion</value></data>
+  <data name="EditPage_DropAddVideoToCompose" xml:space="preserve"><value>Drop to attach motion video and compose Live Photo</value></data>
+  <data name="EditPage_DropAddPhotoToCompose" xml:space="preserve"><value>Drop to attach cover photo and compose Live Photo</value></data>
+  <data name="EditPage_DropOpenOrComposePair" xml:space="preserve"><value>Drop to open or compose Live Photo</value></data>
+  <data name="EditPage_CreateLivePhotoLabel" xml:space="preserve"><value>Create &amp; Save</value></data>
+  <data name="EditPage_TargetProtocolDefaultCreate" xml:space="preserve"><value>Default (Google Motion Photo v2)</value></data>
+  <data name="EditPage_CoverAddedStatus" xml:space="preserve"><value>Added: {0}</value></data>
+  <data name="EditPage_ComposingLiveBadge" xml:space="preserve"><value>Composing Live Photo</value></data>
+  <data name="EditPage_MorphologyComposed" xml:space="preserve"><value>Dual-track Compose</value></data>
+  <data name="EditPage_ProtocolComposedLine" xml:space="preserve"><value>Draft Live Photo (ready to choose any output protocol)</value></data>
+  <data name="EditPage_ProtocolStandaloneVideo" xml:space="preserve"><value>Standalone Video (add cover photo or pick a frame)</value></data>
+  <data name="EditPage_VideoFrameCoverSpec" xml:space="preserve"><value>Extracted from video frame</value></data>
+  <data name="EditPage_VideoFrameCoverHint" xml:space="preserve"><value>Generated from selected video frame on save</value></data>
+  <data name="EditPage_InspectorRestoreAction" xml:space="preserve"><value>Restore</value></data>
+  <data name="EditPage_InspectorRemoveAction" xml:space="preserve"><value>Remove</value></data>
+  <data name="EditPage_SuggestedCompanionVideoFmt" xml:space="preserve"><value>Same-name video found: {0}</value></data>
+  <data name="EditPage_SuggestedCompanionPhotoFmt" xml:space="preserve"><value>Same-name photo found: {0}</value></data>
+  <data name="EditPage_OpenFailedTitle" xml:space="preserve"><value>Unable to Open File</value></data>
+  <data name="EditPage_OpenFailedMessage" xml:space="preserve"><value>Ensure the file is intact and in a supported photo (JPG / HEIC) or video (MP4 / MOV) format.</value></data>
 </root>

@@ -76,9 +76,13 @@ if (Test-Path -LiteralPath $cachePath) {
     $cacheText = Get-Content -LiteralPath $cachePath -Raw
     $expectedRoot = $projectRoot.Replace('\','/')
     $expectedBuild = $buildDir.Replace('\','/')
+    $expectedVsPath = $vsPath.Replace('\','/')
+    $instanceMismatch = ($cacheText -match '(?im)^CMAKE_GENERATOR_INSTANCE:INTERNAL=(.+?)\r?$') -and
+        ($Matches[1].Trim() -ne $expectedVsPath)
     if ($cacheText -notmatch ('(?im)^CMAKE_HOME_DIRECTORY:INTERNAL=' + [regex]::Escape($expectedRoot) + '\r?$') -or
         $cacheText -notmatch ('(?im)^CMAKE_CACHEFILE_DIR:INTERNAL=' + [regex]::Escape($expectedBuild) + '\r?$') -or
-        $cacheText -notmatch ('(?im)^CMAKE_GENERATOR:INTERNAL=' + [regex]::Escape($generator) + '\r?$')) {
+        $cacheText -notmatch ('(?im)^CMAKE_GENERATOR:INTERNAL=' + [regex]::Escape($generator) + '\r?$') -or
+        $instanceMismatch) {
         $resolvedBuild = [IO.Path]::GetFullPath($buildDir)
         if (-not $resolvedBuild.StartsWith([IO.Path]::GetFullPath($workspaceRoot) + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe stale-cache relocation target.' }
         $stale = "$buildDir-stale-1"; $counter = 1

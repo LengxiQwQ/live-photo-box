@@ -48,6 +48,8 @@ public sealed partial class EditPage : Page
     private bool _isInspectorOpen = true;
     private bool _isPreviewMaximized;
     private bool _isDropHasSupportedFiles;
+    private IReadOnlyList<string> _stagedDropImagePaths = Array.Empty<string>();
+    private IReadOnlyList<string> _stagedDropVideoPaths = Array.Empty<string>();
     private bool _isPickingFiles;
 
     // ── 预览与播放同步状态 ──
@@ -72,10 +74,10 @@ public sealed partial class EditPage : Page
     {
         InitializeComponent();
 
-        WorkspaceRootGrid.DragEnter += WorkspaceRootGrid_DragEnter;
-        WorkspaceRootGrid.DragOver += WorkspaceRootGrid_DragOver;
-        WorkspaceRootGrid.DragLeave += WorkspaceRootGrid_DragLeave;
-        WorkspaceRootGrid.Drop += WorkspaceRootGrid_Drop;
+        StageCanvas.DragEnter += StageCanvas_DragEnter;
+        StageCanvas.DragOver += StageCanvas_DragOver;
+        StageCanvas.DragLeave += StageCanvas_DragLeave;
+        StageCanvas.Drop += StageCanvas_Drop;
 
         ViewModel.RequestScrollToFrame += OnRequestScrollToFrame;
         ViewModel.PreviewClearRequested += OnPreviewClearRequested;
@@ -166,7 +168,11 @@ public sealed partial class EditPage : Page
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(EditViewModel.CurrentDocument) or nameof(EditViewModel.SelectedFilePath))
+        if (e.PropertyName is nameof(EditViewModel.CurrentDocument) or nameof(EditViewModel.SelectedFilePath) ||
+            (e.PropertyName == nameof(EditViewModel.TimelineState) &&
+             ViewModel.IsSelectedFileVideo &&
+             !ViewModel.HasEffectiveCoverPhoto &&
+             ViewModel.TimelineState == TimelineState.Failed))
         {
             _sharedZoomScale = 1.0;
             _sharedPanX = 0.5;
@@ -230,11 +236,32 @@ public sealed partial class EditPage : Page
             if (paths.Count == 0)
                 return;
 
-            await OpenMediaWithDraftGuardAsync(paths);
+            if (!await ConfirmDiscardUnsavedDraftIfNeededAsync())
+                return;
+
+            ReleaseCompareHoldIfActive();
+            StopTimelinePlaybackIfActive(snapToPlaybackPos: false);
+            bool opened = await ViewModel.OpenFilesAsync(paths);
+            if (!opened && XamlRoot != null)
+            {
+                await DialogService.ShowSingleAsync(
+                    XamlRoot,
+                    GetLocalizedOrFallback("EditPage_OpenFailedTitle", "无法打开所选文件"),
+                    GetLocalizedOrFallback("EditPage_OpenFailedMessage", "请确认文件完整且为受支持的图片（JPG / HEIC）或视频（MP4 / MOV）格式。"),
+                    GetLocalizedOrFallback("Msg_GotIt", "知道了"));
+            }
         }
         catch (Exception ex)
         {
             LogService.FileOp($"EditPage PickAndOpenFilesAsync failed: {ex.GetType().Name}: {ex.Message}", LogLevel.Error, ex);
+            if (XamlRoot != null)
+            {
+                await DialogService.ShowSingleAsync(
+                    XamlRoot,
+                    GetLocalizedOrFallback("EditPage_OpenFailedTitle", "无法打开所选文件"),
+                    ex.Message,
+                    GetLocalizedOrFallback("Msg_GotIt", "知道了"));
+            }
         }
         finally
         {
@@ -293,11 +320,13 @@ public sealed partial class EditPage : Page
         return await DialogService.ShowDualAsync(XamlRoot, title, message, discard, cancel);
     }
 
-    // ── 全局拖放 ──
+    // ── 主舞台智能拖放（空态/完整实况态打开，单图/单视频缺口态智能合成） ──
 
-    private async void WorkspaceRootGrid_DragEnter(object sender, DragEventArgs e)
+    private async void StageCanvas_DragEnter(object sender, DragEventArgs e)
     {
         _isDropHasSupportedFiles = false;
+        _stagedDropImagePaths = Array.Empty<string>();
+        _stagedDropVideoPaths = Array.Empty<string>();
         if (!e.DataView.Contains(StandardDataFormats.StorageItems))
             return;
 
@@ -305,13 +334,25 @@ public sealed partial class EditPage : Page
         try
         {
             var items = await e.DataView.GetStorageItemsAsync();
-            _isDropHasSupportedFiles = items.Count > 0
-                && items.All(i => i is StorageFile)
-                && items.Cast<StorageFile>().Any(f => EditViewModel.IsSupportedMediaExtension(Path.GetExtension(f.Path)));
+            var filePaths = items
+                .OfType<StorageFile>()
+                .Select(f => f.Path)
+                .Where(p => !string.IsNullOrWhiteSpace(p) && EditViewModel.IsSupportedMediaExtension(Path.GetExtension(p)))
+                .ToList();
+
+            _stagedDropImagePaths = filePaths
+                .Where(p => EditOpenPipeline.IsSupportedImage(Path.GetExtension(p)))
+                .ToList();
+            _stagedDropVideoPaths = filePaths
+                .Where(p => EditOpenPipeline.IsSupportedVideo(Path.GetExtension(p)))
+                .ToList();
+            _isDropHasSupportedFiles = filePaths.Count > 0;
         }
         catch
         {
             _isDropHasSupportedFiles = false;
+            _stagedDropImagePaths = Array.Empty<string>();
+            _stagedDropVideoPaths = Array.Empty<string>();
         }
         finally
         {
@@ -319,14 +360,40 @@ public sealed partial class EditPage : Page
         }
     }
 
-    private void WorkspaceRootGrid_DragOver(object sender, DragEventArgs e)
+    private string ResolveStageDropMessage()
+    {
+        if (ViewModel.HasDocument &&
+            !ViewModel.HasEffectiveMotionVideo &&
+            _stagedDropImagePaths.Count == 0 &&
+            _stagedDropVideoPaths.Count == 1)
+        {
+            return GetLocalizedOrFallback("EditPage_DropAddVideoToCompose", "松开以添加动态视频，组合为实况照片");
+        }
+
+        if (ViewModel.HasDocument &&
+            !ViewModel.HasEffectiveCoverPhoto &&
+            _stagedDropVideoPaths.Count == 0 &&
+            _stagedDropImagePaths.Count == 1)
+        {
+            return GetLocalizedOrFallback("EditPage_DropAddPhotoToCompose", "松开以添加封面照片，组合为实况照片");
+        }
+
+        if (_stagedDropImagePaths.Count == 1 && _stagedDropVideoPaths.Count == 1)
+        {
+            return GetLocalizedOrFallback("EditPage_DropOpenOrComposePair", "释放以打开或组合为实况照片");
+        }
+
+        return GetLocalizedOrFallback("EditPage_DropToView.Text", "释放以查看或自动配对实况照片");
+    }
+
+    private void StageCanvas_DragOver(object sender, DragEventArgs e)
     {
         if (_isDropHasSupportedFiles)
         {
             e.AcceptedOperation = DataPackageOperation.Copy;
             e.DragUIOverride.IsGlyphVisible = true;
             e.DragUIOverride.IsCaptionVisible = false;
-            StageCanvas.SetDragOverlayVisible(true);
+            StageCanvas.SetDragOverlayVisible(true, ResolveStageDropMessage());
         }
         else
         {
@@ -335,17 +402,21 @@ public sealed partial class EditPage : Page
         e.Handled = true;
     }
 
-    private void WorkspaceRootGrid_DragLeave(object sender, DragEventArgs e)
+    private void StageCanvas_DragLeave(object sender, DragEventArgs e)
     {
         _isDropHasSupportedFiles = false;
+        _stagedDropImagePaths = Array.Empty<string>();
+        _stagedDropVideoPaths = Array.Empty<string>();
         StageCanvas.SetDragOverlayVisible(false);
         e.Handled = true;
     }
 
-    private async void WorkspaceRootGrid_Drop(object sender, DragEventArgs e)
+    private async void StageCanvas_Drop(object sender, DragEventArgs e)
     {
         StageCanvas.SetDragOverlayVisible(false);
         _isDropHasSupportedFiles = false;
+        _stagedDropImagePaths = Array.Empty<string>();
+        _stagedDropVideoPaths = Array.Empty<string>();
 
         try
         {
@@ -363,11 +434,34 @@ public sealed partial class EditPage : Page
                 return;
 
             e.Handled = true;
+
+            var imagePaths = paths.Where(p => EditOpenPipeline.IsSupportedImage(Path.GetExtension(p))).ToList();
+            var videoPaths = paths.Where(p => EditOpenPipeline.IsSupportedVideo(Path.GetExtension(p))).ToList();
+
+            // 智能组合：单图状态拖入 1 视频 / 单视频状态拖入 1 照片，直接补全当前实况双轨
+            if (ViewModel.HasDocument &&
+                !ViewModel.HasEffectiveMotionVideo &&
+                imagePaths.Count == 0 &&
+                videoPaths.Count == 1)
+            {
+                await ViewModel.SetMotionVideoFromSlotAsync(videoPaths[0]);
+                return;
+            }
+
+            if (ViewModel.HasDocument &&
+                !ViewModel.HasEffectiveCoverPhoto &&
+                videoPaths.Count == 0 &&
+                imagePaths.Count == 1)
+            {
+                await ViewModel.SetCoverPhotoFromSlotAsync(imagePaths[0]);
+                return;
+            }
+
             await OpenMediaWithDraftGuardAsync(paths);
         }
         catch (Exception ex)
         {
-            LogService.FileOp($"EditPage Drop failed: {ex.GetType().Name}: {ex.Message}", LogLevel.Error, ex);
+            LogService.FileOp($"EditPage StageCanvas Drop failed: {ex.GetType().Name}: {ex.Message}", LogLevel.Error, ex);
         }
     }
 
@@ -451,6 +545,11 @@ public sealed partial class EditPage : Page
     {
         bool showInspector = _isInspectorOpen && !_isPreviewMaximized;
 
+        WorkspaceRootGrid.Padding = _isPreviewMaximized
+            ? new Thickness(0)
+            : new Thickness(10, 4, 10, 10);
+        WorkspaceRootGrid.RowSpacing = _isPreviewMaximized ? 0 : 6;
+
         TopBar.Visibility = _isPreviewMaximized ? Visibility.Collapsed : Visibility.Visible;
         TimelineControl.Visibility = _isPreviewMaximized ? Visibility.Collapsed : Visibility.Visible;
         TopBar.SetInspectorOpenVisual(_isInspectorOpen);
@@ -461,6 +560,7 @@ public sealed partial class EditPage : Page
             Grid.SetColumn(InspectorPanel, 2);
             Grid.SetColumnSpan(InspectorPanel, 1);
             InspectorPanel.HorizontalAlignment = HorizontalAlignment.Stretch;
+            InspectorPanel.Margin = new Thickness(0);
             InspectorPanel.Width = double.NaN;
             InspectorPanel.Visibility = Visibility.Collapsed;
             GridSplitterHost.Visibility = Visibility.Collapsed;
@@ -488,6 +588,7 @@ public sealed partial class EditPage : Page
             Grid.SetColumn(InspectorPanel, 0);
             Grid.SetColumnSpan(InspectorPanel, 3);
             InspectorPanel.HorizontalAlignment = HorizontalAlignment.Right;
+            InspectorPanel.Margin = new Thickness(8, 0, 0, 0);
             InspectorPanel.Width = Math.Clamp(totalWidth * 0.62, MinInspectorWidth, 300.0);
             return;
         }
@@ -495,6 +596,7 @@ public sealed partial class EditPage : Page
         Grid.SetColumn(InspectorPanel, 2);
         Grid.SetColumnSpan(InspectorPanel, 1);
         InspectorPanel.HorizontalAlignment = HorizontalAlignment.Stretch;
+        InspectorPanel.Margin = new Thickness(0);
         InspectorPanel.Width = double.NaN;
         GridSplitterHost.Visibility = Visibility.Visible;
         StageColumn.MinWidth = MinStageWidth;
@@ -727,12 +829,17 @@ public sealed partial class EditPage : Page
         StopTimelinePlaybackIfActive(snapToPlaybackPos: false);
     }
 
+    private bool IsStandaloneVideoFallbackActive =>
+        ViewModel.IsSelectedFileVideo &&
+        !ViewModel.HasEffectiveCoverPhoto &&
+        ViewModel.TimelineState == TimelineState.Failed;
+
     private async Task ToggleTimelinePlaybackAsync()
     {
         var mediaViewer = StageCanvas.PureMediaViewerControl;
         var photoViewer = StageCanvas.PhotoViewerControl;
 
-        if (ViewModel.IsSelectedFileVideo)
+        if (IsStandaloneVideoFallbackActive)
         {
             mediaViewer.TogglePlayback();
             return;
@@ -836,7 +943,7 @@ public sealed partial class EditPage : Page
         if (!_isTimelinePlaybackActive && mediaViewer.Visibility != Visibility.Visible)
             return;
 
-        if (ViewModel.IsSelectedFileVideo)
+        if (IsStandaloneVideoFallbackActive)
             return;
 
         if (snapToPlaybackPos)
@@ -876,7 +983,7 @@ public sealed partial class EditPage : Page
         photoViewer.ApplyZoomPanState(_sharedZoomScale, _sharedPanX, _sharedPanY);
         UpdateZoomPercentDisplay();
 
-        if (wasTimelinePlayback && !ViewModel.IsSelectedFileVideo)
+        if (wasTimelinePlayback && !IsStandaloneVideoFallbackActive)
         {
             if (_hasPendingStopSnap)
             {
@@ -898,7 +1005,7 @@ public sealed partial class EditPage : Page
 
     private void OnPureMediaViewerPlaybackStateChanged(bool isPlaying)
     {
-        if (_isApplyingPreviewMode || ViewModel.IsSelectedFileVideo)
+        if (_isApplyingPreviewMode || IsStandaloneVideoFallbackActive)
             return;
 
         if (_isTimelinePlaybackActive)
@@ -911,7 +1018,7 @@ public sealed partial class EditPage : Page
 
     private void OnPureMediaViewerPlaybackPositionChanged(TimeSpan position, TimeSpan duration)
     {
-        if (!_isTimelinePlaybackActive || ViewModel.IsSelectedFileVideo)
+        if (!_isTimelinePlaybackActive || IsStandaloneVideoFallbackActive)
             return;
 
         if (ViewModel.HasTrimDraft && ViewModel.EffectiveTrimEndUs > ViewModel.EffectiveTrimStartUs)
@@ -950,7 +1057,9 @@ public sealed partial class EditPage : Page
 
         var expectedDoc = ViewModel.CurrentDocument;
         var expectedPath = expectedDoc?.PrimaryPath ?? ViewModel.SelectedFilePath;
-        bool isVideo = expectedDoc?.MediaKind == EditMediaKind.Video || ViewModel.IsSelectedFileVideo;
+        bool isVideoFallback = expectedDoc?.MediaKind == EditMediaKind.Video &&
+                               !ViewModel.HasEffectiveCoverPhoto &&
+                               ViewModel.TimelineState == TimelineState.Failed;
 
         var mediaViewer = StageCanvas.PureMediaViewerControl;
         var photoViewer = StageCanvas.PhotoViewerControl;
@@ -970,7 +1079,7 @@ public sealed partial class EditPage : Page
                 (expectedDoc != null && !ReferenceEquals(ViewModel.CurrentDocument, expectedDoc)) ||
                 !string.Equals(ViewModel.SelectedFilePath, expectedPath, StringComparison.OrdinalIgnoreCase);
 
-            if (isVideo && !string.IsNullOrEmpty(expectedPath) && File.Exists(expectedPath))
+            if (isVideoFallback && !string.IsNullOrEmpty(expectedPath) && File.Exists(expectedPath))
             {
                 try
                 {
@@ -1173,7 +1282,7 @@ public sealed partial class EditPage : Page
         }
         else if (noMod && e.Key == VirtualKey.Space)
         {
-            if (ViewModel.IsSelectedFileVideo)
+            if (IsStandaloneVideoFallbackActive)
             {
                 StageCanvas.PureMediaViewerControl.TogglePlayback();
                 e.Handled = true;
@@ -1199,7 +1308,7 @@ public sealed partial class EditPage : Page
         }
         else if (noMod && e.Key is VirtualKey.Left or VirtualKey.Right)
         {
-            if (ViewModel.IsSelectedFileVideo)
+            if (IsStandaloneVideoFallbackActive)
             {
                 StageCanvas.PureMediaViewerControl.SeekBy(TimeSpan.FromSeconds(e.Key == VirtualKey.Left ? -5 : 5));
                 e.Handled = true;
@@ -1250,7 +1359,7 @@ public sealed partial class EditPage : Page
         }
         else if (noMod && e.Key == VirtualKey.M)
         {
-            if (ViewModel.IsSelectedFileVideo)
+            if (IsStandaloneVideoFallbackActive)
             {
                 StageCanvas.PureMediaViewerControl.ToggleMute();
                 e.Handled = true;

@@ -8,11 +8,10 @@
     mc:Ignorable="d">
 
     <Border
-        Height="44"
-        Padding="12,0"
+        Height="40"
+        Padding="2,0"
         Background="{ThemeResource StudioTopBarBackgroundBrush}"
-        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
-        BorderThickness="0,0,0,1">
+        BorderThickness="0">
         <Grid ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
@@ -24,7 +23,6 @@
             <Button
                 x:Name="OpenFilesButton"
                 x:Uid="EditPage_OpenFilesBtn"
-                Grid.Column="0"
                 Style="{StaticResource StudioSoftButtonStyle}"
                 Click="OpenFilesButton_Click">
                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -33,43 +31,69 @@
                 </StackPanel>
             </Button>
 
-            <!-- Column 1: Middle (File Identity + Quiet Diagnostic Badge + Draft Count + Export Progress) -->
+            <!-- Column 1: Middle (File Identity Chip + Protocol Tag + Quiet Diagnostic Badge + Export Progress) -->
             <Grid
                 Grid.Column="1"
-                ColumnSpacing="8"
+                ColumnSpacing="6"
                 VerticalAlignment="Center">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
 
+                <!-- 白底圆角文件芯片：文件名 + 未保存提示点 + 未保存项数 -->
                 <Border
                     Grid.Column="0"
-                    Style="{StaticResource StudioVerticalDividerStyle}"
-                    Visibility="{x:Bind ViewModel.HasDocument, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"/>
+                    Height="28"
+                    Padding="9,0"
+                    CornerRadius="5"
+                    Background="{ThemeResource StudioInspectorBackgroundBrush}"
+                    BorderBrush="{ThemeResource StudioCardBorderBrush}"
+                    BorderThickness="1"
+                    VerticalAlignment="Center"
+                    Visibility="{x:Bind ViewModel.HasDocument, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Ellipse
+                            Width="6"
+                            Height="6"
+                            Fill="{ThemeResource AccentFillColorDefaultBrush}"
+                            VerticalAlignment="Center"
+                            Visibility="{x:Bind ViewModel.IsDraftDirty, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"/>
+                        <TextBlock
+                            Text="{x:Bind ViewModel.PhotoFileName, Mode=OneWay}"
+                            ToolTipService.ToolTip="{x:Bind ViewModel.FullPhotoFileName, Mode=OneWay}"
+                            Style="{StaticResource StudioBadgeTextStyle}"
+                            FontSize="12.5"
+                            FontWeight="SemiBold"
+                            Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                            MaxWidth="220"
+                            TextTrimming="CharacterEllipsis"/>
+                        <Border
+                            CornerRadius="4"
+                            Padding="6,2"
+                            Background="{ThemeResource StudioAccentSoftBackgroundBrush}"
+                            VerticalAlignment="Center"
+                            Visibility="{x:Bind ViewModel.IsDraftDirty, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                            <TextBlock
+                                Text="{x:Bind ViewModel.HeaderDraftBadgeText, Mode=OneWay}"
+                                Style="{StaticResource StudioTabularCounterTextStyle}"
+                                FontSize="11"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+                        </Border>
+                    </StackPanel>
+                </Border>
 
-                <TextBlock
-                    Grid.Column="1"
-                    Text="{x:Bind ViewModel.PhotoFileName, Mode=OneWay}"
-                    ToolTipService.ToolTip="{x:Bind ViewModel.FullPhotoFileName, Mode=OneWay}"
-                    Style="{StaticResource StudioBadgeTextStyle}"
-                    FontSize="13"
-                    FontWeight="SemiBold"
-                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                    MaxWidth="220"
-                    TextTrimming="CharacterEllipsis"
-                    Visibility="{x:Bind ViewModel.HasDocument, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"/>
-
+                <!-- 轻量协议形态标签 -->
                 <Border
-                    Grid.Column="2"
-                    Style="{StaticResource StudioStatusPillBorderStyle}"
-                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                    Grid.Column="1"
+                    Height="24"
+                    Padding="7,0"
                     CornerRadius="4"
-                    Padding="7,3"
+                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                    VerticalAlignment="Center"
                     Visibility="{x:Bind ViewModel.ShortProtocolBadgeText, Mode=OneWay, Converter={StaticResource StringNotEmptyConverter}}">
                     <TextBlock
                         Text="{x:Bind ViewModel.ShortProtocolBadgeText, Mode=OneWay}"
@@ -79,14 +103,15 @@
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                 </Border>
 
-                <!-- Quiet Diagnostic Badge + Popover Flyout (单图标 + Tight 行盒严格居中) -->
+                <!-- Quiet Diagnostic Badge + Popover Flyout -->
                 <Button
                     x:Name="DiagnosticBadgeButton"
-                    Grid.Column="3"
+                    Grid.Column="2"
+                    Height="26"
                     MinHeight="24"
                     MinWidth="0"
-                    Padding="9,3,10,3"
-                    CornerRadius="12"
+                    Padding="8,0,9,0"
+                    CornerRadius="5"
                     BorderThickness="1"
                     VerticalAlignment="Center"
                     HorizontalContentAlignment="Center"
@@ -169,33 +194,9 @@
                     </Button.Flyout>
                 </Button>
 
-                <!-- Draft Dirty Pill (Tight 行盒 + 等宽数字，垂直居中防下沉与防宽度抖动) -->
-                <Border
-                    Grid.Column="4"
-                    Style="{StaticResource StudioStatusPillBorderStyle}"
-                    MinHeight="24"
-                    CornerRadius="12"
-                    Padding="9,3,10,3"
-                    Background="{ThemeResource StudioAccentSoftBackgroundBrush}"
-                    Visibility="{x:Bind ViewModel.IsDraftDirty, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
-                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                        <Ellipse
-                            Width="6"
-                            Height="6"
-                            Fill="{ThemeResource AccentFillColorDefaultBrush}"
-                            VerticalAlignment="Center"/>
-                        <TextBlock
-                            Text="{x:Bind ViewModel.HeaderDraftBadgeText, Mode=OneWay}"
-                            Style="{StaticResource StudioTabularCounterTextStyle}"
-                            FontSize="11"
-                            FontWeight="SemiBold"
-                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
-                    </StackPanel>
-                </Border>
-
                 <!-- Inline Export/Save Progress Cluster -->
                 <StackPanel
-                    Grid.Column="5"
+                    Grid.Column="3"
                     Orientation="Horizontal"
                     Spacing="6"
                     VerticalAlignment="Center"
@@ -299,9 +300,9 @@
 
                 <Button
                     x:Name="ExportButton"
-                    Style="{StaticResource StudioSoftButtonStyle}"
-                    IsEnabled="{x:Bind ViewModel.IsSelectedLivePhoto, Mode=OneWay}">
-                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    Style="{StaticResource StudioGhostButtonStyle}"
+                    IsEnabled="{x:Bind ViewModel.IsExportMenuEnabled, Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                         <ic:SymbolIcon Symbol="ArrowExportUp" FontSize="13" VerticalAlignment="Center"/>
                         <TextBlock x:Name="ExportButtonLabel" Style="{StaticResource StudioBadgeTextStyle}" FontSize="12"/>
                         <ic:SymbolIcon Symbol="ChevronDown" FontSize="10" Opacity="0.7" VerticalAlignment="Center"/>
@@ -347,7 +348,7 @@
 
                 <Button
                     x:Name="SaveCopyButton"
-                    Style="{StaticResource AccentButtonStyle}"
+                    Style="{StaticResource StudioSoftButtonStyle}"
                     Height="28"
                     MinHeight="24"
                     Padding="12,0"
@@ -364,7 +365,7 @@
 
                 <Button
                     x:Name="CloseFileButton"
-                    Style="{StaticResource StudioSoftButtonStyle}"
+                    Style="{StaticResource StudioGhostButtonStyle}"
                     IsEnabled="{x:Bind ViewModel.HasDocument, Mode=OneWay}"
                     Click="CloseFileButton_Click">
                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">

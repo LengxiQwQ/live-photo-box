@@ -12,7 +12,7 @@
     <ScrollViewer
         VerticalScrollBarVisibility="Auto"
         HorizontalScrollBarVisibility="Disabled">
-        <StackPanel x:Name="RootContentPanel" Padding="14,12,22,16" Spacing="16">
+        <StackPanel x:Name="RootContentPanel" Padding="12,10,12,14" Spacing="12">
 
             <!-- 分组 1：目标格式 -->
             <StackPanel Spacing="8">
@@ -137,7 +137,7 @@
                     Background="{ThemeResource StudioAmberBadgeBackgroundBrush}"
                     BorderBrush="{ThemeResource StudioAmberBadgeBorderBrush}"
                     BorderThickness="1"
-                    CornerRadius="8"
+                    CornerRadius="6"
                     Padding="10,8"
                     Visibility="{x:Bind ViewModel.ShowHdrSdrCoverWarning, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
                     <Grid ColumnSpacing="8">
@@ -200,8 +200,8 @@
                                     <Border
                                         Style="{StaticResource StudioStatusPillBorderStyle}"
                                         Background="{ThemeResource StudioAccentSoftBackgroundBrush}"
-                                        CornerRadius="5"
-                                        Padding="9,4">
+                                        CornerRadius="4"
+                                        Padding="8,4">
                                         <TextBlock
                                             Text="{x:Bind}"
                                             Style="{StaticResource StudioBadgeTextStyle}"

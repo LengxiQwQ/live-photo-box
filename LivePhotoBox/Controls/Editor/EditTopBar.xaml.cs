@@ -34,6 +34,7 @@ public sealed partial class EditTopBar : UserControl
         Unloaded += EditTopBar_Unloaded;
 
         UpdateDiagnosticBadgeVisual();
+        UpdateSaveButtonVisual();
         SetInspectorOpenVisual(_isInspectorOpen);
     }
 
@@ -75,6 +76,7 @@ public sealed partial class EditTopBar : UserControl
         }
 
         UpdateDiagnosticBadgeVisual();
+        UpdateSaveButtonVisual();
         SetInspectorOpenVisual(_isInspectorOpen);
     }
 
@@ -91,6 +93,7 @@ public sealed partial class EditTopBar : UserControl
     private void OnActualThemeChanged(FrameworkElement sender, object args)
     {
         UpdateDiagnosticBadgeVisual();
+        UpdateSaveButtonVisual();
         SetInspectorOpenVisual(_isInspectorOpen);
     }
 
@@ -105,6 +108,54 @@ public sealed partial class EditTopBar : UserControl
         {
             UpdateDiagnosticBadgeVisual();
         }
+
+        if (string.IsNullOrEmpty(e.PropertyName) ||
+            string.Equals(e.PropertyName, nameof(EditViewModel.IsDraftDirty), StringComparison.Ordinal) ||
+            string.Equals(e.PropertyName, nameof(EditViewModel.CanSaveCopy), StringComparison.Ordinal) ||
+            string.Equals(e.PropertyName, nameof(EditViewModel.IsComposingLivePhoto), StringComparison.Ordinal))
+        {
+            UpdateSaveButtonVisual();
+        }
+    }
+
+    private void UpdateSaveButtonVisual()
+    {
+        bool emphasize = (ViewModel.IsDraftDirty || ViewModel.IsComposingLivePhoto) && ViewModel.CanSaveCopy;
+        string styleKey = emphasize ? "AccentButtonStyle" : "StudioSoftButtonStyle";
+        if (ResolveStyle(styleKey) is Style targetStyle && !ReferenceEquals(SaveCopyButton.Style, targetStyle))
+        {
+            SaveCopyButton.Style = targetStyle;
+        }
+
+        string saveLabel = ViewModel.IsComposingLivePhoto
+            ? ResourceService.GetString("EditPage_CreateLivePhotoLabel")
+            : ResourceService.GetString("EditPage_Save.Label");
+        if (string.IsNullOrWhiteSpace(saveLabel) || string.Equals(saveLabel, "EditPage_CreateLivePhotoLabel", StringComparison.Ordinal))
+            saveLabel = ViewModel.IsComposingLivePhoto ? "制作并保存" : "保存副本";
+        SaveCopyButtonLabel.Text = saveLabel;
+        AutomationProperties.SetName(SaveCopyButton, saveLabel);
+
+        SaveCopyButton.Height = 28;
+        SaveCopyButton.MinHeight = 24;
+        SaveCopyButton.Padding = new Thickness(12, 0, 12, 0);
+        SaveCopyButton.CornerRadius = new CornerRadius(5);
+    }
+
+    private static Style? ResolveStyle(string key)
+    {
+        if (Application.Current?.Resources is not { } appResources)
+            return null;
+
+        if (appResources.TryGetValue(key, out object? val) && val is Style directStyle)
+            return directStyle;
+
+        foreach (ResourceDictionary dict in appResources.MergedDictionaries)
+        {
+            if (dict.TryGetValue(key, out object? dictVal) && dictVal is Style dictStyle)
+                return dictStyle;
+        }
+
+        return null;
     }
 
     private void ApplyLocalizedLabels()

@@ -315,6 +315,8 @@ public sealed partial class EditTimelineControl : UserControl
             UpdateTransportToggleVisuals();
         }
         else if (string.Equals(name, nameof(EditViewModel.IsSelectedLivePhoto), StringComparison.Ordinal) ||
+                 string.Equals(name, nameof(EditViewModel.HasEffectiveMotionVideo), StringComparison.Ordinal) ||
+                 string.Equals(name, nameof(EditViewModel.HasEffectiveLivePhoto), StringComparison.Ordinal) ||
                  string.Equals(name, nameof(EditViewModel.HasTimelineFrames), StringComparison.Ordinal) ||
                  string.Equals(name, nameof(EditViewModel.IsTimelineLoading), StringComparison.Ordinal) ||
                  string.Equals(name, nameof(EditViewModel.IsSelectedPairIncomplete), StringComparison.Ordinal))
@@ -449,8 +451,7 @@ public sealed partial class EditTimelineControl : UserControl
 
     private void UpdateTrackEmptyState()
     {
-        bool showEmpty = !ViewModel.IsSelectedLivePhoto ||
-                         ViewModel.IsSelectedPairIncomplete ||
+        bool showEmpty = !ViewModel.HasEffectiveMotionVideo ||
                          (!ViewModel.HasTimelineFrames && !ViewModel.IsTimelineLoading);
 
         EmptyStateContainer.Visibility = showEmpty ? Visibility.Visible : Visibility.Collapsed;
@@ -896,28 +897,28 @@ public sealed partial class EditTimelineControl : UserControl
         if (isDark)
         {
             return new TimelinePalette(
-                TrackBackground: Color.FromArgb(255, 21, 22, 26),
-                RulerBackground: Color.FromArgb(255, 27, 28, 33),
-                RulerBorder: Color.FromArgb(46, 255, 255, 255),
+                TrackBackground: Color.FromArgb(255, 34, 34, 34),
+                RulerBackground: Color.FromArgb(255, 40, 40, 40),
+                RulerBorder: Color.FromArgb(40, 255, 255, 255),
                 RulerMajorTick: Color.FromArgb(115, 255, 255, 255),
                 RulerMinorTick: Color.FromArgb(48, 255, 255, 255),
                 RulerText: Color.FromArgb(170, 255, 255, 255),
-                PlaceholderEven: Color.FromArgb(255, 38, 40, 48),
-                PlaceholderOdd: Color.FromArgb(255, 45, 47, 56),
-                FrameSeparator: Color.FromArgb(34, 255, 255, 255),
-                TrimScrim: Color.FromArgb(148, 12, 13, 17),
-                TrimActiveAccent: Color.FromArgb(255, 76, 194, 255),
-                TrimIdleAccent: Color.FromArgb(215, 138, 148, 166),
+                PlaceholderEven: Color.FromArgb(255, 46, 46, 46),
+                PlaceholderOdd: Color.FromArgb(255, 54, 54, 54),
+                FrameSeparator: Color.FromArgb(32, 255, 255, 255),
+                TrimScrim: Color.FromArgb(148, 18, 18, 18),
+                TrimActiveAccent: Color.FromArgb(255, 96, 205, 255),
+                TrimIdleAccent: Color.FromArgb(215, 148, 156, 168),
                 TrimGripBar: Color.FromArgb(245, 255, 255, 255),
                 SelectedFrameBorder: Color.FromArgb(255, 96, 205, 255),
                 DeletedScrim: Color.FromArgb(135, 196, 43, 28),
                 DeletedSlash: Color.FromArgb(235, 255, 138, 138),
-                InsertedAccent: Color.FromArgb(240, 56, 189, 248),
+                InsertedAccent: Color.FromArgb(240, 96, 205, 255),
                 EditedTealAccent: Color.FromArgb(240, 45, 212, 191),
-                OriginalPinFill: Color.FromArgb(255, 167, 108, 245),
+                OriginalPinFill: Color.FromArgb(255, 148, 163, 184),
                 CurrentPinFill: Color.FromArgb(255, 245, 184, 46),
-                PinStroke: Color.FromArgb(210, 18, 19, 23),
-                WaveformActive: Color.FromArgb(205, 76, 194, 255),
+                PinStroke: Color.FromArgb(210, 24, 24, 24),
+                WaveformActive: Color.FromArgb(204, 96, 205, 255),
                 WaveformDimmed: Color.FromArgb(62, 160, 170, 185),
                 WaveformBaseline: Color.FromArgb(40, 255, 255, 255),
                 HoverGhostLine: Color.FromArgb(105, 255, 255, 255),
@@ -926,32 +927,32 @@ public sealed partial class EditTimelineControl : UserControl
         }
 
         return new TimelinePalette(
-            TrackBackground: Color.FromArgb(255, 236, 236, 241),
-            RulerBackground: Color.FromArgb(255, 243, 243, 247),
-            RulerBorder: Color.FromArgb(36, 0, 0, 0),
+            TrackBackground: Color.FromArgb(255, 248, 250, 252),
+            RulerBackground: Color.FromArgb(255, 243, 245, 248),
+            RulerBorder: Color.FromArgb(32, 0, 0, 0),
             RulerMajorTick: Color.FromArgb(110, 0, 0, 0),
             RulerMinorTick: Color.FromArgb(45, 0, 0, 0),
             RulerText: Color.FromArgb(165, 0, 0, 0),
-            PlaceholderEven: Color.FromArgb(255, 224, 226, 232),
-            PlaceholderOdd: Color.FromArgb(255, 215, 218, 225),
-            FrameSeparator: Color.FromArgb(34, 0, 0, 0),
+            PlaceholderEven: Color.FromArgb(255, 226, 232, 240),
+            PlaceholderOdd: Color.FromArgb(255, 216, 222, 232),
+            FrameSeparator: Color.FromArgb(30, 0, 0, 0),
             TrimScrim: Color.FromArgb(132, 18, 20, 26),
-            TrimActiveAccent: Color.FromArgb(255, 0, 103, 192),
+            TrimActiveAccent: Color.FromArgb(255, 0, 95, 184),
             TrimIdleAccent: Color.FromArgb(210, 100, 116, 139),
             TrimGripBar: Color.FromArgb(245, 255, 255, 255),
-            SelectedFrameBorder: Color.FromArgb(255, 0, 103, 192),
+            SelectedFrameBorder: Color.FromArgb(255, 0, 95, 184),
             DeletedScrim: Color.FromArgb(130, 196, 43, 28),
             DeletedSlash: Color.FromArgb(240, 255, 235, 235),
-            InsertedAccent: Color.FromArgb(240, 2, 132, 199),
+            InsertedAccent: Color.FromArgb(240, 0, 95, 184),
             EditedTealAccent: Color.FromArgb(240, 13, 148, 136),
-            OriginalPinFill: Color.FromArgb(255, 137, 80, 214),
+            OriginalPinFill: Color.FromArgb(255, 100, 116, 139),
             CurrentPinFill: Color.FromArgb(255, 217, 130, 11),
             PinStroke: Color.FromArgb(220, 255, 255, 255),
-            WaveformActive: Color.FromArgb(195, 0, 103, 192),
+            WaveformActive: Color.FromArgb(195, 0, 95, 184),
             WaveformDimmed: Color.FromArgb(58, 71, 85, 105),
             WaveformBaseline: Color.FromArgb(38, 0, 0, 0),
             HoverGhostLine: Color.FromArgb(100, 0, 0, 0),
-            PlayheadColor: Color.FromArgb(255, 24, 28, 36),
+            PlayheadColor: Color.FromArgb(255, 27, 27, 27),
             PlayheadHalo: Color.FromArgb(150, 255, 255, 255));
     }
 

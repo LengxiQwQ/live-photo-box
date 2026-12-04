@@ -1,7 +1,6 @@
 using Symbol = FluentIcons.Common.Symbol;
 using LivePhotoBox.Services;
 using LivePhotoBox.ViewModels;
-using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -12,13 +11,12 @@ using System;
 using System.ComponentModel;
 using System.Globalization;
 using Windows.Foundation;
-using Windows.UI;
 
 namespace LivePhotoBox.Controls.Editor;
 
 /// <summary>
-/// 无框沉浸式暗房预览舞台控件。
-/// 封装图片/视频双视图、旋转/水平镜像变换宿主、左上角状态胶囊、
+/// 圆角暗房预览舞台控件。
+/// 封装纯净画布、照片/视频双视图、旋转/水平镜像变换自适应宿主、左上角状态胶囊、
 /// 右上角对比原图/缩放/最大化浮动胶囊、空状态引导与拖拽导入覆盖层。
 /// </summary>
 public sealed partial class EditStageCanvas : UserControl
@@ -26,6 +24,7 @@ public sealed partial class EditStageCanvas : UserControl
     private bool _isSubscribedToViewModel;
     private bool _isComparePointerHeld;
     private bool _isDragOverlayVisible;
+    private Brush? _accentForegroundBrush;
 
     public EditViewModel ViewModel => AppViewModel.Instance.Edit;
 
@@ -77,10 +76,14 @@ public sealed partial class EditStageCanvas : UserControl
         ZoomControlsPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>同步最大化/还原按钮图标与提示文本。</summary>
+    /// <summary>同步最大化/还原按钮图标、提示文本及卡片外框圆角留白。</summary>
     public void SetMaximizeState(bool isMaximized)
     {
         MaximizeButtonIcon.Symbol = isMaximized ? Symbol.FullScreenMinimize : Symbol.FullScreenMaximize;
+
+        StageCardBorder.CornerRadius = isMaximized ? new CornerRadius(0) : new CornerRadius(6);
+        StageCardBorder.BorderThickness = isMaximized ? new Thickness(0) : new Thickness(1);
+        StageViewportHost.Margin = isMaximized ? new Thickness(0) : new Thickness(14);
 
         string tooltipKey = isMaximized
             ? "EditPage_RestorePreviewTooltip"
@@ -93,10 +96,16 @@ public sealed partial class EditStageCanvas : UserControl
         }
     }
 
-    /// <summary>切换拖拽导入遮罩层；显示时临时隐藏空状态提示以避免重叠，关闭后按文档状态恢复。</summary>
-    public void SetDragOverlayVisible(bool visible)
+    /// <summary>切换拖拽导入遮罩层；显示时临时隐藏空状态提示以避免重叠，并动态更新意图提示文案。</summary>
+    public void SetDragOverlayVisible(bool visible, string? message = null)
     {
         _isDragOverlayVisible = visible;
+        if (visible)
+        {
+            DragOverlayText.Text = !string.IsNullOrWhiteSpace(message)
+                ? message
+                : ResourceService.GetString("EditPage_DropToView.Text");
+        }
         DragOverlay.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         StageEmptyHint.Visibility = (visible || ViewModel.HasSelectedFile)
             ? Visibility.Collapsed
@@ -146,12 +155,14 @@ public sealed partial class EditStageCanvas : UserControl
             _isSubscribedToViewModel = true;
         }
 
+        ResolveThemeBrushes();
         SyncAutomationNameFromTooltip(ZoomOutButton);
         SyncAutomationNameFromTooltip(ZoomPercentButton);
         SyncAutomationNameFromTooltip(ZoomInButton);
         SyncAutomationNameFromTooltip(MaximizeButton);
 
         UpdateContextBadgeVisual();
+        UpdateCanvasTransformHostBounds();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -167,53 +178,17 @@ public sealed partial class EditStageCanvas : UserControl
 
     private void OnActualThemeChanged(FrameworkElement sender, object args)
     {
+        ResolveThemeBrushes();
         UpdateContextBadgeVisual();
-        StageBackdropCanvas.Invalidate();
     }
 
-    private void StageBackdropCanvas_Draw(CanvasControl sender, CanvasDrawEventArgs args)
+    private void ResolveThemeBrushes()
     {
-        float width = (float)sender.ActualWidth;
-        float height = (float)sender.ActualHeight;
-        if (width <= 0 || height <= 0)
-            return;
-
-        bool isDark = ActualTheme == ElementTheme.Dark;
-        Color baseColor = isDark
-            ? Color.FromArgb(255, 18, 19, 22)
-            : Color.FromArgb(255, 234, 236, 239);
-        Color dotColor = isDark
-            ? Color.FromArgb(28, 255, 255, 255)
-            : Color.FromArgb(30, 0, 0, 0);
-        Color gridLineColor = isDark
-            ? Color.FromArgb(10, 255, 255, 255)
-            : Color.FromArgb(12, 0, 0, 0);
-
-        var ds = args.DrawingSession;
-        ds.Clear(baseColor);
-
-        // 24px 细微工程格线 + 交点圆点（兼顾暗房专业质感与透明背景识别度）
-        const float step = 24f;
-        for (float x = step * 0.5f; x < width; x += step)
+        if (Application.Current?.Resources is { } appResources &&
+            appResources.TryGetValue("AccentTextFillColorPrimaryBrush", out object? val) &&
+            val is Brush brush)
         {
-            float sx = MathF.Floor(x) + 0.5f;
-            ds.DrawLine(sx, 0f, sx, height, gridLineColor, 1f);
-        }
-
-        for (float y = step * 0.5f; y < height; y += step)
-        {
-            float sy = MathF.Floor(y) + 0.5f;
-            ds.DrawLine(0f, sy, width, sy, gridLineColor, 1f);
-        }
-
-        for (float y = step * 0.5f; y < height; y += step)
-        {
-            float sy = MathF.Floor(y) + 0.5f;
-            for (float x = step * 0.5f; x < width; x += step)
-            {
-                float sx = MathF.Floor(x) + 0.5f;
-                ds.FillCircle(sx, sy, 1.0f, dotColor);
-            }
+            _accentForegroundBrush = brush;
         }
     }
 
@@ -224,10 +199,13 @@ public sealed partial class EditStageCanvas : UserControl
                 or nameof(EditViewModel.IsTimelinePlaying)
                 or nameof(EditViewModel.IsCanvasResolutionDiffActive);
 
+        bool shouldUpdateRotationBounds = string.IsNullOrEmpty(e.PropertyName) ||
+            string.Equals(e.PropertyName, nameof(EditViewModel.CanvasRotationAngle), StringComparison.Ordinal);
+
         bool shouldGuardEmptyHint = _isDragOverlayVisible &&
             (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName is nameof(EditViewModel.HasSelectedFile));
 
-        if (!shouldRefreshBadge && !shouldGuardEmptyHint)
+        if (!shouldRefreshBadge && !shouldUpdateRotationBounds && !shouldGuardEmptyHint)
         {
             return;
         }
@@ -237,6 +215,11 @@ public sealed partial class EditStageCanvas : UserControl
             if (shouldRefreshBadge)
             {
                 UpdateContextBadgeVisual();
+            }
+
+            if (shouldUpdateRotationBounds)
+            {
+                UpdateCanvasTransformHostBounds();
             }
 
             if (shouldGuardEmptyHint && _isDragOverlayVisible)
@@ -263,6 +246,45 @@ public sealed partial class EditStageCanvas : UserControl
             {
                 Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height)
             };
+        }
+    }
+
+    private void StageViewportHost_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateCanvasTransformHostBounds();
+    }
+
+    /// <summary>
+    /// 在 90°/270° 旋转时交换变换宿主宽高，使 PhotoViewer 的 Uniform Fit 与旋转后视口精确对齐而不裁切。
+    /// </summary>
+    private void UpdateCanvasTransformHostBounds()
+    {
+        double vw = StageViewportHost.ActualWidth;
+        double vh = StageViewportHost.ActualHeight;
+        int deg = ((int)Math.Round(ViewModel.CanvasRotationAngle) % 360 + 360) % 360;
+        bool isRotatedQuarterTurn = deg is 90 or 270;
+
+        if (isRotatedQuarterTurn && vw > 1.0 && vh > 1.0)
+        {
+            CanvasTransformHost.HorizontalAlignment = HorizontalAlignment.Center;
+            CanvasTransformHost.VerticalAlignment = VerticalAlignment.Center;
+
+            if (double.IsNaN(CanvasTransformHost.Width) || Math.Abs(CanvasTransformHost.Width - vh) > 0.5)
+                CanvasTransformHost.Width = vh;
+
+            if (double.IsNaN(CanvasTransformHost.Height) || Math.Abs(CanvasTransformHost.Height - vw) > 0.5)
+                CanvasTransformHost.Height = vw;
+        }
+        else
+        {
+            CanvasTransformHost.HorizontalAlignment = HorizontalAlignment.Stretch;
+            CanvasTransformHost.VerticalAlignment = VerticalAlignment.Stretch;
+
+            if (!double.IsNaN(CanvasTransformHost.Width))
+                CanvasTransformHost.Width = double.NaN;
+
+            if (!double.IsNaN(CanvasTransformHost.Height))
+                CanvasTransformHost.Height = double.NaN;
         }
     }
 
@@ -307,26 +329,17 @@ public sealed partial class EditStageCanvas : UserControl
         if (isActive)
         {
             CompareOriginalActiveBackdrop.Opacity = 1.0;
-
-            if (Resources.TryGetValue("CompareLabelActiveStyle", out object? labelStyleObj) &&
-                labelStyleObj is Style labelStyle &&
-                !ReferenceEquals(CompareOriginalLabel.Style, labelStyle))
+            if (_accentForegroundBrush != null)
             {
-                CompareOriginalLabel.Style = labelStyle;
-            }
-
-            if (Resources.TryGetValue("CompareIconActiveStyle", out object? iconStyleObj) &&
-                iconStyleObj is Style iconStyle &&
-                !ReferenceEquals(CompareOriginalIcon.Style, iconStyle))
-            {
-                CompareOriginalIcon.Style = iconStyle;
+                CompareOriginalLabel.Foreground = _accentForegroundBrush;
+                CompareOriginalIcon.Foreground = _accentForegroundBrush;
             }
         }
         else
         {
             CompareOriginalActiveBackdrop.Opacity = 0.0;
-            CompareOriginalLabel.ClearValue(FrameworkElement.StyleProperty);
-            CompareOriginalIcon.ClearValue(FrameworkElement.StyleProperty);
+            CompareOriginalLabel.ClearValue(TextBlock.ForegroundProperty);
+            CompareOriginalIcon.ClearValue(IconElement.ForegroundProperty);
         }
     }
 

@@ -40,7 +40,7 @@ public sealed partial class EditInspectorPanel : UserControl
         _isCompactApplied = isCompact;
         TabSegmented.Margin = isCompact
             ? new Thickness(10, 8, 10, 8)
-            : new Thickness(14, 10, 14, 10);
+            : new Thickness(12, 10, 12, 10);
 
         EditTab.SetCompactLayout(isCompact);
         InfoTab.SetCompactLayout(isCompact);

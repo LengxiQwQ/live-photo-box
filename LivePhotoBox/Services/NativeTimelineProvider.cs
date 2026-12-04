@@ -32,7 +32,8 @@ public sealed class NativeTimelineProvider : ITimelineProvider, IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         token.ThrowIfCancellationRequested();
 
-        if (doc.MediaKind != EditMediaKind.LivePhoto || !doc.IsPairComplete)
+        if ((doc.MediaKind != EditMediaKind.LivePhoto || !doc.IsPairComplete) &&
+            doc.MediaKind != EditMediaKind.Video)
         {
             State = TimelineState.NotLoaded;
             return Array.Empty<TimelineFrame>();
@@ -45,8 +46,10 @@ public sealed class NativeTimelineProvider : ITimelineProvider, IDisposable
         {
             string? videoPath = !string.IsNullOrEmpty(doc.MotionPath) && File.Exists(doc.MotionPath)
                 ? doc.MotionPath
-                : await CoverChangeService.ExtractEmbeddedVideoForPreviewAsync(
-                    doc.PrimaryPath, doc.Protocol, workDir, token).ConfigureAwait(false);
+                : (doc.MediaKind == EditMediaKind.Video && File.Exists(doc.PrimaryPath)
+                    ? doc.PrimaryPath
+                    : await CoverChangeService.ExtractEmbeddedVideoForPreviewAsync(
+                        doc.PrimaryPath, doc.Protocol, workDir, token).ConfigureAwait(false));
 
             if (string.IsNullOrWhiteSpace(videoPath) || !File.Exists(videoPath))
             {
@@ -82,7 +85,7 @@ public sealed class NativeTimelineProvider : ITimelineProvider, IDisposable
                 });
             }
 
-            if (frames.Count > 0)
+            if (frames.Count > 0 && doc.MediaKind != EditMediaKind.Video)
             {
                 long coverUs = doc.CurrentKeyPhoto?.TimestampUs ?? 0;
                 int bestIndex = 0;

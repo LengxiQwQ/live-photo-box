@@ -25,9 +25,9 @@ public sealed partial class EditInspectorOutputTab : UserControl
             return;
 
         RootContentPanel.Padding = isCompact
-            ? new Thickness(10, 10, 18, 14)
-            : new Thickness(14, 12, 22, 16);
-        RootContentPanel.Spacing = isCompact ? 12 : 16;
+            ? new Thickness(10, 8, 10, 12)
+            : new Thickness(12, 10, 12, 14);
+        RootContentPanel.Spacing = isCompact ? 10 : 12;
 
         GridLength labelWidth = new GridLength(isCompact ? 56 : 68);
         OutputFormLabelCol.Width = labelWidth;

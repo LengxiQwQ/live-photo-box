@@ -137,7 +137,7 @@ namespace LivePhotoBox.ViewModels
             _timelineCts?.Dispose();
             _timelineCts = null;
 
-            if (value != null && value.IsLivePhoto && !IsSelectedPairIncomplete)
+            if (value != null && ((value.IsLivePhoto && !IsSelectedPairIncomplete) || value.MediaKind == EditMediaKind.Video))
             {
                 _timelineCts = new CancellationTokenSource();
                 _ = LoadTimelineAsync(value, _timelineCts.Token);
@@ -181,6 +181,14 @@ namespace LivePhotoBox.ViewModels
             OnPropertyChanged(nameof(IsSelectedFileVideo));
             OnPropertyChanged(nameof(IsSelectedLivePhoto));
             OnPropertyChanged(nameof(IsSelectedPairIncomplete));
+            OnPropertyChanged(nameof(HasExplicitCoverImage));
+            OnPropertyChanged(nameof(IsUsingVideoFrameAsCover));
+            OnPropertyChanged(nameof(HasEffectiveCoverPhoto));
+            OnPropertyChanged(nameof(HasEffectiveMotionVideo));
+            OnPropertyChanged(nameof(HasEffectiveLivePhoto));
+            OnPropertyChanged(nameof(IsComposingLivePhoto));
+            OnPropertyChanged(nameof(CanUseVideoFrameAsCover));
+            OnPropertyChanged(nameof(IsExportMenuEnabled));
             OnPropertyChanged(nameof(IsPhotoRowVisible));
             OnPropertyChanged(nameof(IsVideoRowVisible));
             OnPropertyChanged(nameof(CanPlayLivePhoto));
@@ -306,6 +314,9 @@ namespace LivePhotoBox.ViewModels
                 if (CurrentDocument == null || SessionState != EditSessionState.Ready)
                     return string.Empty;
 
+                if (IsComposingLivePhoto)
+                    return GetLocalizedOrFallback("EditPage_ComposingLiveBadge", "实况合成中");
+
                 if (IsSelectedFileVideo)
                     return Path.GetExtension(CurrentDocument.PrimaryPath).TrimStart('.').ToUpperInvariant();
 
@@ -342,6 +353,8 @@ namespace LivePhotoBox.ViewModels
             {
                 if (CurrentDocument == null || SessionState != EditSessionState.Ready)
                     return string.Empty;
+                if (IsComposingLivePhoto)
+                    return GetLocalizedOrFallback("EditPage_MorphologyComposed", "双轨合成");
                 if (IsSelectedFileVideo)
                     return GetLocalizedOrFallback("EditPage_MorphologyVideo", "独立视频");
                 if (!IsSelectedLivePhoto)
@@ -367,6 +380,10 @@ namespace LivePhotoBox.ViewModels
                         totalBytes += new FileInfo(CurrentDocument.PrimaryPath).Length;
                     if (!string.IsNullOrEmpty(CurrentDocument.MotionPath) && File.Exists(CurrentDocument.MotionPath))
                         totalBytes += new FileInfo(CurrentDocument.MotionPath).Length;
+                    if (!string.IsNullOrEmpty(CurrentDraft.ReplacedCoverPath) && File.Exists(CurrentDraft.ReplacedCoverPath))
+                        totalBytes += new FileInfo(CurrentDraft.ReplacedCoverPath).Length;
+                    if (!string.IsNullOrEmpty(CurrentDraft.ReplacedVideoPath) && File.Exists(CurrentDraft.ReplacedVideoPath))
+                        totalBytes += new FileInfo(CurrentDraft.ReplacedVideoPath).Length;
                 }
                 catch { }
 
@@ -379,9 +396,11 @@ namespace LivePhotoBox.ViewModels
         {
             get
             {
-                if (CurrentDocument == null || SessionState != EditSessionState.Ready || IsSelectedFileVideo)
+                if (CurrentDocument == null || SessionState != EditSessionState.Ready || !HasEffectiveCoverPhoto)
                     return string.Empty;
-                if (CurrentDocument.Width == 0 || CurrentDocument.Height == 0)
+                if (IsSelectedFileVideo && !HasExplicitCoverImage)
+                    return GetLocalizedOrFallback("EditPage_VideoFrameCoverSpec", "来自视频抽帧");
+                if (IsSelectedFileVideo || CurrentDocument.Width == 0 || CurrentDocument.Height == 0)
                     return "—";
 
                 double mp = (CurrentDocument.Width * (double)CurrentDocument.Height) / 1_000_000.0;
@@ -395,8 +414,19 @@ namespace LivePhotoBox.ViewModels
         {
             get
             {
-                if (CurrentDocument == null || SessionState != EditSessionState.Ready || IsSelectedFileVideo)
+                if (CurrentDocument == null || SessionState != EditSessionState.Ready || !HasEffectiveCoverPhoto)
                     return string.Empty;
+
+                if (!string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath) && File.Exists(CurrentDraft.ReplacedCoverPath))
+                {
+                    string repExt = Path.GetExtension(CurrentDraft.ReplacedCoverPath).TrimStart('.').ToUpperInvariant();
+                    string repSize = "—";
+                    try { repSize = FileSizeFormatter.Format(new FileInfo(CurrentDraft.ReplacedCoverPath).Length); } catch { }
+                    return $"{repExt} · {repSize}";
+                }
+
+                if (IsSelectedFileVideo)
+                    return GetLocalizedOrFallback("EditPage_VideoFrameCoverHint", "保存副本时从当前视频帧生成");
 
                 string ext = Path.GetExtension(CurrentDocument.PrimaryPath).TrimStart('.').ToUpperInvariant();
                 string size = GetPhotoSizeDisplay(CurrentDocument);
@@ -409,8 +439,11 @@ namespace LivePhotoBox.ViewModels
         {
             get
             {
-                if (CurrentDocument == null || SessionState != EditSessionState.Ready || IsSelectedFileVideo)
+                if (CurrentDocument == null || SessionState != EditSessionState.Ready || !HasEffectiveCoverPhoto)
                     return string.Empty;
+
+                if (IsSelectedFileVideo || !string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath))
+                    return "SDR";
 
                 return CurrentDocument.HasGainMap
                     ? GetLocalizedOrFallback("EditPage_BadgeHdrGainMap", "HDR GainMap")
@@ -427,23 +460,29 @@ namespace LivePhotoBox.ViewModels
                     return string.Empty;
 
                 var parts = new List<string>();
-                uint vw = CurrentDocument.VideoWidth > 0 ? CurrentDocument.VideoWidth : (IsSelectedFileVideo ? CurrentDocument.Width : 0);
-                uint vh = CurrentDocument.VideoHeight > 0 ? CurrentDocument.VideoHeight : (IsSelectedFileVideo ? CurrentDocument.Height : 0);
+                uint vw = _replacedVideoFacts?.Width > 0
+                    ? _replacedVideoFacts.Width
+                    : (CurrentDocument.VideoWidth > 0 ? CurrentDocument.VideoWidth : (IsSelectedFileVideo ? CurrentDocument.Width : 0));
+                uint vh = _replacedVideoFacts?.Height > 0
+                    ? _replacedVideoFacts.Height
+                    : (CurrentDocument.VideoHeight > 0 ? CurrentDocument.VideoHeight : (IsSelectedFileVideo ? CurrentDocument.Height : 0));
                 if (vw > 0 && vh > 0)
                     parts.Add($"{vw} × {vh}");
 
-                if (CurrentDocument.VideoCodec != VideoCodec.Unknown)
+                var codec = _replacedVideoFacts != null ? _replacedVideoFacts.Codec : CurrentDocument.VideoCodec;
+                if (codec != VideoCodec.Unknown)
                 {
-                    parts.Add(CurrentDocument.VideoCodec switch
+                    parts.Add(codec switch
                     {
                         VideoCodec.H264 => "H.264",
                         VideoCodec.Hevc => "H.265",
-                        _ => CurrentDocument.VideoCodec.ToString()
+                        _ => codec.ToString()
                     });
                 }
 
-                if (CurrentDocument.VideoContainer != VideoContainer.Unknown)
-                    parts.Add(CurrentDocument.VideoContainer.ToString().ToUpperInvariant());
+                var container = _replacedVideoFacts != null ? _replacedVideoFacts.Container : CurrentDocument.VideoContainer;
+                if (container != VideoContainer.Unknown)
+                    parts.Add(container.ToString().ToUpperInvariant());
 
                 return parts.Count > 0 ? string.Join(" · ", parts) : "—";
             }
@@ -458,10 +497,12 @@ namespace LivePhotoBox.ViewModels
                     return string.Empty;
 
                 var parts = new List<string>();
-                if (CurrentDocument.DurationSeconds > 0)
-                    parts.Add($"{CurrentDocument.DurationSeconds:F2}s");
-                if (CurrentDocument.FrameRate > 0)
-                    parts.Add($"{CurrentDocument.FrameRate:0.##} fps");
+                double dur = _replacedVideoFacts is { DurationSeconds: > 0 } rf ? rf.DurationSeconds : CurrentDocument.DurationSeconds;
+                double fps = _replacedVideoFacts is { Fps: > 0 } rfFps ? rfFps.Fps : CurrentDocument.FrameRate;
+                if (dur > 0)
+                    parts.Add($"{dur:F2}s");
+                if (fps > 0)
+                    parts.Add($"{fps:0.##} fps");
                 int frameCount = TimelineFrames.Count > 0 ? TimelineFrames.Count : CurrentDocument.TotalFrames;
                 if (frameCount > 0)
                 {
@@ -486,9 +527,10 @@ namespace LivePhotoBox.ViewModels
                     return "—";
 
                 string sizeText = FileSizeFormatter.Format(videoBytes);
-                if (CurrentDocument.DurationSeconds > 0.05)
+                double dur = _replacedVideoFacts is { DurationSeconds: > 0 } rf ? rf.DurationSeconds : CurrentDocument.DurationSeconds;
+                if (dur > 0.05)
                 {
-                    double mbps = (videoBytes * 8.0) / CurrentDocument.DurationSeconds / 1_000_000.0;
+                    double mbps = (videoBytes * 8.0) / dur / 1_000_000.0;
                     return $"{sizeText} · {mbps:F1} Mbps";
                 }
                 return sizeText;
@@ -503,14 +545,18 @@ namespace LivePhotoBox.ViewModels
                 if (CurrentDocument == null || SessionState != EditSessionState.Ready || !IsVideoRowVisible)
                     return string.Empty;
 
-                string audio = CurrentDocument.HasAudio
+                string audio = HasAudioTrack
                     ? GetLocalizedOrFallback("EditPage_BadgeHasAudio", "含音轨")
                     : GetLocalizedOrFallback("EditPage_BadgeNoAudio", "无音轨");
-                return $"{audio} · {CurrentDocument.RotationDegrees}°";
+                int rot = _replacedVideoFacts != null ? _replacedVideoFacts.RotationDegrees : CurrentDocument.RotationDegrees;
+                return $"{audio} · {rot}°";
             }
         }
 
-        public bool HasAudioTrack => CurrentDocument?.HasAudio == true;
+        public bool HasAudioTrack =>
+            !string.IsNullOrWhiteSpace(CurrentDraft.ReplacedVideoPath)
+                ? (_replacedVideoFacts?.HasAudio == true)
+                : (CurrentDocument?.HasAudio == true);
 
         public bool HasNoAudioNotice => HasDocument && IsVideoRowVisible && !HasAudioTrack;
 
@@ -570,6 +616,11 @@ namespace LivePhotoBox.ViewModels
 
         private long ResolveMotionVideoByteLength(EditDocument doc)
         {
+            if (!string.IsNullOrWhiteSpace(CurrentDraft.ReplacedVideoPath) && File.Exists(CurrentDraft.ReplacedVideoPath))
+            {
+                try { return new FileInfo(CurrentDraft.ReplacedVideoPath).Length; } catch { }
+            }
+
             if (doc.MotionVideoByteLength > 0)
                 return doc.MotionVideoByteLength;
 
@@ -628,35 +679,33 @@ namespace LivePhotoBox.ViewModels
                     return string.Empty;
 
                 var parts = new List<string>();
-                uint vWidth = CurrentDocument.VideoWidth > 0 ? CurrentDocument.VideoWidth : (IsSelectedFileVideo ? CurrentDocument.Width : 0);
-                uint vHeight = CurrentDocument.VideoHeight > 0 ? CurrentDocument.VideoHeight : (IsSelectedFileVideo ? CurrentDocument.Height : 0);
+                uint vWidth = _replacedVideoFacts?.Width > 0
+                    ? _replacedVideoFacts.Width
+                    : (CurrentDocument.VideoWidth > 0 ? CurrentDocument.VideoWidth : (IsSelectedFileVideo ? CurrentDocument.Width : 0));
+                uint vHeight = _replacedVideoFacts?.Height > 0
+                    ? _replacedVideoFacts.Height
+                    : (CurrentDocument.VideoHeight > 0 ? CurrentDocument.VideoHeight : (IsSelectedFileVideo ? CurrentDocument.Height : 0));
                 if (vWidth > 0 && vHeight > 0)
                     parts.Add($"{vWidth} × {vHeight}");
 
-                long videoBytes = CurrentDocument.MotionVideoByteLength;
-                if (videoBytes <= 0)
-                {
-                    string? videoPath = CurrentDocument.MotionPath ?? (IsSelectedFileVideo ? CurrentDocument.PrimaryPath : null);
-                    if (!string.IsNullOrEmpty(videoPath) && File.Exists(videoPath))
-                    {
-                        try { videoBytes = new FileInfo(videoPath).Length; } catch { }
-                    }
-                }
+                long videoBytes = ResolveMotionVideoByteLength(CurrentDocument);
                 if (videoBytes > 0)
                     parts.Add(FileSizeFormatter.Format(videoBytes));
 
-                if (CurrentDocument.VideoCodec != VideoCodec.Unknown)
+                var vCodec = _replacedVideoFacts != null ? _replacedVideoFacts.Codec : CurrentDocument.VideoCodec;
+                if (vCodec != VideoCodec.Unknown)
                 {
-                    parts.Add(CurrentDocument.VideoCodec switch
+                    parts.Add(vCodec switch
                     {
                         VideoCodec.H264 => "H.264",
                         VideoCodec.Hevc => "H.265",
-                        _ => CurrentDocument.VideoCodec.ToString()
+                        _ => vCodec.ToString()
                     });
                 }
 
-                if (CurrentDocument.DurationSeconds > 0)
-                    parts.Add($"{CurrentDocument.DurationSeconds:F2}s");
+                double vDur = _replacedVideoFacts is { DurationSeconds: > 0 } rf ? rf.DurationSeconds : CurrentDocument.DurationSeconds;
+                if (vDur > 0)
+                    parts.Add($"{vDur:F2}s");
 
                 return string.Join(" · ", parts);
             }
@@ -664,7 +713,11 @@ namespace LivePhotoBox.ViewModels
 
         public string ProtocolLine =>
             CurrentDocument != null && SessionState == EditSessionState.Ready
-                ? GetRebuiltProtocolName(CurrentDocument.SourceProtocol)
+                ? (IsComposingLivePhoto
+                    ? GetLocalizedOrFallback("EditPage_ProtocolComposedLine", "待合成实况照片（可自由选择输出协议）")
+                    : (IsSelectedFileVideo
+                        ? GetLocalizedOrFallback("EditPage_ProtocolStandaloneVideo", "独立视频（补充封面或选帧可制作实况）")
+                        : GetRebuiltProtocolName(CurrentDocument.SourceProtocol)))
                 : string.Empty;
 
         public string ExifCamera
@@ -705,15 +758,33 @@ namespace LivePhotoBox.ViewModels
                 ? CurrentDocument.Metadata.PlaceName
                 : string.Empty;
 
-        public string TimelineInfo =>
-            CurrentDocument != null && SessionState == EditSessionState.Ready && CurrentDocument.DurationSeconds > 0
-                ? $"{CurrentDocument.DurationSeconds:F2}s"
-                : string.Empty;
+        public string TimelineInfo
+        {
+            get
+            {
+                if (CurrentDocument == null || SessionState != EditSessionState.Ready)
+                    return string.Empty;
 
-        public string FpsDisplayText =>
-            CurrentDocument != null && SessionState == EditSessionState.Ready && CurrentDocument.FrameRate > 0
-                ? ResourceService.Format("EditPage_TimelineFps", CurrentDocument.FrameRate.ToString("F2"))
-                : string.Empty;
+                double dur = _replacedVideoFacts is { DurationSeconds: > 0 } rf
+                    ? rf.DurationSeconds
+                    : CurrentDocument.DurationSeconds;
+                return dur > 0 ? $"{dur:F2}s" : string.Empty;
+            }
+        }
+
+        public string FpsDisplayText
+        {
+            get
+            {
+                if (CurrentDocument == null || SessionState != EditSessionState.Ready)
+                    return string.Empty;
+
+                double fps = _replacedVideoFacts is { Fps: > 0 } rf
+                    ? rf.Fps
+                    : CurrentDocument.FrameRate;
+                return fps > 0 ? ResourceService.Format("EditPage_TimelineFps", fps.ToString("F2")) : string.Empty;
+            }
+        }
 
         /// <summary>等宽时间码：当前位置（如 00:01.08）</summary>
         public string FormattedCurrentTimecode
@@ -1192,14 +1263,60 @@ namespace LivePhotoBox.ViewModels
         public bool IsGoToOriginalPhotoEnabled => SelectedTimelineFrame != null && !SelectedTimelineFrame.IsOriginalPhoto;
         public bool IsSelectedPairIncomplete => CurrentDocument?.PairState == EditPairState.MissingVideo;
 
-        public SolidColorBrush ProtocolIconBrush =>
-            IsSelectedLivePhoto && !IsSelectedPairIncomplete
-                ? (SolidColorBrush)Application.Current.Resources["AccentFillColorDefaultBrush"]
-                : new SolidColorBrush(Color.FromArgb(255, 239, 68, 68));
+        public Brush ProtocolIconBrush
+        {
+            get
+            {
+                if (HasEffectiveLivePhoto && !IsSelectedPairIncomplete)
+                {
+                    if (ResolveThemeBrush("AccentFillColorDefaultBrush") is Brush accentBrush)
+                        return accentBrush;
+                }
+                else if (IsSelectedPairIncomplete)
+                {
+                    if (ResolveThemeBrush("StudioAmberDotBrush") is Brush amberBrush)
+                        return amberBrush;
+                    if (ResolveThemeBrush("SystemFillColorCautionBrush") is Brush cautionBrush)
+                        return cautionBrush;
+                }
+                else if (ResolveThemeBrush("TextFillColorSecondaryBrush") is Brush neutralBrush)
+                {
+                    return neutralBrush;
+                }
 
-        public bool CanPlayLivePhoto => IsSelectedLivePhoto && !IsSelectedPairIncomplete;
-        public bool CanExportCurrentFrame => IsSelectedLivePhoto && !IsSelectedFileVideo;
-        public bool CanExportMultiFrame => IsSelectedLivePhoto && (HasTimelineFrames || IsSelectedFileVideo);
+                return new SolidColorBrush(Color.FromArgb(255, 110, 118, 129));
+            }
+        }
+
+        private static Brush? ResolveThemeBrush(string key)
+        {
+            if (Application.Current?.Resources is not { } appResources)
+                return null;
+
+            string themeKey = App.MainWindow?.Content is FrameworkElement fe && fe.ActualTheme == ElementTheme.Dark
+                ? "Dark"
+                : "Light";
+
+            foreach (ResourceDictionary dict in appResources.MergedDictionaries)
+            {
+                if (dict.ThemeDictionaries.TryGetValue(themeKey, out object? themeObj) &&
+                    themeObj is ResourceDictionary themeDict &&
+                    themeDict.TryGetValue(key, out object? val) &&
+                    val is Brush brush)
+                {
+                    return brush;
+                }
+            }
+
+            if (appResources.TryGetValue(key, out object? directVal) && directVal is Brush directBrush)
+                return directBrush;
+
+            return null;
+        }
+
+        public bool CanPlayLivePhoto => HasEffectiveMotionVideo;
+        public bool CanExportCurrentFrame => HasDocument && (HasEffectiveLivePhoto || HasTimelineFrames);
+        public bool CanExportMultiFrame => HasEffectiveMotionVideo && HasTimelineFrames;
 
         public event Action<TimelineFrame>? RequestScrollToFrame;
         public event Action? PreviewClearRequested;
@@ -1381,8 +1498,25 @@ namespace LivePhotoBox.ViewModels
 
         public bool HasSelectedFile => !string.IsNullOrEmpty(SelectedFilePath);
         public bool IsSelectedFileVideo => CurrentDocument?.MediaKind == EditMediaKind.Video;
-        public bool IsPhotoRowVisible => !IsSelectedFileVideo;
         public bool IsSelectedLivePhoto => CurrentDocument?.IsLivePhoto == true;
+        public bool HasExplicitCoverImage =>
+            HasDocument && (!IsSelectedFileVideo || (!string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath) && File.Exists(CurrentDraft.ReplacedCoverPath)));
+        public bool IsUsingVideoFrameAsCover =>
+            HasDocument && IsSelectedFileVideo &&
+            string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath) &&
+            (CurrentDraft.SelectedCoverFrameIndex.HasValue || CurrentDraft.SelectedCoverTimestampUs.HasValue);
+        public bool HasEffectiveCoverPhoto => HasExplicitCoverImage || IsUsingVideoFrameAsCover;
+        public bool HasEffectiveMotionVideo =>
+            HasDocument &&
+            (IsSelectedFileVideo ||
+             (IsSelectedLivePhoto && !IsSelectedPairIncomplete) ||
+             (!string.IsNullOrWhiteSpace(CurrentDraft.ReplacedVideoPath) && File.Exists(CurrentDraft.ReplacedVideoPath)));
+        public bool HasEffectiveLivePhoto => HasEffectiveCoverPhoto && HasEffectiveMotionVideo;
+        public bool IsComposingLivePhoto => HasEffectiveLivePhoto && !IsSelectedLivePhoto;
+        public bool CanUseVideoFrameAsCover => HasDocument && IsSelectedFileVideo && HasTimelineFrames && SelectedTimelineFrame != null;
+        public bool IsExportMenuEnabled => HasDocument && (HasEffectiveLivePhoto || HasTimelineFrames);
+        public bool IsPhotoRowVisible => HasEffectiveCoverPhoto;
+        public bool IsVideoRowVisible => HasEffectiveMotionVideo;
 
         private bool _isMuted;
         public bool IsMuted
@@ -1397,9 +1531,6 @@ namespace LivePhotoBox.ViewModels
                 }
             }
         }
-
-        public bool IsVideoRowVisible =>
-            IsSelectedFileVideo || (IsSelectedLivePhoto && !IsSelectedPairIncomplete);
 
         private ImageSource? _selectedFileThumbnail;
         public ImageSource? SelectedFileThumbnail
@@ -1446,15 +1577,12 @@ namespace LivePhotoBox.ViewModels
             string sourceDir = Path.GetDirectoryName(doc.PrimaryPath)!;
             string stem = Path.GetFileNameWithoutExtension(doc.PrimaryPath);
 
-            OutputProfile targetProfile = EditSavePipeline.ResolveOutputProfile(
-                doc.SourceProtocol,
-                doc.ImageContainer,
-                doc.VideoContainer,
-                CurrentDraft.TargetProtocol,
-                CurrentDraft.TargetMediaFormat);
+            OutputProfile targetProfile = EditSavePipeline.ResolveEffectiveOutputProfile(doc, CurrentDraft);
 
             string ext = EditSavePipeline.GetRecommendedOutputExtension(targetProfile);
-            string suffix = DraftEvaluation.HasCoverChange ? "_cover" : "_edited";
+            string suffix = IsComposingLivePhoto
+                ? "_live"
+                : (DraftEvaluation.HasCoverChange ? "_cover" : "_edited");
             string? companionVideoExt = targetProfile.TargetProtocol is TargetProtocol.AppleLivePhoto or TargetProtocol.VivoLegacyDualFile
                 ? (targetProfile.MediaRequirement.VideoContainer == VideoContainer.Mov ? ".mov" : ".mp4")
                 : null;
@@ -1499,10 +1627,52 @@ namespace LivePhotoBox.ViewModels
         [RelayCommand]
         private async Task SaveAs()
         {
+            var doc = CurrentDocument;
             var photoPath = SelectedFilePath;
             if (string.IsNullOrEmpty(photoPath) || !File.Exists(photoPath))
             {
                 LogService.FileOp("SaveAs: no file selected or file not found", LogLevel.Warning);
+                return;
+            }
+
+            if (doc != null && CanSaveCopy && (IsDraftDirty || IsComposingLivePhoto))
+            {
+                OutputProfile targetProfile = EditSavePipeline.ResolveEffectiveOutputProfile(doc, CurrentDraft);
+                string ext = EditSavePipeline.GetRecommendedOutputExtension(targetProfile);
+                string stem = Path.GetFileNameWithoutExtension(doc.PrimaryPath);
+                string suffix = IsComposingLivePhoto ? "_live" : (DraftEvaluation.HasCoverChange ? "_cover" : "_edited");
+                string? targetPath = await FilePickerService.PickSaveCopyTargetPathAsync(ext, $"{stem}{suffix}");
+                if (string.IsNullOrWhiteSpace(targetPath))
+                    return;
+
+                BeginExportProgress(ResourceService.GetString("EditPage_SaveAsInProgress"));
+                try
+                {
+                    var result = await EditSavePipeline.SaveCopyAsync(new EditSaveRequest
+                    {
+                        Document = doc,
+                        Draft = CurrentDraft,
+                        OutputImagePath = targetPath,
+                        OverwriteExisting = true
+                    }, CancellationToken.None);
+
+                    NotifyShellFileCreated(result.OutputImagePath);
+                    if (!string.IsNullOrEmpty(result.OutputVideoPath))
+                        NotifyShellFileCreated(result.OutputVideoPath);
+
+                    CompleteExportProgress(
+                        ResourceService.GetString("EditPage_SaveAsComplete"),
+                        Path.GetDirectoryName(result.OutputImagePath));
+                }
+                catch (Exception ex)
+                {
+                    LogService.FileOp($"SaveAs FAILED: {ex.GetType().Name}: {ex.Message}", LogLevel.Error, ex);
+                    FailExportProgress(ResourceService.GetString("EditPage_SaveAsFailed"), ex.Message, Path.GetDirectoryName(targetPath));
+                }
+                finally
+                {
+                    FinalizeExportProgress();
+                }
                 return;
             }
 
@@ -1544,11 +1714,18 @@ namespace LivePhotoBox.ViewModels
         {
             try
             {
+                string? effectivePrimaryImage = !string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath) &&
+                                                File.Exists(CurrentDraft.ReplacedCoverPath)
+                    ? CurrentDraft.ReplacedCoverPath
+                    : (IsSelectedFileVideo && SelectedTimelineFrame != null && !string.IsNullOrEmpty(SelectedTimelineFrame.FullFramePath)
+                        ? SelectedTimelineFrame.FullFramePath
+                        : (CurrentDocument?.PrimaryPath ?? SelectedFilePath));
+
                 await _exportService.ExportCurrentFrameAsync(
                     SelectedTimelineFrame,
-                    IsSelectedLivePhoto,
-                    IsSelectedFileVideo,
-                    CurrentDocument?.PrimaryPath ?? SelectedFilePath,
+                    HasEffectiveLivePhoto || HasTimelineFrames,
+                    IsSelectedFileVideo && !HasExplicitCoverImage,
+                    effectivePrimaryImage,
                     this);
             }
             catch (Exception ex)
@@ -1586,6 +1763,29 @@ namespace LivePhotoBox.ViewModels
         private async Task ExportVideo()
         {
             if (IsExportInProgress || CurrentDocument == null) return;
+
+            if (!string.IsNullOrWhiteSpace(CurrentDraft.ReplacedVideoPath) &&
+                File.Exists(CurrentDraft.ReplacedVideoPath))
+            {
+                await _exportService.ExportVideoAsync(
+                    isLivePhoto: true,
+                    CurrentDocument.PrimaryPath,
+                    LivePhotoType.None,
+                    CurrentDraft.ReplacedVideoPath,
+                    this);
+                return;
+            }
+
+            if (IsSelectedFileVideo)
+            {
+                await _exportService.ExportVideoAsync(
+                    isLivePhoto: true,
+                    CurrentDocument.PrimaryPath,
+                    LivePhotoType.None,
+                    CurrentDocument.PrimaryPath,
+                    this);
+                return;
+            }
 
             bool isLivePhoto = CurrentDocument.IsLivePhoto &&
                 (CurrentDocument.Protocol != LivePhotoProtocolType.Unknown || CurrentDocument.LivePhotoType != LivePhotoType.None);
@@ -1656,6 +1856,25 @@ namespace LivePhotoBox.ViewModels
                 var first = candidates[0];
                 var request = new EditOpenRequest(first.PrimaryPath, first.MotionPath);
 
+                async Task<bool> RunOpenOnUiAsync()
+                {
+                    SuggestedCompanionPath = null;
+                    bool ok = await OpenMediaAsync(request, cancellationToken);
+                    if (ok)
+                    {
+                        if (!string.IsNullOrWhiteSpace(first.ComposedVideoPath) && File.Exists(first.ComposedVideoPath))
+                        {
+                            _historyStack.Commit(CurrentDraft.WithReplacedVideo(first.ComposedVideoPath, externallyEdited: false));
+                            _ = LoadAudioWaveformForCurrentDocumentAsync();
+                        }
+                        else if (!string.IsNullOrWhiteSpace(first.SuggestedCompanionPath) && File.Exists(first.SuggestedCompanionPath))
+                        {
+                            SuggestedCompanionPath = first.SuggestedCompanionPath;
+                        }
+                    }
+                    return ok;
+                }
+
                 var dispatcher = App.MainWindow?.DispatcherQueue;
                 if (dispatcher != null && !dispatcher.HasThreadAccess)
                 {
@@ -1664,7 +1883,7 @@ namespace LivePhotoBox.ViewModels
                     {
                         try
                         {
-                            bool ok = await OpenMediaAsync(request, cancellationToken);
+                            bool ok = await RunOpenOnUiAsync();
                             tcs.TrySetResult(ok);
                         }
                         catch (Exception ex)
@@ -1676,7 +1895,7 @@ namespace LivePhotoBox.ViewModels
                     return await tcs.Task.ConfigureAwait(false);
                 }
 
-                return await OpenMediaAsync(request, cancellationToken).ConfigureAwait(false);
+                return await RunOpenOnUiAsync();
             }
             catch (OperationCanceledException)
             {
@@ -1815,6 +2034,7 @@ namespace LivePhotoBox.ViewModels
             StripCameraModel = false;
             EditCaptureDate = DateTimeOffset.Now;
             EditCaptureTime = DateTime.Now.TimeOfDay;
+            SuggestedCompanionPath = null;
             ResetDraftOnClose();
             NotifyTimelineVisualChanged();
         }
@@ -2047,7 +2267,7 @@ namespace LivePhotoBox.ViewModels
             {
                 imagePath = CurrentDraft.ReplacedCoverPath;
             }
-            else if (frame.IsSourceStillFrame && !DraftEvaluation.HasCoverChange)
+            else if (!IsSelectedFileVideo && frame.IsSourceStillFrame && !DraftEvaluation.HasCoverChange)
             {
                 imagePath = CurrentDocument?.PrimaryPath ?? SelectedFilePath;
             }

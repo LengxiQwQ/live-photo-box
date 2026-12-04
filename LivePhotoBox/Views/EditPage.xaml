@@ -17,15 +17,16 @@
     NavigationCacheMode="Required">
 
     <Grid x:Name="WorkspaceRootGrid"
-          AllowDrop="True"
-          Background="Transparent">
+          Background="Transparent"
+          Padding="10,4,10,10"
+          RowSpacing="6">
         <Grid.RowDefinitions>
             <RowDefinition x:Name="TopBarRow" Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition x:Name="TimelineRow" Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- Row 0：44px 3 列单行顶栏（含静默诊断小图标与弹出修复卡） -->
+        <!-- Row 0：40px 透明浮于 Mica 的 3 列单行命令栏（含静默诊断小图标与弹出修复卡） -->
         <editor:EditTopBar x:Name="TopBar"
                            Grid.Row="0"
                            OpenFilesRequested="OnOpenFilesRequested"
@@ -45,6 +46,7 @@
 
             <editor:EditStageCanvas x:Name="StageCanvas"
                                     Grid.Column="0"
+                                    AllowDrop="True"
                                     OpenFilesRequested="OnOpenFilesRequested"
                                     CompareHoldStarted="OnCompareHoldStarted"
                                     CompareHoldEnded="OnCompareHoldEnded"
@@ -53,11 +55,11 @@
                                     ZoomResetRequested="OnZoomResetRequested"
                                     MaximizeToggleRequested="OnMaximizeToggleRequested"/>
 
-            <!-- 可拖拽比例分隔条（窗口态与全屏态独立记忆比例，双击恢复默认） -->
+            <!-- 可拖拽比例分隔条（落在画布与检查器卡片间的 6px 缝隙，窗口态与全屏态独立记忆比例，双击恢复默认） -->
             <Grid x:Name="GridSplitterHost"
                   Grid.Column="1"
                   Width="6"
-                  Margin="-3,0,-3,0"
+                  Margin="0"
                   Canvas.ZIndex="10"
                   Background="Transparent"
                   VerticalAlignment="Stretch"

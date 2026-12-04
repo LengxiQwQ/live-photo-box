@@ -1,9 +1,9 @@
 <!--
     EditStageCanvas.xaml
 
-    无框沉浸式暗房预览舞台控件（Live Photo Studio Stage）。
+    圆角暗房预览舞台卡片控件（Live Photo Studio Stage）。
     职责：
-      1. 承载无边框暗房画布与实时旋转/镜像变换宿主（PhotoViewer + PureMediaViewer）
+      1. 承载纯净柔和画布底色、四周呼吸留白与实时旋转/镜像变换宿主（PhotoViewer + PureMediaViewer）
       2. 左上角轻量毛玻璃上下文状态胶囊（原图对比 / 播放 / 分辨率差异 / 当前帧）
       3. 右上角单一收拢毛玻璃浮动胶囊（按住对比原图 / 缩放控制 / 最大化切换）
       4. 简洁单文件空状态引导（圆徽标 + 文案 + 选择文件主按钮）
@@ -17,7 +17,6 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:controls="using:LivePhotoBox.Controls"
     xmlns:ic="using:FluentIcons.WinUI"
-    xmlns:canvas="using:Microsoft.Graphics.Canvas.UI.Xaml"
     mc:Ignorable="d"
     IsTabStop="False">
 
@@ -32,293 +31,288 @@
         <Style x:Key="ContextDotCautionStyle" TargetType="Ellipse">
             <Setter Property="Fill" Value="{ThemeResource StudioAmberDotBrush}"/>
         </Style>
-
-        <!-- 按住对比原图激活态前景样式（避免替换 Button.Style 导致 PointerCapture 丢失） -->
-        <Style x:Key="CompareLabelActiveStyle" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
-        </Style>
-        <Style x:Key="CompareIconActiveStyle" TargetType="FontIcon">
-            <Setter Property="Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
-        </Style>
     </UserControl.Resources>
 
-    <Grid x:Name="StageRootGrid"
-          Background="{ThemeResource StudioStageBackgroundBrush}"
-          SizeChanged="StageRootGrid_SizeChanged">
+    <Border x:Name="StageCardBorder"
+            Background="{ThemeResource StudioStageBackgroundBrush}"
+            BorderBrush="{ThemeResource StudioCardBorderBrush}"
+            BorderThickness="1"
+            CornerRadius="6">
+        <Grid x:Name="StageRootGrid"
+              Background="Transparent"
+              SizeChanged="StageRootGrid_SizeChanged">
 
-        <!-- ══════════════════════════════════════════════════════════════ -->
-        <!--  0. 暗房透明点阵网格背景（标识非铺满/透明区域，自动适配浅/深色）    -->
-        <!-- ══════════════════════════════════════════════════════════════ -->
-        <canvas:CanvasControl x:Name="StageBackdropCanvas"
-                              HorizontalAlignment="Stretch"
-                              VerticalAlignment="Stretch"
-                              IsHitTestVisible="False"
-                              Draw="StageBackdropCanvas_Draw"/>
+            <!-- ══════════════════════════════════════════════════════════════ -->
+            <!--  1. 暗房主画布视口（四周保留克制呼吸边距 + 实时旋转/镜像自适应）  -->
+            <!-- ══════════════════════════════════════════════════════════════ -->
+            <Grid x:Name="StageViewportHost"
+                  Margin="14"
+                  SizeChanged="StageViewportHost_SizeChanged">
+                <Grid x:Name="CanvasTransformHost"
+                      RenderTransformOrigin="0.5,0.5">
+                    <Grid.RenderTransform>
+                        <TransformGroup>
+                            <RotateTransform Angle="{x:Bind ViewModel.CanvasRotationAngle, Mode=OneWay}"/>
+                            <ScaleTransform ScaleX="{x:Bind ViewModel.CanvasScaleX, Mode=OneWay}"/>
+                        </TransformGroup>
+                    </Grid.RenderTransform>
 
-        <!-- ══════════════════════════════════════════════════════════════ -->
-        <!--  1. 无框暗房主画布（PhotoViewer + PureMediaViewer + 实时变换）   -->
-        <!-- ══════════════════════════════════════════════════════════════ -->
-        <Grid x:Name="CanvasTransformHost"
-              RenderTransformOrigin="0.5,0.5">
-            <Grid.RenderTransform>
-                <TransformGroup>
-                    <RotateTransform Angle="{x:Bind ViewModel.CanvasRotationAngle, Mode=OneWay}"/>
-                    <ScaleTransform ScaleX="{x:Bind ViewModel.CanvasScaleX, Mode=OneWay}"/>
-                </TransformGroup>
-            </Grid.RenderTransform>
+                    <controls:PhotoViewer x:Name="PhotoViewer"
+                                          ImageSource="{x:Bind ViewModel.PreviewImageSource, Mode=OneWay}"
+                                          IsLoading="{x:Bind ViewModel.IsPreviewLoading, Mode=OneWay}"
+                                          HorizontalAlignment="Stretch"
+                                          VerticalAlignment="Stretch"/>
 
-            <controls:PhotoViewer x:Name="PhotoViewer"
-                                  ImageSource="{x:Bind ViewModel.PreviewImageSource, Mode=OneWay}"
-                                  HorizontalAlignment="Stretch"
-                                  VerticalAlignment="Stretch"/>
+                    <controls:PureMediaViewer x:Name="PureMediaViewer"
+                                              Visibility="Collapsed"
+                                              HorizontalAlignment="Stretch"
+                                              VerticalAlignment="Stretch"/>
+                </Grid>
+            </Grid>
 
-            <controls:PureMediaViewer x:Name="PureMediaViewer"
-                                      Visibility="Collapsed"
-                                      HorizontalAlignment="Stretch"
-                                      VerticalAlignment="Stretch"/>
-        </Grid>
-
-        <!-- ══════════════════════════════════════════════════════════════ -->
-        <!--  2. 单文件简洁空状态引导（未加载文件时居中浮于暗房背景之上）       -->
-        <!-- ══════════════════════════════════════════════════════════════ -->
-        <Grid x:Name="StageEmptyHint"
-              HorizontalAlignment="Center"
-              VerticalAlignment="Center"
-              Padding="24"
-              Visibility="{x:Bind ViewModel.HasSelectedFile, Mode=OneWay, Converter={StaticResource InverseVisibilityConverter}}">
-            <StackPanel HorizontalAlignment="Center"
-                        VerticalAlignment="Center"
-                        Spacing="16"
-                        MaxWidth="420">
-                <!-- 56×56 圆形轻强调徽标 -->
-                <Border Width="56"
-                        Height="56"
-                        CornerRadius="28"
-                        HorizontalAlignment="Center"
-                        Background="{ThemeResource StudioAccentSoftBackgroundBrush}"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1">
-                    <ic:SymbolIcon Symbol="ImageAdd"
-                                   FontSize="24"
-                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center"/>
-                </Border>
-
-                <!-- 标题 + 副标题 + 支持格式 -->
-                <StackPanel Spacing="6" HorizontalAlignment="Center">
-                    <TextBlock x:Uid="EditPage_PreviewEmptyHint_Title"
-                               FontSize="16"
-                               FontWeight="SemiBold"
-                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                               TextAlignment="Center"
-                               TextWrapping="Wrap"/>
-                    <TextBlock x:Uid="EditPage_PreviewEmptyHint_Subtitle"
-                               Style="{StaticResource StudioBodyTextStyle}"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                               TextAlignment="Center"
-                               TextWrapping="Wrap"/>
-                    <TextBlock x:Uid="EditPage_PreviewEmptyHint_Formats"
-                               Style="{StaticResource StudioMutedTextStyle}"
-                               TextAlignment="Center"
-                               TextWrapping="Wrap"
-                               Margin="0,2,0,0"/>
-                </StackPanel>
-
-                <!-- 选择文件主动作按钮 -->
-                <Button x:Name="SelectFilesEmptyButton"
-                        x:Uid="EditPage_SelectFilesButton"
-                        Style="{ThemeResource AccentButtonStyle}"
-                        HorizontalAlignment="Center"
-                        Height="32"
-                        Padding="16,0"
-                        CornerRadius="6"
-                        Click="SelectFilesEmptyButton_Click">
-                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                        <ic:SymbolIcon Symbol="FolderOpen"
-                                       FontSize="14"
+            <!-- ══════════════════════════════════════════════════════════════ -->
+            <!--  2. 单文件简洁空状态引导（未加载文件时居中浮于纯净画布之上）       -->
+            <!-- ══════════════════════════════════════════════════════════════ -->
+            <Grid x:Name="StageEmptyHint"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Center"
+                  Padding="24"
+                  Visibility="{x:Bind ViewModel.HasSelectedFile, Mode=OneWay, Converter={StaticResource InverseVisibilityConverter}}">
+                <StackPanel HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Spacing="16"
+                            MaxWidth="420">
+                    <!-- 56×56 圆形轻强调徽标 -->
+                    <Border Width="56"
+                            Height="56"
+                            CornerRadius="28"
+                            HorizontalAlignment="Center"
+                            Background="{ThemeResource StudioAccentSoftBackgroundBrush}"
+                            BorderBrush="{ThemeResource StudioCardBorderBrush}"
+                            BorderThickness="1">
+                        <ic:SymbolIcon Symbol="ImageAdd"
+                                       FontSize="24"
+                                       Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                       HorizontalAlignment="Center"
                                        VerticalAlignment="Center"/>
-                        <TextBlock x:Uid="EditPage_SelectFilesLabel"
-                                   FontSize="13"
-                                   VerticalAlignment="Center"/>
+                    </Border>
+
+                    <!-- 标题 + 副标题 + 支持格式 -->
+                    <StackPanel Spacing="6" HorizontalAlignment="Center">
+                        <TextBlock x:Uid="EditPage_PreviewEmptyHint_Title"
+                                   FontSize="16"
+                                   FontWeight="SemiBold"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"/>
+                        <TextBlock x:Uid="EditPage_PreviewEmptyHint_Subtitle"
+                                   Style="{StaticResource StudioBodyTextStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"/>
+                        <TextBlock x:Uid="EditPage_PreviewEmptyHint_Formats"
+                                   Style="{StaticResource StudioMutedTextStyle}"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   Margin="0,2,0,0"/>
                     </StackPanel>
-                </Button>
-            </StackPanel>
-        </Grid>
 
-        <!-- ══════════════════════════════════════════════════════════════ -->
-        <!--  3. 左上角轻量毛玻璃上下文状态胶囊（事件穿透，不阻挡拖拽平移）     -->
-        <!-- ══════════════════════════════════════════════════════════════ -->
-        <Border x:Name="CanvasContextBadge"
-                Style="{StaticResource StudioFloatingPillStyle}"
-                MinHeight="26"
-                CornerRadius="13"
-                Padding="10,4"
-                Margin="12,12,0,0"
-                HorizontalAlignment="Left"
-                VerticalAlignment="Top"
-                IsHitTestVisible="False"
-                Visibility="{x:Bind ViewModel.ShowCanvasPreviewBadge, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
-            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                <Ellipse x:Name="CanvasContextDot"
-                         Width="6"
-                         Height="6"
-                         VerticalAlignment="Center"
-                         Style="{StaticResource ContextDotDefaultStyle}"/>
-                <TextBlock Text="{x:Bind ViewModel.CanvasPreviewBadgeText, Mode=OneWay}"
-                           Style="{StaticResource StudioCaptionTextStyle}"
-                           FontSize="12"
-                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                           MaxWidth="440"/>
-            </StackPanel>
-        </Border>
-
-        <!-- ══════════════════════════════════════════════════════════════ -->
-        <!--  4. 右上角单一收拢毛玻璃浮动控制胶囊（对比原图 / 缩放 / 最大化）    -->
-        <!-- ══════════════════════════════════════════════════════════════ -->
-        <Border x:Name="ZoomControlsPanel"
-                Style="{StaticResource StudioFloatingPillStyle}"
-                CornerRadius="8"
-                Padding="4,3"
-                Margin="0,12,12,0"
-                HorizontalAlignment="Right"
-                VerticalAlignment="Top"
-                Visibility="{x:Bind ViewModel.HasSelectedFile, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
-            <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                <!-- 按住对比原始静态封面 -->
-                <Button x:Name="CompareOriginalButton"
-                        x:Uid="EditPage_CompareOriginalBtn"
-                        Style="{StaticResource StudioGhostButtonStyle}"
-                        Height="26"
-                        Padding="0"
-                        AllowFocusOnInteraction="False"
-                        Visibility="{x:Bind ViewModel.CanCompareOriginalCover, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
-                    <Grid MinHeight="26">
-                        <Border x:Name="CompareOriginalActiveBackdrop"
-                                Background="{ThemeResource StudioAccentSoftBackgroundBrush}"
-                                CornerRadius="5"
-                                Opacity="0"
-                                IsHitTestVisible="False"/>
-                        <StackPanel Orientation="Horizontal"
-                                    Spacing="5"
-                                    Margin="8,0"
-                                    VerticalAlignment="Center">
-                            <ic:SymbolIcon x:Name="CompareOriginalIcon"
-                                           Symbol="Eye"
-                                           FontSize="13"
+                    <!-- 选择文件主动作按钮 -->
+                    <Button x:Name="SelectFilesEmptyButton"
+                            x:Uid="EditPage_SelectFilesButton"
+                            Style="{ThemeResource AccentButtonStyle}"
+                            HorizontalAlignment="Center"
+                            Height="32"
+                            Padding="16,0"
+                            CornerRadius="6"
+                            Click="SelectFilesEmptyButton_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <ic:SymbolIcon Symbol="FolderOpen"
+                                           FontSize="14"
                                            VerticalAlignment="Center"/>
-                            <TextBlock x:Name="CompareOriginalLabel"
-                                       x:Uid="EditPage_CompareOriginalLabel"
-                                       Style="{StaticResource StudioBadgeTextStyle}"
-                                       FontSize="12"/>
+                            <TextBlock x:Uid="EditPage_SelectFilesLabel"
+                                       FontSize="13"
+                                       VerticalAlignment="Center"/>
                         </StackPanel>
-                    </Grid>
-                </Button>
+                    </Button>
+                </StackPanel>
+            </Grid>
 
-                <!-- 对比按钮与缩放区间的细分隔线 -->
-                <Border Style="{StaticResource StudioVerticalDividerStyle}"
-                        Height="14"
-                        Visibility="{x:Bind ViewModel.CanCompareOriginalCover, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"/>
-
-                <!-- 缩小 -->
-                <Button x:Name="ZoomOutButton"
-                        x:Uid="EditPage_ZoomOutBtn"
-                        Style="{StaticResource StudioGhostIconButtonStyle}"
-                        Width="26"
-                        Height="26"
-                        AllowFocusOnInteraction="False"
-                        Click="ZoomOutButton_Click">
-                    <ic:SymbolIcon Symbol="Subtract" FontSize="13"/>
-                </Button>
-
-                <!-- 缩放百分比（固定宽度 + 等宽数字，缩放变化绝不位移） -->
-                <Button x:Name="ZoomPercentButton"
-                        x:Uid="EditPage_ZoomResetBtn"
-                        Style="{StaticResource StudioGhostButtonStyle}"
-                        Width="48"
-                        Height="26"
-                        Padding="0"
-                        AllowFocusOnInteraction="False"
-                        Click="ZoomPercentButton_Click">
-                    <TextBlock x:Name="ZoomPercentText"
-                               Text="100%"
-                               Style="{StaticResource StudioTabularCaptionStyle}"
+            <!-- ══════════════════════════════════════════════════════════════ -->
+            <!--  3. 左上角轻量毛玻璃上下文状态胶囊（事件穿透，不阻挡拖拽平移）     -->
+            <!-- ══════════════════════════════════════════════════════════════ -->
+            <Border x:Name="CanvasContextBadge"
+                    Style="{StaticResource StudioFloatingPillStyle}"
+                    MinHeight="28"
+                    CornerRadius="6"
+                    Padding="9,4"
+                    Margin="12,12,0,0"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Top"
+                    IsHitTestVisible="False"
+                    Visibility="{x:Bind ViewModel.ShowCanvasPreviewBadge, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Ellipse x:Name="CanvasContextDot"
+                             Width="6"
+                             Height="6"
+                             VerticalAlignment="Center"
+                             Style="{StaticResource ContextDotDefaultStyle}"/>
+                    <TextBlock Text="{x:Bind ViewModel.CanvasPreviewBadgeText, Mode=OneWay}"
+                               Style="{StaticResource StudioCaptionTextStyle}"
                                FontSize="12"
                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                               MaxWidth="440"/>
+                </StackPanel>
+            </Border>
+
+            <!-- ══════════════════════════════════════════════════════════════ -->
+            <!--  4. 右上角单一收拢毛玻璃浮动控制胶囊（对比原图 / 缩放 / 最大化）    -->
+            <!-- ══════════════════════════════════════════════════════════════ -->
+            <Border x:Name="ZoomControlsPanel"
+                    Style="{StaticResource StudioFloatingPillStyle}"
+                    CornerRadius="6"
+                    Padding="3,2"
+                    Margin="0,12,12,0"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    Visibility="{x:Bind ViewModel.HasSelectedFile, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                    <!-- 按住对比原始静态封面 -->
+                    <Button x:Name="CompareOriginalButton"
+                            x:Uid="EditPage_CompareOriginalBtn"
+                            Style="{StaticResource StudioGhostButtonStyle}"
+                            Height="26"
+                            Padding="0"
+                            AllowFocusOnInteraction="False"
+                            Visibility="{x:Bind ViewModel.CanCompareOriginalCover, Mode=OneWay, Converter={StaticResource VisibilityConverter}}">
+                        <Grid MinHeight="26">
+                            <Border x:Name="CompareOriginalActiveBackdrop"
+                                    Background="{ThemeResource StudioAccentSoftBackgroundBrush}"
+                                    CornerRadius="5"
+                                    Opacity="0"
+                                    IsHitTestVisible="False"/>
+                            <StackPanel Orientation="Horizontal"
+                                        Spacing="5"
+                                        Margin="8,0"
+                                        VerticalAlignment="Center">
+                                <ic:SymbolIcon x:Name="CompareOriginalIcon"
+                                               Symbol="Eye"
+                                               FontSize="13"
+                                               VerticalAlignment="Center"/>
+                                <TextBlock x:Name="CompareOriginalLabel"
+                                           x:Uid="EditPage_CompareOriginalLabel"
+                                           Style="{StaticResource StudioBadgeTextStyle}"
+                                           FontSize="12"/>
+                            </StackPanel>
+                        </Grid>
+                    </Button>
+
+                    <!-- 对比按钮与缩放区间的细分隔线 -->
+                    <Border Style="{StaticResource StudioVerticalDividerStyle}"
+                            Height="14"
+                            Visibility="{x:Bind ViewModel.CanCompareOriginalCover, Mode=OneWay, Converter={StaticResource VisibilityConverter}}"/>
+
+                    <!-- 缩小 -->
+                    <Button x:Name="ZoomOutButton"
+                            x:Uid="EditPage_ZoomOutBtn"
+                            Style="{StaticResource StudioGhostIconButtonStyle}"
+                            Width="26"
+                            Height="26"
+                            AllowFocusOnInteraction="False"
+                            Click="ZoomOutButton_Click">
+                        <ic:SymbolIcon Symbol="Subtract" FontSize="13"/>
+                    </Button>
+
+                    <!-- 缩放百分比（固定宽度 + 等宽数字，缩放变化绝不位移） -->
+                    <Button x:Name="ZoomPercentButton"
+                            x:Uid="EditPage_ZoomResetBtn"
+                            Style="{StaticResource StudioGhostButtonStyle}"
+                            Width="48"
+                            Height="26"
+                            Padding="0"
+                            AllowFocusOnInteraction="False"
+                            Click="ZoomPercentButton_Click">
+                        <TextBlock x:Name="ZoomPercentText"
+                                   Text="100%"
+                                   Style="{StaticResource StudioTabularCaptionStyle}"
+                                   FontSize="12"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                   HorizontalAlignment="Center"/>
+                    </Button>
+
+                    <!-- 放大 -->
+                    <Button x:Name="ZoomInButton"
+                            x:Uid="EditPage_ZoomInBtn"
+                            Style="{StaticResource StudioGhostIconButtonStyle}"
+                            Width="26"
+                            Height="26"
+                            AllowFocusOnInteraction="False"
+                            Click="ZoomInButton_Click">
+                        <ic:SymbolIcon Symbol="Add" FontSize="13"/>
+                    </Button>
+
+                    <!-- 缩放与最大化区间的细分隔线 -->
+                    <Border Style="{StaticResource StudioVerticalDividerStyle}"
+                            Height="14"/>
+
+                    <!-- 最大化 / 还原预览（统一 FluentIcons 描边粗细） -->
+                    <Button x:Name="MaximizeButton"
+                            x:Uid="EditPage_MaximizeButton"
+                            Style="{StaticResource StudioGhostIconButtonStyle}"
+                            Width="26"
+                            Height="26"
+                            AllowFocusOnInteraction="False"
+                            Click="MaximizeButton_Click">
+                        <ic:SymbolIcon x:Name="MaximizeButtonIcon"
+                                       Symbol="FullScreenMaximize"
+                                       FontSize="14"/>
+                    </Button>
+                </StackPanel>
+            </Border>
+
+            <!-- ══════════════════════════════════════════════════════════════ -->
+            <!--  5. 拖拽导入全舞台遮罩（不拦截拖拽命中测试，浅/深色自适应）        -->
+            <!-- ══════════════════════════════════════════════════════════════ -->
+            <Grid x:Name="DragOverlay"
+                  Visibility="Collapsed"
+                  IsHitTestVisible="False">
+                <Border Background="{ThemeResource StudioStageBackgroundBrush}"
+                        Opacity="0.86"/>
+                <Border Margin="16"
+                        CornerRadius="8"
+                        Background="{ThemeResource StudioAccentSoftBackgroundBrush}"
+                        Opacity="0.72"/>
+                <Rectangle Margin="16"
+                           RadiusX="8"
+                           RadiusY="8"
+                           Stroke="{ThemeResource AccentFillColorDefaultBrush}"
+                           StrokeThickness="1.5"
+                           StrokeDashArray="5,4"/>
+                <StackPanel VerticalAlignment="Center"
+                            HorizontalAlignment="Center"
+                            Spacing="10">
+                    <Border Width="48"
+                            Height="48"
+                            CornerRadius="24"
+                            HorizontalAlignment="Center"
+                            Background="{ThemeResource StudioFloatingPillBackgroundBrush}"
+                            BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                            BorderThickness="1">
+                        <ic:SymbolIcon Symbol="ArrowImport"
+                                       FontSize="22"
+                                       Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock x:Name="DragOverlayText"
+                               x:Uid="EditPage_DropToView"
+                               FontSize="14"
+                               FontWeight="SemiBold"
+                               Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                HorizontalAlignment="Center"/>
-                </Button>
+                </StackPanel>
+            </Grid>
 
-                <!-- 放大 -->
-                <Button x:Name="ZoomInButton"
-                        x:Uid="EditPage_ZoomInBtn"
-                        Style="{StaticResource StudioGhostIconButtonStyle}"
-                        Width="26"
-                        Height="26"
-                        AllowFocusOnInteraction="False"
-                        Click="ZoomInButton_Click">
-                    <ic:SymbolIcon Symbol="Add" FontSize="13"/>
-                </Button>
-
-                <!-- 缩放与最大化区间的细分隔线 -->
-                <Border Style="{StaticResource StudioVerticalDividerStyle}"
-                        Height="14"/>
-
-                <!-- 最大化 / 还原预览（统一 FluentIcons 描边粗细） -->
-                <Button x:Name="MaximizeButton"
-                        x:Uid="EditPage_MaximizeButton"
-                        Style="{StaticResource StudioGhostIconButtonStyle}"
-                        Width="26"
-                        Height="26"
-                        AllowFocusOnInteraction="False"
-                        Click="MaximizeButton_Click">
-                    <ic:SymbolIcon x:Name="MaximizeButtonIcon"
-                                   Symbol="FullScreenMaximize"
-                                   FontSize="14"/>
-                </Button>
-            </StackPanel>
-        </Border>
-
-        <!-- ══════════════════════════════════════════════════════════════ -->
-        <!--  5. 拖拽导入全舞台遮罩（不拦截拖拽命中测试，浅/深色自适应）        -->
-        <!-- ══════════════════════════════════════════════════════════════ -->
-        <Grid x:Name="DragOverlay"
-              Visibility="Collapsed"
-              IsHitTestVisible="False">
-            <Border Background="{ThemeResource StudioStageBackgroundBrush}"
-                    Opacity="0.86"/>
-            <Border Margin="16"
-                    CornerRadius="10"
-                    Background="{ThemeResource StudioAccentSoftBackgroundBrush}"
-                    Opacity="0.72"/>
-            <Rectangle Margin="16"
-                       RadiusX="10"
-                       RadiusY="10"
-                       Stroke="{ThemeResource AccentFillColorDefaultBrush}"
-                       StrokeThickness="1.5"
-                       StrokeDashArray="5,4"/>
-            <StackPanel VerticalAlignment="Center"
-                        HorizontalAlignment="Center"
-                        Spacing="10">
-                <Border Width="48"
-                        Height="48"
-                        CornerRadius="24"
-                        HorizontalAlignment="Center"
-                        Background="{ThemeResource StudioFloatingPillBackgroundBrush}"
-                        BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
-                        BorderThickness="1">
-                    <ic:SymbolIcon Symbol="ArrowImport"
-                                   FontSize="22"
-                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center"/>
-                </Border>
-                <TextBlock x:Uid="EditPage_DropToView"
-                           FontSize="14"
-                           FontWeight="SemiBold"
-                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                           HorizontalAlignment="Center"/>
-            </StackPanel>
         </Grid>
-
-    </Grid>
+    </Border>
 </UserControl>

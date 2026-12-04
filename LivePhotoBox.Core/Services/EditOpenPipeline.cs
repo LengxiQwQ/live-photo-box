@@ -18,6 +18,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using LivePhotoBox.Interop;
 using LivePhotoBox.Media.Inspection;
 using LivePhotoBox.Media.Models;
 using LivePhotoBox.Models;
@@ -160,7 +161,63 @@ public sealed class EditOpenPipeline : IDisposable
             if (myGen != Volatile.Read(ref _generation))
                 return false;
 
-            var facts = await _inspector.InspectAsync(primaryPath, request.MotionPath, token).ConfigureAwait(false);
+            SourceMediaFacts? facts = null;
+            if (isVideo && string.IsNullOrEmpty(request.MotionPath))
+            {
+                try
+                {
+                    facts = await _inspector.InspectAsync(primaryPath, request.MotionPath, token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (ex is SourceInspectionException or NotSupportedException or InvalidDataException)
+                {
+                    LogService.Debug($"[EditOpenPipeline] InspectAsync skipped for standalone video '{primaryPath}', probing video directly: {ex.Message}", LogSource.System);
+                }
+
+                if (facts?.MotionVideo is not { IsPresent: true })
+                {
+                    var probe = await NativeMediaService.TryProbeVideoAsync(primaryPath, token).ConfigureAwait(false);
+                    if (!probe.Succeeded || probe.Facts is not { } vf)
+                    {
+                        throw new InvalidDataException(probe.Diagnostic ?? $"Failed to probe standalone video '{primaryPath}'.");
+                    }
+
+                    token.ThrowIfCancellationRequested();
+                    if (myGen != Volatile.Read(ref _generation))
+                        return false;
+
+                    int estFrames = vf.DurationSeconds > 0 && vf.Fps > 0
+                        ? (int)Math.Round(vf.DurationSeconds * vf.Fps)
+                        : 0;
+
+                    var videoDoc = EditDocument.FromVideo(
+                        primaryPath,
+                        vf.Width,
+                        vf.Height,
+                        vf.DurationSeconds,
+                        vf.Fps,
+                        vf.Container,
+                        vf.Codec,
+                        vf.HasAudio) with
+                    {
+                        RotationDegrees = vf.RotationDegrees,
+                        TotalFrames = estFrames
+                    };
+
+                    CurrentDocument = videoDoc;
+                    SessionState = EditSessionState.Ready;
+                    DocumentChanged?.Invoke(CurrentDocument);
+                    SessionStateChanged?.Invoke(SessionState);
+                    return true;
+                }
+            }
+            else
+            {
+                facts = await _inspector.InspectAsync(primaryPath, request.MotionPath, token).ConfigureAwait(false);
+            }
 
             token.ThrowIfCancellationRequested();
             if (myGen != Volatile.Read(ref _generation))
@@ -246,19 +303,35 @@ public sealed class EditOpenPipeline : IDisposable
     /// <summary>
     /// 发现、展开并配对一组输入文件/目录路径中的合法媒体项。
     /// </summary>
+    public Task<IReadOnlyList<EditOpenCandidate>> DiscoverCandidatesAsync(
+        IEnumerable<string> paths,
+        CancellationToken cancellationToken = default)
+    {
+        return DiscoverCandidatesAsync(paths, autoDiscoverCompanionInFolder: true, cancellationToken);
+    }
+
+    /// <summary>
+    /// 发现、展开并配对一组输入文件/目录路径中的合法媒体项。
+    /// 当传入单个文件且 <paramref name="autoDiscoverCompanionInFolder"/> 为 true 时，
+    /// 会在同目录内执行协议认证配对（同文件名优先 + Apple CID / vivo ID 跨文件名匹配），
+    /// 并对未通过协议认证的同名文件提供非强绑定的建议路径。
+    /// </summary>
     public async Task<IReadOnlyList<EditOpenCandidate>> DiscoverCandidatesAsync(
         IEnumerable<string> paths,
+        bool autoDiscoverCompanionInFolder,
         CancellationToken cancellationToken = default)
     {
         if (paths == null) return Array.Empty<EditOpenCandidate>();
 
         // 1. 展开目录并过滤受支持的媒体扩展名
         var allFiles = new List<string>();
+        bool hasExplicitDirectoryInput = false;
         foreach (var p in paths)
         {
             if (string.IsNullOrWhiteSpace(p)) continue;
             if (Directory.Exists(p))
             {
+                hasExplicitDirectoryInput = true;
                 try
                 {
                     var files = Directory.EnumerateFiles(p, "*.*", SearchOption.TopDirectoryOnly)
@@ -278,6 +351,13 @@ public sealed class EditOpenPipeline : IDisposable
 
         var existingPaths = allFiles.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (existingPaths.Count == 0) return Array.Empty<EditOpenCandidate>();
+
+        // 1.5 单文件打开：先识别单文件实况；若非单文件实况，再在同目录检索协议认证的双文件搭档
+        if (existingPaths.Count == 1 && !hasExplicitDirectoryInput && autoDiscoverCompanionInFolder)
+        {
+            var singleCandidate = await DiscoverSingleFileWithCompanionAsync(existingPaths[0], cancellationToken).ConfigureAwait(false);
+            return new[] { singleCandidate };
+        }
 
         var images = existingPaths.Where(p => IsSupportedImage(Path.GetExtension(p))).ToList();
         var videos = existingPaths.Where(p => IsSupportedVideo(Path.GetExtension(p))).ToList();
@@ -313,6 +393,28 @@ public sealed class EditOpenPipeline : IDisposable
                     LogService.Debug($"[EditOpenPipeline] Dual-file inspect failed for '{imagePath}' and '{videoPath}': {ex.Message}", LogSource.System);
                 }
             }
+        }
+
+        // 2.5 用户显式传入 1 图 + 1 视频且无原生协议配对：合并为“制作草稿”候选，避免丢弃第二个文件
+        if (existingPaths.Count == 2 && images.Count == 1 && videos.Count == 1 && pairedImages.Count == 0)
+        {
+            var imgPath = images[0];
+            var vidPath = videos[0];
+            var (size, date) = ReadFileStats(imgPath, vidPath);
+            return new[]
+            {
+                new EditOpenCandidate
+                {
+                    PrimaryPath = imgPath,
+                    MotionPath = null,
+                    ComposedVideoPath = vidPath,
+                    LivePhotoType = LivePhotoType.None,
+                    Protocol = SourceProtocol.NonLive,
+                    AppendedVideoLength = 0,
+                    TotalByteSize = size,
+                    DateModified = date
+                }
+            };
         }
 
         // 3. 构建候选事实列表
@@ -363,19 +465,7 @@ public sealed class EditOpenPipeline : IDisposable
                 }
             }
 
-            long size = 0;
-            DateTime date = DateTime.MinValue;
-            try
-            {
-                var fi = new FileInfo(path);
-                size = fi.Length;
-                date = fi.LastWriteTime;
-                if (pairedVideo != null && File.Exists(pairedVideo))
-                {
-                    size += new FileInfo(pairedVideo).Length;
-                }
-            }
-            catch { }
+            var (size, date) = ReadFileStats(path, pairedVideo);
 
             candidates.Add(new EditOpenCandidate
             {
@@ -393,6 +483,244 @@ public sealed class EditOpenPipeline : IDisposable
         }
 
         return candidates;
+    }
+
+    private async Task<EditOpenCandidate> DiscoverSingleFileWithCompanionAsync(
+        string singlePath,
+        CancellationToken cancellationToken)
+    {
+        string ext = Path.GetExtension(singlePath);
+        bool singleIsImage = IsSupportedImage(ext);
+        SourceProtocol singleProtocol = SourceProtocol.NonLive;
+
+        // 1. 先检查图片本身是否为单文件实况（避免无谓扫描目录）
+        if (singleIsImage)
+        {
+            try
+            {
+                var facts = await _inspector.InspectAsync(singlePath, null, cancellationToken).ConfigureAwait(false);
+                singleProtocol = facts.Protocol;
+                if (facts.MotionVideo is { IsPresent: true, SourceIndex: 0 } motionVideo &&
+                    singleProtocol is not (SourceProtocol.NonLive or SourceProtocol.Unknown))
+                {
+                    var (singleSize, singleDate) = ReadFileStats(singlePath, null);
+                    return new EditOpenCandidate
+                    {
+                        PrimaryPath = singlePath,
+                        MotionPath = null,
+                        LivePhotoType = ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                                        ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+                            ? LivePhotoType.SingleFileJpeg
+                            : LivePhotoType.SingleFileHeic,
+                        Protocol = singleProtocol,
+                        AppendedVideoLength = motionVideo.ByteLength,
+                        TotalByteSize = singleSize,
+                        DateModified = singleDate
+                    };
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                LogService.Debug($"[EditOpenPipeline] Single-file inspect failed for '{singlePath}': {ex.Message}", LogSource.System);
+            }
+        }
+
+        // 2. 检索同目录异性媒体文件（只限同层目录）
+        string? directory = Path.GetDirectoryName(singlePath);
+        string? firstSameStemPartner = null;
+
+        if (!string.IsNullOrEmpty(directory) && Directory.Exists(directory))
+        {
+            List<string> siblings;
+            try
+            {
+                siblings = Directory.EnumerateFiles(directory, "*.*", SearchOption.TopDirectoryOnly)
+                    .Where(f => !string.Equals(f, singlePath, StringComparison.OrdinalIgnoreCase) &&
+                                (singleIsImage ? IsSupportedVideo(Path.GetExtension(f)) : IsSupportedImage(Path.GetExtension(f))))
+                    .ToList();
+            }
+            catch (Exception ex)
+            {
+                LogService.Debug($"[EditOpenPipeline] Directory scan failed for '{directory}': {ex.Message}", LogSource.System);
+                siblings = new List<string>();
+            }
+
+            if (siblings.Count > 0)
+            {
+                string targetStem = Path.GetFileNameWithoutExtension(singlePath);
+                var sameStemSiblings = siblings
+                    .Where(s => string.Equals(Path.GetFileNameWithoutExtension(s), targetStem, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                firstSameStemPartner = sameStemSiblings.FirstOrDefault();
+
+                // Pass 1：同文件名协议校验
+                foreach (var sibling in sameStemSiblings)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    string imgPath = singleIsImage ? singlePath : sibling;
+                    string vidPath = singleIsImage ? sibling : singlePath;
+                    if (await TryVerifyDualFilePairAsync(imgPath, vidPath, cancellationToken).ConfigureAwait(false) is { } matchedProtocol)
+                    {
+                        var (pairSize, pairDate) = ReadFileStats(imgPath, vidPath);
+                        return new EditOpenCandidate
+                        {
+                            PrimaryPath = imgPath,
+                            MotionPath = vidPath,
+                            LivePhotoType = LivePhotoType.DualFile,
+                            Protocol = matchedProtocol,
+                            AppendedVideoLength = 0,
+                            TotalByteSize = pairSize,
+                            DateModified = pairDate
+                        };
+                    }
+                }
+
+                // Pass 2：跨文件名协议标识匹配（Apple CID / vivo ID），仅在真实 SourceInspector 下启用快读
+                if (_inspector is SourceInspector)
+                {
+                    var crossMatch = await TryFindCrossNameProtocolCompanionAsync(
+                        singlePath, singleIsImage, siblings, cancellationToken).ConfigureAwait(false);
+                    if (crossMatch != null)
+                        return crossMatch;
+                }
+            }
+        }
+
+        // 3. 未找到认证搭档：回退单文件（若有同名异性文件，附带非阻塞关联建议，绝不静默强绑）
+        var (size, date) = ReadFileStats(singlePath, null);
+        return new EditOpenCandidate
+        {
+            PrimaryPath = singlePath,
+            MotionPath = null,
+            SuggestedCompanionPath = firstSameStemPartner,
+            LivePhotoType = LivePhotoType.None,
+            Protocol = singleProtocol,
+            AppendedVideoLength = 0,
+            TotalByteSize = size,
+            DateModified = date
+        };
+    }
+
+    private async Task<SourceProtocol?> TryVerifyDualFilePairAsync(
+        string imagePath,
+        string videoPath,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var facts = await _inspector.InspectAsync(imagePath, videoPath, cancellationToken).ConfigureAwait(false);
+            if (facts.Protocol is SourceProtocol.AppleLivePhoto or SourceProtocol.VivoLegacyDualFile &&
+                facts.MotionVideo is { IsPresent: true, SourceIndex: 1 })
+            {
+                return facts.Protocol;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            LogService.Debug($"[EditOpenPipeline] Dual-file verification failed for '{imagePath}' + '{videoPath}': {ex.Message}", LogSource.System);
+        }
+
+        return null;
+    }
+
+    private async Task<EditOpenCandidate?> TryFindCrossNameProtocolCompanionAsync(
+        string singlePath,
+        bool singleIsImage,
+        IReadOnlyList<string> siblings,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var session = new DiscoveryInspectionSession();
+            uint expectedSelfRole = singleIsImage ? 1u : 2u;
+            uint expectedSiblingRole = singleIsImage ? 2u : 1u;
+
+            foreach (var cap in new[] { DiscoveryCapability.AppleId, DiscoveryCapability.VivoId })
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var selfCandidate = await session.ReadFastCandidateAsync(singlePath, cancellationToken, cap).ConfigureAwait(false);
+                string? selfId = NormalizeDiscoveryId(selfCandidate?.Pairing, expectedSelfRole, cap);
+                if (string.IsNullOrEmpty(selfId))
+                    continue;
+
+                foreach (var sibling in siblings)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var sibCandidate = await session.ReadFastCandidateAsync(sibling, cancellationToken, cap).ConfigureAwait(false);
+                    string? sibId = NormalizeDiscoveryId(sibCandidate?.Pairing, expectedSiblingRole, cap);
+                    if (!string.Equals(selfId, sibId, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string imgPath = singleIsImage ? singlePath : sibling;
+                    string vidPath = singleIsImage ? sibling : singlePath;
+                    if (await TryVerifyDualFilePairAsync(imgPath, vidPath, cancellationToken).ConfigureAwait(false) is { } matchedProtocol)
+                    {
+                        var (pairSize, pairDate) = ReadFileStats(imgPath, vidPath);
+                        return new EditOpenCandidate
+                        {
+                            PrimaryPath = imgPath,
+                            MotionPath = vidPath,
+                            LivePhotoType = LivePhotoType.DualFile,
+                            Protocol = matchedProtocol,
+                            AppendedVideoLength = 0,
+                            TotalByteSize = pairSize,
+                            DateModified = pairDate
+                        };
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            LogService.Debug($"[EditOpenPipeline] Cross-name protocol discovery failed for '{singlePath}': {ex.Message}", LogSource.System);
+        }
+
+        return null;
+    }
+
+    private static string? NormalizeDiscoveryId(
+        DiscoveryPairingCandidate? pairing,
+        uint expectedRole,
+        DiscoveryCapability cap)
+    {
+        if (pairing == null || pairing.Role != expectedRole || string.IsNullOrWhiteSpace(pairing.Identifier))
+            return null;
+
+        if (cap == DiscoveryCapability.AppleId)
+            return Guid.TryParse(pairing.Identifier, out var uuid) ? uuid.ToString("D") : null;
+
+        return pairing.Identifier.Trim();
+    }
+
+    private static (long Size, DateTime Date) ReadFileStats(string primaryPath, string? companionPath)
+    {
+        long size = 0;
+        DateTime date = DateTime.MinValue;
+        try
+        {
+            var fi = new FileInfo(primaryPath);
+            size = fi.Length;
+            date = fi.LastWriteTime;
+            if (!string.IsNullOrEmpty(companionPath) && File.Exists(companionPath))
+                size += new FileInfo(companionPath).Length;
+        }
+        catch
+        {
+        }
+
+        return (size, date);
     }
 
     /// <summary>

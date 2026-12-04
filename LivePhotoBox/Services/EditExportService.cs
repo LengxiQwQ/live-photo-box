@@ -1005,6 +1005,13 @@ public sealed class EditExportService : IDisposable
     {
         CleanupExportMediaWorkspace();
 
+        if (livePhotoType == LivePhotoType.None &&
+            !string.IsNullOrWhiteSpace(pairedVideoPath) &&
+            File.Exists(pairedVideoPath))
+        {
+            return (pairedVideoPath, null);
+        }
+
         var workspaceAttempt = MediaWorkspace.TryCreate(cancellationToken);
         if (workspaceAttempt.Failure is { } workspaceFailure) return (null, workspaceFailure);
         var workspace = workspaceAttempt.Workspace!;

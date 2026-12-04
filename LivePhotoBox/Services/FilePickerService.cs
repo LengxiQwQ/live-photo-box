@@ -373,6 +373,47 @@ namespace LivePhotoBox.Services
         }
 
         /// <summary>
+        /// 弹出“另存为”文件选择框，仅返回用户选择的实况目标路径，不执行原文件直接拷贝。
+        /// 用于支持制作/编辑草稿的统一另存为落盘。
+        /// </summary>
+        public static async Task<string?> PickSaveCopyTargetPathAsync(string targetExtension, string suggestedFileName)
+        {
+            try
+            {
+                string extLower = (targetExtension ?? ".jpg").Trim().ToLowerInvariant();
+                if (!extLower.StartsWith('.')) extLower = "." + extLower;
+
+                var savePicker = new FileSavePicker
+                {
+                    SuggestedStartLocation = PickerLocationId.PicturesLibrary,
+                    SuggestedFileName = string.IsNullOrWhiteSpace(suggestedFileName) ? "live_photo" : suggestedFileName
+                };
+
+                if (extLower is ".heic" or ".heif")
+                {
+                    savePicker.FileTypeChoices.Add("HEIC 图像", new List<string> { ".HEIC" });
+                    savePicker.DefaultFileExtension = ".heic";
+                }
+                else
+                {
+                    savePicker.FileTypeChoices.Add("JPEG 图像", new List<string> { ".JPG" });
+                    savePicker.DefaultFileExtension = ".jpg";
+                }
+
+                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow);
+                WinRT.Interop.InitializeWithWindow.Initialize(savePicker, hwnd);
+
+                var targetFile = await savePicker.PickSaveFileAsync();
+                return targetFile?.Path;
+            }
+            catch (Exception ex)
+            {
+                LogService.FileOp("PickSaveCopyTargetPathAsync failed", LogLevel.Error, ex);
+                return null;
+            }
+        }
+
+        /// <summary>
         /// 弹出单个图片文件选择器（用于编辑器替换封面主图）。
         /// </summary>
         public static async Task<string?> PickSingleImageFileAsync()

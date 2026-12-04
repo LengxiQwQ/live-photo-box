@@ -11,8 +11,9 @@
 
     <Border
         Background="{ThemeResource StudioDockBackgroundBrush}"
-        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
-        BorderThickness="0,1,0,0">
+        BorderBrush="{ThemeResource StudioCardBorderBrush}"
+        BorderThickness="1"
+        CornerRadius="6">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
@@ -91,10 +92,10 @@
                 <StackPanel
                     Grid.Column="0"
                     Orientation="Horizontal"
-                    Spacing="6"
+                    Spacing="5"
                     HorizontalAlignment="Left"
                     VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" MinWidth="104">
+                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" MinWidth="88">
                         <TextBlock
                             Text="{x:Bind ViewModel.FormattedCurrentTimecode, Mode=OneWay}"
                             Style="{StaticResource StudioTabularTimecodeStyle}" />
@@ -113,8 +114,8 @@
 
                     <StackPanel
                         Orientation="Horizontal"
-                        Spacing="5"
-                        MinWidth="86"
+                        Spacing="4"
+                        MinWidth="64"
                         VerticalAlignment="Center"
                         Visibility="{x:Bind ViewModel.CurrentFramePositionText, Mode=OneWay, Converter={StaticResource StringNotEmptyConverter}}">
                         <TextBlock
@@ -201,7 +202,7 @@
                     </StackPanel>
                 </StackPanel>
 
-                <!--  居中：简洁 NLE 实心逐帧步进 / 播放暂停 / 试听静音 / 循环开关  -->
+                <!--  居中：简洁 NLE 逐帧步进 / 播放暂停 / 试听静音 / 循环开关（统一 FluentIcons 单色细线）  -->
                 <StackPanel
                     Grid.Column="1"
                     Orientation="Horizontal"
@@ -214,9 +215,7 @@
                         Style="{StaticResource StudioGhostIconButtonStyle}"
                         IsEnabled="{x:Bind ViewModel.CanNavigatePreviousFrame, Mode=OneWay}"
                         Click="PrevFrameButton_Click">
-                        <Viewbox Width="13" Height="13">
-                            <PathIcon Data="M 2,1.5 L 3.6,1.5 L 3.6,12.5 L 2,12.5 Z M 11.8,2 L 4.8,7 L 11.8,12 Z" />
-                        </Viewbox>
+                        <ic:SymbolIcon Symbol="PreviousFrame" FontSize="13" />
                     </Button>
 
                     <Button
@@ -235,9 +234,7 @@
                         Style="{StaticResource StudioGhostIconButtonStyle}"
                         IsEnabled="{x:Bind ViewModel.CanNavigateNextFrame, Mode=OneWay}"
                         Click="NextFrameButton_Click">
-                        <Viewbox Width="13" Height="13">
-                            <PathIcon Data="M 10.4,1.5 L 12,1.5 L 12,12.5 L 10.4,12.5 Z M 2.2,2 L 9.2,7 L 2.2,12 Z" />
-                        </Viewbox>
+                        <ic:SymbolIcon Symbol="NextFrame" FontSize="13" />
                     </Button>
 
                     <Border Style="{StaticResource StudioVerticalDividerStyle}" />
@@ -275,7 +272,7 @@
                         Command="{x:Bind ViewModel.MarkSelectedFrameAsCoverCommand}"
                         IsEnabled="{x:Bind ViewModel.CanMarkSelectedFrameAsCover, Mode=OneWay}">
                         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                            <ic:SymbolIcon Symbol="Star" IconVariant="Filled" FontSize="13" Foreground="{ThemeResource StudioAmberDotBrush}" VerticalAlignment="Center" />
+                            <ic:SymbolIcon Symbol="Star" FontSize="13" VerticalAlignment="Center" />
                             <TextBlock
                                 x:Uid="EditPage_TimelineSetAsCoverLabel"
                                 Style="{StaticResource StudioBadgeTextStyle}"
@@ -290,13 +287,7 @@
                         Style="{StaticResource StudioGhostIconButtonStyle}"
                         Command="{x:Bind ViewModel.SetTrimStartAtCurrentFrameCommand}"
                         IsEnabled="{x:Bind ViewModel.CanEditTrim, Mode=OneWay}">
-                        <TextBlock
-                            Text="["
-                            Style="{StaticResource StudioBadgeTextStyle}"
-                            FontSize="13"
-                            FontWeight="SemiBold"
-                            Margin="0,-1,0,0"
-                            HorizontalAlignment="Center" />
+                        <ic:SymbolIcon Symbol="BorderLeft" FontSize="14" />
                     </Button>
 
                     <Button
@@ -304,13 +295,7 @@
                         Style="{StaticResource StudioGhostIconButtonStyle}"
                         Command="{x:Bind ViewModel.SetTrimEndAtCurrentFrameCommand}"
                         IsEnabled="{x:Bind ViewModel.CanEditTrim, Mode=OneWay}">
-                        <TextBlock
-                            Text="]"
-                            Style="{StaticResource StudioBadgeTextStyle}"
-                            FontSize="13"
-                            FontWeight="SemiBold"
-                            Margin="0,-1,0,0"
-                            HorizontalAlignment="Center" />
+                        <ic:SymbolIcon Symbol="BorderRight" FontSize="14" />
                     </Button>
 
                     <Button
@@ -385,11 +370,12 @@
             <!--  极细分割线  -->
             <Border Grid.Row="2" Style="{StaticResource StudioHairlineDividerStyle}" Opacity="0.7" />
 
-            <!--  Win2D 高精度时间轴轨道区 + 空态提示  -->
+            <!--  Win2D 高精度时间轴轨道区 + 空态提示（底部预留 12px 水平滚动条槽位防压波形）  -->
             <Grid
                 x:Name="TrackHostGrid"
                 Grid.Row="3"
-                MinHeight="104"
+                MinHeight="116"
+                CornerRadius="0,0,6,6"
                 Background="{ThemeResource StudioTimelineTrackBackgroundBrush}">
 
                 <ScrollViewer
@@ -404,6 +390,7 @@
                     <canvas:CanvasControl
                         x:Name="TimelineCanvas"
                         Height="102"
+                        Margin="0,0,0,12"
                         HorizontalAlignment="Left"
                         VerticalAlignment="Top"
                         CreateResources="TimelineCanvas_CreateResources"
@@ -417,13 +404,13 @@
                         RightTapped="TimelineCanvas_RightTapped" />
                 </ScrollViewer>
 
-                <!--  底部右侧悬停帧号与时间码浮层读数（Tight 光学居中 + 可读 11px 字号）  -->
+                <!--  底部右侧悬停帧号与时间码浮层读数（抬高避免与底部滚动条重叠）  -->
                 <Border
                     x:Name="HoverReadoutPill"
                     Style="{StaticResource StudioFloatingPillStyle}"
                     HorizontalAlignment="Right"
                     VerticalAlignment="Bottom"
-                    Margin="0,0,10,6"
+                    Margin="0,0,10,16"
                     Padding="8,3"
                     CornerRadius="5"
                     IsHitTestVisible="False"

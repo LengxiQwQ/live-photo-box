@@ -8,79 +8,85 @@
     <!-- ══════════════════════════════════════════════════════════════ -->
     <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Light">
-            <SolidColorBrush x:Key="StudioTopBarBackgroundBrush" Color="#D8F8F8FA"/>
-            <SolidColorBrush x:Key="StudioStageBackgroundBrush" Color="#EAECEF"/>
-            <SolidColorBrush x:Key="StudioDockBackgroundBrush" Color="#F5F5F8"/>
-            <SolidColorBrush x:Key="StudioInspectorBackgroundBrush" Color="#FBFBFD"/>
-            <SolidColorBrush x:Key="StudioTimelineTrackBackgroundBrush" Color="#ECECF1"/>
-            <SolidColorBrush x:Key="StudioFloatingPillBackgroundBrush" Color="#DCFFFFFF"/>
-            <SolidColorBrush x:Key="StudioAssetRowBackgroundBrush" Color="#09000000"/>
+            <SolidColorBrush x:Key="StudioTopBarBackgroundBrush" Color="#00FFFFFF"/>
+            <SolidColorBrush x:Key="StudioStageBackgroundBrush" Color="#FFF6F8FB"/>
+            <SolidColorBrush x:Key="StudioDockBackgroundBrush" Color="#FFFFFFFF"/>
+            <SolidColorBrush x:Key="StudioInspectorBackgroundBrush" Color="#FFFFFFFF"/>
+            <SolidColorBrush x:Key="StudioTimelineTrackBackgroundBrush" Color="#FFF8FAFC"/>
+            <SolidColorBrush x:Key="StudioFloatingPillBackgroundBrush" Color="#ECFFFFFF"/>
+            <SolidColorBrush x:Key="StudioAssetRowBackgroundBrush" Color="#FFF8FAFC"/>
+            <SolidColorBrush x:Key="StudioCardBorderBrush" Color="#FFE2E6EC"/>
+            <SolidColorBrush x:Key="StudioControlBorderBrush" Color="#FFD1D5DB"/>
 
             <!-- 静默诊断徽标色阶（温和不刺眼，区分软件崩溃级错误与素材提示） -->
-            <SolidColorBrush x:Key="StudioAmberBadgeBackgroundBrush" Color="#1FD9820B"/>
-            <SolidColorBrush x:Key="StudioAmberBadgeBorderBrush" Color="#47D9820B"/>
-            <SolidColorBrush x:Key="StudioAmberBadgeForegroundBrush" Color="#9D5D00"/>
-            <SolidColorBrush x:Key="StudioAmberDotBrush" Color="#D9820B"/>
+            <SolidColorBrush x:Key="StudioAmberBadgeBackgroundBrush" Color="#FFFFF7E6"/>
+            <SolidColorBrush x:Key="StudioAmberBadgeBorderBrush" Color="#FFF3D19E"/>
+            <SolidColorBrush x:Key="StudioAmberBadgeForegroundBrush" Color="#FF7A4B00"/>
+            <SolidColorBrush x:Key="StudioAmberDotBrush" Color="#FFD9820B"/>
 
-            <SolidColorBrush x:Key="StudioSuccessBadgeBackgroundBrush" Color="#1A0F7B0F"/>
-            <SolidColorBrush x:Key="StudioSuccessBadgeBorderBrush" Color="#3D0F7B0F"/>
-            <SolidColorBrush x:Key="StudioSuccessBadgeForegroundBrush" Color="#0F7B0F"/>
+            <SolidColorBrush x:Key="StudioSuccessBadgeBackgroundBrush" Color="#FFECFDF3"/>
+            <SolidColorBrush x:Key="StudioSuccessBadgeBorderBrush" Color="#FFABEFC6"/>
+            <SolidColorBrush x:Key="StudioSuccessBadgeForegroundBrush" Color="#FF067647"/>
 
-            <SolidColorBrush x:Key="StudioErrorBadgeBackgroundBrush" Color="#1AC42B1C"/>
-            <SolidColorBrush x:Key="StudioErrorBadgeBorderBrush" Color="#45C42B1C"/>
-            <SolidColorBrush x:Key="StudioErrorBadgeForegroundBrush" Color="#C42B1C"/>
+            <SolidColorBrush x:Key="StudioErrorBadgeBackgroundBrush" Color="#FFFEF2F2"/>
+            <SolidColorBrush x:Key="StudioErrorBadgeBorderBrush" Color="#FFFECACA"/>
+            <SolidColorBrush x:Key="StudioErrorBadgeForegroundBrush" Color="#FFB42318"/>
 
-            <SolidColorBrush x:Key="StudioAccentSoftBackgroundBrush" Color="#1A0067C0"/>
+            <SolidColorBrush x:Key="StudioAccentSoftBackgroundBrush" Color="#1A005FB8"/>
         </ResourceDictionary>
 
         <ResourceDictionary x:Key="Dark">
-            <SolidColorBrush x:Key="StudioTopBarBackgroundBrush" Color="#D81F2024"/>
-            <SolidColorBrush x:Key="StudioStageBackgroundBrush" Color="#121316"/>
-            <SolidColorBrush x:Key="StudioDockBackgroundBrush" Color="#1C1D21"/>
-            <SolidColorBrush x:Key="StudioInspectorBackgroundBrush" Color="#222327"/>
-            <SolidColorBrush x:Key="StudioTimelineTrackBackgroundBrush" Color="#15161A"/>
-            <SolidColorBrush x:Key="StudioFloatingPillBackgroundBrush" Color="#D81E2025"/>
-            <SolidColorBrush x:Key="StudioAssetRowBackgroundBrush" Color="#0CFFFFFF"/>
+            <SolidColorBrush x:Key="StudioTopBarBackgroundBrush" Color="#00000000"/>
+            <SolidColorBrush x:Key="StudioStageBackgroundBrush" Color="#FF1C1C1C"/>
+            <SolidColorBrush x:Key="StudioDockBackgroundBrush" Color="#FF2B2B2B"/>
+            <SolidColorBrush x:Key="StudioInspectorBackgroundBrush" Color="#FF2B2B2B"/>
+            <SolidColorBrush x:Key="StudioTimelineTrackBackgroundBrush" Color="#FF222222"/>
+            <SolidColorBrush x:Key="StudioFloatingPillBackgroundBrush" Color="#E62B2B2B"/>
+            <SolidColorBrush x:Key="StudioAssetRowBackgroundBrush" Color="#FF252525"/>
+            <SolidColorBrush x:Key="StudioCardBorderBrush" Color="#FF3A3A3A"/>
+            <SolidColorBrush x:Key="StudioControlBorderBrush" Color="#FF484848"/>
 
-            <SolidColorBrush x:Key="StudioAmberBadgeBackgroundBrush" Color="#21F5B82E"/>
-            <SolidColorBrush x:Key="StudioAmberBadgeBorderBrush" Color="#47F5B82E"/>
-            <SolidColorBrush x:Key="StudioAmberBadgeForegroundBrush" Color="#FCE100"/>
-            <SolidColorBrush x:Key="StudioAmberDotBrush" Color="#F5B82E"/>
+            <SolidColorBrush x:Key="StudioAmberBadgeBackgroundBrush" Color="#FF3A2E1B"/>
+            <SolidColorBrush x:Key="StudioAmberBadgeBorderBrush" Color="#FF6B5125"/>
+            <SolidColorBrush x:Key="StudioAmberBadgeForegroundBrush" Color="#FFFCE19C"/>
+            <SolidColorBrush x:Key="StudioAmberDotBrush" Color="#FFF5B82E"/>
 
-            <SolidColorBrush x:Key="StudioSuccessBadgeBackgroundBrush" Color="#216CCB5F"/>
-            <SolidColorBrush x:Key="StudioSuccessBadgeBorderBrush" Color="#476CCB5F"/>
-            <SolidColorBrush x:Key="StudioSuccessBadgeForegroundBrush" Color="#6CCB5F"/>
+            <SolidColorBrush x:Key="StudioSuccessBadgeBackgroundBrush" Color="#FF173326"/>
+            <SolidColorBrush x:Key="StudioSuccessBadgeBorderBrush" Color="#FF255C42"/>
+            <SolidColorBrush x:Key="StudioSuccessBadgeForegroundBrush" Color="#FF8CE9B5"/>
 
-            <SolidColorBrush x:Key="StudioErrorBadgeBackgroundBrush" Color="#24FF99A4"/>
-            <SolidColorBrush x:Key="StudioErrorBadgeBorderBrush" Color="#4DFF99A4"/>
-            <SolidColorBrush x:Key="StudioErrorBadgeForegroundBrush" Color="#FF99A4"/>
+            <SolidColorBrush x:Key="StudioErrorBadgeBackgroundBrush" Color="#FF3D1F22"/>
+            <SolidColorBrush x:Key="StudioErrorBadgeBorderBrush" Color="#FF733238"/>
+            <SolidColorBrush x:Key="StudioErrorBadgeForegroundBrush" Color="#FFFCA5A5"/>
 
-            <SolidColorBrush x:Key="StudioAccentSoftBackgroundBrush" Color="#244CC2FF"/>
+            <SolidColorBrush x:Key="StudioAccentSoftBackgroundBrush" Color="#2460CDFF"/>
         </ResourceDictionary>
 
         <ResourceDictionary x:Key="Default">
-            <SolidColorBrush x:Key="StudioTopBarBackgroundBrush" Color="#D8F8F8FA"/>
-            <SolidColorBrush x:Key="StudioStageBackgroundBrush" Color="#EAECEF"/>
-            <SolidColorBrush x:Key="StudioDockBackgroundBrush" Color="#F5F5F8"/>
-            <SolidColorBrush x:Key="StudioInspectorBackgroundBrush" Color="#FBFBFD"/>
-            <SolidColorBrush x:Key="StudioTimelineTrackBackgroundBrush" Color="#ECECF1"/>
-            <SolidColorBrush x:Key="StudioFloatingPillBackgroundBrush" Color="#DCFFFFFF"/>
-            <SolidColorBrush x:Key="StudioAssetRowBackgroundBrush" Color="#09000000"/>
+            <SolidColorBrush x:Key="StudioTopBarBackgroundBrush" Color="#00FFFFFF"/>
+            <SolidColorBrush x:Key="StudioStageBackgroundBrush" Color="#FFF6F8FB"/>
+            <SolidColorBrush x:Key="StudioDockBackgroundBrush" Color="#FFFFFFFF"/>
+            <SolidColorBrush x:Key="StudioInspectorBackgroundBrush" Color="#FFFFFFFF"/>
+            <SolidColorBrush x:Key="StudioTimelineTrackBackgroundBrush" Color="#FFF8FAFC"/>
+            <SolidColorBrush x:Key="StudioFloatingPillBackgroundBrush" Color="#ECFFFFFF"/>
+            <SolidColorBrush x:Key="StudioAssetRowBackgroundBrush" Color="#FFF8FAFC"/>
+            <SolidColorBrush x:Key="StudioCardBorderBrush" Color="#FFE2E6EC"/>
+            <SolidColorBrush x:Key="StudioControlBorderBrush" Color="#FFD1D5DB"/>
 
-            <SolidColorBrush x:Key="StudioAmberBadgeBackgroundBrush" Color="#1FD9820B"/>
-            <SolidColorBrush x:Key="StudioAmberBadgeBorderBrush" Color="#47D9820B"/>
-            <SolidColorBrush x:Key="StudioAmberBadgeForegroundBrush" Color="#9D5D00"/>
-            <SolidColorBrush x:Key="StudioAmberDotBrush" Color="#D9820B"/>
+            <SolidColorBrush x:Key="StudioAmberBadgeBackgroundBrush" Color="#FFFFF7E6"/>
+            <SolidColorBrush x:Key="StudioAmberBadgeBorderBrush" Color="#FFF3D19E"/>
+            <SolidColorBrush x:Key="StudioAmberBadgeForegroundBrush" Color="#FF7A4B00"/>
+            <SolidColorBrush x:Key="StudioAmberDotBrush" Color="#FFD9820B"/>
 
-            <SolidColorBrush x:Key="StudioSuccessBadgeBackgroundBrush" Color="#1A0F7B0F"/>
-            <SolidColorBrush x:Key="StudioSuccessBadgeBorderBrush" Color="#3D0F7B0F"/>
-            <SolidColorBrush x:Key="StudioSuccessBadgeForegroundBrush" Color="#0F7B0F"/>
+            <SolidColorBrush x:Key="StudioSuccessBadgeBackgroundBrush" Color="#FFECFDF3"/>
+            <SolidColorBrush x:Key="StudioSuccessBadgeBorderBrush" Color="#FFABEFC6"/>
+            <SolidColorBrush x:Key="StudioSuccessBadgeForegroundBrush" Color="#FF067647"/>
 
-            <SolidColorBrush x:Key="StudioErrorBadgeBackgroundBrush" Color="#1AC42B1C"/>
-            <SolidColorBrush x:Key="StudioErrorBadgeBorderBrush" Color="#45C42B1C"/>
-            <SolidColorBrush x:Key="StudioErrorBadgeForegroundBrush" Color="#C42B1C"/>
+            <SolidColorBrush x:Key="StudioErrorBadgeBackgroundBrush" Color="#FFFEF2F2"/>
+            <SolidColorBrush x:Key="StudioErrorBadgeBorderBrush" Color="#FFFECACA"/>
+            <SolidColorBrush x:Key="StudioErrorBadgeForegroundBrush" Color="#FFB42318"/>
 
-            <SolidColorBrush x:Key="StudioAccentSoftBackgroundBrush" Color="#1A0067C0"/>
+            <SolidColorBrush x:Key="StudioAccentSoftBackgroundBrush" Color="#1A005FB8"/>
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
 

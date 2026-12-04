@@ -547,6 +547,36 @@ public sealed class ExternalEditSessionService : IDisposable
             return dest;
         }
 
+        if (doc.MediaKind == EditMediaKind.Video)
+        {
+            if (draft.SelectedCoverFrameIndex.HasValue || draft.SelectedCoverTimestampUs.HasValue)
+            {
+                string videoPath = !string.IsNullOrWhiteSpace(draft.ReplacedVideoPath) && File.Exists(draft.ReplacedVideoPath)
+                    ? draft.ReplacedVideoPath
+                    : doc.PrimaryPath;
+                string dest = Path.Combine(sessionDir, "work_cover.jpg");
+                var extractAttempt = await NativeMediaService.TryExtractVideoFrameAsync(
+                    videoPath,
+                    dest,
+                    ImageContainer.Jpeg,
+                    draft.SelectedCoverTimestampUs ?? 0L,
+                    draft.SelectedCoverFrameIndex ?? -1,
+                    metadataSourceImagePath: null,
+                    maxDimension: 0,
+                    quality: 96,
+                    token: token).ConfigureAwait(false);
+
+                if (!extractAttempt.Succeeded || !File.Exists(dest))
+                {
+                    throw extractAttempt.Failure ?? new InvalidOperationException(
+                        extractAttempt.Diagnostic ?? "Failed to extract cover frame for external edit.");
+                }
+                return dest;
+            }
+
+            throw new InvalidOperationException("No cover image is available for external edit on a standalone video without a selected cover.");
+        }
+
         if (!doc.IsLivePhoto)
         {
             string ext = NormalizeImageExt(Path.GetExtension(doc.PrimaryPath));
@@ -618,6 +648,14 @@ public sealed class ExternalEditSessionService : IDisposable
             return dest;
         }
 
+        if (doc.MediaKind == EditMediaKind.Video && File.Exists(doc.PrimaryPath))
+        {
+            string ext = NormalizeVideoExt(Path.GetExtension(doc.PrimaryPath));
+            string dest = Path.Combine(sessionDir, "work_video" + ext);
+            File.Copy(doc.PrimaryPath, dest, overwrite: true);
+            return dest;
+        }
+
         var prep = await ExtractNeutralBundleAsync(doc, token).ConfigureAwait(false);
         using (prep.Workspace)
         {
@@ -661,6 +699,10 @@ public sealed class ExternalEditSessionService : IDisposable
             {
                 videoPath = doc.MotionPath;
             }
+            else if (doc.MediaKind == EditMediaKind.Video && File.Exists(doc.PrimaryPath))
+            {
+                videoPath = doc.PrimaryPath;
+            }
             else
             {
                 var prep = await ExtractNeutralBundleAsync(doc, token).ConfigureAwait(false);
@@ -669,13 +711,14 @@ public sealed class ExternalEditSessionService : IDisposable
             }
 
             string dest = Path.Combine(sessionDir, $"work_frame_{frameIndex:D6}.jpg");
+            string? metadataImage = doc.MediaKind == EditMediaKind.Video ? null : doc.PrimaryPath;
             var extractAttempt = await NativeMediaService.TryExtractVideoFrameAsync(
                 videoPath,
                 dest,
                 ImageContainer.Jpeg,
                 targetPtsUs: 0L,
                 targetFrameIndex: frameIndex,
-                metadataSourceImagePath: doc.PrimaryPath,
+                metadataSourceImagePath: metadataImage,
                 maxDimension: 0,
                 quality: 96,
                 token: token).ConfigureAwait(false);
