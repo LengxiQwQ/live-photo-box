@@ -491,6 +491,14 @@
     "2026-12-02": {
       "count": 55,
       "uniques": 24
+    },
+    "2026-12-03": {
+      "count": 43,
+      "uniques": 22
+    },
+    "2026-12-04": {
+      "count": 17,
+      "uniques": 10
     }
   },
   "clones": {
@@ -985,6 +993,14 @@
     "2026-12-02": {
       "count": 29,
       "uniques": 15
+    },
+    "2026-12-03": {
+      "count": 42,
+      "uniques": 18
+    },
+    "2026-12-04": {
+      "count": 22,
+      "uniques": 17
     }
   },
   "referrer_snapshots": [
@@ -7693,6 +7709,61 @@
         },
         {
           "referrer": "lengxiqwq.com",
+          "count": 2,
+          "uniques": 1
+        },
+        {
+          "referrer": "wx.mail.qq.com",
+          "count": 2,
+          "uniques": 1
+        },
+        {
+          "referrer": "yandex.ru",
+          "count": 2,
+          "uniques": 1
+        }
+      ]
+    },
+    {
+      "fetched_at": "2026-12-05T10:41:23Z",
+      "referrers": [
+        {
+          "referrer": "Google",
+          "count": 56,
+          "uniques": 46
+        },
+        {
+          "referrer": "github.com",
+          "count": 55,
+          "uniques": 35
+        },
+        {
+          "referrer": "Bing",
+          "count": 29,
+          "uniques": 23
+        },
+        {
+          "referrer": "noisedaohang.netlify.app",
+          "count": 6,
+          "uniques": 6
+        },
+        {
+          "referrer": "lengxiqwq.com",
+          "count": 3,
+          "uniques": 1
+        },
+        {
+          "referrer": "noisedh.cn",
+          "count": 2,
+          "uniques": 2
+        },
+        {
+          "referrer": "developer.huawei.com",
+          "count": 2,
+          "uniques": 1
+        },
+        {
+          "referrer": "l.meta.ai",
           "count": 2,
           "uniques": 1
         },
@@ -16549,6 +16620,71 @@
           "uniques": 3
         }
       ]
+    },
+    {
+      "fetched_at": "2026-12-05T10:41:23Z",
+      "paths": [
+        {
+          "path": "/LengxiQwQ/live-photo-box",
+          "title": "Overview",
+          "count": 252,
+          "uniques": 171
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases",
+          "title": "/releases",
+          "count": 42,
+          "uniques": 34
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v2.2.1",
+          "title": "/releases/tag/v2.2.1",
+          "count": 37,
+          "uniques": 30
+        },
+        {
+          "path": "/lengxiqwq/live-photo-box/releases",
+          "title": "/releases",
+          "count": 30,
+          "uniques": 25
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues",
+          "title": "/issues",
+          "count": 17,
+          "uniques": 10
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/README.md",
+          "title": "/blob/master/README.md",
+          "count": 8,
+          "uniques": 7
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues/11",
+          "title": "/issues/11",
+          "count": 8,
+          "uniques": 3
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/v2.2.1/docs/CLI-User-Guide.zh-CN.md",
+          "title": "/blob/v2.2.1/docs/CLI-User-Guide.zh-CN.md",
+          "count": 6,
+          "uniques": 3
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/README.en.md",
+          "title": "/blob/master/README.en.md",
+          "count": 5,
+          "uniques": 4
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/docs/CLI-User-Guide.zh-CN.md",
+          "title": "/blob/master/docs/CLI-User-Guide.zh-CN.md",
+          "count": 4,
+          "uniques": 3
+        }
+      ]
     }
   ],
   "repo_meta_snapshots": [
@@ -17775,7 +17911,16 @@
       "open_issues": 3,
       "network": 3,
       "pushed_at": "2026-12-03T15:26:37Z"
+    },
+    {
+      "fetched_at": "2026-12-05T10:41:23Z",
+      "stars": 76,
+      "forks": 3,
+      "watchers": 2,
+      "open_issues": 3,
+      "network": 3,
+      "pushed_at": "2026-12-04T15:06:51Z"
     }
   ],
-  "updated_at": "2026-12-04T03:10:29Z"
+  "updated_at": "2026-12-05T10:41:23Z"
 }
