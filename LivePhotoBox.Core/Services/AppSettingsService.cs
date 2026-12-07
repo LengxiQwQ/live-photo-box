@@ -2,7 +2,9 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
+using System.Threading;
 using Windows.Storage;
 using LivePhotoBox.Models;
 using LogSource = LivePhotoBox.Models.LogSource;
@@ -27,12 +29,20 @@ namespace LivePhotoBox.Services
 
         private static readonly string? _jsonFilePath;
         private static readonly Dictionary<string, object?> _jsonStore;
+        private static readonly object _storeLock = new();
+        private static readonly object _persistFileLock = new();
+        private static readonly Timer _debounceTimer;
+        private static bool _hasPendingJsonFlush;
+        private const int DebounceFlushMs = 250;
 
         private static ApplicationDataContainer? _localSettings;
         private static bool _localSettingsTried;
 
         static AppSettingsService()
         {
+            _debounceTimer = new Timer(_ => Flush(), null, Timeout.Infinite, Timeout.Infinite);
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => Flush();
+
             try
             {
                 _jsonFilePath = Path.Combine(JsonDirectory, "appsettings.json");
@@ -111,8 +121,15 @@ namespace LivePhotoBox.Services
                     : defaultValue;
             }
 
-            // 非打包模式：从 JSON 文件读取
-            if (_jsonStore.TryGetValue(key, out var jsonValue))
+            // 非打包模式：从 JSON 文件读取（加锁保护并发访问）
+            object? jsonValue;
+            bool found;
+            lock (_storeLock)
+            {
+                found = _jsonStore.TryGetValue(key, out jsonValue);
+            }
+
+            if (found)
             {
                 // 情况 1：值已经是目标类型 T（来自 SetValue 直接写入，非 JSON 反序列化）
                 if (jsonValue is T directValue)
@@ -137,23 +154,29 @@ namespace LivePhotoBox.Services
         }
 
         /// <summary>
-        /// 写入指定键的值。值会立即持久化。
+        /// 写入指定键的值。非打包模式采用合并防抖后台原子落盘，退出前通过 <see cref="Flush"/> 强制落盘。
         /// </summary>
         public static void SetValue<T>(string key, T value)
         {
+            string logDisplay = FormatValueForLog(key, value);
             var settings = LocalSettings;
             if (settings != null)
             {
                 settings.Values[key] = value;
-                LogService.Debug($"AppSettings: {key} = {value}", LogSource.System);
+                LogService.Debug($"AppSettings: {key} = {logDisplay}", LogSource.System);
                 SettingChanged?.Invoke(key);
                 return;
             }
 
-            // 非打包模式：写入 JSON 文件
-            _jsonStore[key] = value;
-            LogService.Debug($"AppSettings: {key} = {value}", LogSource.System);
-            PersistJsonStore();
+            // 非打包模式：写入内存字典并调度合并防抖原子持久化
+            lock (_storeLock)
+            {
+                _jsonStore[key] = value;
+                _hasPendingJsonFlush = true;
+            }
+
+            LogService.Debug($"AppSettings: {key} = {logDisplay}", LogSource.System);
+            ScheduleDebouncedPersist();
             SettingChanged?.Invoke(key);
         }
 
@@ -172,10 +195,18 @@ namespace LivePhotoBox.Services
             }
 
             // 非打包模式：从 JSON 文件移除
-            if (_jsonStore.Remove(key))
+            bool removed;
+            lock (_storeLock)
+            {
+                removed = _jsonStore.Remove(key);
+                if (removed)
+                    _hasPendingJsonFlush = true;
+            }
+
+            if (removed)
             {
                 LogService.Debug($"AppSettings: removed {key}", LogSource.System);
-                PersistJsonStore();
+                ScheduleDebouncedPersist();
                 SettingChanged?.Invoke(key);
             }
         }
@@ -207,29 +238,105 @@ namespace LivePhotoBox.Services
             }
             else
             {
-                _jsonStore.Clear();
-                PersistJsonStore();
+                lock (_storeLock)
+                {
+                    _jsonStore.Clear();
+                    _hasPendingJsonFlush = true;
+                }
+                Flush();
             }
 
             LogService.Debug("AppSettings: all settings cleared", LogSource.System);
             SettingsCleared?.Invoke();
         }
 
-        private static void PersistJsonStore()
+        /// <summary>
+        /// 立即将所有未落盘的非打包配置原子写入磁盘（供关窗退出、重启及测试调用）。
+        /// </summary>
+        public static void Flush()
+        {
+            if (LocalSettings != null || string.IsNullOrEmpty(_jsonFilePath))
+                return;
+
+            string? jsonSnapshot = null;
+            lock (_storeLock)
+            {
+                if (!_hasPendingJsonFlush)
+                    return;
+
+                _hasPendingJsonFlush = false;
+                try
+                {
+                    jsonSnapshot = JsonSerializer.Serialize(_jsonStore);
+                }
+                catch (Exception ex)
+                {
+                    LogService.Warn("AppSettings: failed to serialize JSON store", details: ex.Message, source: LogSource.System);
+                    return;
+                }
+            }
+
+            WriteJsonAtomically(_jsonFilePath, jsonSnapshot);
+        }
+
+        internal static bool IsSensitiveKey(string key)
+        {
+            if (string.IsNullOrWhiteSpace(key))
+                return false;
+
+            return key.Contains("Token", StringComparison.OrdinalIgnoreCase) ||
+                   key.Contains("Secret", StringComparison.OrdinalIgnoreCase) ||
+                   key.Contains("Password", StringComparison.OrdinalIgnoreCase) ||
+                   key.Contains("Credential", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static string FormatValueForLog<T>(string key, T value)
+        {
+            if (IsSensitiveKey(key))
+                return value == null || string.IsNullOrEmpty(value.ToString()) ? "(empty)" : "***";
+
+            return value?.ToString() ?? "(null)";
+        }
+
+        private static void ScheduleDebouncedPersist()
         {
             try
             {
-                if (_jsonFilePath != null)
-                {
-                    // 确保用户数据目录存在
-                    Directory.CreateDirectory(JsonDirectory);
-                    var json = JsonSerializer.Serialize(_jsonStore);
-                    File.WriteAllText(_jsonFilePath, json);
-                }
+                _debounceTimer.Change(DebounceFlushMs, Timeout.Infinite);
             }
-            catch (Exception ex)
+            catch
             {
-                LogService.Warn("AppSettings: failed to persist JSON file", details: ex.Message, source: LogSource.System);
+                Flush();
+            }
+        }
+
+        private static void WriteJsonAtomically(string targetPath, string json)
+        {
+            lock (_persistFileLock)
+            {
+                string? tempPath = null;
+                try
+                {
+                    Directory.CreateDirectory(JsonDirectory);
+                    tempPath = Path.Combine(
+                        JsonDirectory,
+                        $"appsettings.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp");
+
+                    File.WriteAllText(tempPath, json, new UTF8Encoding(false));
+                    File.Move(tempPath, targetPath, overwrite: true);
+                    tempPath = null;
+                }
+                catch (Exception ex)
+                {
+                    LogService.Warn("AppSettings: failed to persist JSON file", details: ex.Message, source: LogSource.System);
+                }
+                finally
+                {
+                    if (tempPath != null)
+                    {
+                        try { File.Delete(tempPath); } catch { }
+                    }
+                }
             }
         }
     }

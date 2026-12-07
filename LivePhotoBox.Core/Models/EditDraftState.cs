@@ -29,7 +29,9 @@ public enum EditDraftChangeKind
     CaptureDateTime = 15,
     StripGps = 16,
     StripCameraModel = 17,
-    AutoFixDiagnostics = 18
+    AutoFixDiagnostics = 18,
+    MutedAudioRanges = 19,
+    TimelineClips = 20
 }
 
 /// <summary>
@@ -116,10 +118,23 @@ public sealed record EditDraftState
 
     public int VolumePercent { get; init; } = 100;
     public bool RemoveAudioTrack { get; init; }
+    public ImmutableList<TimelineAudioRange> MutedAudioRanges { get; init; } = ImmutableList<TimelineAudioRange>.Empty;
 
     public ImmutableHashSet<int> DeletedFrameIndices { get; init; } = ImmutableHashSet<int>.Empty;
     public ImmutableList<EditInsertedFrame> InsertedFrames { get; init; } = ImmutableList<EditInsertedFrame>.Empty;
     public ImmutableDictionary<int, string> ExternallyEditedFrames { get; init; } = ImmutableDictionary<int, string>.Empty;
+
+    /// <summary>片段式波纹时间轴的视频片段序列（为空时表示尚未做片段级改写）</summary>
+    public ImmutableList<TimelineVideoClip> VideoClips { get; init; } = ImmutableList<TimelineVideoClip>.Empty;
+
+    /// <summary>片段式波纹时间轴的音频片段序列</summary>
+    public ImmutableList<TimelineAudioClip> AudioClips { get; init; } = ImmutableList<TimelineAudioClip>.Empty;
+
+    /// <summary>默认音画联动（分割/删段/拖边/换序时音视频同步）</summary>
+    public bool IsAudioLinked { get; init; } = true;
+
+    /// <summary>封面帧所属视频片段 ID（用于片段换序/切分时优先跟随原片段）</summary>
+    public Guid? SelectedCoverClipId { get; init; }
 
     public TargetProtocol? TargetProtocol { get; init; }
     public OutputMediaFormat? TargetMediaFormat { get; init; }
@@ -239,6 +254,26 @@ public sealed record EditDraftState
         };
     }
 
+    public EditDraftState WithMutedAudioRanges(IEnumerable<TimelineAudioRange> mutedRanges, long totalDurationUs = 0L)
+    {
+        ArgumentNullException.ThrowIfNull(mutedRanges);
+        IReadOnlyList<TimelineAudioRange> normalized = DesktopTimelineMath.NormalizeAudioRanges(mutedRanges, totalDurationUs);
+        var nextList = normalized.Count == 0
+            ? ImmutableList<TimelineAudioRange>.Empty
+            : normalized.ToImmutableList();
+
+        return MutedAudioRanges.SequenceEqual(nextList)
+            ? this
+            : this with { MutedAudioRanges = nextList };
+    }
+
+    public EditDraftState WithClearMutedAudioRanges()
+    {
+        return MutedAudioRanges.Count == 0
+            ? this
+            : this with { MutedAudioRanges = ImmutableList<TimelineAudioRange>.Empty };
+    }
+
     public EditDraftState WithTargetOutput(TargetProtocol? protocol, OutputMediaFormat? format)
     {
         return this with
@@ -268,6 +303,20 @@ public sealed record EditDraftState
             : DeletedFrameIndices.Add(frameIndex);
 
         return this with { DeletedFrameIndices = updated };
+    }
+
+    public EditDraftState WithDeletedFrameSet(ImmutableHashSet<int> deletedIndices)
+    {
+        ArgumentNullException.ThrowIfNull(deletedIndices);
+        foreach (int idx in deletedIndices)
+        {
+            if (idx < 0)
+                throw new ArgumentOutOfRangeException(nameof(deletedIndices), "Deleted frame index must be >= 0.");
+        }
+
+        return DeletedFrameIndices.SetEquals(deletedIndices)
+            ? this
+            : this with { DeletedFrameIndices = deletedIndices };
     }
 
     public EditDraftState WithInsertedFrame(EditInsertedFrame frame)
@@ -326,6 +375,58 @@ public sealed record EditDraftState
         return this with { AutoFixDiagnostics = enabled };
     }
 
+    public EditDraftState WithTimelineClips(
+        ImmutableList<TimelineVideoClip> videoClips,
+        ImmutableList<TimelineAudioClip> audioClips,
+        bool? isAudioLinked = null,
+        Guid? selectedCoverClipId = null,
+        bool updateCoverClipId = false)
+    {
+        ArgumentNullException.ThrowIfNull(videoClips);
+        ArgumentNullException.ThrowIfNull(audioClips);
+        return this with
+        {
+            VideoClips = videoClips,
+            AudioClips = audioClips,
+            IsAudioLinked = isAudioLinked ?? IsAudioLinked,
+            SelectedCoverClipId = updateCoverClipId ? selectedCoverClipId : SelectedCoverClipId
+        };
+    }
+
+    public EditDraftState WithAudioLinked(bool isAudioLinked)
+    {
+        if (IsAudioLinked == isAudioLinked)
+            return this;
+        return this with { IsAudioLinked = isAudioLinked };
+    }
+
+    public EditDraftState WithCoverFrame(int frameIndex, long timestampUs, Guid? clipId)
+    {
+        return WithCoverFrame(frameIndex, timestampUs) with { SelectedCoverClipId = clipId };
+    }
+
+    public EditDraftState WithResetTimelineClips()
+    {
+        if (VideoClips.Count == 0 && AudioClips.Count == 0 && SelectedCoverClipId is null)
+            return this;
+        return this with
+        {
+            VideoClips = ImmutableList<TimelineVideoClip>.Empty,
+            AudioClips = ImmutableList<TimelineAudioClip>.Empty,
+            SelectedCoverClipId = null
+        };
+    }
+
+    public bool HasModifiedTimelineClips(EditDocument? document = null)
+    {
+        if (VideoClips.Count == 0 && AudioClips.Count == 0)
+            return false;
+
+        long sourceDur = document?.DurationUs ?? (VideoClips.Count > 0 ? VideoClips[0].SourceDurationUs : 0L);
+        bool sourceHasAudio = document?.HasAudio ?? AudioClips.Count > 0;
+        return !TimelineProjection.IsUnmodifiedSingleSource(VideoClips, AudioClips, sourceDur, sourceHasAudio);
+    }
+
     /// <summary>评估草稿相对于当前文档的所有变更与编码要求。</summary>
     public EditDraftEvaluation Evaluate(EditDocument? document = null)
     {
@@ -355,19 +456,27 @@ public sealed record EditDraftState
         bool hasTrimChange = hasTrimStart || hasTrimEnd;
         if (hasTrimChange) changes.Add(EditDraftChangeKind.TrimRange);
 
-        bool hasAudioChange = RemoveAudioTrack || VolumePercent != 100;
+        bool hasMutedRanges = !RemoveAudioTrack && MutedAudioRanges.Count > 0;
+        bool hasAudioChange = RemoveAudioTrack || VolumePercent != 100 || hasMutedRanges;
         if (RemoveAudioTrack)
             changes.Add(EditDraftChangeKind.RemoveAudio);
-        else if (VolumePercent != 100)
-            changes.Add(EditDraftChangeKind.AudioVolume);
+        else
+        {
+            if (VolumePercent != 100)
+                changes.Add(EditDraftChangeKind.AudioVolume);
+            if (hasMutedRanges)
+                changes.Add(EditDraftChangeKind.MutedAudioRanges);
+        }
 
         bool hasDeletedFrames = DeletedFrameIndices.Count > 0;
         bool hasInsertedFrames = InsertedFrames.Count > 0;
         bool hasExternalFrames = ExternallyEditedFrames.Count > 0;
-        bool hasFrameEdits = hasDeletedFrames || hasInsertedFrames || hasExternalFrames;
+        bool hasTimelineClips = HasModifiedTimelineClips(document);
+        bool hasFrameEdits = hasDeletedFrames || hasInsertedFrames || hasExternalFrames || hasTimelineClips;
         if (hasDeletedFrames) changes.Add(EditDraftChangeKind.DeletedFrames);
         if (hasInsertedFrames) changes.Add(EditDraftChangeKind.InsertedFrames);
         if (hasExternalFrames) changes.Add(EditDraftChangeKind.ExternalFrameEdits);
+        if (hasTimelineClips) changes.Add(EditDraftChangeKind.TimelineClips);
 
         bool hasProtocolChange = TargetProtocol.HasValue;
         bool hasFormatChange = TargetMediaFormat.HasValue;
@@ -439,9 +548,14 @@ public sealed record EditDraftState
                TrimEndUs == other.TrimEndUs &&
                VolumePercent == other.VolumePercent &&
                RemoveAudioTrack == other.RemoveAudioTrack &&
+               MutedAudioRanges.SequenceEqual(other.MutedAudioRanges) &&
                DeletedFrameIndices.SetEquals(other.DeletedFrameIndices) &&
                InsertedFrames.SequenceEqual(other.InsertedFrames) &&
                DictionaryEquals(ExternallyEditedFrames, other.ExternallyEditedFrames) &&
+               VideoClips.SequenceEqual(other.VideoClips) &&
+               AudioClips.SequenceEqual(other.AudioClips) &&
+               IsAudioLinked == other.IsAudioLinked &&
+               SelectedCoverClipId == other.SelectedCoverClipId &&
                TargetProtocol == other.TargetProtocol &&
                TargetMediaFormat == other.TargetMediaFormat &&
                CaptureDateTimeOverride == other.CaptureDateTimeOverride &&
@@ -465,6 +579,9 @@ public sealed record EditDraftState
         hc.Add(TrimEndUs);
         hc.Add(VolumePercent);
         hc.Add(RemoveAudioTrack);
+        hc.Add(MutedAudioRanges.Count);
+        foreach (var mr in MutedAudioRanges)
+            hc.Add(mr);
         hc.Add(DeletedFrameIndices.Count);
         foreach (int idx in DeletedFrameIndices)
             hc.Add(idx);
@@ -477,6 +594,14 @@ public sealed record EditDraftState
             hc.Add(kv.Key);
             hc.Add(kv.Value, StringComparer.OrdinalIgnoreCase);
         }
+        hc.Add(VideoClips.Count);
+        foreach (var vc in VideoClips)
+            hc.Add(vc);
+        hc.Add(AudioClips.Count);
+        foreach (var ac in AudioClips)
+            hc.Add(ac);
+        hc.Add(IsAudioLinked);
+        hc.Add(SelectedCoverClipId);
         hc.Add(TargetProtocol);
         hc.Add(TargetMediaFormat);
         hc.Add(CaptureDateTimeOverride);

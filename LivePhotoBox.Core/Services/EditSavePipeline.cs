@@ -354,7 +354,7 @@ public static class EditSavePipeline
             throw new FileNotFoundException("Replaced motion video not found.", fullReplacedVideo);
 
         string fullOutputImage = Path.GetFullPath(request.OutputImagePath);
-        EnsureNotSourceOverwrite(fullOutputImage, fullSourceImage, fullSourceVideo, fullReplacedCover, fullReplacedVideo);
+        SourceFileOverwriteGuard.EnsureNotSourceOverwrite(fullOutputImage, request.Document, request.Draft);
 
         if (!request.OverwriteExisting && File.Exists(fullOutputImage))
             throw new IOException($"Output file already exists: '{fullOutputImage}'.");
@@ -420,7 +420,7 @@ public static class EditSavePipeline
             string fullOutputVideo = Path.ChangeExtension(
                 fullOutputImage,
                 profile.TargetProtocol == TargetProtocol.AppleLivePhoto ? ".MOV" : ".MP4");
-            EnsureNotSourceOverwrite(fullOutputVideo, fullSourceImage, fullSourceVideo, fullReplacedCover, fullReplacedVideo);
+            SourceFileOverwriteGuard.EnsureNotSourceOverwrite(fullOutputVideo, request.Document, request.Draft);
         }
 
         var evaluation = request.Draft.Evaluate(request.Document);
@@ -581,9 +581,10 @@ public static class EditSavePipeline
                 TrimEndUs = request.Draft.TrimEndUs ?? 0L
             };
 
-            List<NativeMediaService.EditVideoFrameOp>? frameOps = evaluation.HasFrameEdits
-                ? BuildFrameEditOps(request.Draft)
-                : null;
+            List<NativeMediaService.EditVideoFrameOp>? frameOps =
+                (evaluation.HasFrameEdits || (!request.Draft.RemoveAudioTrack && request.Draft.MutedAudioRanges.Count > 0))
+                    ? BuildFrameEditOps(request.Draft)
+                    : null;
 
             var videoEditAttempt = frameOps is { Count: > 0 }
                 ? await NativeMediaService.TryEditVideoFramesAsync(
@@ -608,8 +609,41 @@ public static class EditSavePipeline
             if (keyPhotoTimestampUs.HasValue)
             {
                 long shiftedUs = keyPhotoTimestampUs.Value;
-                if (request.Draft.TrimStartUs is long trimStartUs && trimStartUs > 0)
+                if (request.Draft.HasModifiedTimelineClips(request.Document))
+                {
+                    var proj = TimelineProjection.Build(request.Draft.VideoClips, request.Draft.AudioClips);
+                    // 在有序片段中优先按 SelectedCoverClipId 定位封面源时间对应的新有效时间轴位置
+                    bool remapped = false;
+                    if (request.Draft.SelectedCoverClipId is Guid preferredCoverClipId &&
+                        proj.FindVideoClip(preferredCoverClipId) is { } prefClip &&
+                        prefClip.Clip.Kind == TimelineClipKind.VideoSource &&
+                        shiftedUs >= prefClip.Clip.SourceStartUs && shiftedUs <= prefClip.Clip.SourceEndUs)
+                    {
+                        shiftedUs = prefClip.TimelineStartUs + (shiftedUs - prefClip.Clip.SourceStartUs);
+                        remapped = true;
+                    }
+                    if (!remapped)
+                    {
+                        for (int ci = 0; ci < proj.VideoClips.Count; ci++)
+                        {
+                            var pc = proj.VideoClips[ci];
+                            if (pc.Clip.Kind == TimelineClipKind.VideoSource &&
+                                shiftedUs >= pc.Clip.SourceStartUs && shiftedUs <= pc.Clip.SourceEndUs)
+                            {
+                                shiftedUs = pc.TimelineStartUs + (shiftedUs - pc.Clip.SourceStartUs);
+                                remapped = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!remapped)
+                        shiftedUs = 0L;
+                }
+                else if (request.Draft.TrimStartUs is long trimStartUs && trimStartUs > 0)
+                {
                     shiftedUs = Math.Max(0L, shiftedUs - trimStartUs);
+                }
+
                 if (videoEditAttempt.Output is { DurationUs: > 0 } editedInfo)
                     shiftedUs = Math.Min(shiftedUs, (long)editedInfo.DurationUs);
                 keyPhotoTimestampUs = shiftedUs;
@@ -705,29 +739,77 @@ public static class EditSavePipeline
         };
     }
 
-    private static void EnsureNotSourceOverwrite(
-        string outputPath,
-        string sourceImage,
-        string? sourceVideo,
-        string? replacedCover,
-        string? replacedVideo)
-    {
-        if (PathsEqual(outputPath, sourceImage) ||
-            PathsEqual(outputPath, sourceVideo) ||
-            PathsEqual(outputPath, replacedCover) ||
-            PathsEqual(outputPath, replacedVideo))
-        {
-            throw new InvalidOperationException("Output path must not overwrite source or replacement input files in-place.");
-        }
-    }
-
-    private static bool PathsEqual(string left, string? right) =>
-        !string.IsNullOrWhiteSpace(right) &&
-        string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
-
-    private static List<NativeMediaService.EditVideoFrameOp> BuildFrameEditOps(EditDraftState draft)
+    internal static List<NativeMediaService.EditVideoFrameOp> BuildFrameEditOps(EditDraftState draft)
     {
         var ops = new List<NativeMediaService.EditVideoFrameOp>();
+
+        // 优先走新版片段式波纹时间轴 EDL 指令（支持分割、真波纹删除、无损拖边、换序、定格、外图、独立音频段）
+        if (draft.VideoClips.Count > 0)
+        {
+            foreach (var vc in draft.VideoClips)
+            {
+                if (vc.DurationUs <= 0L) continue;
+                if (vc.Kind == TimelineClipKind.VideoSource)
+                {
+                    ops.Add(new NativeMediaService.EditVideoFrameOp(
+                        NativeMediaService.EditVideoFrameOpKind.TimelineVideoSegment,
+                        FrameIndex: 0,
+                        DurationUs: vc.DurationUs,
+                        StartUs: vc.SourceStartUs));
+                }
+                else if (vc.Kind == TimelineClipKind.FreezeFrame && vc.FreezeSourceFrameIndex >= 0)
+                {
+                    ops.Add(new NativeMediaService.EditVideoFrameOp(
+                        NativeMediaService.EditVideoFrameOpKind.TimelineFreezeClip,
+                        FrameIndex: vc.FreezeSourceFrameIndex,
+                        DurationUs: vc.DurationUs));
+                }
+                else if (vc.Kind == TimelineClipKind.ExternalImage && !string.IsNullOrWhiteSpace(vc.AssetPath))
+                {
+                    ops.Add(new NativeMediaService.EditVideoFrameOp(
+                        NativeMediaService.EditVideoFrameOpKind.TimelineImageClip,
+                        FrameIndex: 0,
+                        DurationUs: vc.DurationUs,
+                        ImagePath: vc.AssetPath));
+                }
+                else if (vc.Kind == TimelineClipKind.ExternalVideo && !string.IsNullOrWhiteSpace(vc.AssetPath))
+                {
+                    ops.Add(new NativeMediaService.EditVideoFrameOp(
+                        NativeMediaService.EditVideoFrameOpKind.TimelineExternalVideoClip,
+                        FrameIndex: 0,
+                        DurationUs: vc.DurationUs,
+                        ImagePath: vc.AssetPath,
+                        StartUs: vc.SourceStartUs));
+                }
+            }
+
+            if (!draft.RemoveAudioTrack && draft.AudioClips.Count > 0)
+            {
+                foreach (var ac in draft.AudioClips)
+                {
+                    if (ac.DurationUs <= 0L) continue;
+                    ops.Add(new NativeMediaService.EditVideoFrameOp(
+                        NativeMediaService.EditVideoFrameOpKind.TimelineAudioSegment,
+                        FrameIndex: 0,
+                        DurationUs: ac.DurationUs,
+                        StartUs: ac.SourceStartUs,
+                        VolumePercent: ac.VolumePercent,
+                        IsSilenceOrMuted: ac.IsMuted || ac.IsSilenceSpacer));
+                }
+            }
+
+            foreach (var kv in draft.ExternallyEditedFrames)
+            {
+                if (string.IsNullOrWhiteSpace(kv.Value)) continue;
+                ops.Add(new NativeMediaService.EditVideoFrameOp(
+                    NativeMediaService.EditVideoFrameOpKind.ReplaceImage,
+                    kv.Key,
+                    ImagePath: kv.Value));
+            }
+
+            return ops;
+        }
+
         foreach (int deletedIdx in draft.DeletedFrameIndices)
         {
             ops.Add(new NativeMediaService.EditVideoFrameOp(
@@ -761,6 +843,21 @@ public static class EditSavePipeline
                     ins.AfterFrameIndex,
                     DurationUs: ins.DurationUs,
                     ImagePath: ins.ImagePath));
+            }
+        }
+
+        if (!draft.RemoveAudioTrack && draft.MutedAudioRanges.Count > 0)
+        {
+            foreach (var mr in draft.MutedAudioRanges)
+            {
+                if (!mr.IsEmpty)
+                {
+                    ops.Add(new NativeMediaService.EditVideoFrameOp(
+                        NativeMediaService.EditVideoFrameOpKind.MuteAudioRange,
+                        FrameIndex: 0,
+                        DurationUs: mr.DurationUs,
+                        StartUs: mr.StartUs));
+                }
             }
         }
 

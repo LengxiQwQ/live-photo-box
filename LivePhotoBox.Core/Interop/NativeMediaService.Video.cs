@@ -1098,14 +1098,23 @@ public static partial class NativeMediaService
         Delete = 1,
         ReplaceImage = 2,
         InsertImage = 3,
-        FreezeCopy = 4
+        FreezeCopy = 4,
+        MuteAudioRange = 5,
+        TimelineVideoSegment = 6,
+        TimelineFreezeClip = 7,
+        TimelineImageClip = 8,
+        TimelineAudioSegment = 9,
+        TimelineExternalVideoClip = 10
     }
 
     internal sealed record EditVideoFrameOp(
         EditVideoFrameOpKind Kind,
         int FrameIndex,
         long DurationUs = 0,
-        string? ImagePath = null);
+        string? ImagePath = null,
+        long StartUs = 0,
+        int VolumePercent = 100,
+        bool IsSilenceOrMuted = false);
 
     internal static Task<EditVideoAttempt> TryEditVideoFramesAsync(
         string inputVideoPath,
@@ -1154,12 +1163,30 @@ public static partial class NativeMediaService
                             allocatedStrings.Add(pathPtr);
                         }
 
+                        int rawFrameIdx = op.FrameIndex;
+                        uint rawReserved = 0u;
+                        if (op.Kind is EditVideoFrameOpKind.MuteAudioRange or EditVideoFrameOpKind.TimelineVideoSegment or EditVideoFrameOpKind.TimelineExternalVideoClip)
+                        {
+                            ulong packedStart = (ulong)Math.Max(0L, op.StartUs);
+                            rawFrameIdx = unchecked((int)(uint)(packedStart & 0xFFFF_FFFFUL));
+                            rawReserved = (uint)(packedStart >> 32);
+                        }
+                        else if (op.Kind == EditVideoFrameOpKind.TimelineAudioSegment)
+                        {
+                            ulong packedStart = (ulong)Math.Max(0L, op.StartUs);
+                            rawFrameIdx = unchecked((int)(uint)(packedStart & 0xFFFF_FFFFUL));
+                            uint startHi16 = (uint)((packedStart >> 32) & 0xFFFFUL);
+                            uint vol8 = (uint)Math.Clamp(op.VolumePercent, 0, 200);
+                            uint flags8 = op.IsSilenceOrMuted ? 1u : 0u;
+                            rawReserved = startHi16 | (vol8 << 16) | (flags8 << 24);
+                        }
+
                         nativeOps[i] = new NativeEditVideoFrameOpV1
                         {
                             StructSize = (uint)sizeof(NativeEditVideoFrameOpV1),
                             Kind = (uint)op.Kind,
-                            FrameIndex = op.FrameIndex,
-                            Reserved = 0,
+                            FrameIndex = rawFrameIdx,
+                            Reserved = rawReserved,
                             DurationUs = op.DurationUs,
                             ImagePathUtf8 = pathPtr
                         };

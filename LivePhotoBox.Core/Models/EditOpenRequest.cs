@@ -28,6 +28,9 @@ public sealed record EditOpenRequest
     /// <summary>动态视频完整路径（若外部已知，例如双文件实况照片；可选）</summary>
     public string? MotionPath { get; init; }
 
+    /// <summary>候选发现阶段已完成的同文件探测事实（避免正式打开时重复扫描全文件）</summary>
+    internal SourceMediaFacts? PreInspectedFacts { get; init; }
+
     public EditOpenRequest() { }
 
     [SetsRequiredMembers]
@@ -69,6 +72,9 @@ public sealed record EditOpenCandidate
 
     /// <summary>同目录发现的未认证同名建议配套文件（不自动绑定，仅供 UI 非阻塞提示一键关联）</summary>
     public string? SuggestedCompanionPath { get; init; }
+
+    /// <summary>发现阶段已缓存的探测事实，供后续打开与临时视频提取直接复用</summary>
+    internal SourceMediaFacts? PreInspectedFacts { get; init; }
 
     public EditOpenCandidate() { }
 

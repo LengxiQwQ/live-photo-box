@@ -216,7 +216,8 @@ public sealed class EditOpenPipeline : IDisposable
             }
             else
             {
-                facts = await _inspector.InspectAsync(primaryPath, request.MotionPath, token).ConfigureAwait(false);
+                facts = request.PreInspectedFacts ??
+                        await _inspector.InspectAsync(primaryPath, request.MotionPath, token).ConfigureAwait(false);
             }
 
             token.ThrowIfCancellationRequested();
@@ -363,7 +364,7 @@ public sealed class EditOpenPipeline : IDisposable
         var videos = existingPaths.Where(p => IsSupportedVideo(Path.GetExtension(p))).ToList();
 
         var pairedVideos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var pairedImages = new Dictionary<string, (string VideoPath, SourceProtocol Protocol)>(StringComparer.OrdinalIgnoreCase);
+        var pairedImages = new Dictionary<string, (string VideoPath, SourceProtocol Protocol, SourceMediaFacts Facts)>(StringComparer.OrdinalIgnoreCase);
 
         // 2. 双文件配对识别（基于 Native Inspector）
         foreach (var imagePath in images)
@@ -379,7 +380,7 @@ public sealed class EditOpenPipeline : IDisposable
                     if (facts.Protocol is SourceProtocol.AppleLivePhoto or SourceProtocol.VivoLegacyDualFile &&
                         facts.MotionVideo is { IsPresent: true, SourceIndex: 1 })
                     {
-                        pairedImages[imagePath] = (videoPath, facts.Protocol);
+                        pairedImages[imagePath] = (videoPath, facts.Protocol, facts);
                         pairedVideos.Add(videoPath);
                         break;
                     }
@@ -433,18 +434,21 @@ public sealed class EditOpenPipeline : IDisposable
             string? pairedVideo = null;
             SourceProtocol protocol = SourceProtocol.NonLive;
             long appendedLen = 0;
+            SourceMediaFacts? inspectedFacts = null;
 
             if (isImage && pairedImages.TryGetValue(path, out var pair))
             {
                 type = LivePhotoType.DualFile;
                 pairedVideo = pair.VideoPath;
                 protocol = pair.Protocol;
+                inspectedFacts = pair.Facts;
             }
             else if (isImage)
             {
                 try
                 {
                     var facts = await _inspector.InspectAsync(path, null, cancellationToken).ConfigureAwait(false);
+                    inspectedFacts = facts;
                     protocol = facts.Protocol;
                     if (facts.MotionVideo is { IsPresent: true, SourceIndex: 0 } motionVideo &&
                         protocol is not (SourceProtocol.NonLive or SourceProtocol.Unknown))
@@ -475,7 +479,8 @@ public sealed class EditOpenPipeline : IDisposable
                 Protocol = protocol,
                 AppendedVideoLength = appendedLen,
                 TotalByteSize = size,
-                DateModified = date
+                DateModified = date,
+                PreInspectedFacts = inspectedFacts
             });
 
             processed.Add(path);
@@ -492,6 +497,7 @@ public sealed class EditOpenPipeline : IDisposable
         string ext = Path.GetExtension(singlePath);
         bool singleIsImage = IsSupportedImage(ext);
         SourceProtocol singleProtocol = SourceProtocol.NonLive;
+        SourceMediaFacts? singleInspectedFacts = null;
 
         // 1. 先检查图片本身是否为单文件实况（避免无谓扫描目录）
         if (singleIsImage)
@@ -499,6 +505,7 @@ public sealed class EditOpenPipeline : IDisposable
             try
             {
                 var facts = await _inspector.InspectAsync(singlePath, null, cancellationToken).ConfigureAwait(false);
+                singleInspectedFacts = facts;
                 singleProtocol = facts.Protocol;
                 if (facts.MotionVideo is { IsPresent: true, SourceIndex: 0 } motionVideo &&
                     singleProtocol is not (SourceProtocol.NonLive or SourceProtocol.Unknown))
@@ -515,7 +522,8 @@ public sealed class EditOpenPipeline : IDisposable
                         Protocol = singleProtocol,
                         AppendedVideoLength = motionVideo.ByteLength,
                         TotalByteSize = singleSize,
-                        DateModified = singleDate
+                        DateModified = singleDate,
+                        PreInspectedFacts = facts
                     };
                 }
             }
@@ -563,7 +571,7 @@ public sealed class EditOpenPipeline : IDisposable
                     cancellationToken.ThrowIfCancellationRequested();
                     string imgPath = singleIsImage ? singlePath : sibling;
                     string vidPath = singleIsImage ? sibling : singlePath;
-                    if (await TryVerifyDualFilePairAsync(imgPath, vidPath, cancellationToken).ConfigureAwait(false) is { } matchedProtocol)
+                    if (await TryVerifyDualFilePairAsync(imgPath, vidPath, cancellationToken).ConfigureAwait(false) is { } matchedPair)
                     {
                         var (pairSize, pairDate) = ReadFileStats(imgPath, vidPath);
                         return new EditOpenCandidate
@@ -571,10 +579,11 @@ public sealed class EditOpenPipeline : IDisposable
                             PrimaryPath = imgPath,
                             MotionPath = vidPath,
                             LivePhotoType = LivePhotoType.DualFile,
-                            Protocol = matchedProtocol,
+                            Protocol = matchedPair.Protocol,
                             AppendedVideoLength = 0,
                             TotalByteSize = pairSize,
-                            DateModified = pairDate
+                            DateModified = pairDate,
+                            PreInspectedFacts = matchedPair.Facts
                         };
                     }
                 }
@@ -601,11 +610,12 @@ public sealed class EditOpenPipeline : IDisposable
             Protocol = singleProtocol,
             AppendedVideoLength = 0,
             TotalByteSize = size,
-            DateModified = date
+            DateModified = date,
+            PreInspectedFacts = singleInspectedFacts
         };
     }
 
-    private async Task<SourceProtocol?> TryVerifyDualFilePairAsync(
+    private async Task<(SourceProtocol Protocol, SourceMediaFacts Facts)?> TryVerifyDualFilePairAsync(
         string imagePath,
         string videoPath,
         CancellationToken cancellationToken)
@@ -616,7 +626,7 @@ public sealed class EditOpenPipeline : IDisposable
             if (facts.Protocol is SourceProtocol.AppleLivePhoto or SourceProtocol.VivoLegacyDualFile &&
                 facts.MotionVideo is { IsPresent: true, SourceIndex: 1 })
             {
-                return facts.Protocol;
+                return (facts.Protocol, facts);
             }
         }
         catch (OperationCanceledException)
@@ -661,7 +671,7 @@ public sealed class EditOpenPipeline : IDisposable
 
                     string imgPath = singleIsImage ? singlePath : sibling;
                     string vidPath = singleIsImage ? sibling : singlePath;
-                    if (await TryVerifyDualFilePairAsync(imgPath, vidPath, cancellationToken).ConfigureAwait(false) is { } matchedProtocol)
+                    if (await TryVerifyDualFilePairAsync(imgPath, vidPath, cancellationToken).ConfigureAwait(false) is { } matchedPair)
                     {
                         var (pairSize, pairDate) = ReadFileStats(imgPath, vidPath);
                         return new EditOpenCandidate
@@ -669,10 +679,11 @@ public sealed class EditOpenPipeline : IDisposable
                             PrimaryPath = imgPath,
                             MotionPath = vidPath,
                             LivePhotoType = LivePhotoType.DualFile,
-                            Protocol = matchedProtocol,
+                            Protocol = matchedPair.Protocol,
                             AppendedVideoLength = 0,
                             TotalByteSize = pairSize,
-                            DateModified = pairDate
+                            DateModified = pairDate,
+                            PreInspectedFacts = matchedPair.Facts
                         };
                     }
                 }
@@ -743,7 +754,10 @@ public sealed class EditOpenPipeline : IDisposable
         }
 
         var first = candidates[0];
-        var request = new EditOpenRequest(first.PrimaryPath, first.MotionPath);
+        var request = new EditOpenRequest(first.PrimaryPath, first.MotionPath)
+        {
+            PreInspectedFacts = first.PreInspectedFacts
+        };
         bool opened = await OpenMediaAsync(request, cancellationToken).ConfigureAwait(false);
 
         return new EditDropResult
