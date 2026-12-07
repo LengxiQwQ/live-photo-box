@@ -1,0 +1,37 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ic="using:FluentIcons.Avalonia.Fluent"
+             x:Class="LivePhotoBox.Avalonia.Controls.Batch.BatchDragOverlay"
+             IsHitTestVisible="False">
+  <Grid IsHitTestVisible="False">
+    <Border x:Name="BackdropBorder"
+            Background="{DynamicResource LpbAccentSoftBrush}"
+            CornerRadius="6" />
+    <Border x:Name="DashedBorder"
+            Margin="6"
+            CornerRadius="6"
+            BorderBrush="{DynamicResource AccentFillColorDefaultBrush}"
+            BorderThickness="2" />
+    <Border Classes="lpb-card"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Padding="22,16"
+            BoxShadow="0 8 24 0 #26000000">
+      <StackPanel HorizontalAlignment="Center" Spacing="8">
+        <ic:SymbolIcon x:Name="OverlayIcon"
+                       Symbol="FolderOpen"
+                       FontSize="30"
+                       Foreground="{DynamicResource AccentFillColorDefaultBrush}"
+                       HorizontalAlignment="Center" />
+        <TextBlock x:Name="OverlayText"
+                   FontSize="13"
+                   FontWeight="SemiBold"
+                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                   HorizontalAlignment="Center"
+                   TextAlignment="Center"
+                   TextWrapping="Wrap"
+                   MaxWidth="320" />
+      </StackPanel>
+    </Border>
+  </Grid>
+</UserControl>

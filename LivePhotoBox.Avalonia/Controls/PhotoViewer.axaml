@@ -1,0 +1,53 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="using:FluentAvalonia.UI.Controls"
+             x:Class="LivePhotoBox.Avalonia.Controls.PhotoViewer"
+             ClipToBounds="True"
+             Focusable="False">
+  <Grid x:Name="RootGrid" ClipToBounds="True">
+    <!-- Interactive Gesture Viewport -->
+    <Grid x:Name="ViewportGrid"
+          Background="Transparent"
+          ClipToBounds="True"
+          PointerWheelChanged="OnViewportPointerWheelChanged"
+          PointerPressed="OnViewportPointerPressed"
+          PointerMoved="OnViewportPointerMoved"
+          PointerReleased="OnViewportPointerReleased"
+          PointerCaptureLost="OnViewportPointerCaptureLost"
+          DoubleTapped="OnViewportDoubleTapped"
+          SizeChanged="OnViewportSizeChanged">
+
+      <!-- Double-buffered Image Layers to eliminate white flash on image switch -->
+      <Image x:Name="ImageLayerA"
+             Stretch="Uniform"
+             RenderTransformOrigin="0,0"
+             Opacity="1"
+             IsHitTestVisible="False" />
+
+      <Image x:Name="ImageLayerB"
+             Stretch="Uniform"
+             RenderTransformOrigin="0,0"
+             Opacity="0"
+             IsHitTestVisible="False" />
+    </Grid>
+
+    <!-- Loading Spinner Overlay -->
+    <Border x:Name="LoadingOverlay"
+            IsVisible="False"
+            IsHitTestVisible="False"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Padding="14,10"
+            CornerRadius="8"
+            Background="#AA181818">
+      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+        <ui:FAProgressRing x:Name="LoadingRing"
+                           IsActive="False"
+                           IsIndeterminate="True"
+                           Width="24" Height="24"
+                           Foreground="#FFFFFF"
+                           VerticalAlignment="Center" />
+      </StackPanel>
+    </Border>
+  </Grid>
+</UserControl>

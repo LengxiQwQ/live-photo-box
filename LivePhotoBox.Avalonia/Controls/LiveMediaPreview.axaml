@@ -1,0 +1,73 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ic="using:FluentIcons.Avalonia.Fluent"
+             x:Class="LivePhotoBox.Avalonia.Controls.LiveMediaPreview"
+             ClipToBounds="True"
+             Background="Transparent"
+             PointerEntered="OnRootPointerEntered"
+             PointerExited="OnRootPointerExited">
+  <Grid x:Name="RootGrid"
+        Background="{DynamicResource LpbSurfaceAltBrush}"
+        ClipToBounds="True">
+
+    <!-- Fallback placeholder icon while loading or when decode fails -->
+    <ic:SymbolIcon x:Name="PlaceholderIcon"
+                   Symbol="Image"
+                   FontSize="22"
+                   Foreground="{DynamicResource LpbText3Brush}"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   IsHitTestVisible="False" />
+
+    <!-- Static Thumbnail / Key Photo Layer (backed by BitmapLease) -->
+    <Image x:Name="PreviewImage"
+           Stretch="UniformToFill"
+           IsVisible="False"
+           IsHitTestVisible="False" />
+
+    <!-- Dynamic D3D11 Live Video Host (created on demand on hover/play, torn down on stop) -->
+    <Border x:Name="VideoHost"
+            IsVisible="False"
+            Background="#000000"
+            IsHitTestVisible="False" />
+
+    <!-- LIVE / Video Badge (Top-Left, clickable to toggle live playback) -->
+    <Border x:Name="LiveBadge"
+            IsVisible="False"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Top"
+            Margin="6"
+            Padding="6,2"
+            CornerRadius="10"
+            Background="#B8161616"
+            BorderBrush="#44FFFFFF"
+            BorderThickness="1"
+            PointerPressed="OnLiveBadgePointerPressed">
+      <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+        <ic:SymbolIcon x:Name="LiveBadgeIcon"
+                       Symbol="Live"
+                       FontSize="11"
+                       Foreground="#FFFFFF" />
+        <TextBlock x:Name="LiveBadgeText"
+                   Text="LIVE"
+                   FontSize="10"
+                   FontWeight="SemiBold"
+                   Foreground="#FFFFFF"
+                   VerticalAlignment="Center" />
+      </StackPanel>
+    </Border>
+
+    <!-- Subtle loading dot when resolving live video -->
+    <Border x:Name="LiveLoadingPill"
+            IsVisible="False"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Top"
+            Margin="6"
+            Padding="5,2"
+            CornerRadius="8"
+            Background="#AA000000"
+            IsHitTestVisible="False">
+      <ProgressBar IsIndeterminate="True" Width="22" Height="2" />
+    </Border>
+  </Grid>
+</UserControl>

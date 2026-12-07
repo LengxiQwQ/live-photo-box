@@ -1,0 +1,398 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ic="using:FluentIcons.Avalonia.Fluent"
+             xmlns:ctrl="using:LivePhotoBox.Avalonia.Controls"
+             xmlns:models="using:LivePhotoBox.Avalonia.Models"
+             xmlns:loc="using:LivePhotoBox.Avalonia.Services"
+             xmlns:ui="using:FluentAvalonia.UI.Controls"
+             x:Class="LivePhotoBox.Avalonia.Controls.LightboxPreview"
+             IsVisible="False"
+             Focusable="True">
+
+  <UserControl.Styles>
+    <Style Selector="Button.lpb-hud-btn">
+      <Setter Property="Theme" Value="{StaticResource LpbButtonControlTheme}" />
+      <Setter Property="Background" Value="#24FFFFFF" />
+      <Setter Property="Foreground" Value="#F5F7FA" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="5" />
+    </Style>
+    <Style Selector="Button.lpb-hud-btn:pointerover">
+      <Setter Property="Foreground" Value="#FFFFFF" />
+    </Style>
+    <Style Selector="Button.lpb-hud-btn:pointerover /template/ Border#PART_Surface">
+      <Setter Property="Background" Value="#3CFFFFFF" />
+    </Style>
+    <Style Selector="Button.lpb-hud-btn:pressed">
+      <Setter Property="Foreground" Value="#E6ECF5" />
+    </Style>
+    <Style Selector="Button.lpb-hud-btn:pressed /template/ Border#PART_Surface">
+      <Setter Property="Background" Value="#54FFFFFF" />
+    </Style>
+    <Style Selector="Button.lpb-hud-arrow">
+      <Setter Property="Theme" Value="{StaticResource LpbButtonControlTheme}" />
+      <Setter Property="Background" Value="#7014161D" />
+      <Setter Property="Foreground" Value="#FFFFFF" />
+      <Setter Property="BorderBrush" Value="#38FFFFFF" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="20" />
+    </Style>
+    <Style Selector="Button.lpb-hud-arrow:pointerover /template/ Border#PART_Surface">
+      <Setter Property="Background" Value="#AA1F2430" />
+      <Setter Property="BorderBrush" Value="#66FFFFFF" />
+    </Style>
+    <Style Selector="Button.lpb-hud-arrow:pressed">
+      <Setter Property="Foreground" Value="#E6ECF5" />
+    </Style>
+    <Style Selector="Button.lpb-hud-arrow:pressed /template/ Border#PART_Surface">
+      <Setter Property="Background" Value="#D82A3140" />
+      <Setter Property="BorderBrush" Value="#88FFFFFF" />
+    </Style>
+    <Style Selector="Button.lpb-hud-pill">
+      <Setter Property="Theme" Value="{StaticResource LpbButtonControlTheme}" />
+      <Setter Property="Background" Value="#CC1A1D24" />
+      <Setter Property="BorderBrush" Value="#55FFFFFF" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Foreground" Value="#FFFFFF" />
+      <Setter Property="CornerRadius" Value="16" />
+      <Setter Property="Padding" Value="12,6" />
+    </Style>
+    <Style Selector="Button.lpb-hud-pill:pointerover /template/ Border#PART_Surface">
+      <Setter Property="Background" Value="#E2242934" />
+      <Setter Property="BorderBrush" Value="#80FFFFFF" />
+    </Style>
+    <Style Selector="Button.lpb-hud-pill:pressed /template/ Border#PART_Surface">
+      <Setter Property="Background" Value="#F013161D" />
+    </Style>
+  </UserControl.Styles>
+
+  <Grid x:Name="LightboxOverlay"
+        Background="#EC0B0D11"
+        PointerWheelChanged="OnOverlayPointerWheelChanged">
+
+    <!-- Backdrop tap-to-close layer (behind stage controls) -->
+    <Border Background="Transparent"
+            PointerPressed="OnBackdropPointerPressed" />
+
+    <!-- Main Content Stage -->
+    <Grid x:Name="StageHost"
+          Margin="0,48,0,86"
+          Background="Transparent"
+          RenderTransformOrigin="50%,50%"
+          PointerPressed="OnStageHostPointerPressed">
+      <!-- Static Photo Viewer with cursor-anchored zoom & pan -->
+      <ctrl:PhotoViewer x:Name="StagePhotoViewer"
+                        ConsumeWheelAtFit="False"
+                        HorizontalAlignment="Stretch"
+                        VerticalAlignment="Stretch" />
+
+      <!-- Pure D3D11 Zero-Copy Video Stage (no Airspace occlusion!) -->
+      <Border x:Name="VideoStageHost"
+              IsVisible="False"
+              Background="Transparent"
+              HorizontalAlignment="Stretch"
+              VerticalAlignment="Stretch" />
+
+      <!-- Loading indicator -->
+      <Border x:Name="StageSpinner"
+              IsVisible="False"
+              IsHitTestVisible="False"
+              HorizontalAlignment="Center"
+              VerticalAlignment="Center"
+              Padding="16,10"
+              CornerRadius="8"
+              Background="#CC1A1D24">
+        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+          <ui:FAProgressRing x:Name="StageSpinnerRing" IsActive="False" IsIndeterminate="True" Width="20" Height="20" Foreground="#FFFFFF" VerticalAlignment="Center" />
+          <TextBlock x:Name="StageSpinnerText"
+                     Text="{loc:Loc Lightbox_Loading.Text}"
+                     FontSize="12"
+                     Foreground="#E5E9F0"
+                     VerticalAlignment="Center" />
+        </StackPanel>
+      </Border>
+    </Grid>
+
+    <!-- Top Floating HUD Bar -->
+    <Border Height="48"
+            VerticalAlignment="Top"
+            Background="#CC12141A"
+            BorderBrush="#22FFFFFF"
+            BorderThickness="0,0,0,1"
+            Padding="14,0">
+      <Grid ColumnDefinitions="*,Auto,Auto">
+        <!-- File Title + Resolution / Backend Pills -->
+        <Grid Grid.Column="0"
+              HorizontalAlignment="Left"
+              ColumnDefinitions="*,Auto,Auto"
+              ColumnSpacing="10"
+              Margin="0,0,12,0"
+              VerticalAlignment="Center">
+          <TextBlock x:Name="TitleFileName"
+                     Grid.Column="0"
+                     FontSize="13"
+                     FontWeight="SemiBold"
+                     Foreground="#F5F7FA"
+                     TextTrimming="CharacterEllipsis"
+                     VerticalAlignment="Center" />
+          <Border Grid.Column="1" Background="#26FFFFFF" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
+            <TextBlock x:Name="CounterText"
+                       Classes="lpb-tabular"
+                       FontSize="11"
+                       Foreground="#D8DEE9"
+                       Text="1 / 1" />
+          </Border>
+          <Border x:Name="MetaInfoPill"
+                  Grid.Column="2"
+                  Background="#1E60CDFF"
+                  CornerRadius="4"
+                  Padding="6,2"
+                  IsVisible="False"
+                  VerticalAlignment="Center">
+            <TextBlock x:Name="MetaInfoText"
+                       FontSize="11"
+                       Foreground="#8AD8FF" />
+          </Border>
+        </Grid>
+
+        <!-- Zoom Controls (visible in Photo mode) -->
+        <StackPanel x:Name="ZoomToolbar"
+                    Grid.Column="1"
+                    Orientation="Horizontal"
+                    Spacing="4"
+                    Margin="0,0,12,0"
+                    VerticalAlignment="Center">
+          <Button Classes="lpb-hud-btn"
+                  Click="OnZoomOutClicked"
+                  Padding="7,4"
+                  ToolTip.Tip="{loc:Loc Lightbox_ZoomOut.ToolTip}">
+            <ic:SymbolIcon Symbol="ZoomOut" FontSize="14" />
+          </Button>
+          <Button x:Name="ZoomPercentButton"
+                  Classes="lpb-hud-btn lpb-tabular"
+                  Click="OnToggleFitPixelClicked"
+                  Padding="8,4"
+                  MinWidth="54"
+                  FontSize="11"
+                  Content="100%"
+                  ToolTip.Tip="{loc:Loc Lightbox_ToggleFitPixel.ToolTip}" />
+          <Button Classes="lpb-hud-btn"
+                  Click="OnZoomInClicked"
+                  Padding="7,4"
+                  ToolTip.Tip="{loc:Loc Lightbox_ZoomIn.ToolTip}">
+            <ic:SymbolIcon Symbol="ZoomIn" FontSize="14" />
+          </Button>
+          <Button Classes="lpb-hud-btn"
+                  Click="OnResetZoomClicked"
+                  Padding="7,4"
+                  ToolTip.Tip="{loc:Loc Lightbox_ResetZoom.ToolTip}">
+            <ic:SymbolIcon Symbol="ZoomFit" FontSize="14" />
+          </Button>
+        </StackPanel>
+
+        <!-- Close Button -->
+        <Button Grid.Column="2"
+                Classes="lpb-hud-btn"
+                Click="OnCloseClicked"
+                Padding="8,5"
+                CornerRadius="6"
+                VerticalAlignment="Center"
+                ToolTip.Tip="{loc:Loc Lightbox_Close.ToolTip}">
+          <ic:SymbolIcon Symbol="Dismiss" FontSize="14" />
+        </Button>
+      </Grid>
+    </Border>
+
+    <!-- Floating LIVE Toggle Button (Top-Left below header) -->
+    <Button x:Name="LiveToggleButton"
+            Classes="lpb-hud-pill"
+            IsVisible="False"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Top"
+            Margin="18,62,0,0"
+            Click="OnLiveToggleClicked">
+      <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+        <ic:SymbolIcon x:Name="LiveToggleIcon" Symbol="Live" FontSize="14" />
+        <TextBlock x:Name="LiveToggleText"
+                   Text="LIVE"
+                   FontSize="12"
+                   FontWeight="SemiBold"
+                   VerticalAlignment="Center" />
+      </StackPanel>
+    </Button>
+
+    <!-- Left / Right Quick Navigation Arrows -->
+    <Button x:Name="PrevNavButton"
+            Classes="lpb-hud-arrow"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Center"
+            Margin="16,0,0,28"
+            Width="40"
+            Height="56"
+            Click="OnPrevClicked"
+            ToolTip.Tip="{loc:Loc Lightbox_Prev.ToolTip}">
+      <ic:SymbolIcon Symbol="ChevronLeft" FontSize="20" />
+    </Button>
+
+    <Button x:Name="NextNavButton"
+            Classes="lpb-hud-arrow"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Center"
+            Margin="0,0,16,28"
+            Width="40"
+            Height="56"
+            Click="OnNextClicked"
+            ToolTip.Tip="{loc:Loc Lightbox_Next.ToolTip}">
+      <ic:SymbolIcon Symbol="ChevronRight" FontSize="20" />
+    </Button>
+
+    <!-- Video Transport Bar (floating above thumbnail strip when video/LIVE plays) -->
+    <Border x:Name="VideoTransportBar"
+            IsVisible="False"
+            VerticalAlignment="Bottom"
+            HorizontalAlignment="Center"
+            Margin="0,0,0,94"
+            Width="560"
+            MaxWidth="760"
+            Padding="10,6"
+            CornerRadius="10"
+            Background="#D8161920"
+            BorderBrush="#30FFFFFF"
+            BorderThickness="1">
+      <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto">
+        <Button Grid.Column="0"
+                Classes="lpb-hud-btn"
+                Click="OnTransportPlayPauseClicked"
+                Background="Transparent"
+                Padding="6"
+                ToolTip.Tip="{loc:Loc Lightbox_PlayPause.ToolTip}">
+          <ic:SymbolIcon x:Name="TransportPlayIcon" Symbol="Pause" FontSize="15" />
+        </Button>
+
+        <TextBlock x:Name="TransportCurrentText"
+                   Grid.Column="1"
+                   Classes="lpb-tabular"
+                   Text="00:00.0"
+                   Width="46"
+                   TextAlignment="Right"
+                   FontSize="11"
+                   Foreground="#D8DEE9"
+                   VerticalAlignment="Center"
+                   Margin="6,0" />
+
+        <Slider x:Name="TransportSlider"
+                Grid.Column="2"
+                Minimum="0"
+                Maximum="1000"
+                Value="0"
+                VerticalAlignment="Center"
+                Margin="6,0" />
+
+        <TextBlock x:Name="TransportDurationText"
+                   Grid.Column="3"
+                   Classes="lpb-tabular"
+                   Text="00:00.0"
+                   Width="46"
+                   TextAlignment="Left"
+                   FontSize="11"
+                   Foreground="#A3ADB8"
+                   VerticalAlignment="Center"
+                   Margin="6,0" />
+
+        <Button Grid.Column="4"
+                Classes="lpb-hud-btn"
+                Click="OnTransportLoopClicked"
+                Background="Transparent"
+                Padding="6"
+                ToolTip.Tip="{loc:Loc Lightbox_Loop.ToolTip}">
+          <ic:SymbolIcon x:Name="TransportLoopIcon" Symbol="ArrowRepeatAll" FontSize="14" />
+        </Button>
+
+        <Button Grid.Column="5"
+                Classes="lpb-hud-btn"
+                Click="OnTransportMuteClicked"
+                Background="Transparent"
+                Padding="6"
+                ToolTip.Tip="{loc:Loc Lightbox_Mute.ToolTip}">
+          <ic:SymbolIcon x:Name="TransportMuteIcon" Symbol="Speaker2" FontSize="14" />
+        </Button>
+      </Grid>
+    </Border>
+
+    <!-- Bottom Virtualized Thumbnail Strip -->
+    <Border x:Name="ThumbnailStripBar"
+            Height="82"
+            VerticalAlignment="Bottom"
+            Background="#D4101218"
+            BorderBrush="#22FFFFFF"
+            BorderThickness="0,1,0,0"
+            Padding="10,6">
+      <ListBox x:Name="ThumbnailStripList"
+               Background="Transparent"
+               BorderThickness="0"
+               ScrollViewer.HorizontalScrollBarVisibility="Auto"
+               ScrollViewer.VerticalScrollBarVisibility="Disabled"
+               SelectionChanged="OnThumbnailStripSelectionChanged">
+        <ListBox.ItemsPanel>
+          <ItemsPanelTemplate>
+            <VirtualizingStackPanel Orientation="Horizontal" />
+          </ItemsPanelTemplate>
+        </ListBox.ItemsPanel>
+        <ListBox.Resources>
+          <ControlTheme x:Key="LpbFilmstripItemTheme" TargetType="ListBoxItem">
+            <Setter Property="Margin" Value="3,0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Opacity" Value="0.62" />
+            <Setter Property="Template">
+              <ControlTemplate>
+                <Border Name="PART_FilmFrame"
+                        Padding="2"
+                        CornerRadius="7"
+                        BorderBrush="Transparent"
+                        BorderThickness="2"
+                        Background="Transparent">
+                  <Border.Transitions>
+                    <Transitions>
+                      <BrushTransition Property="BorderBrush" Duration="0:0:0.10" />
+                    </Transitions>
+                  </Border.Transitions>
+                  <ContentPresenter Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}" />
+                </Border>
+              </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+              <Setter Property="Opacity" Value="0.88" />
+            </Style>
+            <Style Selector="^:selected">
+              <Setter Property="Opacity" Value="1.0" />
+            </Style>
+            <Style Selector="^:selected /template/ Border#PART_FilmFrame">
+              <Setter Property="BorderBrush" Value="#60CDFF" />
+            </Style>
+          </ControlTheme>
+        </ListBox.Resources>
+        <ListBox.ItemContainerTheme>
+          <StaticResource ResourceKey="LpbFilmstripItemTheme" />
+        </ListBox.ItemContainerTheme>
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="models:LightboxItem">
+            <Border Width="60"
+                    Height="60"
+                    CornerRadius="5"
+                    ClipToBounds="True"
+                    BorderBrush="#2EFFFFFF"
+                    BorderThickness="1">
+              <ctrl:LiveMediaPreview MediaPath="{Binding ImagePath}"
+                                     VideoPath="{Binding VideoPath}"
+                                     IsLivePhoto="{Binding IsLivePhoto}"
+                                     BucketPx="128"
+                                     PlayOnHover="False"
+                                     ShowLiveBadge="False" />
+            </Border>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </Border>
+  </Grid>
+</UserControl>

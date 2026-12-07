@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <AssemblyName>livephotobox-boot</AssemblyName>
 
     <!-- CLI aliases: these names all invoke the same tool -->
@@ -32,17 +32,7 @@
     <InternalsVisibleTo Include="LivePhotoBox.CLI.Tests" />
   </ItemGroup>
 
-  <!-- 编译时从 Package.appxmanifest 自动同步版本号 -->
-  <Target Name="SyncVersionFromManifest" BeforeTargets="BeforeBuild">
-    <XmlPeek XmlInputPath="../LivePhotoBox/Package.appxmanifest" Query="/x:Package/x:Identity/@Version" Namespaces="&lt;Namespace Prefix='x' Uri='http://schemas.microsoft.com/appx/manifest/foundation/windows10'/&gt;">
-      <Output TaskParameter="Result" PropertyName="_ManifestVersion" />
-    </XmlPeek>
-    <PropertyGroup Condition="$(_ManifestVersion) != ''">
-      <Version>$(_ManifestVersion)</Version>
-      <FileVersion>$(_ManifestVersion)</FileVersion>
-    </PropertyGroup>
-    <Message Importance="high" Text="CLI version synced from Package.appxmanifest: $(_ManifestVersion)" Condition="$(_ManifestVersion) != ''" />
-  </Target>
+  <!-- 版本号统一继承根目录 Directory.Build.props 中的 LivePhotoBoxVersion -->
 
   <!-- 构建后为每个别名复制 exe 及配套文件（Windows 专用） -->
   <Target Name="CreateAliases" AfterTargets="AfterBuild" Condition="$([MSBuild]::IsOSPlatform('Windows'))">

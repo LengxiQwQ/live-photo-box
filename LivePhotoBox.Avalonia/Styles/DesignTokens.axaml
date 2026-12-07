@@ -1,0 +1,355 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="using:FluentAvalonia.UI.Controls"
+        xmlns:ctrl="using:LivePhotoBox.Avalonia.Controls">
+  <Styles.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <!-- Light Mica / Workstation Semantic Tokens -->
+        <ResourceDictionary x:Key="Light">
+          <Color x:Key="LpbMicaColor">#F3F5F8</Color>
+          <Color x:Key="LpbMicaAltColor">#EAEFF5</Color>
+          <Color x:Key="LpbSurfaceColor">#FFFFFF</Color>
+          <Color x:Key="LpbSurfaceTranslucentColor">#ECFFFFFF</Color>
+          <Color x:Key="LpbSurfaceSubtleColor">#F7F9FC</Color>
+          <Color x:Key="LpbSurfaceAltColor">#EEF2F6</Color>
+          <Color x:Key="LpbSegmentedTrackColor">#EFF2F6</Color>
+          <Color x:Key="LpbControlColor">#FFFFFF</Color>
+          <Color x:Key="LpbControlHoverColor">#F5F7FA</Color>
+          <Color x:Key="LpbControlPressColor">#EAECEF</Color>
+          <Color x:Key="LpbControlDisabledColor">#F3F4F6</Color>
+          <Color x:Key="LpbSubtleHoverColor">#0A000000</Color>
+          <Color x:Key="LpbSubtlePressColor">#14000000</Color>
+          <Color x:Key="LpbBorderColor">#E3E7EE</Color>
+          <Color x:Key="LpbControlBorderColor">#D0D6DF</Color>
+          <Color x:Key="LpbDividerColor">#E6EAF0</Color>
+          <Color x:Key="LpbTextColor">#1A1A1A</Color>
+          <Color x:Key="LpbText2Color">#555A64</Color>
+          <Color x:Key="LpbText3Color">#747A86</Color>
+          <Color x:Key="LpbTextDisabledColor">#9CA3AF</Color>
+          <Color x:Key="LpbAccentColor">#005FB8</Color>
+          <Color x:Key="LpbAccentHoverColor">#146EC2</Color>
+          <Color x:Key="LpbAccentPressColor">#00509E</Color>
+          <Color x:Key="LpbAccentTextColor">#0056A6</Color>
+          <Color x:Key="LpbAccentSoftColor">#14005FB8</Color>
+          <Color x:Key="LpbAccentSoftHoverColor">#22005FB8</Color>
+          <Color x:Key="LpbAccentBorderSoftColor">#42005FB8</Color>
+          <Color x:Key="LpbAccentFgColor">#FFFFFF</Color>
+          <Color x:Key="LpbCanvasBgColor">#F5F7FA</Color>
+          <Color x:Key="LpbWarnBgColor">#FFF8EB</Color>
+          <Color x:Key="LpbWarnHoverColor">#FFF1D6</Color>
+          <Color x:Key="LpbWarnBorderColor">#F2CF92</Color>
+          <Color x:Key="LpbWarnTextColor">#7A4B00</Color>
+          <Color x:Key="LpbInfoBgColor">#EFF6FF</Color>
+          <Color x:Key="LpbInfoBorderColor">#BFDBFE</Color>
+          <Color x:Key="LpbInfoTextColor">#004880</Color>
+          <Color x:Key="LpbOkBgColor">#ECFDF3</Color>
+          <Color x:Key="LpbOkBorderColor">#A6F4C5</Color>
+          <Color x:Key="LpbOkTextColor">#067647</Color>
+          <Color x:Key="LpbErrBgColor">#FEF2F2</Color>
+          <Color x:Key="LpbErrBorderColor">#FECACA</Color>
+          <Color x:Key="LpbErrTextColor">#B42318</Color>
+          <Color x:Key="LpbDangerColor">#C92A2A</Color>
+          <Color x:Key="LpbDangerHoverColor">#DC3535</Color>
+          <Color x:Key="LpbDangerPressColor">#B02222</Color>
+          <Color x:Key="LpbPopoverBgColor">#FFFFFF</Color>
+          <Color x:Key="LpbPopoverBorderColor">#D4DAE4</Color>
+          <Color x:Key="LpbPopoverFooterBgColor">#F6F8FB</Color>
+          <Color x:Key="LpbTourScrimColor">#520B101A</Color>
+          <Color x:Key="LpbTourGlowColor">#26005FB8</Color>
+
+          <SolidColorBrush x:Key="LpbMicaBrush" Color="{StaticResource LpbMicaColor}" />
+          <SolidColorBrush x:Key="LpbMicaAltBrush" Color="{StaticResource LpbMicaAltColor}" />
+          <SolidColorBrush x:Key="LpbSurfaceBrush" Color="{StaticResource LpbSurfaceColor}" />
+          <SolidColorBrush x:Key="LpbSurfaceTranslucentBrush" Color="{StaticResource LpbSurfaceTranslucentColor}" />
+          <SolidColorBrush x:Key="LpbSurfaceSubtleBrush" Color="{StaticResource LpbSurfaceSubtleColor}" />
+          <SolidColorBrush x:Key="LpbSurfaceAltBrush" Color="{StaticResource LpbSurfaceAltColor}" />
+          <SolidColorBrush x:Key="LpbSegmentedTrackBrush" Color="{StaticResource LpbSegmentedTrackColor}" />
+          <SolidColorBrush x:Key="LpbControlBrush" Color="{StaticResource LpbControlColor}" />
+          <SolidColorBrush x:Key="LpbControlHoverBrush" Color="{StaticResource LpbControlHoverColor}" />
+          <SolidColorBrush x:Key="LpbControlPressBrush" Color="{StaticResource LpbControlPressColor}" />
+          <SolidColorBrush x:Key="LpbControlDisabledBrush" Color="{StaticResource LpbControlDisabledColor}" />
+          <SolidColorBrush x:Key="LpbSubtleHoverBrush" Color="{StaticResource LpbSubtleHoverColor}" />
+          <SolidColorBrush x:Key="LpbSubtlePressBrush" Color="{StaticResource LpbSubtlePressColor}" />
+          <SolidColorBrush x:Key="LpbBorderBrush" Color="{StaticResource LpbBorderColor}" />
+          <SolidColorBrush x:Key="LpbControlBorderBrush" Color="{StaticResource LpbControlBorderColor}" />
+          <SolidColorBrush x:Key="LpbDividerBrush" Color="{StaticResource LpbDividerColor}" />
+          <SolidColorBrush x:Key="LpbTextBrush" Color="{StaticResource LpbTextColor}" />
+          <SolidColorBrush x:Key="LpbText2Brush" Color="{StaticResource LpbText2Color}" />
+          <SolidColorBrush x:Key="LpbText3Brush" Color="{StaticResource LpbText3Color}" />
+          <SolidColorBrush x:Key="LpbTextDisabledBrush" Color="{StaticResource LpbTextDisabledColor}" />
+          <SolidColorBrush x:Key="LpbAccentBrush" Color="{StaticResource LpbAccentColor}" />
+          <SolidColorBrush x:Key="LpbAccentHoverBrush" Color="{StaticResource LpbAccentHoverColor}" />
+          <SolidColorBrush x:Key="LpbAccentPressBrush" Color="{StaticResource LpbAccentPressColor}" />
+          <SolidColorBrush x:Key="LpbAccentTextBrush" Color="{StaticResource LpbAccentTextColor}" />
+          <SolidColorBrush x:Key="LpbAccentSoftBrush" Color="{StaticResource LpbAccentSoftColor}" />
+          <SolidColorBrush x:Key="LpbAccentSoftHoverBrush" Color="{StaticResource LpbAccentSoftHoverColor}" />
+          <SolidColorBrush x:Key="LpbAccentBorderSoftBrush" Color="{StaticResource LpbAccentBorderSoftColor}" />
+          <SolidColorBrush x:Key="LpbAccentFgBrush" Color="{StaticResource LpbAccentFgColor}" />
+          <SolidColorBrush x:Key="LpbCanvasBgBrush" Color="{StaticResource LpbCanvasBgColor}" />
+          <SolidColorBrush x:Key="LpbWarnBgBrush" Color="{StaticResource LpbWarnBgColor}" />
+          <SolidColorBrush x:Key="LpbWarnHoverBrush" Color="{StaticResource LpbWarnHoverColor}" />
+          <SolidColorBrush x:Key="LpbWarnBorderBrush" Color="{StaticResource LpbWarnBorderColor}" />
+          <SolidColorBrush x:Key="LpbWarnTextBrush" Color="{StaticResource LpbWarnTextColor}" />
+          <SolidColorBrush x:Key="LpbInfoBgBrush" Color="{StaticResource LpbInfoBgColor}" />
+          <SolidColorBrush x:Key="LpbInfoBorderBrush" Color="{StaticResource LpbInfoBorderColor}" />
+          <SolidColorBrush x:Key="LpbInfoTextBrush" Color="{StaticResource LpbInfoTextColor}" />
+          <SolidColorBrush x:Key="LpbOkBgBrush" Color="{StaticResource LpbOkBgColor}" />
+          <SolidColorBrush x:Key="LpbOkBorderBrush" Color="{StaticResource LpbOkBorderColor}" />
+          <SolidColorBrush x:Key="LpbOkTextBrush" Color="{StaticResource LpbOkTextColor}" />
+          <SolidColorBrush x:Key="LpbErrBgBrush" Color="{StaticResource LpbErrBgColor}" />
+          <SolidColorBrush x:Key="LpbErrBorderBrush" Color="{StaticResource LpbErrBorderColor}" />
+          <SolidColorBrush x:Key="LpbErrTextBrush" Color="{StaticResource LpbErrTextColor}" />
+          <SolidColorBrush x:Key="LpbDangerBrush" Color="{StaticResource LpbDangerColor}" />
+          <SolidColorBrush x:Key="LpbDangerHoverBrush" Color="{StaticResource LpbDangerHoverColor}" />
+          <SolidColorBrush x:Key="LpbDangerPressBrush" Color="{StaticResource LpbDangerPressColor}" />
+          <SolidColorBrush x:Key="LpbPopoverBgBrush" Color="{StaticResource LpbPopoverBgColor}" />
+          <SolidColorBrush x:Key="LpbPopoverBorderBrush" Color="{StaticResource LpbPopoverBorderColor}" />
+          <SolidColorBrush x:Key="LpbPopoverFooterBgBrush" Color="{StaticResource LpbPopoverFooterBgColor}" />
+          <SolidColorBrush x:Key="LpbTourScrimBrush" Color="{StaticResource LpbTourScrimColor}" />
+          <SolidColorBrush x:Key="LpbTourGlowBrush" Color="{StaticResource LpbTourGlowColor}" />
+        </ResourceDictionary>
+
+        <!-- Dark Mica / Workstation Semantic Tokens -->
+        <ResourceDictionary x:Key="Dark">
+          <Color x:Key="LpbMicaColor">#202020</Color>
+          <Color x:Key="LpbMicaAltColor">#1A1A1A</Color>
+          <Color x:Key="LpbSurfaceColor">#2B2B2B</Color>
+          <Color x:Key="LpbSurfaceTranslucentColor">#E42B2B2B</Color>
+          <Color x:Key="LpbSurfaceSubtleColor">#242424</Color>
+          <Color x:Key="LpbSurfaceAltColor">#262626</Color>
+          <Color x:Key="LpbSegmentedTrackColor">#212121</Color>
+          <Color x:Key="LpbControlColor">#343434</Color>
+          <Color x:Key="LpbControlHoverColor">#3E3E3E</Color>
+          <Color x:Key="LpbControlPressColor">#2C2C2C</Color>
+          <Color x:Key="LpbControlDisabledColor">#2A2A2A</Color>
+          <Color x:Key="LpbSubtleHoverColor">#10FFFFFF</Color>
+          <Color x:Key="LpbSubtlePressColor">#18FFFFFF</Color>
+          <Color x:Key="LpbBorderColor">#3A3A3A</Color>
+          <Color x:Key="LpbControlBorderColor">#4A4A4A</Color>
+          <Color x:Key="LpbDividerColor">#383838</Color>
+          <Color x:Key="LpbTextColor">#F3F4F6</Color>
+          <Color x:Key="LpbText2Color">#C2C6CE</Color>
+          <Color x:Key="LpbText3Color">#9298A4</Color>
+          <Color x:Key="LpbTextDisabledColor">#6B7280</Color>
+          <Color x:Key="LpbAccentColor">#60CDFF</Color>
+          <Color x:Key="LpbAccentHoverColor">#78D6FF</Color>
+          <Color x:Key="LpbAccentPressColor">#48BCEF</Color>
+          <Color x:Key="LpbAccentTextColor">#68D0FF</Color>
+          <Color x:Key="LpbAccentSoftColor">#2260CDFF</Color>
+          <Color x:Key="LpbAccentSoftHoverColor">#3260CDFF</Color>
+          <Color x:Key="LpbAccentBorderSoftColor">#5860CDFF</Color>
+          <Color x:Key="LpbAccentFgColor">#091826</Color>
+          <Color x:Key="LpbCanvasBgColor">#1B1B1B</Color>
+          <Color x:Key="LpbWarnBgColor">#3A2E1B</Color>
+          <Color x:Key="LpbWarnHoverColor">#473820</Color>
+          <Color x:Key="LpbWarnBorderColor">#6B5125</Color>
+          <Color x:Key="LpbWarnTextColor">#FCE19C</Color>
+          <Color x:Key="LpbInfoBgColor">#1D3145</Color>
+          <Color x:Key="LpbInfoBorderColor">#2D5278</Color>
+          <Color x:Key="LpbInfoTextColor">#B6DCFF</Color>
+          <Color x:Key="LpbOkBgColor">#173326</Color>
+          <Color x:Key="LpbOkBorderColor">#255C42</Color>
+          <Color x:Key="LpbOkTextColor">#8CE9B5</Color>
+          <Color x:Key="LpbErrBgColor">#3D1F22</Color>
+          <Color x:Key="LpbErrBorderColor">#733238</Color>
+          <Color x:Key="LpbErrTextColor">#FCA5A5</Color>
+          <Color x:Key="LpbDangerColor">#D63636</Color>
+          <Color x:Key="LpbDangerHoverColor">#E54848</Color>
+          <Color x:Key="LpbDangerPressColor">#B82828</Color>
+          <Color x:Key="LpbPopoverBgColor">#2C2C2C</Color>
+          <Color x:Key="LpbPopoverBorderColor">#464646</Color>
+          <Color x:Key="LpbPopoverFooterBgColor">#242424</Color>
+          <Color x:Key="LpbTourScrimColor">#78000000</Color>
+          <Color x:Key="LpbTourGlowColor">#3060CDFF</Color>
+
+          <SolidColorBrush x:Key="LpbMicaBrush" Color="{StaticResource LpbMicaColor}" />
+          <SolidColorBrush x:Key="LpbMicaAltBrush" Color="{StaticResource LpbMicaAltColor}" />
+          <SolidColorBrush x:Key="LpbSurfaceBrush" Color="{StaticResource LpbSurfaceColor}" />
+          <SolidColorBrush x:Key="LpbSurfaceTranslucentBrush" Color="{StaticResource LpbSurfaceTranslucentColor}" />
+          <SolidColorBrush x:Key="LpbSurfaceSubtleBrush" Color="{StaticResource LpbSurfaceSubtleColor}" />
+          <SolidColorBrush x:Key="LpbSurfaceAltBrush" Color="{StaticResource LpbSurfaceAltColor}" />
+          <SolidColorBrush x:Key="LpbSegmentedTrackBrush" Color="{StaticResource LpbSegmentedTrackColor}" />
+          <SolidColorBrush x:Key="LpbControlBrush" Color="{StaticResource LpbControlColor}" />
+          <SolidColorBrush x:Key="LpbControlHoverBrush" Color="{StaticResource LpbControlHoverColor}" />
+          <SolidColorBrush x:Key="LpbControlPressBrush" Color="{StaticResource LpbControlPressColor}" />
+          <SolidColorBrush x:Key="LpbControlDisabledBrush" Color="{StaticResource LpbControlDisabledColor}" />
+          <SolidColorBrush x:Key="LpbSubtleHoverBrush" Color="{StaticResource LpbSubtleHoverColor}" />
+          <SolidColorBrush x:Key="LpbSubtlePressBrush" Color="{StaticResource LpbSubtlePressColor}" />
+          <SolidColorBrush x:Key="LpbBorderBrush" Color="{StaticResource LpbBorderColor}" />
+          <SolidColorBrush x:Key="LpbControlBorderBrush" Color="{StaticResource LpbControlBorderColor}" />
+          <SolidColorBrush x:Key="LpbDividerBrush" Color="{StaticResource LpbDividerColor}" />
+          <SolidColorBrush x:Key="LpbTextBrush" Color="{StaticResource LpbTextColor}" />
+          <SolidColorBrush x:Key="LpbText2Brush" Color="{StaticResource LpbText2Color}" />
+          <SolidColorBrush x:Key="LpbText3Brush" Color="{StaticResource LpbText3Color}" />
+          <SolidColorBrush x:Key="LpbTextDisabledBrush" Color="{StaticResource LpbTextDisabledColor}" />
+          <SolidColorBrush x:Key="LpbAccentBrush" Color="{StaticResource LpbAccentColor}" />
+          <SolidColorBrush x:Key="LpbAccentHoverBrush" Color="{StaticResource LpbAccentHoverColor}" />
+          <SolidColorBrush x:Key="LpbAccentPressBrush" Color="{StaticResource LpbAccentPressColor}" />
+          <SolidColorBrush x:Key="LpbAccentTextBrush" Color="{StaticResource LpbAccentTextColor}" />
+          <SolidColorBrush x:Key="LpbAccentSoftBrush" Color="{StaticResource LpbAccentSoftColor}" />
+          <SolidColorBrush x:Key="LpbAccentSoftHoverBrush" Color="{StaticResource LpbAccentSoftHoverColor}" />
+          <SolidColorBrush x:Key="LpbAccentBorderSoftBrush" Color="{StaticResource LpbAccentBorderSoftColor}" />
+          <SolidColorBrush x:Key="LpbAccentFgBrush" Color="{StaticResource LpbAccentFgColor}" />
+          <SolidColorBrush x:Key="LpbCanvasBgBrush" Color="{StaticResource LpbCanvasBgColor}" />
+          <SolidColorBrush x:Key="LpbWarnBgBrush" Color="{StaticResource LpbWarnBgColor}" />
+          <SolidColorBrush x:Key="LpbWarnHoverBrush" Color="{StaticResource LpbWarnHoverColor}" />
+          <SolidColorBrush x:Key="LpbWarnBorderBrush" Color="{StaticResource LpbWarnBorderColor}" />
+          <SolidColorBrush x:Key="LpbWarnTextBrush" Color="{StaticResource LpbWarnTextColor}" />
+          <SolidColorBrush x:Key="LpbInfoBgBrush" Color="{StaticResource LpbInfoBgColor}" />
+          <SolidColorBrush x:Key="LpbInfoBorderBrush" Color="{StaticResource LpbInfoBorderColor}" />
+          <SolidColorBrush x:Key="LpbInfoTextBrush" Color="{StaticResource LpbInfoTextColor}" />
+          <SolidColorBrush x:Key="LpbOkBgBrush" Color="{StaticResource LpbOkBgColor}" />
+          <SolidColorBrush x:Key="LpbOkBorderBrush" Color="{StaticResource LpbOkBorderColor}" />
+          <SolidColorBrush x:Key="LpbOkTextBrush" Color="{StaticResource LpbOkTextColor}" />
+          <SolidColorBrush x:Key="LpbErrBgBrush" Color="{StaticResource LpbErrBgColor}" />
+          <SolidColorBrush x:Key="LpbErrBorderBrush" Color="{StaticResource LpbErrBorderColor}" />
+          <SolidColorBrush x:Key="LpbErrTextBrush" Color="{StaticResource LpbErrTextColor}" />
+          <SolidColorBrush x:Key="LpbDangerBrush" Color="{StaticResource LpbDangerColor}" />
+          <SolidColorBrush x:Key="LpbDangerHoverBrush" Color="{StaticResource LpbDangerHoverColor}" />
+          <SolidColorBrush x:Key="LpbDangerPressBrush" Color="{StaticResource LpbDangerPressColor}" />
+          <SolidColorBrush x:Key="LpbPopoverBgBrush" Color="{StaticResource LpbPopoverBgColor}" />
+          <SolidColorBrush x:Key="LpbPopoverBorderBrush" Color="{StaticResource LpbPopoverBorderColor}" />
+          <SolidColorBrush x:Key="LpbPopoverFooterBgBrush" Color="{StaticResource LpbPopoverFooterBgColor}" />
+          <SolidColorBrush x:Key="LpbTourScrimBrush" Color="{StaticResource LpbTourScrimColor}" />
+          <SolidColorBrush x:Key="LpbTourGlowBrush" Color="{StaticResource LpbTourGlowColor}" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+
+      <CornerRadius x:Key="LpbCardRadius">8</CornerRadius>
+      <CornerRadius x:Key="LpbControlRadius">5</CornerRadius>
+    </ResourceDictionary>
+  </Styles.Resources>
+
+  <!-- Window Default Font Stack & Pixel-Aligned Baselines -->
+  <Style Selector="Window">
+    <Setter Property="FontFamily" Value="{DynamicResource LpbUiFontFamily}" />
+    <Setter Property="ctrl:LpbRenderAssist.AlignBaselines" Value="True" />
+  </Style>
+
+  <!-- ClearType Subpixel Text Rendering on Opaque Desktop Surfaces -->
+  <Style Selector="Border.lpb-card">
+    <Setter Property="Background" Value="{DynamicResource LpbSurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="ctrl:LpbRenderAssist.ClearTypeSurface" Value="True" />
+  </Style>
+
+  <Style Selector="ui|FAContentDialog">
+    <Setter Property="ctrl:LpbRenderAssist.ClearTypeSurface" Value="True" />
+  </Style>
+
+  <Style Selector="ui|FASettingsExpander">
+    <Setter Property="ctrl:LpbRenderAssist.ClearTypeSurface" Value="True" />
+  </Style>
+
+  <Style Selector="FlyoutPresenter">
+    <Setter Property="ctrl:LpbRenderAssist.ClearTypeSurface" Value="True" />
+  </Style>
+
+  <Style Selector="MenuFlyoutPresenter">
+    <Setter Property="ctrl:LpbRenderAssist.ClearTypeSurface" Value="True" />
+  </Style>
+
+  <Style Selector="Border.lpb-card-subtle">
+    <Setter Property="Background" Value="{DynamicResource LpbSurfaceSubtleBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="6" />
+  </Style>
+
+  <Style Selector="Border.lpb-pill">
+    <Setter Property="Background" Value="{DynamicResource LpbControlBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbControlBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Padding" Value="8,3" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="Border.lpb-divider">
+    <Setter Property="Height" Value="1" />
+    <Setter Property="Background" Value="{DynamicResource LpbDividerBrush}" />
+  </Style>
+
+  <Style Selector="Border.lpb-vdivider">
+    <Setter Property="Width" Value="1" />
+    <Setter Property="Background" Value="{DynamicResource LpbDividerBrush}" />
+  </Style>
+
+  <!-- Semantic Badges -->
+  <Style Selector="Border.lpb-badge-accent">
+    <Setter Property="Background" Value="{DynamicResource LpbAccentSoftBrush}" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Padding" Value="6,2" />
+  </Style>
+
+  <Style Selector="Border.lpb-badge-ok">
+    <Setter Property="Background" Value="{DynamicResource LpbOkBgBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbOkBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Padding" Value="6,2" />
+  </Style>
+
+  <Style Selector="Border.lpb-badge-warn">
+    <Setter Property="Background" Value="{DynamicResource LpbWarnBgBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbWarnBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Padding" Value="8,6" />
+  </Style>
+
+  <Style Selector="Border.lpb-badge-info">
+    <Setter Property="Background" Value="{DynamicResource LpbInfoBgBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbInfoBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Padding" Value="8,6" />
+  </Style>
+
+  <!-- 5-Tier Integer Desktop Typography Ladder (Zero Fractional Sizes) -->
+  <Style Selector="TextBlock.lpb-page-title">
+    <Setter Property="FontSize" Value="20" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="LineHeight" Value="26" />
+    <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
+  </Style>
+
+  <Style Selector="TextBlock.lpb-section-title">
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="LineHeight" Value="20" />
+    <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
+  </Style>
+
+  <Style Selector="TextBlock.lpb-card-title">
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="LineHeight" Value="20" />
+    <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
+  </Style>
+
+  <Style Selector="TextBlock.lpb-body">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="LineHeight" Value="19" />
+    <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
+  </Style>
+
+  <Style Selector="TextBlock.lpb-caption">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="LineHeight" Value="17" />
+    <Setter Property="Foreground" Value="{DynamicResource LpbText2Brush}" />
+  </Style>
+
+  <Style Selector="TextBlock.lpb-muted">
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="LineHeight" Value="16" />
+    <Setter Property="Foreground" Value="{DynamicResource LpbText3Brush}" />
+  </Style>
+
+  <Style Selector="TextBlock.lpb-tabular">
+    <Setter Property="FontFeatures" Value="tnum" />
+  </Style>
+</Styles>

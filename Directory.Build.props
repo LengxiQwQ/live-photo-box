@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup>
+    <!-- Single version source shared across Core, CLI, Avalonia GUI, and packaging -->
+    <LivePhotoBoxVersion>2.2.2.0</LivePhotoBoxVersion>
+    <Version>$(LivePhotoBoxVersion)</Version>
+    <FileVersion>$(LivePhotoBoxVersion)</FileVersion>
+  </PropertyGroup>
+</Project>

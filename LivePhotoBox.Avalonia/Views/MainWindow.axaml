@@ -1,0 +1,236 @@
+<wnd:FAAppWindow xmlns="https://github.com/avaloniaui"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:wnd="using:FluentAvalonia.UI.Windowing"
+                 xmlns:chrome="using:Avalonia.Controls.Chrome"
+                 xmlns:ui="using:FluentAvalonia.UI.Controls"
+                 xmlns:ic="using:FluentIcons.Avalonia.Fluent"
+                 xmlns:loc="using:LivePhotoBox.Avalonia.Services"
+                 xmlns:ctrl="using:LivePhotoBox.Avalonia.Controls"
+                 x:Class="LivePhotoBox.Avalonia.Views.MainWindow"
+                 Title="{loc:Loc MainWindow_Title.Text}"
+                 Width="1222"
+                 Height="731"
+                 MinWidth="880"
+                 MinHeight="580"
+                 TransparencyLevelHint="Mica,AcrylicBlur,None"
+                 Background="Transparent"
+                 TransparencyBackgroundFallback="{DynamicResource LpbMicaBrush}"
+                 Foreground="{DynamicResource LpbTextBrush}"
+                 DragDrop.AllowDrop="True">
+
+  <Grid x:Name="RootGrid" RowDefinitions="36,*">
+    <!-- Official Avalonia Acrylic material layer (single persistent Material instance to avoid Avalonia 12 subscription NRE) -->
+    <ExperimentalAcrylicBorder x:Name="AcrylicBackdropLayer"
+                               Grid.Row="0"
+                               Grid.RowSpan="2"
+                               IsHitTestVisible="False"
+                               IsVisible="False">
+      <ExperimentalAcrylicBorder.Material>
+        <ExperimentalAcrylicMaterial BackgroundSource="Digger"
+                                     TintColor="#FFFFFF"
+                                     TintOpacity="1"
+                                     MaterialOpacity="0.2"
+                                     FallbackColor="#F3F5F8" />
+      </ExperimentalAcrylicBorder.Material>
+    </ExperimentalAcrylicBorder>
+
+    <!-- Custom Win11 Title Bar (140px right margin keeps native Win11 caption buttons & Snap Layouts unobstructed) -->
+    <Grid x:Name="AppTitleBar"
+          Grid.Row="0"
+          Margin="0,0,140,0"
+          Background="Transparent"
+          chrome:WindowDecorationProperties.ElementRole="TitleBar"
+          ColumnDefinitions="Auto,*">
+      <StackPanel Grid.Column="0"
+                  Orientation="Horizontal"
+                  Spacing="8"
+                  Margin="12,0,0,0"
+                  VerticalAlignment="Center"
+                  IsHitTestVisible="False">
+        <Image Source="avares://LivePhotoBox.Avalonia/Assets/Icons/AppIcon-2D-Translucence.png"
+               Width="16"
+               Height="16"
+               Stretch="Uniform" />
+        <TextBlock Text="{loc:Loc MainWindow_Title.Text}"
+                   FontSize="12"
+                   FontWeight="Normal"
+                   Foreground="{DynamicResource LpbTextBrush}"
+                   VerticalAlignment="Center" />
+      </StackPanel>
+
+      <!-- Active Edit Document Title (uses full title bar width without truncating long filenames) -->
+      <Grid x:Name="TitleBarDocumentHost"
+            Grid.Column="1"
+            Margin="8,0,16,0"
+            ColumnDefinitions="Auto,Auto,*"
+            ColumnSpacing="7"
+            VerticalAlignment="Center"
+            IsVisible="False"
+            IsHitTestVisible="False">
+        <TextBlock Grid.Column="0"
+                   Text="—"
+                   FontSize="12"
+                   Foreground="{DynamicResource LpbText3Brush}"
+                   VerticalAlignment="Center" />
+        <Ellipse x:Name="TitleBarDirtyDot"
+                 Grid.Column="1"
+                 Width="6"
+                 Height="6"
+                 Fill="{DynamicResource LpbAccentBrush}"
+                 IsVisible="False"
+                 VerticalAlignment="Center" />
+        <TextBlock x:Name="TitleBarDocumentText"
+                   Grid.Column="2"
+                   FontSize="12"
+                   FontWeight="Medium"
+                   Foreground="{DynamicResource LpbText2Brush}"
+                   TextTrimming="CharacterEllipsis"
+                   VerticalAlignment="Center" />
+      </Grid>
+    </Grid>
+
+    <!-- Main NavigationView Shell -->
+    <ui:FANavigationView x:Name="NavView"
+                         Grid.Row="1"
+                         PaneDisplayMode="Left"
+                         IsBackButtonVisible="False"
+                         IsSettingsVisible="True"
+                         OpenPaneLength="200"
+                         CompactPaneLength="48"
+                         Background="Transparent"
+                         SelectionChanged="OnNavSelectionChanged"
+                         PaneOpened="OnNavPaneOpened"
+                         PaneClosed="OnNavPaneClosed">
+      <ui:FANavigationView.Resources>
+        <SolidColorBrush x:Key="NavigationViewContentBackground" Color="Transparent" />
+        <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="Transparent" />
+        <SolidColorBrush x:Key="NavigationViewTopPaneBackground" Color="Transparent" />
+        <Thickness x:Key="NavigationViewContentMargin">0</Thickness>
+      </ui:FANavigationView.Resources>
+
+      <ui:FANavigationView.MenuItems>
+        <ui:FANavigationViewItem x:Name="NavHomeItem"
+                                 Tag="Home"
+                                 Content="{loc:Loc Nav_Home.Content}"
+                                 IsSelected="True">
+          <ui:FANavigationViewItem.IconSource>
+            <ic:SymbolIconSource Symbol="Home" />
+          </ui:FANavigationViewItem.IconSource>
+        </ui:FANavigationViewItem>
+
+        <ui:FANavigationViewItem x:Name="NavEditItem"
+                                 Tag="Edit"
+                                 Content="{loc:Loc Nav_KeyPhoto.Content}">
+          <ui:FANavigationViewItem.IconSource>
+            <ic:SymbolIconSource Symbol="Edit" />
+          </ui:FANavigationViewItem.IconSource>
+        </ui:FANavigationViewItem>
+
+        <ui:FANavigationViewItem x:Name="NavMergeItem"
+                                 Tag="Merge"
+                                 Content="{loc:Loc Nav_Merge.Content}">
+          <ui:FANavigationViewItem.IconSource>
+            <ic:SymbolIconSource Symbol="Merge" />
+          </ui:FANavigationViewItem.IconSource>
+        </ui:FANavigationViewItem>
+
+        <ui:FANavigationViewItem x:Name="NavSplitItem"
+                                 Tag="Split"
+                                 Content="{loc:Loc Nav_Split.Content}">
+          <ui:FANavigationViewItem.IconSource>
+            <ic:SymbolIconSource Symbol="Cut" />
+          </ui:FANavigationViewItem.IconSource>
+        </ui:FANavigationViewItem>
+
+        <ui:FANavigationViewItem x:Name="NavRepairItem"
+                                 Tag="Repair"
+                                 Content="{loc:Loc Nav_Repair.Content}">
+          <ui:FANavigationViewItem.IconSource>
+            <ic:SymbolIconSource Symbol="Wrench" />
+          </ui:FANavigationViewItem.IconSource>
+        </ui:FANavigationViewItem>
+
+        <ui:FANavigationViewItem x:Name="NavHistoryItem"
+                                 Tag="History"
+                                 Content="{loc:Loc Nav_History.Content}"
+                                 IsVisible="False">
+          <ui:FANavigationViewItem.IconSource>
+            <ic:SymbolIconSource Symbol="History" />
+          </ui:FANavigationViewItem.IconSource>
+        </ui:FANavigationViewItem>
+      </ui:FANavigationView.MenuItems>
+
+      <ui:FANavigationView.FooterMenuItems>
+        <ui:FANavigationViewItem x:Name="NavAboutItem"
+                                 Tag="About"
+                                 Content="{loc:Loc Nav_About.Content}">
+          <ui:FANavigationViewItem.IconSource>
+            <ic:SymbolIconSource Symbol="Info" />
+          </ui:FANavigationViewItem.IconSource>
+        </ui:FANavigationViewItem>
+      </ui:FANavigationView.FooterMenuItems>
+
+      <!-- Content Host + In-App Notification Banner -->
+      <Grid>
+        <TransitioningContentControl x:Name="PageHost"
+                                     HorizontalContentAlignment="Stretch"
+                                     VerticalContentAlignment="Stretch">
+          <TransitioningContentControl.PageTransition>
+            <ctrl:LpbEntrancePageTransition />
+          </TransitioningContentControl.PageTransition>
+        </TransitioningContentControl>
+
+        <ui:FAInfoBar x:Name="InAppNotificationBar"
+                      IsOpen="False"
+                      IsClosable="True"
+                      HorizontalAlignment="Right"
+                      VerticalAlignment="Bottom"
+                      Margin="16,16,20,16"
+                      MaxWidth="460"
+                      ZIndex="50" />
+      </Grid>
+    </ui:FANavigationView>
+
+    <!-- Global Lightbox Preview Overlay (Row 1 only so Win11 native caption buttons are never overlapped) -->
+    <ctrl:LightboxPreview x:Name="GlobalLightbox"
+                          Grid.Row="1"
+                          ZIndex="90" />
+
+    <!-- Global Drag & Drop Visual Overlay -->
+    <Border x:Name="DragDropOverlay"
+            Grid.Row="0"
+            Grid.RowSpan="2"
+            IsVisible="False"
+            Opacity="0"
+            IsHitTestVisible="False"
+            Background="{DynamicResource LpbAccentSoftBrush}"
+            BorderBrush="{DynamicResource AccentFillColorDefaultBrush}"
+            BorderThickness="2"
+            CornerRadius="8"
+            Margin="8"
+            ZIndex="100">
+      <Border.Transitions>
+        <Transitions>
+          <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
+        </Transitions>
+      </Border.Transitions>
+      <Border Classes="lpb-card"
+              Padding="24,18"
+              BoxShadow="0 8 28 0 #2E000000"
+              HorizontalAlignment="Center"
+              VerticalAlignment="Center">
+        <StackPanel Spacing="8" HorizontalAlignment="Center">
+          <ic:SymbolIcon Symbol="ArrowDownload"
+                         FontSize="32"
+                         Foreground="{DynamicResource LpbAccentBrush}"
+                         HorizontalAlignment="Center" />
+          <TextBlock x:Name="DragDropOverlayText"
+                     FontSize="14"
+                     FontWeight="SemiBold"
+                     HorizontalAlignment="Center" />
+        </StackPanel>
+      </Border>
+    </Border>
+  </Grid>
+</wnd:FAAppWindow>

@@ -1,0 +1,754 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="using:FluentAvalonia.UI.Controls"
+             xmlns:ic="using:FluentIcons.Avalonia.Fluent"
+             xmlns:loc="using:LivePhotoBox.Avalonia.Services"
+             xmlns:vm="using:LivePhotoBox.Avalonia.ViewModels"
+             x:Class="LivePhotoBox.Avalonia.Views.SettingsPage"
+             x:DataType="vm:SettingsViewModel">
+
+  <Grid RowDefinitions="Auto,*">
+    <!-- Fixed Header -->
+    <TextBlock Grid.Row="0"
+               Text="{loc:Loc SettingsPage_Title.Text}"
+               Classes="lpb-page-title"
+               Margin="28,18,28,14" />
+
+    <ScrollViewer x:Name="PageScrollViewer" Grid.Row="1" Padding="28,0,28,28">
+      <StackPanel Spacing="24" MaxWidth="1120" HorizontalAlignment="Stretch">
+
+        <!-- ══════════════════════════════════════════════════ -->
+        <!-- 1. 外观与个性化                                    -->
+        <!-- ══════════════════════════════════════════════════ -->
+        <StackPanel Spacing="4">
+          <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
+            <ic:SymbolIcon Symbol="PaintBrush" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+            <TextBlock Text="{loc:Loc SettingsPage_Appearance_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
+          </StackPanel>
+
+          <!-- Language -->
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_Language.Text}"
+                                 Description="{loc:Loc SettingsPage_Language_Desc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="LocalLanguage" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <ComboBox SelectedIndex="{Binding LanguageIndex, Mode=TwoWay}" MinWidth="210">
+                <ComboBoxItem Content="{loc:Loc SettingsPage_Language_System.Content}" />
+                <ComboBoxItem Content="English (en-US)" />
+                <ComboBoxItem Content="中文(简体) (zh-Hans)" />
+              </ComboBox>
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+
+          <!-- Theme -->
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_Theme_Header.Text}"
+                                 Description="{loc:Loc SettingsPage_Theme_Desc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="DarkTheme" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <ComboBox SelectedIndex="{Binding ElementTheme, Mode=TwoWay}" MinWidth="210">
+                <ComboBoxItem Content="{loc:Loc SettingsPage_Theme_System.Content}" />
+                <ComboBoxItem Content="{loc:Loc SettingsPage_Theme_Light.Content}" />
+                <ComboBoxItem Content="{loc:Loc SettingsPage_Theme_Dark.Content}" />
+              </ComboBox>
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+
+          <!-- Backdrop -->
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_Backdrop_Header.Text}"
+                                 Description="{loc:Loc SettingsPage_Backdrop_Desc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="Layer" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <ComboBox SelectedIndex="{Binding BackdropIndex, Mode=TwoWay}" MinWidth="210">
+                <ComboBoxItem Content="{loc:Loc SettingsPage_Backdrop_Mica.Content}" />
+                <ComboBoxItem Content="{loc:Loc SettingsPage_Backdrop_Acrylic.Content}" />
+                <ComboBoxItem Content="{loc:Loc SettingsPage_Backdrop_None.Content}" />
+              </ComboBox>
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+
+          <!-- Acrylic Tint Opacity (visible only when Acrylic) -->
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_AcrylicOpacity_Header.Text}"
+                                 Description="{loc:Loc SettingsPage_AcrylicOpacity_Desc.Text}"
+                                 IsVisible="{Binding IsAcrylicSelected}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="Sparkle" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Slider Minimum="0.0" Maximum="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True"
+                        Value="{Binding AcrylicTintOpacity, Mode=TwoWay}" Width="180" VerticalAlignment="Center" />
+                <Border Classes="lpb-pill" MinWidth="52" Height="30" Padding="8,0" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding AcrylicTintOpacityText}" Classes="lpb-tabular" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+              </StackPanel>
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+
+          <!-- Window Opacity -->
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_WindowOpacity_Header.Text}"
+                                 Description="{loc:Loc SettingsPage_WindowOpacity_Desc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="Eye" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Slider Minimum="0.1" Maximum="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True"
+                        Value="{Binding WindowOpacity, Mode=TwoWay}" Width="180" VerticalAlignment="Center" />
+                <Border Classes="lpb-pill" MinWidth="52" Height="30" Padding="8,0" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding WindowOpacityText}" Classes="lpb-tabular" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+              </StackPanel>
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+
+          <!-- Remember Window Layout + Reset -->
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_RememberLayout_Header.Text}"
+                                 Description="{loc:Loc SettingsPage_RememberLayout_Desc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="Window" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                <Button Classes="lpb-btn"
+                        Content="{loc:Loc SettingsPage_ResetLayout_Button}"
+                        Command="{Binding ResetWindowLayoutCommand}" />
+                <ToggleSwitch IsChecked="{Binding IsRememberWindowLayout, Mode=TwoWay}"
+                              OnContent="{loc:Loc Toggle_OnOff.OnContent}"
+                              OffContent="{loc:Loc Toggle_OnOff.OffContent}" />
+              </StackPanel>
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+
+          <!-- Home Banner Expander -->
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_Banner_Header.Text}"
+                                 Description="{loc:Loc SettingsPage_Banner_Desc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="Image" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Items>
+              <ui:FASettingsExpanderItem Content="{loc:Loc SettingsPage_BannerRandom_Header.Text}"
+                                         Description="{loc:Loc SettingsPage_BannerRandom_Desc.Text}">
+                <ui:FASettingsExpanderItem.Footer>
+                  <ToggleSwitch IsChecked="{Binding IsBannerRandomEnabled, Mode=TwoWay}"
+                                OnContent="{loc:Loc Toggle_OnOff.OnContent}"
+                                OffContent="{loc:Loc Toggle_OnOff.OffContent}" />
+                </ui:FASettingsExpanderItem.Footer>
+              </ui:FASettingsExpanderItem>
+
+              <ui:FASettingsExpanderItem>
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="16" Margin="0,6">
+                  <Border Grid.Column="0" CornerRadius="8" Width="280" Height="118" ClipToBounds="True"
+                          BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                    <Grid>
+                      <Image Source="{Binding CurrentBannerBitmap}" Stretch="UniformToFill" />
+                      <Button Classes="lpb-overlay-btn"
+                              HorizontalAlignment="Left" VerticalAlignment="Center"
+                              Margin="8,0"
+                              Command="{Binding PrevBannerCommand}">
+                        <ic:SymbolIcon Symbol="ChevronLeft" FontSize="13" />
+                      </Button>
+                      <Button Classes="lpb-overlay-btn"
+                              HorizontalAlignment="Right" VerticalAlignment="Center"
+                              Margin="8,0"
+                              Command="{Binding NextBannerCommand}">
+                        <ic:SymbolIcon Symbol="ChevronRight" FontSize="13" />
+                      </Button>
+                    </Grid>
+                  </Border>
+                  <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                    <TextBlock Text="{loc:Loc SettingsPage_Banner_CurrentLabel.Text}" Classes="lpb-caption" />
+                    <TextBlock Text="{Binding CurrentBannerPresetName}" FontSize="15" FontWeight="SemiBold" />
+                    <Border Classes="lpb-pill" HorizontalAlignment="Left" Padding="8,2" Margin="0,4,0,0">
+                      <TextBlock Text="{Binding CurrentBannerIndexText}"
+                                 Classes="lpb-tabular"
+                                 FontSize="12"
+                                 Foreground="{DynamicResource LpbText2Brush}" />
+                    </Border>
+                  </StackPanel>
+                </Grid>
+              </ui:FASettingsExpanderItem>
+            </ui:FASettingsExpander.Items>
+          </ui:FASettingsExpander>
+        </StackPanel>
+
+        <!-- ══════════════════════════════════════════════════ -->
+        <!-- 2. 通用与核心工作流                                -->
+        <!-- ══════════════════════════════════════════════════ -->
+        <StackPanel Spacing="4">
+          <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
+            <ic:SymbolIcon Symbol="Settings" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+            <TextBlock Text="{loc:Loc SettingsPage_General_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
+          </StackPanel>
+
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_General_RecursiveScan.Text}"
+                                 Description="{loc:Loc SettingsPage_General_RecursiveScan_Desc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="FolderOpen" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <ToggleSwitch IsChecked="{Binding IsRecursiveScanEnabled, Mode=TwoWay}"
+                            OnContent="{loc:Loc Toggle_OnOff.OnContent}"
+                            OffContent="{loc:Loc Toggle_OnOff.OffContent}" />
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_General_OutputPreserveSubfolder.Text}"
+                                 Description="{loc:Loc SettingsPage_General_OutputPreserveSubfolder_Desc.Text}"
+                                 IsVisible="{Binding IsRecursiveScanEnabled}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="FolderSwap" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <ToggleSwitch IsChecked="{Binding IsOutputPreserveSubfolderStructure, Mode=TwoWay}"
+                            OnContent="{loc:Loc Toggle_OnOff.OnContent}"
+                            OffContent="{loc:Loc Toggle_OnOff.OffContent}" />
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_General_DragDropAutoPair.Text}"
+                                 Description="{loc:Loc SettingsPage_General_DragDropAutoPair_Desc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="LinkMultiple" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <ToggleSwitch IsChecked="{Binding IsDragDropAutoPairEnabled, Mode=TwoWay}"
+                            OnContent="{loc:Loc Toggle_OnOff.OnContent}"
+                            OffContent="{loc:Loc Toggle_OnOff.OffContent}" />
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+        </StackPanel>
+
+        <!-- Video Transcode -->
+        <StackPanel Spacing="4">
+          <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
+            <ic:SymbolIcon Symbol="Video" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+            <TextBlock Text="{loc:Loc SettingsPage_Transcode_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
+          </StackPanel>
+
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_KeepVideoStabilizationEdges.Text}"
+                                 Description="{loc:Loc SettingsPage_KeepVideoStabilizationEdges_Desc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="Crop" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <ToggleSwitch IsChecked="{Binding KeepVideoStabilizationEdges, Mode=TwoWay}"
+                            OnContent="{loc:Loc Toggle_OnOff.OnContent}"
+                            OffContent="{loc:Loc Toggle_OnOff.OffContent}" />
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_Transcode_Hardware.Text}"
+                                 Description="{loc:Loc SettingsPage_Transcode_Hardware_Desc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="DeveloperBoard" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <ComboBox ItemsSource="{Binding AvailableHardware}"
+                          SelectedItem="{Binding SelectedHardware, Mode=TwoWay}"
+                          DisplayMemberBinding="{Binding Name}"
+                          MinWidth="172" />
+                <Button Classes="lpb-btn"
+                        Width="32" Height="32" MinHeight="32" Padding="0"
+                        Command="{Binding RefreshHardwareCommand}"
+                        ToolTip.Tip="{loc:Loc SettingsPage_HardwareRefresh_Button.ToolTipService.ToolTip}">
+                  <ic:SymbolIcon Symbol="ArrowClockwise" FontSize="14" />
+                </Button>
+              </StackPanel>
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_Transcode_ThreadCount.Text}"
+                                 Description="{loc:Loc SettingsPage_Transcode_ThreadCount_Desc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="FastForward" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Slider Minimum="1" Maximum="{Binding MaxThreadCount}" TickFrequency="1" IsSnapToTickEnabled="True"
+                        Value="{Binding ThreadCount, Mode=TwoWay}" Width="180" VerticalAlignment="Center" />
+                <Border Classes="lpb-pill" MinWidth="52" Height="30" Padding="8,0" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding ThreadCount}" Classes="lpb-tabular" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+              </StackPanel>
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+        </StackPanel>
+
+        <!-- Edit / Merge / Repair -->
+        <StackPanel Spacing="4">
+          <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
+            <ic:SymbolIcon Symbol="Edit" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+            <TextBlock Text="{loc:Loc SettingsPage_LivePhotoEdit_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
+          </StackPanel>
+
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_GeoLocation_Header.Text}"
+                                 Description="{loc:Loc SettingsPage_GeoLocation_Desc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="Location" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <ToggleSwitch IsChecked="{Binding IsGeoLocationEnabled, Mode=TwoWay}"
+                            OnContent="{loc:Loc Toggle_OnOff.OnContent}"
+                            OffContent="{loc:Loc Toggle_OnOff.OffContent}" />
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+        </StackPanel>
+
+        <StackPanel Spacing="4">
+          <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
+            <ic:SymbolIcon Symbol="Merge" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+            <TextBlock Text="{loc:Loc SettingsPage_Merge_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
+          </StackPanel>
+
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_Merge_ThreadCount.Text}"
+                                 Description="{loc:Loc SettingsPage_Merge_ThreadCount_Desc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="FastForward" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Slider Minimum="1" Maximum="{Binding MaxMergeThreadCount}" TickFrequency="1" IsSnapToTickEnabled="True"
+                        Value="{Binding MergeThreadCount, Mode=TwoWay}" Width="180" VerticalAlignment="Center" />
+                <Border Classes="lpb-pill" MinWidth="52" Height="30" Padding="8,0" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding MergeThreadCount}" Classes="lpb-tabular" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+              </StackPanel>
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+        </StackPanel>
+
+        <StackPanel Spacing="4">
+          <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
+            <ic:SymbolIcon Symbol="Wrench" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+            <TextBlock Text="{loc:Loc SettingsPage_Repair_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
+          </StackPanel>
+
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_AppleOnlyScanLabel.Text}"
+                                 Description="{loc:Loc SettingsPage_AppleOnlyScanDesc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="Phone" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <ToggleSwitch IsChecked="{Binding IsAppleOnlyScanEnabled, Mode=TwoWay}"
+                            OnContent="{loc:Loc Toggle_OnOff.OnContent}"
+                            OffContent="{loc:Loc Toggle_OnOff.OffContent}" />
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_Repair_HeicLabel.Text}"
+                                 Description="{loc:Loc SettingsPage_Repair_HeicDesc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="ScanCamera" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <ToggleSwitch IsChecked="{Binding IsHeicRepairEnabled, Mode=TwoWay}"
+                            OnContent="{loc:Loc Toggle_OnOff.OnContent}"
+                            OffContent="{loc:Loc Toggle_OnOff.OffContent}" />
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_Repair_LivePhotoVideoLabel.Text}"
+                                 Description="{loc:Loc SettingsPage_Repair_LivePhotoVideoDesc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="VideoClip" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <ToggleSwitch IsChecked="{Binding IsNonLivePhotoVideoRepairEnabled, Mode=TwoWay}"
+                            OnContent="{loc:Loc Toggle_OnOff.OnContent}"
+                            OffContent="{loc:Loc Toggle_OnOff.OffContent}" />
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_Repair_CopyPerfectLabel.Text}"
+                                 Description="{loc:Loc SettingsPage_Repair_CopyPerfectDesc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="ImageArrowForward" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <ToggleSwitch IsChecked="{Binding IsCopyPerfectToOutput, Mode=TwoWay}"
+                            OnContent="{loc:Loc Toggle_OnOff.OnContent}"
+                            OffContent="{loc:Loc Toggle_OnOff.OffContent}" />
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+        </StackPanel>
+
+        <!-- ══════════════════════════════════════════════════ -->
+        <!-- 3. 通知与声音 + 示例内容                           -->
+        <!-- ══════════════════════════════════════════════════ -->
+        <StackPanel Spacing="4">
+          <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
+            <ic:SymbolIcon Symbol="Alert" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+            <TextBlock Text="{loc:Loc SettingsPage_Notifications_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
+          </StackPanel>
+
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_NotificationFrequency_Label.Text}"
+                                 Description="{loc:Loc SettingsPage_NotificationFrequency_Desc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="Clock" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <ComboBox SelectedIndex="{Binding NotificationFrequencyIndex, Mode=TwoWay}" MinWidth="210">
+                <ComboBoxItem Content="{loc:Loc SettingsPage_NotifFreq_Always.Content}" />
+                <ComboBoxItem Content="{loc:Loc SettingsPage_NotifFreq_Over15.Content}" />
+                <ComboBoxItem Content="{loc:Loc SettingsPage_NotifFreq_Over30.Content}" />
+                <ComboBoxItem Content="{loc:Loc SettingsPage_NotifFreq_Over60.Content}" />
+                <ComboBoxItem Content="{loc:Loc SettingsPage_NotifFreq_Over120.Content}" />
+                <ComboBoxItem Content="{loc:Loc SettingsPage_NotifFreq_Over300.Content}" />
+                <ComboBoxItem Content="{loc:Loc SettingsPage_NotifFreq_Never.Content}" />
+              </ComboBox>
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_NotificationSound_Label.Text}"
+                                 Description="{loc:Loc SettingsPage_NotificationSound_Desc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="Speaker2" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Button Classes="lpb-btn"
+                        Width="32" Height="32" MinHeight="32" Padding="0"
+                        Command="{Binding PreviewNotificationSoundCommand}"
+                        ToolTip.Tip="{loc:Loc SettingsPage_NotifSound_Preview.ToolTipService.ToolTip}">
+                  <ic:SymbolIcon Symbol="Speaker2" FontSize="14" />
+                </Button>
+                <ComboBox SelectedIndex="{Binding NotificationSoundIndex, Mode=TwoWay}" MinWidth="172">
+                  <ComboBoxItem Content="{loc:Loc SettingsPage_NotifSound_Mail.Content}" />
+                  <ComboBoxItem Content="{loc:Loc SettingsPage_NotifSound_Default.Content}" />
+                  <ComboBoxItem Content="{loc:Loc SettingsPage_NotifSound_Reminder.Content}" />
+                  <ComboBoxItem Content="{loc:Loc SettingsPage_NotifSound_IM.Content}" />
+                  <ComboBoxItem Content="{loc:Loc SettingsPage_NotifSound_Alarm.Content}" />
+                </ComboBox>
+              </StackPanel>
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_BackgroundOnlyNotif_Label.Text}"
+                                 Description="{loc:Loc SettingsPage_BackgroundOnlyNotif_Desc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="WindowApps" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                <Button Classes="lpb-btn"
+                        Content="{loc:Loc SettingsPage_TestBanner_Button.Content}"
+                        Command="{Binding TestNotificationBannerCommand}" />
+                <ToggleSwitch IsChecked="{Binding IsBackgroundOnlyNotification, Mode=TwoWay}"
+                              OnContent="{loc:Loc Toggle_OnOff.OnContent}"
+                              OffContent="{loc:Loc Toggle_OnOff.OffContent}" />
+              </StackPanel>
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+        </StackPanel>
+
+        <!-- Sample Content -->
+        <StackPanel Spacing="4">
+          <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
+            <ic:SymbolIcon Symbol="ImageMultiple" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+            <TextBlock Text="{loc:Loc SettingsPage_SampleContent_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
+          </StackPanel>
+
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_SampleContent_CardHeader.Text}"
+                                 Description="{loc:Loc SettingsPage_SampleContent_CardDesc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="ImageMultiple" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Button Classes="lpb-btn" Command="{Binding DownloadSamplePhotosCommand}">
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <ic:SymbolIcon Symbol="ArrowDownload" FontSize="14" />
+                    <TextBlock Text="{loc:Loc SettingsPage_SampleContent_DownloadButtonText.Text}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </Button>
+                <Button Classes="lpb-btn" Command="{Binding ClearLocalSamplesCommand}">
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <ic:SymbolIcon Symbol="Delete" FontSize="14" />
+                    <TextBlock Text="{loc:Loc SettingsPage_SampleContent_ClearButtonText.Text}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </Button>
+              </StackPanel>
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+        </StackPanel>
+
+        <!-- ══════════════════════════════════════════════════ -->
+        <!-- 4. 调试与诊断工具区                                -->
+        <!-- ══════════════════════════════════════════════════ -->
+        <StackPanel Spacing="12">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <ToggleButton Grid.Column="0"
+                          Classes="lpb-toggle-btn"
+                          MinHeight="32"
+                          IsChecked="{Binding IsTestToolsVisible, Mode=TwoWay}"
+                          HorizontalAlignment="Left">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <ic:SymbolIcon Symbol="DeveloperBoard" FontSize="14" />
+                <TextBlock Text="{Binding TestToolsToggleButtonText}" VerticalAlignment="Center" />
+              </StackPanel>
+            </ToggleButton>
+
+            <Button Grid.Column="1"
+                    Classes="lpb-btn-danger"
+                    MinHeight="32"
+                    Command="{Binding RestoreDefaultSettingsCommand}">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <ic:SymbolIcon Symbol="ArrowReset" FontSize="14" />
+                <TextBlock Text="{loc:Loc SettingsPage_Restore_Button_Text.Text}" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+          </Grid>
+
+          <TextBlock Text="{Binding CrashNoticeText}"
+                     IsVisible="{Binding IsCrashNoticeVisible}"
+                     Foreground="{DynamicResource LpbErrTextBrush}"
+                     FontSize="12"
+                     TextWrapping="Wrap"
+                     HorizontalAlignment="Center" />
+
+          <StackPanel Spacing="18" IsVisible="{Binding IsTestToolsVisible}">
+            <!-- Application Logs -->
+            <StackPanel Spacing="4">
+              <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
+                <ic:SymbolIcon Symbol="DocumentText" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+                <TextBlock Text="{loc:Loc SettingsPage_Crash_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
+              </StackPanel>
+
+              <Border Classes="lpb-card" Padding="16,14">
+                <Grid ColumnDefinitions="24,*" ColumnSpacing="16">
+                  <ic:SymbolIcon Grid.Column="0" Symbol="DocumentText" FontSize="20" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,2,0,0" />
+                  <StackPanel Grid.Column="1" Spacing="10">
+                    <WrapPanel Orientation="Horizontal">
+                      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,20,4">
+                        <TextBlock Text="{loc:Loc SettingsPage_CrashCurrentTime_Label.Text}" Classes="lpb-caption" VerticalAlignment="Center" />
+                        <Button Classes="lpb-btn-text accent" Padding="2,1" MinHeight="20" Command="{Binding OpenCurrentLogCommand}">
+                          <TextBlock Text="{Binding CurrentLogFileNameText}" Classes="lpb-tabular" FontWeight="SemiBold" />
+                        </Button>
+                      </StackPanel>
+                      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,0,4">
+                        <TextBlock Text="{loc:Loc SettingsPage_CrashLastTime_Label.Text}" Classes="lpb-caption" VerticalAlignment="Center" />
+                        <Button Classes="lpb-btn-text accent" Padding="2,1" MinHeight="20" Command="{Binding OpenPreviousLogCommand}">
+                          <TextBlock Text="{Binding PreviousLogFileNameText}" Classes="lpb-tabular" FontWeight="SemiBold" />
+                        </Button>
+                      </StackPanel>
+                    </WrapPanel>
+
+                    <WrapPanel Orientation="Horizontal">
+                      <Button Classes="lpb-btn" Margin="0,0,8,6" Command="{Binding OpenCrashLogFolderCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <ic:SymbolIcon Symbol="FolderOpen" FontSize="13" />
+                          <TextBlock Text="{loc:Loc SettingsPage_CrashOpenFolder_Button_Text.Text}" VerticalAlignment="Center" />
+                        </StackPanel>
+                      </Button>
+                      <Button Classes="lpb-btn" Margin="0,0,8,6" Command="{Binding ExportCurrentLogCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <ic:SymbolIcon Symbol="Save" FontSize="13" />
+                          <TextBlock Text="{loc:Loc SettingsPage_CrashExportCurrent_Button_Text.Text}" VerticalAlignment="Center" />
+                        </StackPanel>
+                      </Button>
+                      <Button Classes="lpb-btn" Margin="0,0,8,6" Command="{Binding ExportPreviousLogCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <ic:SymbolIcon Symbol="Save" FontSize="13" />
+                          <TextBlock Text="{loc:Loc SettingsPage_CrashExportLatest_Button_Text.Text}" VerticalAlignment="Center" />
+                        </StackPanel>
+                      </Button>
+                      <Button Classes="lpb-btn" Margin="0,0,8,6" Command="{Binding ClearCrashLogsCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <ic:SymbolIcon Symbol="Delete" FontSize="13" />
+                          <TextBlock Text="{loc:Loc SettingsPage_CrashClear_Button_Text.Text}" VerticalAlignment="Center" />
+                        </StackPanel>
+                      </Button>
+                      <Button Classes="lpb-btn" Margin="0,0,0,6" Command="{Binding OpenIssueFeedbackCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <ic:SymbolIcon Symbol="Open" FontSize="13" />
+                          <TextBlock Text="{loc:Loc SettingsPage_CrashIssue_Button_Text.Text}" VerticalAlignment="Center" />
+                        </StackPanel>
+                      </Button>
+                    </WrapPanel>
+
+                    <TextBlock Text="{loc:Loc SettingsPage_CrashLogPrivacyHint.Text}" Classes="lpb-muted" TextWrapping="Wrap" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+            </StackPanel>
+
+            <!-- Debug / Experimental Tools (red warning semantics) -->
+            <StackPanel Spacing="4">
+              <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
+                <ic:SymbolIcon Symbol="Warning" FontSize="16" Foreground="{DynamicResource LpbDangerBrush}" VerticalAlignment="Center" />
+                <TextBlock Text="{loc:Loc SettingsPage_Test_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
+              </StackPanel>
+
+              <Border Classes="lpb-badge-warn" Padding="12,8" Margin="0,0,0,4">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                  <ic:SymbolIcon Grid.Column="0" Symbol="Warning" FontSize="15" Foreground="{DynamicResource LpbWarnTextBrush}" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="1"
+                             Text="{loc:Loc SettingsPage_Test_Warning.Text}"
+                             FontSize="12"
+                             LineHeight="18"
+                             Foreground="{DynamicResource LpbWarnTextBrush}"
+                             TextWrapping="Wrap"
+                             VerticalAlignment="Center" />
+                </Grid>
+              </Border>
+
+              <ui:FASettingsExpander Header="{loc:Loc SettingsPage_RestartApp_Button_Text.Text}">
+                <ui:FASettingsExpander.IconSource>
+                  <ic:SymbolIconSource Symbol="DeveloperBoard" />
+                </ui:FASettingsExpander.IconSource>
+                <ui:FASettingsExpander.Footer>
+                  <Button Classes="lpb-btn" Command="{Binding RestartAppCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <ic:SymbolIcon Symbol="ArrowClockwise" FontSize="13" />
+                      <TextBlock Text="{loc:Loc SettingsPage_RestartApp_Button_Text.Text}" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
+                </ui:FASettingsExpander.Footer>
+              </ui:FASettingsExpander>
+
+              <!-- GitHub API Token -->
+              <Border Classes="lpb-card" Padding="16,14" IsVisible="{Binding IsGitHubTokenSectionVisible}">
+                <Grid ColumnDefinitions="24,*,Auto" ColumnSpacing="16">
+                  <ic:SymbolIcon Grid.Column="0" Symbol="LockClosed" FontSize="20" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                    <TextBlock Text="{loc:Loc SettingsPage_Debug_GitHubTokenHeader.Text}" FontSize="14" />
+                    <TextBlock Text="{loc:Loc SettingsPage_Debug_GitHubTokenDesc.Text}" Classes="lpb-caption" TextWrapping="Wrap" />
+                    <Button Classes="lpb-btn-text accent" Padding="0" MinHeight="20" HorizontalAlignment="Left" Command="{Binding OpenGitHubTokenGuideCommand}">
+                      <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <TextBlock Text="{loc:Loc SettingsPage_Debug_GitHubTokenGuideLink.Text}" FontSize="12" VerticalAlignment="Center" />
+                        <ic:SymbolIcon Symbol="Open" FontSize="11" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Button>
+                  </StackPanel>
+
+                  <StackPanel Grid.Column="2" Spacing="6" MinWidth="240" MaxWidth="290" Width="280" VerticalAlignment="Center">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                      <TextBox Grid.Column="0"
+                               Height="32"
+                               VerticalContentAlignment="Center"
+                               PasswordChar="•"
+                               Text="{Binding GitHubTokenInput, Mode=TwoWay}"
+                               PlaceholderText="{loc:Loc SettingsPage_Debug_GitHubTokenBox_Placeholder}" />
+                      <Button Grid.Column="1" Classes="lpb-btn"
+                              Height="32" MinHeight="32"
+                              Content="{loc:Loc SettingsPage_Debug_GitHubTokenSaveBtn.Content}"
+                              Command="{Binding SaveGitHubTokenCommand}" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Grid.Column="0" Text="{Binding GitHubTokenStatusText}" Classes="lpb-muted" VerticalAlignment="Center" TextWrapping="Wrap" />
+                      <Button Grid.Column="1" Classes="lpb-btn-text" Padding="4,1" MinHeight="20"
+                              IsVisible="{Binding HasGitHubToken}"
+                              Content="{loc:Loc SettingsPage_Debug_GitHubTokenClearBtn.Content}"
+                              Command="{Binding ClearGitHubTokenCommand}" />
+                    </Grid>
+                  </StackPanel>
+                </Grid>
+              </Border>
+
+              <!-- Show Photo History Page -->
+              <ui:FASettingsExpander Header="{loc:Loc SettingsPage_Debug_PhotoHistoryHeader.Text}"
+                                     Description="{loc:Loc SettingsPage_Debug_PhotoHistoryDesc.Text}">
+                <ui:FASettingsExpander.IconSource>
+                  <ic:SymbolIconSource Symbol="History" />
+                </ui:FASettingsExpander.IconSource>
+                <ui:FASettingsExpander.Footer>
+                  <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <Button Classes="lpb-btn"
+                            IsVisible="{Binding IsOpenHistoryShortcutVisible}"
+                            Command="{Binding OpenHistoryPageCommand}">
+                      <TextBlock Text="{loc:Loc SettingsPage_Debug_OpenHistoryBtn.Text}" />
+                    </Button>
+                    <ToggleSwitch Classes="lpb-danger-toggle"
+                                  IsChecked="{Binding IsHistoryPageVisible, Mode=TwoWay}"
+                                  OnContent="{loc:Loc Toggle_EnabledDisabled.OnContent}"
+                                  OffContent="{loc:Loc Toggle_EnabledDisabled.OffContent}" />
+                  </StackPanel>
+                </ui:FASettingsExpander.Footer>
+              </ui:FASettingsExpander>
+
+              <!-- Detailed Operation History -->
+              <ui:FASettingsExpander Header="{loc:Loc SettingsPage_Debug_WriteHistoryHeader.Text}"
+                                     Description="{loc:Loc SettingsPage_Debug_WriteHistoryDesc.Text}">
+                <ui:FASettingsExpander.IconSource>
+                  <ic:SymbolIconSource Symbol="Document" />
+                </ui:FASettingsExpander.IconSource>
+                <ui:FASettingsExpander.Footer>
+                  <ToggleSwitch Classes="lpb-danger-toggle"
+                                IsChecked="{Binding IsDetailedHistoryEnabled, Mode=TwoWay}"
+                                OnContent="{loc:Loc Toggle_EnabledDisabled.OnContent}"
+                                OffContent="{loc:Loc Toggle_EnabledDisabled.OffContent}" />
+                </ui:FASettingsExpander.Footer>
+              </ui:FASettingsExpander>
+
+              <!-- Repair Scan Load Thumbnail -->
+              <ui:FASettingsExpander Header="{loc:Loc SettingsPage_ScanThumbnailToggleLabel.Text}"
+                                     Description="{loc:Loc SettingsPage_ScanThumbnailToggleDesc.Text}">
+                <ui:FASettingsExpander.IconSource>
+                  <ic:SymbolIconSource Symbol="FolderSearch" />
+                </ui:FASettingsExpander.IconSource>
+                <ui:FASettingsExpander.Footer>
+                  <ToggleSwitch Classes="lpb-danger-toggle"
+                                IsChecked="{Binding IsRepairScanLoadThumbnail, Mode=TwoWay}"
+                                OnContent="{loc:Loc Toggle_EnabledDisabled.OnContent}"
+                                OffContent="{loc:Loc Toggle_EnabledDisabled.OffContent}" />
+                </ui:FASettingsExpander.Footer>
+              </ui:FASettingsExpander>
+
+              <!-- HEIC Concurrency -->
+              <ui:FASettingsExpander Header="{loc:Loc SettingsPage_HeicConcurrencyLabel.Text}"
+                                     Description="{loc:Loc SettingsPage_HeicConcurrencyDesc.Text}">
+                <ui:FASettingsExpander.IconSource>
+                  <ic:SymbolIconSource Symbol="Wrench" />
+                </ui:FASettingsExpander.IconSource>
+                <ui:FASettingsExpander.Footer>
+                  <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <Slider Minimum="1" Maximum="{Binding MaxHeicConcurrency}" TickFrequency="1" IsSnapToTickEnabled="True"
+                            Value="{Binding HeicConcurrency, Mode=TwoWay}" Width="180" VerticalAlignment="Center">
+                      <Slider.Resources>
+                        <SolidColorBrush x:Key="SliderTrackValueFill" Color="#D32F2F" />
+                        <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="#EF5350" />
+                        <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="#C62828" />
+                        <SolidColorBrush x:Key="SliderThumbBackground" Color="#D32F2F" />
+                        <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="#EF5350" />
+                        <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="#C62828" />
+                      </Slider.Resources>
+                    </Slider>
+                    <Border Classes="lpb-pill" MinWidth="52" Height="30" Padding="8,0" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding HeicConcurrency}" Classes="lpb-tabular" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                  </StackPanel>
+                </ui:FASettingsExpander.Footer>
+              </ui:FASettingsExpander>
+
+              <!-- Experimental Merge Dual File -->
+              <ui:FASettingsExpander Header="{loc:Loc SettingsPage_Debug_EnableMergeDualFileHeader.Text}"
+                                     Description="{loc:Loc SettingsPage_Debug_EnableMergeDualFileDesc.Text}">
+                <ui:FASettingsExpander.IconSource>
+                  <ic:SymbolIconSource Symbol="Beaker" />
+                </ui:FASettingsExpander.IconSource>
+                <ui:FASettingsExpander.Footer>
+                  <ToggleSwitch Classes="lpb-danger-toggle"
+                                IsChecked="{Binding IsExperimentalMergeDualFileEnabled, Mode=TwoWay}"
+                                OnContent="{loc:Loc Toggle_EnabledDisabled.OnContent}"
+                                OffContent="{loc:Loc Toggle_EnabledDisabled.OffContent}" />
+                </ui:FASettingsExpander.Footer>
+              </ui:FASettingsExpander>
+            </StackPanel>
+          </StackPanel>
+        </StackPanel>
+
+        <!-- Footer -->
+        <TextBlock Text="{loc:Loc SettingsPage_Footer.Text}"
+                   Classes="lpb-muted"
+                   HorizontalAlignment="Center"
+                   Margin="0,8,0,12" />
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

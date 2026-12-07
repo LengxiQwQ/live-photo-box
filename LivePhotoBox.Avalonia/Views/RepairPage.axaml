@@ -1,0 +1,578 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ic="using:FluentIcons.Avalonia.Fluent"
+             xmlns:loc="using:LivePhotoBox.Avalonia.Services"
+             xmlns:controls="using:LivePhotoBox.Avalonia.Controls"
+             xmlns:batch="using:LivePhotoBox.Avalonia.Controls.Batch"
+             xmlns:models="using:LivePhotoBox.Avalonia.Models"
+             xmlns:vm="using:LivePhotoBox.Avalonia.ViewModels"
+             x:Class="LivePhotoBox.Avalonia.Views.RepairPage"
+             x:DataType="vm:RepairViewModel"
+             Background="Transparent">
+
+  <Grid RowDefinitions="Auto,Auto,*,Auto"
+        Margin="12,8,12,10"
+        RowSpacing="8">
+
+    <!-- ═══════════ Row 0: Unified Top Command Bar (aligned with SplitPage & MergePage) ═══════════ -->
+    <Border Grid.Row="0" Classes="lpb-card" Padding="12,9">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+        <!-- Left Title & Subtitle -->
+        <Grid Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="12" VerticalAlignment="Center">
+          <Border Grid.Column="0"
+                  Width="32" Height="32"
+                  CornerRadius="6"
+                  Background="{DynamicResource LpbAccentSoftBrush}"
+                  VerticalAlignment="Center">
+            <ic:SymbolIcon Symbol="Wrench"
+                           FontSize="16"
+                           Foreground="{DynamicResource LpbAccentBrush}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center" />
+          </Border>
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+            <TextBlock Text="{loc:Loc Nav_Repair.Content}"
+                       FontSize="15"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource LpbTextBrush}"
+                       TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{loc:Loc AboutPage_FeatureRepairDesc.Text}"
+                       FontSize="11"
+                       Foreground="{DynamicResource LpbText2Brush}"
+                       TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+        </Grid>
+
+        <!-- Right Controls: Dir Toggle + Help/Settings + Scan + Secondary + Primary Start -->
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <ToggleButton x:Name="DirPanelToggle"
+                        Classes="lpb-toggle-btn"
+                        Height="32" MinHeight="32"
+                        Padding="10,0"
+                        IsChecked="{Binding IsDirectoryPanelOpen, Mode=TwoWay}">
+            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+              <ic:SymbolIcon Symbol="Folder" FontSize="13" />
+              <TextBlock x:Name="DirPanelToggleText" Text="{loc:Loc ScanDiagnostic_Collapse}" FontSize="12" VerticalAlignment="Center" />
+              <ic:SymbolIcon x:Name="DirPanelToggleIcon" Symbol="ChevronUp" FontSize="11" />
+            </StackPanel>
+          </ToggleButton>
+
+          <Button x:Name="HelpButton"
+                  Classes="lpb-btn-ghost"
+                  Width="32" Height="32" Padding="0"
+                  Click="OnHelpClicked"
+                  ToolTip.Tip="{loc:Loc RepairPage_HelpBtn.ToolTipService.ToolTip}">
+            <ic:SymbolIcon Symbol="QuestionCircle" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" />
+          </Button>
+
+          <Button x:Name="SettingsButton"
+                  Classes="lpb-btn-ghost"
+                  Width="32" Height="32" Padding="0"
+                  Click="OnGoToSettingsClicked"
+                  ToolTip.Tip="{loc:Loc RepairPage_SettingsBtn.ToolTipService.ToolTip}">
+            <ic:SymbolIcon Symbol="Settings" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" />
+          </Button>
+
+          <Border Classes="lpb-vdivider" Height="20" VerticalAlignment="Center" />
+
+          <Button x:Name="ScanButton"
+                  Classes="lpb-btn-accent"
+                  Classes.lpb-btn-danger="{Binding IsScanning}"
+                  Height="32" MinHeight="32" Padding="12,0"
+                  Command="{Binding ScanDirectoryCommand}"
+                  IsEnabled="{Binding IsNotProcessing}"
+                  Content="{Binding ScanButtonText}" />
+
+          <Button Classes="lpb-btn"
+                  Height="32" MinWidth="92" Padding="12,0"
+                  Command="{Binding ToggleSecondaryActionCommand}"
+                  IsEnabled="{Binding IsNotScanning}">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <ic:SymbolIcon Symbol="{Binding SecondaryBtnSymbol}" FontSize="14" Foreground="{DynamicResource LpbText2Brush}" />
+              <TextBlock Text="{Binding SecondaryBtnText}" FontSize="12" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+
+          <Button x:Name="StartRepairButton"
+                  Classes="lpb-btn-accent"
+                  Classes.lpb-btn-danger="{Binding IsProcessing}"
+                  Height="32" MinWidth="106" Padding="14,0"
+                  Command="{Binding ToggleProcessCommand}"
+                  IsEnabled="{Binding IsProcessingAllowed}">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <ic:SymbolIcon Symbol="{Binding ActionBtnSymbol}" FontSize="14" />
+              <TextBlock Text="{Binding ActionBtnText}" FontSize="12" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- ═══════════ Row 1: Compact Collapsible Directory & Output Mode Strip ═══════════ -->
+    <Border Grid.Row="1"
+            Classes="lpb-card"
+            Padding="12,8"
+            IsVisible="{Binding IsDirectoryPanelOpen}">
+      <Grid RowDefinitions="Auto,Auto"
+            ColumnDefinitions="Auto,*,Auto,Auto,Auto"
+            ColumnSpacing="6"
+            RowSpacing="6">
+        <!-- Row 0: Input Directory + Output Mode Switch -->
+        <TextBlock Grid.Row="0" Grid.Column="0"
+                   Text="{loc:Loc RepairPage_InputLabel.Text}"
+                   IsVisible="{Binding IsOutputToDirectory}"
+                   FontSize="12" FontWeight="SemiBold"
+                   Foreground="{DynamicResource LpbText2Brush}"
+                   VerticalAlignment="Center" />
+        <TextBlock Grid.Row="0" Grid.Column="0"
+                   Text="{loc:Loc RepairPage_InputOutputLabel.Text}"
+                   IsVisible="{Binding IsInPlaceMode}"
+                   FontSize="12" FontWeight="SemiBold"
+                   Foreground="{DynamicResource LpbText2Brush}"
+                   VerticalAlignment="Center" />
+
+        <TextBox Grid.Row="0" Grid.Column="1"
+                 Text="{Binding InputDirectory, Mode=TwoWay}"
+                 IsEnabled="{Binding CanChangeInputDirectory}"
+                 PlaceholderText="{loc:Loc RepairPage_InputBox.PlaceholderText}"
+                 FontSize="12" MinHeight="28" Height="28"
+                 Padding="8,3" VerticalContentAlignment="Center" />
+
+        <Button Grid.Row="0" Grid.Column="2"
+                Classes="lpb-btn"
+                Height="28" MinHeight="28" Padding="10,0"
+                Command="{Binding PickInputDirectoryCommand}"
+                IsEnabled="{Binding CanChangeInputDirectory}"
+                Content="{loc:Loc RepairPage_BrowseBtn1.Content}" />
+
+        <Button Grid.Row="0" Grid.Column="3"
+                Classes="lpb-btn"
+                Height="28" MinHeight="28" Padding="10,0"
+                Command="{Binding OpenRepairInputFolderCommand}"
+                IsVisible="{Binding IsOutputToDirectory}"
+                Content="{loc:Loc RepairPage_OpenInputBtn.Content}" />
+        <Button Grid.Row="0" Grid.Column="3"
+                Classes="lpb-btn"
+                Height="28" MinHeight="28" Padding="10,0"
+                Command="{Binding OpenRepairInputFolderCommand}"
+                IsVisible="{Binding IsInPlaceMode}"
+                Content="{loc:Loc RepairPage_OpenInputOutputBtn.Content}" />
+
+        <StackPanel Grid.Row="0" Grid.Column="4" Orientation="Horizontal" Spacing="6" Margin="6,0,0,0" VerticalAlignment="Center">
+          <TextBlock Text="{loc:Loc RepairPage_OutputModeLabel.Text}" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+          <ToggleSwitch IsChecked="{Binding IsOutputToDirectory, Mode=TwoWay}"
+                        IsEnabled="{Binding IsNotProcessing}"
+                        OnContent="{loc:Loc RepairPage_OutputSwitch.OnContent}"
+                        OffContent="{loc:Loc RepairPage_OutputSwitch.OffContent}"
+                        FontSize="12"
+                        MinWidth="0"
+                        VerticalAlignment="Center" />
+        </StackPanel>
+
+        <!-- Row 1: Output Directory (only when IsOutputToDirectory == true) -->
+        <TextBlock Grid.Row="1" Grid.Column="0"
+                   Text="{loc:Loc RepairPage_OutputLabel.Text}"
+                   IsVisible="{Binding IsOutputToDirectory}"
+                   FontSize="12" FontWeight="SemiBold"
+                   Foreground="{DynamicResource LpbText2Brush}"
+                   VerticalAlignment="Center" />
+
+        <TextBox Grid.Row="1" Grid.Column="1"
+                 Text="{Binding OutputDirectory, Mode=TwoWay}"
+                 IsEnabled="{Binding CanEditOutputConfiguration}"
+                 IsVisible="{Binding IsOutputToDirectory}"
+                 PlaceholderText="{loc:Loc RepairPage_OutputBox.PlaceholderText}"
+                 FontSize="12" MinHeight="28" Height="28"
+                 Padding="8,3" VerticalContentAlignment="Center" />
+
+        <Button Grid.Row="1" Grid.Column="2"
+                Classes="lpb-btn"
+                Height="28" MinHeight="28" Padding="10,0"
+                Command="{Binding PickOutputDirectoryCommand}"
+                IsEnabled="{Binding CanEditOutputConfiguration}"
+                IsVisible="{Binding IsOutputToDirectory}"
+                Content="{loc:Loc RepairPage_BrowseBtn2.Content}" />
+
+        <Button Grid.Row="1" Grid.Column="3"
+                Classes="lpb-btn"
+                Height="28" MinHeight="28" Padding="10,0"
+                Command="{Binding OpenRepairOutputFolderCommand}"
+                IsVisible="{Binding IsOutputToDirectory}"
+                Content="{loc:Loc RepairPage_OpenOutputBtn.Content}" />
+      </Grid>
+    </Border>
+
+    <!-- ═══════════ Row 2: Repair Queue Surface (with Integrated Stats & Filter Toolbar) ═══════════ -->
+    <Border x:Name="RepairQueueSurface"
+            Grid.Row="2"
+            Classes="lpb-card"
+            DragDrop.AllowDrop="True">
+      <Grid>
+        <Grid RowDefinitions="Auto,Auto,*">
+          <!-- Row 0: Queue Toolbar (Inline Diagnostic Counters + Filter) -->
+          <Border Grid.Row="0"
+                  BorderBrush="{DynamicResource LpbDividerBrush}"
+                  BorderThickness="0,0,0,1"
+                  Padding="14,7">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+              <!-- Compact Single-Line Diagnostic Summary -->
+              <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="3" Margin="0,0,14,0" VerticalAlignment="Center">
+                  <TextBlock Text="{loc:Loc RepairPage_StatTotalPhotos.Text}" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" />
+                  <TextBlock Classes="lpb-tabular" Text="{Binding TotalPhotosCount}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbTextBrush}" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="3" Margin="0,0,14,0" VerticalAlignment="Center">
+                  <TextBlock Text="{loc:Loc RepairPage_StatPaired.Text}" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" />
+                  <TextBlock Classes="lpb-tabular" Text="{Binding TotalPairsCount}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbTextBrush}" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="3" Margin="0,0,14,0" VerticalAlignment="Center">
+                  <TextBlock Text="{loc:Loc RepairPage_StatThumbCorrect.Text}" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" />
+                  <TextBlock Classes="lpb-tabular" Text="{Binding ThumbCorrectCount}" FontSize="12" FontWeight="SemiBold" Foreground="#10B981" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="3" Margin="0,0,14,0" VerticalAlignment="Center">
+                  <TextBlock Text="{loc:Loc RepairPage_StatThumbError.Text}" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" />
+                  <TextBlock Classes="lpb-tabular" Text="{Binding ThumbErrorCount}" FontSize="12" FontWeight="SemiBold" Foreground="#D97706" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="3" Margin="0,0,14,0" VerticalAlignment="Center">
+                  <TextBlock Text="{loc:Loc RepairPage_StatStandaloneImg.Text}" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" />
+                  <TextBlock Classes="lpb-tabular" Text="{Binding StandaloneImagesCount}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                  <TextBlock Text="{loc:Loc RepairPage_StatStandaloneVid.Text}" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" />
+                  <TextBlock Classes="lpb-tabular" Text="{Binding StandaloneVideosCount}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" />
+                </StackPanel>
+              </WrapPanel>
+
+              <!-- Filter Controls -->
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" IsVisible="{Binding ShowFilterBar}">
+                <Button Classes="lpb-btn"
+                        Height="28" MinHeight="28" Padding="9,0"
+                        IsEnabled="{Binding IsFilterEnabled}">
+                  <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                    <ic:SymbolIcon Symbol="Filter" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" />
+                    <TextBlock Text="{Binding CombinedFilterText}" FontSize="12" VerticalAlignment="Center" />
+                    <ic:SymbolIcon Symbol="ChevronDown" FontSize="10" Foreground="{DynamicResource LpbText3Brush}" />
+                  </StackPanel>
+                  <Button.Flyout>
+                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                      <MenuItem Header="{loc:Loc RepairPage_FilterHeaderType}" IsEnabled="False" />
+                      <MenuItem Header="{loc:Loc RepairPage_FilterAll}" Command="{Binding SetTypeFilterCommand}" CommandParameter="0" />
+                      <MenuItem Header="{loc:Loc RepairPage_FilterPairs}" Command="{Binding SetTypeFilterCommand}" CommandParameter="1" />
+                      <MenuItem Header="{loc:Loc RepairPage_FilterStandaloneImg}" Command="{Binding SetTypeFilterCommand}" CommandParameter="2" />
+                      <MenuItem Header="{loc:Loc RepairPage_FilterStandaloneVid}" Command="{Binding SetTypeFilterCommand}" CommandParameter="3" />
+                      <Separator />
+                      <MenuItem Header="{loc:Loc RepairPage_FilterHeaderStatus}" IsEnabled="False" />
+                      <MenuItem Header="{loc:Loc RepairPage_FilterStatusAll}" Command="{Binding SetStatusFilterCommand}" CommandParameter="0" />
+                      <MenuItem Header="{loc:Loc RepairPage_FilterStatusRepair}" Command="{Binding SetStatusFilterCommand}" CommandParameter="1" />
+                      <MenuItem Header="{loc:Loc RepairPage_FilterStatusPerfect}" Command="{Binding SetStatusFilterCommand}" CommandParameter="2" />
+                      <MenuItem Header="{loc:Loc Queue_Filter_Issues.Text}" Command="{Binding SetStatusFilterCommand}" CommandParameter="3" />
+                    </MenuFlyout>
+                  </Button.Flyout>
+                </Button>
+
+                <Button Classes="lpb-btn"
+                        Width="28" Height="28" MinHeight="28" Padding="0"
+                        Command="{Binding ResetFilterCommand}"
+                        IsEnabled="{Binding IsFilterEnabled}"
+                        ToolTip.Tip="{loc:Loc RepairPage_ResetFilterBtn.ToolTipService.ToolTip}">
+                  <ic:SymbolIcon Symbol="ArrowCounterclockwise" FontSize="13" Foreground="{DynamicResource LpbText2Brush}" />
+                </Button>
+              </StackPanel>
+            </Grid>
+          </Border>
+
+          <!-- Row 1: Fixed Column Headers -->
+          <Border Grid.Row="1"
+                  Background="{DynamicResource LpbSurfaceSubtleBrush}"
+                  BorderBrush="{DynamicResource LpbDividerBrush}"
+                  BorderThickness="0,0,0,1"
+                  Padding="18,6,22,6">
+            <Grid ColumnDefinitions="36,54,2.1*,1.4*,0.95*,62" ColumnSpacing="8">
+              <TextBlock Grid.Column="0" Text="{loc:Loc RepairPage_ColSeq.Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Text="{loc:Loc RepairPage_ColFile.Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="3" Text="{loc:Loc RepairPage_ColIssue.Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="4" Text="{loc:Loc RepairPage_ColStatus.Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="5" Text="{loc:Loc RepairPage_ColActions.Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+
+          <!-- Row 2: Virtualized ListBox -->
+          <ListBox x:Name="RepairListBox"
+                   Grid.Row="2"
+                   Classes="lpb-task-list"
+                   ItemsSource="{Binding FilteredTasks}"
+                   IsVisible="{Binding !IsQueueEmpty}"
+                   Padding="10,6,14,6"
+                   SelectionMode="Single"
+                   ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemsPanel>
+              <ItemsPanelTemplate>
+                <VirtualizingStackPanel />
+              </ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="models:RepairTaskItem">
+                <Border Padding="8,7"
+                        CornerRadius="6"
+                        Background="Transparent">
+                  <Grid ColumnDefinitions="36,54,2.1*,1.4*,0.95*,62"
+                        RowDefinitions="Auto,Auto,Auto"
+                        ColumnSpacing="8">
+
+                    <!-- Shared Thumbnail spanning paired rows (48x48 backed by Phase 2 BitmapLease) -->
+                    <Button Grid.Row="0" Grid.RowSpan="3" Grid.Column="1"
+                            Classes="lpb-cell-btn"
+                            Width="48" Height="48" MinHeight="48"
+                            Padding="0" CornerRadius="6"
+                            HorizontalAlignment="Left" VerticalAlignment="Center"
+                            Tag="{Binding}"
+                            Click="OnPreviewTaskClicked"
+                            ToolTip.Tip="{loc:Loc RepairPage_Menu_Preview.Text}">
+                      <Border Width="48" Height="48" CornerRadius="6" ClipToBounds="True"
+                              BorderBrush="{DynamicResource LpbBorderBrush}"
+                              BorderThickness="1">
+                        <Grid>
+                          <controls:LiveMediaPreview MediaPath="{Binding PreviewMediaPath}"
+                                                     VideoPath="{Binding PreviewVideoPath}"
+                                                     IsLivePhoto="{Binding IsConfirmedLivePhoto}"
+                                                     BucketPx="128"
+                                                     ShowLiveBadge="False"
+                                                     PlayOnHover="False" />
+                          <Border HorizontalAlignment="Right"
+                                  VerticalAlignment="Bottom"
+                                  Margin="2"
+                                  Padding="3,0"
+                                  CornerRadius="3"
+                                  Background="#B0101218"
+                                  IsVisible="{Binding IsConfirmedLivePhoto}"
+                                  IsHitTestVisible="False">
+                            <TextBlock Text="LIVE"
+                                       FontSize="8"
+                                       FontWeight="Bold"
+                                       Foreground="#F5F7FA" />
+                          </Border>
+                        </Grid>
+                      </Border>
+                    </Button>
+
+                    <!-- ── Row 0: File 1 ── -->
+                    <TextBlock Grid.Row="0" Grid.Column="0"
+                               Classes="lpb-tabular"
+                               Text="{Binding File1Index}"
+                               FontSize="12" FontWeight="SemiBold"
+                               Foreground="{DynamicResource LpbText2Brush}"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center" />
+
+                    <Button Grid.Row="0" Grid.Column="2"
+                            Classes="lpb-cell-btn"
+                            Padding="4,3" MinHeight="28"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                            VerticalAlignment="Center"
+                            Tag="{Binding File1Path}"
+                            Click="OnRevealPathClicked"
+                            ToolTip.Tip="{Binding File1Path}">
+                      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                        <ic:SymbolIcon Grid.Column="0" Symbol="{Binding File1Symbol}" FontSize="14" Foreground="{Binding File1IconBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" controls:AdaptiveFileName.FileName="{Binding File1Name}" FontSize="12" Foreground="{DynamicResource LpbTextBrush}" VerticalAlignment="Center" />
+                      </Grid>
+                    </Button>
+
+                    <Button Grid.Row="0" Grid.Column="3"
+                            Classes="lpb-cell-btn"
+                            Padding="4,3" MinHeight="28"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                            VerticalAlignment="Center"
+                            Tag="{Binding}"
+                            Click="OnFile1DetailClicked">
+                      <TextBlock Text="{Binding File1IssueDescription}"
+                                 FontSize="12"
+                                 Foreground="{DynamicResource LpbTextBrush}"
+                                 TextWrapping="Wrap"
+                                 VerticalAlignment="Center" />
+                    </Button>
+
+                    <Button Grid.Row="0" Grid.Column="4"
+                            Classes="lpb-cell-btn"
+                            Padding="4,3" MinHeight="28"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                            VerticalAlignment="Center"
+                            Tag="{Binding}"
+                            Click="OnFile1DetailClicked">
+                      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                        <Border Grid.Column="0" Width="8" Height="8" CornerRadius="4" Background="{Binding File1StatusBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{Binding File1DisplayStatusText}" Foreground="{Binding File1StatusBrush}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                      </Grid>
+                    </Button>
+
+                    <StackPanel Grid.Row="0" Grid.Column="5" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                      <Button Classes="lpb-btn-ghost" Width="28" Height="28" MinHeight="28" Padding="0" Tag="{Binding File1Path}" Click="OnRevealPathClicked" ToolTip.Tip="{loc:Loc RepairPage_Menu_ShowInFolder.Text}">
+                        <ic:SymbolIcon Symbol="FolderOpen" FontSize="13" Foreground="{DynamicResource LpbText2Brush}" />
+                      </Button>
+                      <Button Classes="lpb-btn-ghost" Width="28" Height="28" MinHeight="28" Padding="0" Tag="{Binding}" ToolTip.Tip="{loc:Loc Batch_MoreActions.ToolTip}">
+                        <ic:SymbolIcon Symbol="MoreHorizontal" FontSize="14" Foreground="{DynamicResource LpbText2Brush}" />
+                        <Button.Flyout>
+                          <MenuFlyout Placement="BottomEdgeAlignedRight">
+                            <MenuItem Header="{loc:Loc RepairPage_Menu_OpenOutput.Text}" Tag="{Binding}" Click="OnFile1OpenOutputClicked" />
+                            <MenuItem Header="{loc:Loc RepairPage_Menu_ShowInFolder.Text}" Tag="{Binding}" Click="OnFile1RevealSourceClicked" />
+                            <MenuItem Header="{loc:Loc RepairPage_Menu_Preview.Text}" Tag="{Binding}" Click="OnPreviewTaskClicked" />
+                            <Separator />
+                            <MenuItem Header="{loc:Loc RepairPage_Menu_Delete.Text}" Tag="{Binding}" Click="OnFile1DeleteSlotClicked" />
+                          </MenuFlyout>
+                        </Button.Flyout>
+                      </Button>
+                    </StackPanel>
+
+                    <!-- ── Row 1: Paired Divider ── -->
+                    <Border Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="4"
+                            IsVisible="{Binding IsPaired}"
+                            Height="1"
+                            Margin="0,6,0,6"
+                            Background="{DynamicResource LpbDividerBrush}" />
+
+                    <!-- ── Row 2: File 2 (Paired Video Only) ── -->
+                    <TextBlock Grid.Row="2" Grid.Column="0"
+                               IsVisible="{Binding IsPaired}"
+                               Classes="lpb-tabular"
+                               Text="{Binding File2Index}"
+                               FontSize="12" FontWeight="SemiBold"
+                               Foreground="{DynamicResource LpbText2Brush}"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center" />
+
+                    <Button Grid.Row="2" Grid.Column="2"
+                            IsVisible="{Binding IsPaired}"
+                            Classes="lpb-cell-btn"
+                            Padding="4,3" MinHeight="28"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                            VerticalAlignment="Center"
+                            Tag="{Binding File2Path}"
+                            Click="OnRevealPathClicked"
+                            ToolTip.Tip="{Binding File2Path}">
+                      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                        <ic:SymbolIcon Grid.Column="0" Symbol="{Binding File2Symbol}" FontSize="14" Foreground="{Binding File2IconBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" controls:AdaptiveFileName.FileName="{Binding File2Name}" FontSize="12" Foreground="{DynamicResource LpbTextBrush}" VerticalAlignment="Center" />
+                      </Grid>
+                    </Button>
+
+                    <Button Grid.Row="2" Grid.Column="3"
+                            IsVisible="{Binding IsPaired}"
+                            Classes="lpb-cell-btn"
+                            Padding="4,3" MinHeight="28"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                            VerticalAlignment="Center"
+                            Tag="{Binding}"
+                            Click="OnFile2DetailClicked">
+                      <TextBlock Text="{Binding File2IssueDescription}"
+                                 FontSize="12"
+                                 Foreground="{DynamicResource LpbTextBrush}"
+                                 TextWrapping="Wrap"
+                                 VerticalAlignment="Center" />
+                    </Button>
+
+                    <Button Grid.Row="2" Grid.Column="4"
+                            IsVisible="{Binding IsPaired}"
+                            Classes="lpb-cell-btn"
+                            Padding="4,3" MinHeight="28"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                            VerticalAlignment="Center"
+                            Tag="{Binding}"
+                            Click="OnFile2DetailClicked">
+                      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                        <Border Grid.Column="0" Width="8" Height="8" CornerRadius="4" Background="{Binding File2StatusBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{Binding File2DisplayStatusText}" Foreground="{Binding File2StatusBrush}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                      </Grid>
+                    </Button>
+
+                    <StackPanel Grid.Row="2" Grid.Column="5"
+                                IsVisible="{Binding IsPaired}"
+                                Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                      <Button Classes="lpb-btn-ghost" Width="28" Height="28" MinHeight="28" Padding="0" Tag="{Binding File2Path}" Click="OnRevealPathClicked" ToolTip.Tip="{loc:Loc RepairPage_Menu_ShowInFolder.Text}">
+                        <ic:SymbolIcon Symbol="FolderOpen" FontSize="13" Foreground="{DynamicResource LpbText2Brush}" />
+                      </Button>
+                      <Button Classes="lpb-btn-ghost" Width="28" Height="28" MinHeight="28" Padding="0" Tag="{Binding}" ToolTip.Tip="{loc:Loc Batch_MoreActions.ToolTip}">
+                        <ic:SymbolIcon Symbol="MoreHorizontal" FontSize="14" Foreground="{DynamicResource LpbText2Brush}" />
+                        <Button.Flyout>
+                          <MenuFlyout Placement="BottomEdgeAlignedRight">
+                            <MenuItem Header="{loc:Loc RepairPage_Menu_OpenOutput.Text}" Tag="{Binding}" Click="OnFile2OpenOutputClicked" />
+                            <MenuItem Header="{loc:Loc RepairPage_Menu_ShowInFolder.Text}" Tag="{Binding}" Click="OnFile2RevealSourceClicked" />
+                            <MenuItem Header="{loc:Loc RepairPage_Menu_Preview.Text}" Tag="{Binding}" Click="OnPreviewTaskClicked" />
+                            <Separator />
+                            <MenuItem Header="{loc:Loc RepairPage_Menu_Delete.Text}" Tag="{Binding}" Click="OnFile2DeleteSlotClicked" />
+                          </MenuFlyout>
+                        </Button.Flyout>
+                      </Button>
+                    </StackPanel>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+
+          <Button x:Name="ScrollToTopButton"
+                  Grid.Row="2"
+                  Classes="lpb-btn"
+                  Width="32" Height="32" MinHeight="32"
+                  CornerRadius="16"
+                  Padding="0"
+                  HorizontalAlignment="Right"
+                  VerticalAlignment="Bottom"
+                  Margin="0,0,22,14"
+                  IsVisible="False"
+                  ToolTip.Tip="{loc:Loc Batch_ScrollToTop.ToolTip}">
+            <ic:SymbolIcon Symbol="ArrowUp" FontSize="14" Foreground="{DynamicResource LpbTextBrush}" />
+          </Button>
+
+          <!-- Empty Queue Hint -->
+          <StackPanel Grid.Row="2"
+                      IsVisible="{Binding IsQueueEmpty}"
+                      IsHitTestVisible="False"
+                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                      Spacing="12" Margin="24">
+            <Border Width="56" Height="56" CornerRadius="28" Background="{DynamicResource LpbAccentSoftBrush}" HorizontalAlignment="Center">
+              <ic:SymbolIcon Symbol="Wrench" FontSize="26" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <TextBlock Text="{loc:Loc RepairPage_EmptyQueueTitle.Text}"
+                       FontSize="15" FontWeight="SemiBold"
+                       Foreground="{DynamicResource LpbTextBrush}"
+                       HorizontalAlignment="Center" />
+            <TextBlock Text="{loc:Loc RepairPage_EmptyQueueDesc.Text}"
+                       FontSize="12"
+                       Foreground="{DynamicResource LpbText2Brush}"
+                       TextAlignment="Center" TextWrapping="Wrap"
+                       MaxWidth="520" />
+            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" Margin="0,4,0,0">
+              <ic:SymbolIcon Symbol="FolderOpen" FontSize="13" Foreground="{DynamicResource LpbText3Brush}" />
+              <TextBlock Text="{loc:Loc RepairPage_EmptyQueueDragHint.Text}" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
+            </StackPanel>
+          </StackPanel>
+        </Grid>
+
+        <batch:BatchDragOverlay x:Name="RepairDragOverlay"
+                                IsVisible="False"
+                                Symbol="FolderOpen"
+                                OverlayCornerRadius="6" />
+      </Grid>
+    </Border>
+
+    <!-- ═══════════ Row 3: Shared Batch Status Footer ═══════════ -->
+    <batch:BatchStatusFooter Grid.Row="3"
+                             ProgressValue="{Binding FooterProgressValue}"
+                             IsIndeterminate="{Binding IsScanIndeterminate}"
+                             ProgressBarState="{Binding ProgressBarState}"
+                             StatusText="{Binding FooterStatusText}"
+                             TotalCount="{Binding FooterTotalCount}"
+                             ShowTotal="{Binding ShowFooterTotal}"
+                             SuccessCount="{Binding SuccessCount}"
+                             ShowSuccess="{Binding ShowFooterSuccess}"
+                             FailedCount="{Binding FailedCount}"
+                             ShowFailed="{Binding ShowFooterFailed}"
+                             PendingCount="{Binding PendingCount}"
+                             ShowUnprocessed="{Binding ShowFooterUnprocessed}"
+                             CancelledCount="{Binding CancelledCount}"
+                             ShowCancelled="{Binding ShowFooterCancelled}"
+                             ShowProblematicItemsAction="{Binding ShowProblematicItemsAction}"
+                             ViewProblematicItemsCommand="{Binding ViewProblematicItemsCommand}"
+                             ElapsedTimeText="{Binding ElapsedTimeText}" />
+  </Grid>
+</UserControl>

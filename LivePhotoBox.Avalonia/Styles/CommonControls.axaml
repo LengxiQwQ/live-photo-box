@@ -1,0 +1,576 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="using:FluentAvalonia.UI.Controls"
+        xmlns:uip="using:FluentAvalonia.UI.Controls.Primitives"
+        xmlns:ctrl="using:LivePhotoBox.Avalonia.Controls">
+
+  <Styles.Resources>
+    <!-- Pure Isolated ControlThemes: 100% detaches FluentAvalonia's Button/ToggleButton/RadioButton ControlTheme -->
+    <!-- so FluentAvalonia's PART_ContentPresenter pointerover/pressed rules NEVER paint a box behind button text. -->
+    <ControlTheme x:Key="LpbButtonControlTheme" TargetType="Button">
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Name="PART_Surface"
+                  Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  Padding="{TemplateBinding Padding}">
+            <Border.Transitions>
+              <Transitions>
+                <BrushTransition Property="Background" Duration="0:0:0.085" />
+                <BrushTransition Property="BorderBrush" Duration="0:0:0.085" />
+              </Transitions>
+            </Border.Transitions>
+            <ContentPresenter Name="PART_Label"
+                              Background="Transparent"
+                              BorderThickness="0"
+                              RenderTransformOrigin="50%,50%"
+                              Content="{TemplateBinding Content}"
+                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                              Foreground="{TemplateBinding Foreground}"
+                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                              RecognizesAccessKey="True" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </ControlTheme>
+
+    <ControlTheme x:Key="LpbToggleButtonControlTheme" TargetType="ToggleButton">
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Name="PART_Surface"
+                  Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  Padding="{TemplateBinding Padding}">
+            <Border.Transitions>
+              <Transitions>
+                <BrushTransition Property="Background" Duration="0:0:0.085" />
+                <BrushTransition Property="BorderBrush" Duration="0:0:0.085" />
+              </Transitions>
+            </Border.Transitions>
+            <ContentPresenter Name="PART_Label"
+                              Background="Transparent"
+                              BorderThickness="0"
+                              RenderTransformOrigin="50%,50%"
+                              Content="{TemplateBinding Content}"
+                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                              Foreground="{TemplateBinding Foreground}"
+                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                              RecognizesAccessKey="True" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </ControlTheme>
+
+    <ControlTheme x:Key="LpbRadioButtonControlTheme" TargetType="RadioButton">
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Name="PART_Surface"
+                  Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  Padding="{TemplateBinding Padding}">
+            <Border.Transitions>
+              <Transitions>
+                <BrushTransition Property="Background" Duration="0:0:0.085" />
+                <BrushTransition Property="BorderBrush" Duration="0:0:0.085" />
+              </Transitions>
+            </Border.Transitions>
+            <ContentPresenter Name="PART_Label"
+                              Background="Transparent"
+                              BorderThickness="0"
+                              Content="{TemplateBinding Content}"
+                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                              Foreground="{TemplateBinding Foreground}"
+                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                              RecognizesAccessKey="True" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </ControlTheme>
+
+    <ControlTheme x:Key="LpbGridSplitterControlTheme" TargetType="GridSplitter">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Width" Value="8" />
+      <Setter Property="Cursor" Value="SizeWestEast" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Name="PART_SplitterTrack"
+                  Background="{TemplateBinding Background}"
+                  CornerRadius="4">
+            <Border Name="PART_GripPill"
+                    Width="3"
+                    Height="28"
+                    CornerRadius="1.5"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Background="{DynamicResource LpbControlBorderBrush}">
+              <Border.Transitions>
+                <Transitions>
+                  <BrushTransition Property="Background" Duration="0:0:0.10" />
+                  <DoubleTransition Property="Height" Duration="0:0:0.10" />
+                </Transitions>
+              </Border.Transitions>
+            </Border>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </ControlTheme>
+  </Styles.Resources>
+
+  <!-- Left NavigationView items stay crisp Normal weight when selected (matches native WinUI 3) -->
+  <Style Selector="ui|FANavigationViewItem">
+    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="FontSize" Value="13" />
+  </Style>
+  <Style Selector="ui|FANavigationViewItem:selected">
+    <Setter Property="FontWeight" Value="Normal" />
+  </Style>
+  <Style Selector="uip|FANavigationViewItemPresenter">
+    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="FontSize" Value="13" />
+  </Style>
+  <Style Selector="uip|FANavigationViewItemPresenter:selected">
+    <Setter Property="FontWeight" Value="Normal" />
+  </Style>
+  <Style Selector="uip|FANavigationViewItemPresenter:selected /template/ ContentPresenter#ContentPresenter">
+    <Setter Property="TextElement.FontWeight" Value="Normal" />
+  </Style>
+
+  <!-- ══════════════════════════════════════════════════════════════════════ -->
+  <!-- Clean Desktop Buttons (Zero Inner Text Highlight / Zero Theme Bleed)   -->
+  <!-- ══════════════════════════════════════════════════════════════════════ -->
+
+  <!-- 1. Standard Secondary Button -->
+  <Style Selector="Button.lpb-btn">
+    <Setter Property="Theme" Value="{StaticResource LpbButtonControlTheme}" />
+    <Setter Property="Background" Value="{DynamicResource LpbControlBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbControlBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Padding" Value="10,0" />
+    <Setter Property="MinHeight" Value="28" />
+  </Style>
+  <Style Selector="Button.lpb-btn:pointerover /template/ Border#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource LpbControlHoverBrush}" />
+  </Style>
+  <Style Selector="Button.lpb-btn:pressed">
+    <Setter Property="Foreground" Value="{DynamicResource LpbText2Brush}" />
+  </Style>
+  <Style Selector="Button.lpb-btn:pressed /template/ Border#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource LpbControlPressBrush}" />
+  </Style>
+  <Style Selector="Button.lpb-btn:pressed /template/ ContentPresenter#PART_Label">
+    <Setter Property="RenderTransform" Value="scale(0.98)" />
+  </Style>
+  <Style Selector="Button.lpb-btn:focus-visible /template/ Border#PART_Surface">
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbAccentBrush}" />
+  </Style>
+  <Style Selector="Button.lpb-btn:disabled">
+    <Setter Property="Opacity" Value="0.52" />
+    <Setter Property="Foreground" Value="{DynamicResource LpbTextDisabledBrush}" />
+  </Style>
+  <Style Selector="Button.lpb-btn:disabled /template/ Border#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource LpbControlDisabledBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbBorderBrush}" />
+  </Style>
+
+  <!-- 2. Semantic Amber Warning Pill Button (Diagnostic Notice Badge) -->
+  <Style Selector="Button.lpb-btn-warn">
+    <Setter Property="Theme" Value="{StaticResource LpbButtonControlTheme}" />
+    <Setter Property="Background" Value="{DynamicResource LpbWarnBgBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbWarnBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="{DynamicResource LpbWarnTextBrush}" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Padding" Value="8,0" />
+    <Setter Property="MinHeight" Value="26" />
+  </Style>
+  <Style Selector="Button.lpb-btn-warn:pointerover /template/ Border#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource LpbWarnHoverBrush}" />
+  </Style>
+  <Style Selector="Button.lpb-btn-warn:pressed /template/ Border#PART_Surface">
+    <Setter Property="Opacity" Value="0.86" />
+  </Style>
+
+  <!-- 3. Primary Accent CTA Button -->
+  <Style Selector="Button.lpb-btn-accent">
+    <Setter Property="Theme" Value="{StaticResource LpbButtonControlTheme}" />
+    <Setter Property="Background" Value="{DynamicResource LpbAccentBrush}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource LpbAccentFgBrush}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Padding" Value="12,0" />
+    <Setter Property="MinHeight" Value="28" />
+  </Style>
+  <Style Selector="Button.lpb-btn-accent:pointerover /template/ Border#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource LpbAccentHoverBrush}" />
+  </Style>
+  <Style Selector="Button.lpb-btn-accent:pressed /template/ Border#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource LpbAccentPressBrush}" />
+  </Style>
+  <Style Selector="Button.lpb-btn-accent:pressed /template/ ContentPresenter#PART_Label">
+    <Setter Property="RenderTransform" Value="scale(0.98)" />
+  </Style>
+  <Style Selector="Button.lpb-btn-accent:disabled">
+    <Setter Property="Foreground" Value="{DynamicResource LpbTextDisabledBrush}" />
+  </Style>
+  <Style Selector="Button.lpb-btn-accent:disabled /template/ Border#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource LpbControlDisabledBrush}" />
+  </Style>
+
+  <!-- 4. Danger / Stop Action Button (placed after lpb-btn-accent so dynamic Classes.lpb-btn-danger overrides cleanly) -->
+  <Style Selector="Button.lpb-btn-danger">
+    <Setter Property="Theme" Value="{StaticResource LpbButtonControlTheme}" />
+    <Setter Property="Background" Value="{DynamicResource LpbDangerBrush}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="#FFFFFF" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Padding" Value="12,0" />
+    <Setter Property="MinHeight" Value="28" />
+  </Style>
+  <Style Selector="Button.lpb-btn-danger:pointerover /template/ Border#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource LpbDangerHoverBrush}" />
+  </Style>
+  <Style Selector="Button.lpb-btn-danger:pressed /template/ Border#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource LpbDangerPressBrush}" />
+  </Style>
+  <Style Selector="Button.lpb-btn-danger:pressed /template/ ContentPresenter#PART_Label">
+    <Setter Property="RenderTransform" Value="scale(0.98)" />
+  </Style>
+  <Style Selector="Button.lpb-btn-danger:disabled">
+    <Setter Property="Opacity" Value="0.45" />
+  </Style>
+
+  <!-- 5. Compact Icon / Toolbar Ghost Button -->
+  <Style Selector="Button.lpb-btn-ghost">
+    <Setter Property="Theme" Value="{StaticResource LpbButtonControlTheme}" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Padding" Value="8,0" />
+    <Setter Property="MinHeight" Value="28" />
+  </Style>
+  <Style Selector="Button.lpb-btn-ghost:pointerover /template/ Border#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource LpbSubtleHoverBrush}" />
+  </Style>
+  <Style Selector="Button.lpb-btn-ghost:pressed">
+    <Setter Property="Foreground" Value="{DynamicResource LpbText2Brush}" />
+  </Style>
+  <Style Selector="Button.lpb-btn-ghost:pressed /template/ Border#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource LpbSubtlePressBrush}" />
+  </Style>
+  <Style Selector="Button.lpb-btn-ghost:disabled">
+    <Setter Property="Opacity" Value="0.42" />
+  </Style>
+
+  <!-- 5b. Pure Text / TitleBar Switch / Link Button (ZERO hover background fill — crisp foreground response only) -->
+  <Style Selector="Button.lpb-btn-text">
+    <Setter Property="Theme" Value="{StaticResource LpbButtonControlTheme}" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource LpbText2Brush}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Padding" Value="6,2" />
+    <Setter Property="MinHeight" Value="24" />
+  </Style>
+  <Style Selector="Button.lpb-btn-text:pointerover">
+    <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
+  </Style>
+  <Style Selector="Button.lpb-btn-text:pressed">
+    <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
+    <Setter Property="Opacity" Value="0.72" />
+  </Style>
+  <Style Selector="Button.lpb-btn-text:disabled">
+    <Setter Property="Opacity" Value="0.42" />
+  </Style>
+
+  <Style Selector="Button.lpb-btn-text.accent">
+    <Setter Property="Foreground" Value="{DynamicResource LpbAccentTextBrush}" />
+  </Style>
+  <Style Selector="Button.lpb-btn-text.accent:pointerover">
+    <Setter Property="Foreground" Value="{DynamicResource LpbAccentHoverBrush}" />
+  </Style>
+  <Style Selector="Button.lpb-btn-text.accent:pressed">
+    <Setter Property="Foreground" Value="{DynamicResource LpbAccentPressBrush}" />
+    <Setter Property="Opacity" Value="0.78" />
+  </Style>
+
+  <Style Selector="ToggleButton.lpb-toggle-link">
+    <Setter Property="Theme" Value="{StaticResource LpbToggleButtonControlTheme}" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource LpbAccentTextBrush}" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="Padding" Value="2,0" />
+    <Setter Property="MinHeight" Value="18" />
+  </Style>
+  <Style Selector="ToggleButton.lpb-toggle-link:pointerover">
+    <Setter Property="Foreground" Value="{DynamicResource LpbAccentHoverBrush}" />
+  </Style>
+  <Style Selector="ToggleButton.lpb-toggle-link:pressed">
+    <Setter Property="Opacity" Value="0.75" />
+  </Style>
+
+  <!-- 5c. Task-Row / Inline Bare Cell Button (ZERO hover background fill inside already-hoverable rows) -->
+  <Style Selector="Button.lpb-cell-btn">
+    <Setter Property="Theme" Value="{StaticResource LpbButtonControlTheme}" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Padding" Value="4,2" />
+    <Setter Property="MinHeight" Value="24" />
+  </Style>
+  <Style Selector="Button.lpb-cell-btn:pressed">
+    <Setter Property="Opacity" Value="0.74" />
+  </Style>
+  <Style Selector="Button.lpb-cell-btn:disabled">
+    <Setter Property="Opacity" Value="0.42" />
+  </Style>
+
+  <!-- 6. Interactive Card Surface Button (Home Quick Launch / Tutorials / About Credits) -->
+  <Style Selector="Button.lpb-card-btn">
+    <Setter Property="Theme" Value="{StaticResource LpbButtonControlTheme}" />
+    <Setter Property="Background" Value="{DynamicResource LpbSurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="14" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="VerticalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="ctrl:LpbRenderAssist.ClearTypeSurface" Value="True" />
+  </Style>
+  <Style Selector="Button.lpb-card-btn:pointerover /template/ Border#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource LpbSurfaceSubtleBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbControlBorderBrush}" />
+  </Style>
+  <Style Selector="Button.lpb-card-btn:pressed /template/ Border#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource LpbControlPressBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbControlBorderBrush}" />
+  </Style>
+  <Style Selector="Button.lpb-card-btn:focus-visible /template/ Border#PART_Surface">
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbAccentBrush}" />
+  </Style>
+  <Style Selector="Button.lpb-card-btn:disabled">
+    <Setter Property="Opacity" Value="0.52" />
+  </Style>
+
+  <!-- 7. Clean Pure Fluent Segmented Control -->
+  <Style Selector="Border.lpb-segmented">
+    <Setter Property="Background" Value="{DynamicResource LpbSegmentedTrackBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="2" />
+  </Style>
+
+  <Style Selector="RadioButton.lpb-seg-item">
+    <Setter Property="Theme" Value="{StaticResource LpbRadioButtonControlTheme}" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="{DynamicResource LpbText2Brush}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="Padding" Value="8,0" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+  </Style>
+  <Style Selector="RadioButton.lpb-seg-item:pointerover">
+    <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
+  </Style>
+  <Style Selector="RadioButton.lpb-seg-item:pressed">
+    <Setter Property="Opacity" Value="0.8" />
+  </Style>
+  <Style Selector="RadioButton.lpb-seg-item:checked">
+    <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="RadioButton.lpb-seg-item:checked /template/ Border#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource LpbSurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbControlBorderBrush}" />
+  </Style>
+  <Style Selector="RadioButton.lpb-seg-item:disabled">
+    <Setter Property="Opacity" Value="0.48" />
+  </Style>
+
+  <!-- 8. Studio State ToggleButton (Soft Accent Tint When Active) -->
+  <Style Selector="ToggleButton.lpb-toggle-btn">
+    <Setter Property="Theme" Value="{StaticResource LpbToggleButtonControlTheme}" />
+    <Setter Property="Background" Value="{DynamicResource LpbControlBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbControlBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Padding" Value="8,0" />
+    <Setter Property="MinHeight" Value="28" />
+  </Style>
+  <Style Selector="ToggleButton.lpb-toggle-btn:pointerover /template/ Border#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource LpbControlHoverBrush}" />
+  </Style>
+  <Style Selector="ToggleButton.lpb-toggle-btn:pressed /template/ Border#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource LpbControlPressBrush}" />
+  </Style>
+  <Style Selector="ToggleButton.lpb-toggle-btn:pressed /template/ ContentPresenter#PART_Label">
+    <Setter Property="RenderTransform" Value="scale(0.98)" />
+  </Style>
+  <Style Selector="ToggleButton.lpb-toggle-btn:checked">
+    <Setter Property="Foreground" Value="{DynamicResource LpbAccentTextBrush}" />
+  </Style>
+  <Style Selector="ToggleButton.lpb-toggle-btn:checked /template/ Border#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource LpbAccentSoftBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbAccentBorderSoftBrush}" />
+  </Style>
+  <Style Selector="ToggleButton.lpb-toggle-btn:checked:pointerover /template/ Border#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource LpbAccentSoftHoverBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbAccentBrush}" />
+  </Style>
+  <Style Selector="ToggleButton.lpb-toggle-btn:checked:pressed /template/ Border#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource LpbAccentSoftHoverBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbAccentPressBrush}" />
+  </Style>
+  <Style Selector="ToggleButton.lpb-toggle-btn:focus-visible /template/ Border#PART_Surface">
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbAccentBrush}" />
+  </Style>
+  <Style Selector="ToggleButton.lpb-toggle-btn:disabled">
+    <Setter Property="Opacity" Value="0.48" />
+  </Style>
+
+  <!-- Danger Debug Tools ToggleSwitch Override (#C92A2A / #D63636) -->
+  <Style Selector="ToggleSwitch.lpb-danger-toggle:checked /template/ Border#SwitchKnobBounds">
+    <Setter Property="Background" Value="{DynamicResource LpbDangerBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbDangerBrush}" />
+  </Style>
+  <Style Selector="ToggleSwitch.lpb-danger-toggle:checked:pointerover /template/ Border#SwitchKnobBounds">
+    <Setter Property="Background" Value="{DynamicResource LpbDangerHoverBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbDangerHoverBrush}" />
+  </Style>
+  <Style Selector="ToggleSwitch.lpb-danger-toggle:checked:pressed /template/ Border#SwitchKnobBounds">
+    <Setter Property="Background" Value="{DynamicResource LpbDangerPressBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbDangerPressBrush}" />
+  </Style>
+
+  <!-- Translucent Dark Overlay Icon Button (Banner switcher / Media HUD) -->
+  <Style Selector="Button.lpb-overlay-btn">
+    <Setter Property="Theme" Value="{StaticResource LpbButtonControlTheme}" />
+    <Setter Property="Background" Value="#9612161E" />
+    <Setter Property="BorderBrush" Value="#38FFFFFF" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="#FFFFFF" />
+    <Setter Property="CornerRadius" Value="14" />
+    <Setter Property="Width" Value="28" />
+    <Setter Property="Height" Value="28" />
+    <Setter Property="MinHeight" Value="28" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+  <Style Selector="Button.lpb-overlay-btn:pointerover /template/ Border#PART_Surface">
+    <Setter Property="Background" Value="#C812161E" />
+    <Setter Property="BorderBrush" Value="#66FFFFFF" />
+  </Style>
+  <Style Selector="Button.lpb-overlay-btn:pressed /template/ Border#PART_Surface">
+    <Setter Property="Background" Value="#E60B0E14" />
+    <Setter Property="BorderBrush" Value="#88FFFFFF" />
+  </Style>
+
+  <!-- Harmonized Compact Form Controls -->
+  <Style Selector="TextBox">
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="FontSize" Value="12" />
+  </Style>
+  <Style Selector="ComboBox">
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="FontSize" Value="12" />
+  </Style>
+
+  <!-- Workbench Column Resizer with Subtle Visible Grip Pill -->
+  <Style Selector="GridSplitter.lpb-splitter">
+    <Setter Property="Theme" Value="{StaticResource LpbGridSplitterControlTheme}" />
+    <Setter Property="Width" Value="8" />
+    <Setter Property="Cursor" Value="SizeWestEast" />
+    <Setter Property="ResizeDirection" Value="Columns" />
+  </Style>
+  <Style Selector="GridSplitter.lpb-splitter:pointerover /template/ Border#PART_GripPill">
+    <Setter Property="Background" Value="{DynamicResource LpbAccentBrush}" />
+    <Setter Property="Height" Value="38" />
+  </Style>
+  <Style Selector="GridSplitter.lpb-splitter:pressed /template/ Border#PART_GripPill">
+    <Setter Property="Background" Value="{DynamicResource LpbAccentPressBrush}" />
+    <Setter Property="Height" Value="42" />
+  </Style>
+
+  <!-- Modern Win11 Overlay ScrollBars (auto-collapsing slim pill, arrowless clean track) -->
+  <Style Selector="ScrollViewer">
+    <Setter Property="AllowAutoHide" Value="True" />
+  </Style>
+  <Style Selector="ScrollBar /template/ RepeatButton#PART_LineUpButton">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+  <Style Selector="ScrollBar /template/ RepeatButton#PART_LineDownButton">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+
+  <!-- Batch Task Queue Card List Style (shared by Split, Merge, Repair & Diagnostics) -->
+  <Style Selector="ListBox.lpb-task-list">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="ListBox.lpb-task-list ListBoxItem">
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Margin" Value="0,0,0,5" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="VerticalContentAlignment" Value="Stretch" />
+    <Setter Property="Background" Value="{DynamicResource LpbSurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="ctrl:LpbRenderAssist.ClearTypeSurface" Value="True" />
+  </Style>
+  <Style Selector="ListBox.lpb-task-list ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource LpbControlHoverBrush}" />
+  </Style>
+  <Style Selector="ListBox.lpb-task-list ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource LpbAccentSoftBrush}" />
+  </Style>
+  <Style Selector="ListBox.lpb-task-list ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource LpbAccentSoftHoverBrush}" />
+  </Style>
+  <Style Selector="ListBox.lpb-task-list.lpb-diag-list ListBoxItem">
+    <Setter Property="Margin" Value="0,0,0,4" />
+    <Setter Property="Background" Value="{DynamicResource LpbSurfaceSubtleBrush}" />
+  </Style>
+</Styles>

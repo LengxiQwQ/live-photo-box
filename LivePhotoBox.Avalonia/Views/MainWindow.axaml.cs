@@ -1,0 +1,1146 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Platform;
+using Avalonia.Platform.Storage;
+using Avalonia.Styling;
+using Avalonia.Threading;
+using FluentAvalonia.UI.Controls;
+using FluentAvalonia.UI.Windowing;
+using FluentIcons.Common;
+using LivePhotoBox.Avalonia.Controls;
+using LivePhotoBox.Avalonia.Media;
+using LivePhotoBox.Avalonia.Models;
+using LivePhotoBox.Avalonia.Services;
+using LivePhotoBox.Avalonia.ViewModels;
+using LivePhotoBox.Models;
+using LivePhotoBox.Services;
+
+namespace LivePhotoBox.Avalonia.Views;
+
+public partial class MainWindow : FAAppWindow
+{
+    private const double DefaultWindowWidth = WindowLayoutMemoryService.DefaultWindowWidth;
+    private const double DefaultWindowHeight = WindowLayoutMemoryService.DefaultWindowHeight;
+    private const double NavCompactThresholdWidth = 1008;
+    private const string WndKeyW = WindowLayoutMemoryService.WndKeyWidth;
+    private const string WndKeyH = WindowLayoutMemoryService.WndKeyHeight;
+    private const string WndKeyMax = WindowLayoutMemoryService.WndKeyMaximized;
+    private const string NavPaneKey = WindowLayoutMemoryService.NavPaneOpenKey;
+
+    private const int GWL_EXSTYLE = -20;
+    private const int WS_EX_LAYERED = 0x80000;
+    private const uint LWA_ALPHA = 0x2;
+    private const int SW_SHOWNORMAL = 1;
+    private const int SW_SHOWMINIMIZED = 2;
+    private const int SW_MAXIMIZE = 3;
+    private const int SW_RESTORE = 9;
+    private const int WPF_RESTORETOMAXIMIZED = 0x0002;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WINDOWPLACEMENT
+    {
+        public int Length;
+        public int Flags;
+        public int ShowCmd;
+        public POINT MinPosition;
+        public POINT MaxPosition;
+        public RECT NormalPosition;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowLong(nint hWnd, int nIndex);
+
+    [DllImport("user32.dll")]
+    private static extern int SetWindowLong(nint hWnd, int nIndex, int dwNewLong);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetLayeredWindowAttributes(nint hwnd, uint crKey, byte bAlpha, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(nint hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(nint hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(nint hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsZoomed(nint hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowPlacement(nint hWnd, ref WINDOWPLACEMENT lpwndpl);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(nint hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPos(out POINT lpPoint);
+
+    private readonly SettingsViewModel _settings = SettingsViewModel.Instance;
+    private HomePage? _homePage;
+    private HistoryPage? _historyPage;
+    private SettingsPage? _settingsPage;
+    private AboutPage? _aboutPage;
+    private EditPage? _editPage;
+    private SplitPage? _splitPage;
+    private MergePage? _mergePage;
+    private RepairPage? _repairPage;
+    private string _activeTag = "Home";
+
+    private Size _lastNormalSize = new(DefaultWindowWidth, DefaultWindowHeight);
+    private bool _userPreferredPaneOpen = true;
+    private bool _isUpdatingPaneProgrammatically;
+    private bool _isWindowOpened;
+    private bool _pendingStartupMaximize;
+    private bool _skipLayoutSaveOnClose;
+    private bool _isOffscreenAuditMode;
+    private bool _isCloseConfirmationOpen;
+    private bool _pendingRestartOnClose;
+    private bool _uiResourcesCleaned;
+    private CancellationTokenSource? _bannerDismissCts;
+    private CancellationTokenSource? _dropScanCts;
+
+    public MainWindow() : this(isOffscreenAuditMode: false)
+    {
+    }
+
+    internal MainWindow(bool isOffscreenAuditMode)
+    {
+        _isOffscreenAuditMode = isOffscreenAuditMode;
+        if (isOffscreenAuditMode)
+            _skipLayoutSaveOnClose = true;
+
+        InitializeComponent();
+        RenderOptions.SetBitmapInterpolationMode(this, global::Avalonia.Media.Imaging.BitmapInterpolationMode.MediumQuality);
+
+        // Configure native Win11 custom title bar with Snap Layouts
+        TitleBar.ExtendsContentIntoTitleBar = true;
+        TitleBar.Height = 36;
+
+        try
+        {
+            using Stream icoStream = AssetLoader.Open(new Uri("avares://LivePhotoBox.Avalonia/Assets/Icons/AppIcon.ico"));
+            ((Window)this).Icon = new WindowIcon(icoStream);
+            using Stream pngStream = AssetLoader.Open(new Uri("avares://LivePhotoBox.Avalonia/Assets/Icons/AppIcon-2D-Translucence.png"));
+            Icon = new global::Avalonia.Media.Imaging.Bitmap(pngStream);
+        }
+        catch
+        {
+            // Optional icon resource.
+        }
+
+        // Attach host window to base UI services
+        AvaloniaDialogService.Instance.AttachHostWindow(this);
+        AvaloniaFilePickerService.Instance.AttachHostWindow(this);
+
+        // Restore NavView pane preference before first render
+        _userPreferredPaneOpen = AppSettingsService.GetValue(NavPaneKey, true);
+        NavHistoryItem.IsVisible = _settings.IsHistoryPageVisible;
+
+        // Wire drag-drop handlers
+        AddHandler(DragDrop.DragEnterEvent, OnWindowDragEnter);
+        AddHandler(DragDrop.DragOverEvent, OnWindowDragOver);
+        AddHandler(DragDrop.DragLeaveEvent, OnWindowDragLeave);
+        AddHandler(DragDrop.DropEvent, OnWindowDrop);
+
+        // Wire keyboard shortcuts (Ctrl+, for Settings)
+        AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, OnWindowKeyUp, RoutingStrategies.Tunnel);
+
+        // Wire Settings & Notification events
+        _settings.PropertyChanged += OnSettingsPropertyChanged;
+        _settings.SettingsRestored += OnSettingsRestored;
+        _settings.RequestNavigateToHistory += (_, _) => NavigateToTag("History");
+        _settings.RequestRestartApplication += (_, _) => RestartApplication(skipLayoutSave: false);
+        _settings.RequestResetWindowLayout += (_, _) => RestartApplication(skipLayoutSave: true);
+        AvaloniaNotificationService.Instance.InAppBannerRequested += ShowInAppBanner;
+        AvaloniaLocalizationService.Instance.LanguageChanged += (_, _) => UpdateLocalizedShellChrome();
+        ActualThemeVariantChanged += (_, _) => ApplyBackdrop();
+
+        Resized += OnWindowResized;
+        Opened += OnWindowOpened;
+        Closing += OnWindowClosing;
+        Closed += OnWindowClosed;
+
+        RestoreWindowLayout();
+        ApplyBackdrop();
+        UpdateLocalizedShellChrome();
+
+        // Suppress page transition on initial cold landing page (matches WinUI 3 SuppressNavigationTransitionInfo)
+        var configuredTransition = PageHost.PageTransition;
+        PageHost.PageTransition = null;
+        NavigateToTag("Home");
+        ApplyResponsiveNavPane(Width);
+        if (!_isOffscreenAuditMode)
+            PageHost.PageTransition = configuredTransition;
+    }
+
+    private void OnWindowOpened(object? sender, EventArgs e)
+    {
+        nint? hwnd = TryGetPlatformHandle()?.Handle;
+        if (hwnd is { } handle && handle != nint.Zero)
+            AvaloniaNotificationService.Instance.SetWindowHandle(handle);
+
+        if (!_isOffscreenAuditMode)
+        {
+            // Re-center precisely using real HWND outer bounds so Win11 invisible resize shadow
+            // and per-monitor DPI scaling never shift the window off center, and rcNormalPosition stays centered.
+            CenterWindowOnActiveWorkArea(hwnd ?? nint.Zero);
+
+            if (_pendingStartupMaximize)
+            {
+                _pendingStartupMaximize = false;
+                WindowState = WindowState.Maximized;
+            }
+        }
+
+        ApplyResponsiveNavPane(ClientSize.Width > 0 ? ClientSize.Width : Width);
+        _isWindowOpened = true;
+        ApplyWindowOpacity();
+        UpdateSettingsItemLabel();
+        Dispatcher.UIThread.Post(ApplyBackdrop, DispatcherPriority.Loaded);
+    }
+
+    private void OnWindowResized(object? sender, WindowResizedEventArgs e)
+    {
+        ApplyResponsiveNavPane(e.ClientSize.Width);
+
+        nint hwnd = TryGetPlatformHandle()?.Handle ?? nint.Zero;
+        bool isNativeNormal = hwnd == nint.Zero || (!IsZoomed(hwnd) && !IsIconic(hwnd));
+        if (WindowState == WindowState.Normal &&
+            isNativeNormal &&
+            e.ClientSize.Width >= MinWidth &&
+            e.ClientSize.Height >= MinHeight)
+        {
+            _lastNormalSize = e.ClientSize;
+        }
+    }
+
+    private void OnSettingsRestored(object? sender, EventArgs e)
+    {
+        if (_isOffscreenAuditMode) return;
+        _userPreferredPaneOpen = true;
+        _lastNormalSize = new Size(DefaultWindowWidth, DefaultWindowHeight);
+        if (WindowState == WindowState.Maximized)
+            WindowState = WindowState.Normal;
+        Width = DefaultWindowWidth;
+        Height = DefaultWindowHeight;
+        ApplyResponsiveNavPane(DefaultWindowWidth);
+        CenterWindowOnActiveWorkArea(TryGetPlatformHandle()?.Handle ?? nint.Zero);
+    }
+
+    private void OnWindowClosing(object? sender, WindowClosingEventArgs e)
+    {
+        if (_isOffscreenAuditMode)
+            return;
+
+        if (AvaloniaApplicationShutdown.ReadyToClose)
+            return;
+
+        // Defer close so we can confirm unsaved edits / drain active batch jobs cleanly
+        e.Cancel = true;
+
+        if (AvaloniaApplicationShutdown.IsShuttingDown || _isCloseConfirmationOpen)
+            return;
+
+        bool hasDirtyDraft = _editPage?.ViewModel.IsDraftDirty == true;
+        bool isEditExporting = _editPage?.ViewModel.IsExporting == true;
+        bool isBatchBusy = BatchWorkCoordinator.Instance.IsAnyWorkbenchBusy;
+
+        if (hasDirtyDraft || isEditExporting || isBatchBusy)
+        {
+            _ = ConfirmAndBeginShutdownAsync(hasDirtyDraft, isEditExporting || isBatchBusy);
+            return;
+        }
+
+        AvaloniaApplicationShutdown.BeginShutdown(
+            this,
+            skipLayoutSave: _skipLayoutSaveOnClose,
+            restartAfterDrain: _pendingRestartOnClose,
+            saveLayoutAction: SaveWindowLayout,
+            cleanupUiResourcesAction: CleanupWindowResources);
+    }
+
+    private async Task ConfirmAndBeginShutdownAsync(bool hasDirtyDraft, bool hasActiveWork)
+    {
+        _isCloseConfirmationOpen = true;
+        try
+        {
+            bool isZh = AvaloniaLocalizationService.Instance.IsChineseUi;
+            string title = isZh
+                ? (_pendingRestartOnClose ? "确认重启应用" : "确认关闭应用")
+                : (_pendingRestartOnClose ? "Confirm Restart" : "Confirm Exit");
+
+            string message;
+            if (hasDirtyDraft && hasActiveWork)
+            {
+                message = isZh
+                    ? "当前编辑页有未保存的更改，且后台仍有任务正在运行。确定要停止任务并放弃更改吗？"
+                    : "You have unsaved edits and active background tasks. Stop active work and discard unsaved changes?";
+            }
+            else if (hasDirtyDraft)
+            {
+                message = isZh
+                    ? "当前编辑页有未保存的草稿更改。确定要放弃这些更改并退出吗？"
+                    : "You have unsaved draft changes in the editor. Discard changes and exit?";
+            }
+            else
+            {
+                message = isZh
+                    ? "当前仍有导出或批处理任务正在进行。确定要中止任务并退出吗？"
+                    : "An export or batch job is currently in progress. Stop active work and exit?";
+            }
+
+            bool confirmed = await AvaloniaDialogService.Instance.ShowConfirmAsync(title, message);
+            if (!confirmed)
+            {
+                _pendingRestartOnClose = false;
+                return;
+            }
+
+            AvaloniaApplicationShutdown.BeginShutdown(
+                this,
+                skipLayoutSave: _skipLayoutSaveOnClose,
+                restartAfterDrain: _pendingRestartOnClose,
+                saveLayoutAction: SaveWindowLayout,
+                cleanupUiResourcesAction: CleanupWindowResources);
+        }
+        finally
+        {
+            _isCloseConfirmationOpen = false;
+        }
+    }
+
+    private void OnWindowClosed(object? sender, EventArgs e)
+    {
+        CleanupWindowResources();
+        if (_isOffscreenAuditMode)
+        {
+            BatchWorkCoordinator.Instance.RequestStopAll();
+        }
+    }
+
+    private void CleanupWindowResources()
+    {
+        if (_uiResourcesCleaned)
+            return;
+        _uiResourcesCleaned = true;
+
+        _bannerDismissCts?.Cancel();
+        _bannerDismissCts?.Dispose();
+        _bannerDismissCts = null;
+
+        _dropScanCts?.Cancel();
+        _dropScanCts?.Dispose();
+        _dropScanCts = null;
+
+        _settings.PropertyChanged -= OnSettingsPropertyChanged;
+        _settings.SettingsRestored -= OnSettingsRestored;
+        AvaloniaNotificationService.Instance.InAppBannerRequested -= ShowInAppBanner;
+
+        if (_editPage != null)
+        {
+            _editPage.ViewModel.PropertyChanged -= OnEditViewModelPropertyChanged;
+            _editPage.CleanupResources();
+        }
+        GlobalLightbox.Close();
+        ThumbnailCacheService.Instance.Clear();
+        LiveMediaSourceResolver.CleanupSessionTempFiles();
+    }
+
+    // ── Single-instance activation & external file/folder routing ──
+
+    public void HandleExternalActivation(string[] args)
+    {
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+
+        Activate();
+        nint? hwnd = TryGetPlatformHandle()?.Handle;
+        if (hwnd is { } handle && handle != nint.Zero)
+        {
+            ShowWindow(handle, SW_RESTORE);
+            SetForegroundWindow(handle);
+        }
+
+        string[] paths = args
+            .Where(a => !string.IsNullOrWhiteSpace(a) && !a.StartsWith("--", StringComparison.Ordinal))
+            .Where(a => File.Exists(a) || Directory.Exists(a))
+            .ToArray();
+
+        if (paths.Length > 0)
+            RouteDroppedPaths(paths);
+    }
+
+    // ── Navigation ────────────────────────────────────────────────
+
+    private void OnNavPaneOpened(FANavigationView sender, EventArgs args)
+    {
+        if (!_isWindowOpened || _isUpdatingPaneProgrammatically || _isOffscreenAuditMode) return;
+        _userPreferredPaneOpen = true;
+        if (_settings.IsRememberWindowLayout)
+            AppSettingsService.SetValue(NavPaneKey, true);
+    }
+
+    private void OnNavPaneClosed(FANavigationView sender, EventArgs args)
+    {
+        if (!_isWindowOpened || _isUpdatingPaneProgrammatically || _isOffscreenAuditMode) return;
+        _userPreferredPaneOpen = false;
+        if (_settings.IsRememberWindowLayout)
+            AppSettingsService.SetValue(NavPaneKey, false);
+    }
+
+    internal void ApplyResponsiveNavPane(double windowWidth)
+    {
+        bool shouldOpen = windowWidth >= NavCompactThresholdWidth && _userPreferredPaneOpen;
+        if (NavView.IsPaneOpen == shouldOpen)
+            return;
+
+        _isUpdatingPaneProgrammatically = true;
+        try
+        {
+            NavView.IsPaneOpen = shouldOpen;
+        }
+        finally
+        {
+            _isUpdatingPaneProgrammatically = false;
+        }
+    }
+
+    private void OnNavSelectionChanged(object? sender, FANavigationViewSelectionChangedEventArgs e)
+    {
+        if (e.IsSettingsSelected)
+        {
+            ShowPageForTag("Settings");
+            return;
+        }
+
+        if (e.SelectedItem is FANavigationViewItem { Tag: string tag })
+            ShowPageForTag(tag);
+    }
+
+    public void NavigateToTag(string tag)
+    {
+        if (string.Equals(tag, "Settings", StringComparison.OrdinalIgnoreCase))
+        {
+            if (NavView.SettingsItem != null)
+                NavView.SelectedItem = NavView.SettingsItem;
+            ShowPageForTag("Settings");
+            return;
+        }
+
+        FANavigationViewItem? match = NavView.MenuItems
+            .Concat(NavView.FooterMenuItems)
+            .OfType<FANavigationViewItem>()
+            .FirstOrDefault(item => string.Equals(item.Tag as string, tag, StringComparison.OrdinalIgnoreCase));
+
+        if (match != null)
+            NavView.SelectedItem = match;
+
+        ShowPageForTag(tag);
+    }
+
+    private void ShowPageForTag(string tag)
+    {
+        // Pause EditPage video when navigating away so audio doesn't continue in background.
+        if (string.Equals(_activeTag, "Edit", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(tag, "Edit", StringComparison.OrdinalIgnoreCase))
+        {
+            _editPage?.PauseIfPlaying();
+        }
+
+        _activeTag = tag;
+        LogService.Info($"Avalonia Navigate: {tag}", LogSource.UI);
+
+        PageHost.Content = tag switch
+        {
+            "Home" => GetOrCreateHomePage(),
+            "Edit" => GetOrCreateEditPage(),
+            "History" => GetOrCreateHistoryPage(),
+            "Settings" => GetOrCreateSettingsPage(),
+            "About" => GetOrCreateAboutPage(),
+            "Split" => GetOrCreateSplitPage(),
+            "Merge" => GetOrCreateMergePage(),
+            "Repair" => GetOrCreateRepairPage(),
+            _ => GetOrCreateHomePage()
+        };
+
+        if (string.Equals(tag, "History", StringComparison.OrdinalIgnoreCase))
+            _historyPage?.ViewModel.RefreshProductHistory();
+        else if (string.Equals(tag, "Settings", StringComparison.OrdinalIgnoreCase))
+            _settings.RefreshCrashLogs();
+
+        UpdateTitleBarDocumentState();
+        UpdateNavPaneVisibilityForEditMaximize();
+    }
+
+    private HomePage GetOrCreateHomePage()
+    {
+        if (_homePage == null)
+        {
+            _homePage = new HomePage();
+            _homePage.ViewModel.RequestNavigateToTag += (_, tag) => NavigateToTag(tag);
+        }
+        return _homePage;
+    }
+
+    private HistoryPage GetOrCreateHistoryPage() => _historyPage ??= new HistoryPage();
+
+    private SettingsPage GetOrCreateSettingsPage() => _settingsPage ??= new SettingsPage();
+
+    private AboutPage GetOrCreateAboutPage() => _aboutPage ??= new AboutPage();
+
+    private EditPage GetOrCreateEditPage()
+    {
+        if (_editPage == null)
+        {
+            _editPage = new EditPage();
+            _editPage.ViewModel.PropertyChanged += OnEditViewModelPropertyChanged;
+        }
+        return _editPage;
+    }
+
+    private void OnEditViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(EditViewModel.CurrentDocument)
+            or nameof(EditViewModel.HasDocument)
+            or nameof(EditViewModel.FullPhotoFileName)
+            or nameof(EditViewModel.IsDraftDirty))
+        {
+            UpdateTitleBarDocumentState();
+        }
+        else if (e.PropertyName == nameof(EditViewModel.IsCanvasMaximized))
+        {
+            UpdateNavPaneVisibilityForEditMaximize();
+        }
+    }
+
+    private void UpdateNavPaneVisibilityForEditMaximize()
+    {
+        bool hideNavPane = string.Equals(_activeTag, "Edit", StringComparison.OrdinalIgnoreCase)
+                           && _editPage?.ViewModel.IsCanvasMaximized == true;
+        NavView.IsPaneVisible = !hideNavPane;
+    }
+
+    private void UpdateTitleBarDocumentState()
+    {
+        string baseTitle = ResourceService.GetString("MainWindow_Title.Text");
+        if (string.IsNullOrWhiteSpace(baseTitle) || baseTitle == "MainWindow_Title.Text")
+            baseTitle = "Live Photo Box";
+
+        bool showDoc = string.Equals(_activeTag, "Edit", StringComparison.OrdinalIgnoreCase)
+                       && _editPage?.ViewModel is { HasDocument: true } vm
+                       && !string.IsNullOrWhiteSpace(vm.FullPhotoFileName);
+
+        if (showDoc && _editPage?.ViewModel is { } editVm)
+        {
+            TitleBarDocumentText.Text = editVm.FullPhotoFileName;
+            TitleBarDirtyDot.IsVisible = editVm.IsDraftDirty;
+            TitleBarDocumentHost.IsVisible = true;
+            Title = $"{(editVm.IsDraftDirty ? "● " : string.Empty)}{editVm.FullPhotoFileName} — {baseTitle}";
+        }
+        else
+        {
+            TitleBarDocumentHost.IsVisible = false;
+            TitleBarDirtyDot.IsVisible = false;
+            TitleBarDocumentText.Text = string.Empty;
+            Title = baseTitle;
+        }
+    }
+
+    private SplitPage GetOrCreateSplitPage()
+    {
+        if (_splitPage == null)
+        {
+            _splitPage = new SplitPage();
+            _splitPage.RequestOpenLightbox += (items, index) => GlobalLightbox.ShowAsync(items, index);
+            _splitPage.RequestNavigateToTag += (_, tag) => NavigateToTag(tag);
+        }
+        return _splitPage;
+    }
+
+    private MergePage GetOrCreateMergePage()
+    {
+        if (_mergePage == null)
+        {
+            _mergePage = new MergePage();
+            _mergePage.RequestOpenLightbox += (items, index) => GlobalLightbox.ShowAsync(items, index);
+            _mergePage.RequestNavigateToTag += (_, tag) => NavigateToTag(tag);
+        }
+        return _mergePage;
+    }
+
+    private RepairPage GetOrCreateRepairPage()
+    {
+        if (_repairPage == null)
+        {
+            _repairPage = new RepairPage();
+            _repairPage.RequestOpenLightbox += (items, index) => GlobalLightbox.ShowAsync(items, index);
+            _repairPage.RequestNavigateToTag += (_, tag) => NavigateToTag(tag);
+        }
+        return _repairPage;
+    }
+
+    public Task OpenLightboxAsync(IReadOnlyList<LightboxItem> items, int startIndex = 0) =>
+        GlobalLightbox.ShowAsync(items, startIndex);
+
+    /// <summary>
+    /// Prepares this window instance for offscreen --ui-audit rendering without stealing focus,
+    /// appearing on screen, or overwriting the user's saved window geometry.
+    /// </summary>
+    internal void EnableOffscreenAuditMode()
+    {
+        _isOffscreenAuditMode = true;
+        _skipLayoutSaveOnClose = true;
+        PageHost.PageTransition = null;
+        GlobalLightbox.SuppressTransitions = true;
+        AcrylicBackdropLayer.IsVisible = false;
+        ShowActivated = false;
+        ShowInTaskbar = false;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        WindowState = WindowState.Normal;
+        Position = new PixelPoint(-20000, -20000);
+    }
+
+    // ── Theme, Backdrop, Opacity & Language Sync ──────────────────
+
+    private void OnSettingsPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(SettingsViewModel.ElementTheme):
+                App.ApplyThemeIndex(_settings.ElementTheme);
+                ApplyBackdrop();
+                break;
+            case nameof(SettingsViewModel.BackdropIndex):
+            case nameof(SettingsViewModel.AcrylicTintOpacity):
+                ApplyBackdrop();
+                break;
+            case nameof(SettingsViewModel.WindowOpacity):
+                ApplyWindowOpacity();
+                break;
+            case nameof(SettingsViewModel.IsHistoryPageVisible):
+                NavHistoryItem.IsVisible = _settings.IsHistoryPageVisible;
+                break;
+        }
+    }
+
+    private void ApplyBackdrop() =>
+        ApplyBackdropCore(_settings.BackdropIndex, _settings.AcrylicTintOpacity);
+
+    internal void ApplyBackdropCore(int idx, double acrylicTintOpacity, bool ignoreAuditGuard = false)
+    {
+        if (_isOffscreenAuditMode && !ignoreAuditGuard)
+        {
+            AcrylicBackdropLayer.IsVisible = false;
+            return;
+        }
+
+        bool isDark = ActualThemeVariant == ThemeVariant.Dark;
+
+        switch (idx)
+        {
+            case 0: // Mica (official Avalonia WindowTransparencyLevel.Mica)
+                TransparencyLevelHint = [WindowTransparencyLevel.Mica, WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.None];
+                Background = Brushes.Transparent;
+                AcrylicBackdropLayer.IsVisible = false;
+                InvalidateVisual();
+                break;
+
+            case 1: // Acrylic (official Avalonia WindowTransparencyLevel.AcrylicBlur + ExperimentalAcrylicMaterial)
+            {
+                TransparencyLevelHint = [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.None];
+                Background = Brushes.Transparent;
+                double materialOpacity = Math.Clamp(acrylicTintOpacity, 0.0, 0.95);
+                if (AcrylicBackdropLayer.Material is { } mat)
+                {
+                    mat.BackgroundSource = AcrylicBackgroundSource.Digger;
+                    mat.TintColor = isDark ? Color.FromRgb(0x00, 0x00, 0x00) : Color.FromRgb(0xFF, 0xFF, 0xFF);
+                    mat.TintOpacity = 1.0;
+                    mat.MaterialOpacity = materialOpacity;
+                    mat.FallbackColor = isDark ? Color.FromRgb(0x20, 0x20, 0x20) : Color.FromRgb(0xF3, 0xF5, 0xF8);
+                }
+                AcrylicBackdropLayer.IsVisible = true;
+                // Avalonia 12's ServerCompositionExperimentalAcrylicVisual.set_Material does not always dirty its full bounds;
+                // toggling a sub-1/255 opacity delta + InvalidateVisual forces full-window compositor damage in the same batch.
+                AcrylicBackdropLayer.Opacity = AcrylicBackdropLayer.Opacity >= 1.0 ? 0.9999 : 1.0;
+                AcrylicBackdropLayer.InvalidateVisual();
+                break;
+            }
+
+            default: // None (official opaque solid background)
+                TransparencyLevelHint = [WindowTransparencyLevel.None];
+                AcrylicBackdropLayer.IsVisible = false;
+                if (Application.Current?.TryGetResource("LpbMicaBrush", ActualThemeVariant, out object? res) == true && res is IBrush b)
+                    Background = b;
+                InvalidateVisual();
+                break;
+        }
+    }
+
+    internal (WindowTransparencyLevel ActualLevel, IReadOnlyList<WindowTransparencyLevel> Hints, bool AcrylicLayerVisible, double MaterialOpacity) GetBackdropStateForDiagnostics()
+    {
+        double matOpacity = AcrylicBackdropLayer.Material is { } mat ? mat.MaterialOpacity : 0.0;
+        return (ActualTransparencyLevel, TransparencyLevelHint, AcrylicBackdropLayer.IsVisible, matOpacity);
+    }
+
+    private void ApplyWindowOpacity()
+    {
+        nint? hwnd = TryGetPlatformHandle()?.Handle;
+        if (hwnd is not { } handle || handle == nint.Zero) return;
+
+        double opacity = Math.Clamp(_settings.WindowOpacity, 0.1, 1.0);
+        int exStyle = GetWindowLong(handle, GWL_EXSTYLE);
+        if (opacity >= 0.999)
+        {
+            if ((exStyle & WS_EX_LAYERED) != 0)
+            {
+                SetLayeredWindowAttributes(handle, 0, 255, LWA_ALPHA);
+                SetWindowLong(handle, GWL_EXSTYLE, exStyle & ~WS_EX_LAYERED);
+            }
+        }
+        else
+        {
+            if ((exStyle & WS_EX_LAYERED) == 0)
+                SetWindowLong(handle, GWL_EXSTYLE, exStyle | WS_EX_LAYERED);
+            byte alpha = (byte)Math.Clamp((int)Math.Round(opacity * 255), 25, 255);
+            SetLayeredWindowAttributes(handle, 0, alpha, LWA_ALPHA);
+        }
+    }
+
+    private void UpdateLocalizedShellChrome()
+    {
+        bool isChinese = AvaloniaLocalizationService.Instance.IsChineseUi;
+        DragDropOverlayText.Text = isChinese
+            ? "松开即可打开实况照片或扫描文件夹"
+            : "Drop Live Photo files or folders here";
+        UpdateSettingsItemLabel();
+        UpdateTitleBarDocumentState();
+        UpdateNavPaneVisibilityForEditMaximize();
+    }
+
+    private void UpdateSettingsItemLabel()
+    {
+        if (NavView.SettingsItem is FANavigationViewItem settingsItem)
+            settingsItem.Content = ResourceService.GetString("Nav_Settings");
+    }
+
+    // ── Keyboard Shortcuts ────────────────────────────────────────
+
+    private void OnWindowKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (GlobalLightbox.IsOpen)
+        {
+            GlobalLightbox.HandleWindowKeyDown(e);
+            if (e.Handled)
+                return;
+        }
+
+        if (e.KeyModifiers == KeyModifiers.Control && e.Key == Key.OemComma)
+        {
+            NavigateToTag("Settings");
+            e.Handled = true;
+            return;
+        }
+
+        if (string.Equals(_activeTag, "Edit", StringComparison.OrdinalIgnoreCase))
+        {
+            _editPage?.HandleWindowKeyDown(e);
+        }
+    }
+
+    private void OnWindowKeyUp(object? sender, KeyEventArgs e)
+    {
+        if (!GlobalLightbox.IsOpen && string.Equals(_activeTag, "Edit", StringComparison.OrdinalIgnoreCase))
+        {
+            _editPage?.HandleWindowKeyUp(e);
+        }
+    }
+
+    // ── Drag & Drop Entry ─────────────────────────────────────────
+
+    private void OnWindowDragEnter(object? sender, DragEventArgs e)
+    {
+        if (HasFileDrop(e))
+        {
+            e.DragEffects = DragDropEffects.Copy;
+            DragDropOverlay.IsVisible = true;
+            DragDropOverlay.Opacity = 1.0;
+        }
+        else
+        {
+            e.DragEffects = DragDropEffects.None;
+        }
+    }
+
+    private void OnWindowDragOver(object? sender, DragEventArgs e)
+    {
+        e.DragEffects = HasFileDrop(e) ? DragDropEffects.Copy : DragDropEffects.None;
+    }
+
+    private void OnWindowDragLeave(object? sender, DragEventArgs e)
+    {
+        DragDropOverlay.Opacity = 0.0;
+        DragDropOverlay.IsVisible = false;
+    }
+
+    private void OnWindowDrop(object? sender, DragEventArgs e)
+    {
+        DragDropOverlay.Opacity = 0.0;
+        DragDropOverlay.IsVisible = false;
+        IStorageItem[]? items = e.DataTransfer.TryGetFiles();
+        if (items == null || items.Length == 0) return;
+
+        string[] paths = items
+            .Select(i => i.TryGetLocalPath())
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Cast<string>()
+            .ToArray();
+
+        if (paths.Length > 0)
+            RouteDroppedPaths(paths);
+    }
+
+    private static bool HasFileDrop(DragEventArgs e)
+    {
+        IStorageItem[]? files = e.DataTransfer.TryGetFiles();
+        return files is { Length: > 0 };
+    }
+
+    private void RouteDroppedPaths(string[] paths)
+    {
+        if (string.Equals(_activeTag, "Split", StringComparison.OrdinalIgnoreCase))
+        {
+            _ = GetOrCreateSplitPage().ImportDroppedPathsAsync(paths);
+            return;
+        }
+        if (string.Equals(_activeTag, "Merge", StringComparison.OrdinalIgnoreCase))
+        {
+            _ = GetOrCreateMergePage().ImportDroppedPathsAsync(paths);
+            return;
+        }
+        if (string.Equals(_activeTag, "Repair", StringComparison.OrdinalIgnoreCase))
+        {
+            string? droppedDir = paths.FirstOrDefault(Directory.Exists);
+            if (!string.IsNullOrWhiteSpace(droppedDir))
+            {
+                GetOrCreateRepairPage().ImportDroppedFolder(droppedDir);
+                return;
+            }
+        }
+
+        string first = paths[0];
+        if (Directory.Exists(first))
+        {
+            if (string.Equals(_activeTag, "History", StringComparison.OrdinalIgnoreCase))
+            {
+                var hp = GetOrCreateHistoryPage();
+                hp.ViewModel.SelectedFolder = first;
+                _ = hp.ViewModel.ScanFolderAsync();
+                return;
+            }
+
+            // Probe directory off the UI thread so large/inaccessible/network folders never freeze the window
+            _ = RouteDroppedFolderAsync(first);
+            return;
+        }
+
+        string[] mediaFiles = paths.Where(IsSupportedMediaFile).ToArray();
+        if (mediaFiles.Length > 0)
+        {
+            NavigateToTag("Edit");
+            _ = GetOrCreateEditPage().OpenExternalFilesAsync(mediaFiles);
+            string summary = mediaFiles.Length == 1
+                ? Path.GetFileName(mediaFiles[0])
+                : $"{Path.GetFileName(mediaFiles[0])} (+{mediaFiles.Length - 1})";
+            ShowInAppBanner(new InAppBannerMessage(
+                ResourceService.GetString("Nav_KeyPhoto.Content"),
+                summary,
+                InAppBannerSeverity.Informational));
+        }
+    }
+
+    private static bool IsSupportedMediaFile(string path)
+    {
+        string ext = Path.GetExtension(path).ToLowerInvariant();
+        return ext is ".jpg" or ".jpeg" or ".heic" or ".heif" or ".mov" or ".mp4";
+    }
+
+    private async Task RouteDroppedFolderAsync(string folderPath)
+    {
+        _dropScanCts?.Cancel();
+        _dropScanCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _dropScanCts = cts;
+        CancellationToken ct = cts.Token;
+
+        string? firstMedia = null;
+        string? errorMessage = null;
+
+        try
+        {
+            firstMedia = await Task.Run(() =>
+            {
+                if (!Directory.Exists(folderPath))
+                    return null;
+
+                foreach (string candidate in Directory.EnumerateFiles(folderPath))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (IsSupportedMediaFile(candidate))
+                        return candidate;
+                }
+                return null;
+            }, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            errorMessage = ex.Message;
+            LogService.Warn($"Dropped folder scan failed for '{folderPath}': {ex.Message}", source: LogSource.UI);
+        }
+
+        if (ct.IsCancellationRequested || AvaloniaApplicationShutdown.IsShuttingDown)
+            return;
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            if (ct.IsCancellationRequested || AvaloniaApplicationShutdown.IsShuttingDown)
+                return;
+
+            if (!string.IsNullOrWhiteSpace(errorMessage))
+            {
+                bool isZh = AvaloniaLocalizationService.Instance.IsChineseUi;
+                ShowInAppBanner(new InAppBannerMessage(
+                    isZh ? "无法读取拖入文件夹" : "Cannot Read Dropped Folder",
+                    errorMessage,
+                    InAppBannerSeverity.Warning));
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(firstMedia))
+            {
+                NavigateToTag("Edit");
+                _ = GetOrCreateEditPage().OpenExternalFileAsync(firstMedia);
+                return;
+            }
+
+            NavigateToTag("History");
+            var history = GetOrCreateHistoryPage();
+            history.ViewModel.SelectedFolder = folderPath;
+            _ = history.ViewModel.ScanFolderAsync();
+        });
+    }
+
+    // ── In-App Notification Banner ────────────────────────────────
+
+    private void ShowInAppBanner(InAppBannerMessage msg)
+    {
+        _bannerDismissCts?.Cancel();
+        _bannerDismissCts?.Dispose();
+        _bannerDismissCts = new CancellationTokenSource();
+        CancellationToken ct = _bannerDismissCts.Token;
+
+        InAppNotificationBar.Title = msg.Title;
+        InAppNotificationBar.Message = msg.Message;
+        InAppNotificationBar.Severity = msg.Severity switch
+        {
+            InAppBannerSeverity.Success => FAInfoBarSeverity.Success,
+            InAppBannerSeverity.Warning => FAInfoBarSeverity.Warning,
+            InAppBannerSeverity.Error => FAInfoBarSeverity.Error,
+            _ => FAInfoBarSeverity.Informational
+        };
+
+        if (!string.IsNullOrWhiteSpace(msg.ActionText) && msg.ActionCallback != null)
+        {
+            var btn = new Button
+            {
+                Content = msg.ActionText,
+                Classes = { "lpb-btn" }
+            };
+            btn.Click += (_, _) =>
+            {
+                msg.ActionCallback();
+                InAppNotificationBar.IsOpen = false;
+            };
+            InAppNotificationBar.ActionButton = btn;
+        }
+        else
+        {
+            InAppNotificationBar.ActionButton = null;
+        }
+
+        InAppNotificationBar.IsOpen = true;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(5000, ct).ConfigureAwait(false);
+                AvaloniaUiDispatcher.Instance.Post(() => InAppNotificationBar.IsOpen = false);
+            }
+            catch (OperationCanceledException) { }
+        }, ct);
+    }
+
+    // ── Window Layout Persistence (Always Center on Launch + Remember Size/Max/Pane) ──
+
+    private void RestoreWindowLayout()
+    {
+        if (_isOffscreenAuditMode)
+        {
+            ApplyResponsiveNavPane(Width);
+            return;
+        }
+
+        // Purge legacy MainWindow_X / MainWindow_Y (-32000 minimized poison) so window never traps at (0, 0)
+        WindowLayoutMemoryService.PurgeLegacyPositionKeys();
+
+        double w = AppSettingsService.GetValue(WndKeyW, (int)DefaultWindowWidth);
+        double h = AppSettingsService.GetValue(WndKeyH, (int)DefaultWindowHeight);
+        if (w < MinWidth) w = DefaultWindowWidth;
+        if (h < MinHeight) h = DefaultWindowHeight;
+
+        Screen? screen = ResolveTargetLaunchScreen();
+        if (screen != null)
+        {
+            double scale = screen.Scaling > 0 ? screen.Scaling : 1.0;
+            PixelRect wa = screen.WorkingArea;
+            double maxLogicalW = Math.Max(MinWidth, wa.Width / scale);
+            double maxLogicalH = Math.Max(MinHeight, wa.Height / scale);
+            w = Math.Clamp(w, MinWidth, maxLogicalW);
+            h = Math.Clamp(h, MinHeight, maxLogicalH);
+        }
+
+        Width = w;
+        Height = h;
+        _lastNormalSize = new Size(w, h);
+        ApplyResponsiveNavPane(w);
+
+        CenterWindowOnActiveWorkArea(nint.Zero);
+        _pendingStartupMaximize = AppSettingsService.GetValue(WndKeyMax, false);
+    }
+
+    internal void CenterWindowOnActiveWorkArea(nint hwnd)
+    {
+        Screen? screen = (hwnd != nint.Zero ? Screens.ScreenFromWindow(this) : null)
+                         ?? ResolveTargetLaunchScreen();
+        if (screen == null)
+        {
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            return;
+        }
+
+        PixelRect wa = screen.WorkingArea;
+        double scale = screen.Scaling > 0 ? screen.Scaling : (RenderScaling > 0 ? RenderScaling : 1.0);
+
+        int physW;
+        int physH;
+        if (hwnd != nint.Zero && GetWindowRect(hwnd, out RECT rect) &&
+            rect.Right > rect.Left && rect.Bottom > rect.Top &&
+            !IsZoomed(hwnd) && !IsIconic(hwnd))
+        {
+            physW = rect.Right - rect.Left;
+            physH = rect.Bottom - rect.Top;
+        }
+        else
+        {
+            physW = (int)Math.Round(_lastNormalSize.Width * scale);
+            physH = (int)Math.Round(_lastNormalSize.Height * scale);
+        }
+
+        int x = wa.X + Math.Max(0, (wa.Width - physW) / 2);
+        int y = wa.Y + Math.Max(0, (wa.Height - physH) / 2);
+
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Position = new PixelPoint(x, y);
+    }
+
+    private Screen? ResolveTargetLaunchScreen()
+    {
+        if (GetCursorPos(out POINT pt))
+        {
+            Screen? fromCursor = Screens.ScreenFromPoint(new PixelPoint(pt.X, pt.Y));
+            if (fromCursor != null)
+                return fromCursor;
+        }
+        return Screens.Primary ?? Screens.All.FirstOrDefault();
+    }
+
+    internal void SaveWindowLayout()
+    {
+        if (_skipLayoutSaveOnClose || _isOffscreenAuditMode || !_settings.IsRememberWindowLayout)
+            return;
+
+        try
+        {
+            int saveW = (int)Math.Round(Math.Max(MinWidth, _lastNormalSize.Width));
+            int saveH = (int)Math.Round(Math.Max(MinHeight, _lastNormalSize.Height));
+            bool isMaximized = WindowState == WindowState.Maximized;
+
+            nint hwnd = TryGetPlatformHandle()?.Handle ?? nint.Zero;
+            if (hwnd != nint.Zero)
+            {
+                var placement = new WINDOWPLACEMENT { Length = Marshal.SizeOf<WINDOWPLACEMENT>() };
+                if (GetWindowPlacement(hwnd, ref placement))
+                {
+                    isMaximized = placement.ShowCmd == SW_MAXIMIZE ||
+                                  (placement.ShowCmd == SW_SHOWMINIMIZED && (placement.Flags & WPF_RESTORETOMAXIMIZED) != 0);
+                }
+            }
+
+            AppSettingsService.SetValue(WndKeyW, saveW);
+            AppSettingsService.SetValue(WndKeyH, saveH);
+            AppSettingsService.SetValue(WndKeyMax, isMaximized);
+            LogService.Info($"Window layout saved: {saveW}x{saveH}, max={isMaximized}", LogSource.UI);
+        }
+        catch (Exception ex)
+        {
+            LogService.Warn($"SaveWindowLayout failed: {ex.Message}", source: LogSource.UI);
+        }
+    }
+
+    private void RestartApplication(bool skipLayoutSave)
+    {
+        _skipLayoutSaveOnClose = skipLayoutSave;
+        _pendingRestartOnClose = true;
+        Close();
+    }
+}

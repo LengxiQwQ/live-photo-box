@@ -1,0 +1,585 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ic="using:FluentIcons.Avalonia.Fluent"
+             xmlns:loc="using:LivePhotoBox.Avalonia.Services"
+             xmlns:vm="using:LivePhotoBox.Avalonia.ViewModels"
+             x:Class="LivePhotoBox.Avalonia.Views.HomePage"
+             x:DataType="vm:HomeViewModel">
+
+  <ScrollViewer x:Name="RootScrollViewer" Padding="28,16,28,28">
+    <StackPanel Spacing="18" MaxWidth="1280" HorizontalAlignment="Stretch">
+
+      <!-- Hero Banner -->
+      <Border CornerRadius="12"
+              Height="276"
+              ClipToBounds="True"
+              BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+              BorderThickness="1"
+              Background="{DynamicResource LpbCanvasBgBrush}">
+        <Grid>
+          <Image Source="{Binding BannerImage}"
+                 Stretch="UniformToFill"
+                 HorizontalAlignment="Center"
+                 VerticalAlignment="Center" />
+          <Border VerticalAlignment="Bottom"
+                  Padding="24,44,24,18">
+            <Border.Background>
+              <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                <GradientStop Offset="0.0" Color="#000B1018" />
+                <GradientStop Offset="0.42" Color="#550B1018" />
+                <GradientStop Offset="1.0" Color="#D90B1018" />
+              </LinearGradientBrush>
+            </Border.Background>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+              <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Bottom">
+                <TextBlock Text="{loc:Loc HomePage_WelcomeTitle.Text}"
+                           FontSize="20"
+                           FontWeight="SemiBold"
+                           Foreground="#FFFFFF"
+                           TextWrapping="Wrap" />
+              </StackPanel>
+              <Button Grid.Column="1"
+                      Classes="lpb-btn-accent"
+                      MinHeight="34"
+                      Padding="14,6"
+                      VerticalAlignment="Bottom"
+                      Click="OnScrollToTutorialsClicked">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <ic:SymbolIcon Symbol="BookOpen" FontSize="14" />
+                  <TextBlock Text="{loc:Loc HomePage_JumpToTutorials.Text}" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+            </Grid>
+          </Border>
+        </Grid>
+      </Border>
+
+      <!-- Quick Launch Strip -->
+      <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="10">
+        <Button Grid.Column="0"
+                Classes="lpb-card-btn"
+                MinHeight="104"
+                Padding="14,13"
+                VerticalContentAlignment="Top"
+                Command="{Binding NavigateToCommand}"
+                CommandParameter="Edit">
+          <Grid RowDefinitions="Auto,Auto,Auto">
+            <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto">
+              <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" Background="{DynamicResource LpbAccentSoftBrush}">
+                <ic:SymbolIcon Symbol="Edit" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <ic:SymbolIcon Grid.Column="2" Symbol="ChevronRight" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
+            </Grid>
+            <TextBlock Grid.Row="1"
+                       Margin="0,10,0,4"
+                       Text="{loc:Loc Nav_KeyPhoto.Content}"
+                       FontSize="14"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource LpbTextBrush}"
+                       TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Row="2"
+                       Text="{loc:Loc AboutPage_FeatureEditDesc.Text}"
+                       FontSize="12"
+                       LineHeight="17"
+                       Foreground="{DynamicResource LpbText2Brush}"
+                       TextWrapping="Wrap"
+                       MaxLines="2"
+                       TextTrimming="CharacterEllipsis" />
+          </Grid>
+        </Button>
+
+        <Button Grid.Column="1"
+                Classes="lpb-card-btn"
+                MinHeight="104"
+                Padding="14,13"
+                VerticalContentAlignment="Top"
+                Command="{Binding NavigateToCommand}"
+                CommandParameter="Merge">
+          <Grid RowDefinitions="Auto,Auto,Auto">
+            <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto">
+              <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" Background="{DynamicResource LpbAccentSoftBrush}">
+                <ic:SymbolIcon Symbol="Merge" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <ic:SymbolIcon Grid.Column="2" Symbol="ChevronRight" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
+            </Grid>
+            <TextBlock Grid.Row="1"
+                       Margin="0,10,0,4"
+                       Text="{loc:Loc Nav_Merge.Content}"
+                       FontSize="14"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource LpbTextBrush}"
+                       TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Row="2"
+                       Text="{loc:Loc AboutPage_FeatureMergeDesc.Text}"
+                       FontSize="12"
+                       LineHeight="17"
+                       Foreground="{DynamicResource LpbText2Brush}"
+                       TextWrapping="Wrap"
+                       MaxLines="2"
+                       TextTrimming="CharacterEllipsis" />
+          </Grid>
+        </Button>
+
+        <Button Grid.Column="2"
+                Classes="lpb-card-btn"
+                MinHeight="104"
+                Padding="14,13"
+                VerticalContentAlignment="Top"
+                Command="{Binding NavigateToCommand}"
+                CommandParameter="Split">
+          <Grid RowDefinitions="Auto,Auto,Auto">
+            <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto">
+              <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" Background="{DynamicResource LpbAccentSoftBrush}">
+                <ic:SymbolIcon Symbol="Cut" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <ic:SymbolIcon Grid.Column="2" Symbol="ChevronRight" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
+            </Grid>
+            <TextBlock Grid.Row="1"
+                       Margin="0,10,0,4"
+                       Text="{loc:Loc Nav_Split.Content}"
+                       FontSize="14"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource LpbTextBrush}"
+                       TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Row="2"
+                       Text="{loc:Loc AboutPage_FeatureSplitDesc.Text}"
+                       FontSize="12"
+                       LineHeight="17"
+                       Foreground="{DynamicResource LpbText2Brush}"
+                       TextWrapping="Wrap"
+                       MaxLines="2"
+                       TextTrimming="CharacterEllipsis" />
+          </Grid>
+        </Button>
+
+        <Button Grid.Column="3"
+                Classes="lpb-card-btn"
+                MinHeight="104"
+                Padding="14,13"
+                VerticalContentAlignment="Top"
+                Command="{Binding NavigateToCommand}"
+                CommandParameter="Repair">
+          <Grid RowDefinitions="Auto,Auto,Auto">
+            <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto">
+              <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" Background="{DynamicResource LpbAccentSoftBrush}">
+                <ic:SymbolIcon Symbol="Wrench" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <ic:SymbolIcon Grid.Column="2" Symbol="ChevronRight" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
+            </Grid>
+            <TextBlock Grid.Row="1"
+                       Margin="0,10,0,4"
+                       Text="{loc:Loc Nav_Repair.Content}"
+                       FontSize="14"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource LpbTextBrush}"
+                       TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Row="2"
+                       Text="{loc:Loc AboutPage_FeatureRepairDesc.Text}"
+                       FontSize="12"
+                       LineHeight="17"
+                       Foreground="{DynamicResource LpbText2Brush}"
+                       TextWrapping="Wrap"
+                       MaxLines="2"
+                       TextTrimming="CharacterEllipsis" />
+          </Grid>
+        </Button>
+      </Grid>
+
+      <!-- Welcome Intro -->
+      <Border Classes="lpb-card" Padding="22,18">
+        <StackPanel Spacing="12">
+          <TextBlock Text="{loc:Loc HomePage_Intro1.Text}"
+                     TextWrapping="Wrap"
+                     LineHeight="22"
+                     FontSize="13"
+                     Foreground="{DynamicResource LpbText2Brush}" />
+          <TextBlock Text="{loc:Loc HomePage_Intro2.Text}"
+                     TextWrapping="Wrap"
+                     LineHeight="22"
+                     FontSize="13"
+                     Foreground="{DynamicResource LpbText2Brush}" />
+        </StackPanel>
+      </Border>
+
+      <!-- Core Features Tutorials Header -->
+      <StackPanel x:Name="CoreFeaturesHeader" Orientation="Horizontal" Spacing="8" Margin="2,6,0,0">
+        <ic:SymbolIcon Symbol="BookOpen" FontSize="17" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+        <TextBlock Text="{loc:Loc HomePage_CoreFeaturesTitle.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
+      </StackPanel>
+
+      <!-- 0. Edit Live Photo Quick Workflow Guide -->
+      <Border Classes="lpb-card" Padding="22,20">
+        <StackPanel Spacing="16">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+              <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource LpbAccentSoftBrush}">
+                <ic:SymbolIcon Symbol="Edit" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Text="{loc:Loc Nav_KeyPhoto.Content}" FontSize="15" FontWeight="SemiBold" />
+                <TextBlock Text="{loc:Loc AboutPage_FeatureEditDesc.Text}" Classes="lpb-caption" TextWrapping="Wrap" />
+              </StackPanel>
+            </StackPanel>
+            <Button Grid.Column="1" Classes="lpb-btn" VerticalAlignment="Center" Command="{Binding NavigateToCommand}" CommandParameter="Edit">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Text="{loc:Loc HomePage_OpenTool_Button.Text}" VerticalAlignment="Center" />
+                <ic:SymbolIcon Symbol="ArrowRight" FontSize="13" />
+              </StackPanel>
+            </Button>
+          </Grid>
+
+          <Grid ColumnDefinitions="*,*,*" ColumnSpacing="12">
+            <Border Grid.Column="0" Classes="lpb-card-subtle" Padding="14,12">
+              <StackPanel Spacing="6">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Border Width="22" Height="22" CornerRadius="11" Background="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center">
+                    <TextBlock Text="1" Classes="lpb-tabular" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbAccentFgBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  </Border>
+                  <TextBlock Text="{loc:Loc HomePage_EditGuide_Step1_Title}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Text="{loc:Loc HomePage_EditGuide_Step1_Desc}" Classes="lpb-caption" TextWrapping="Wrap" />
+              </StackPanel>
+            </Border>
+
+            <Border Grid.Column="1" Classes="lpb-card-subtle" Padding="14,12">
+              <StackPanel Spacing="6">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Border Width="22" Height="22" CornerRadius="11" Background="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center">
+                    <TextBlock Text="2" Classes="lpb-tabular" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbAccentFgBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  </Border>
+                  <TextBlock Text="{loc:Loc HomePage_EditGuide_Step2_Title}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Text="{loc:Loc HomePage_EditGuide_Step2_Desc}" Classes="lpb-caption" TextWrapping="Wrap" />
+              </StackPanel>
+            </Border>
+
+            <Border Grid.Column="2" Classes="lpb-card-subtle" Padding="14,12">
+              <StackPanel Spacing="6">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Border Width="22" Height="22" CornerRadius="11" Background="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center">
+                    <TextBlock Text="3" Classes="lpb-tabular" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbAccentFgBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  </Border>
+                  <TextBlock Text="{loc:Loc HomePage_EditGuide_Step3_Title}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Text="{loc:Loc HomePage_EditGuide_Step3_Desc}" Classes="lpb-caption" TextWrapping="Wrap" />
+              </StackPanel>
+            </Border>
+          </Grid>
+        </StackPanel>
+      </Border>
+
+      <!-- 1. Merge Tutorial -->
+      <Border Classes="lpb-card" Padding="22,20">
+        <StackPanel Spacing="18">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+              <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource LpbAccentSoftBrush}">
+                <ic:SymbolIcon Symbol="Merge" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Text="{loc:Loc HomePage_MergeTitle.Text}" FontSize="15" FontWeight="SemiBold" />
+                <TextBlock Text="{loc:Loc HomePage_MergeSubtitle.Text}" Classes="lpb-caption" TextWrapping="Wrap" />
+              </StackPanel>
+            </StackPanel>
+            <Button Grid.Column="1" Classes="lpb-btn" VerticalAlignment="Center" Command="{Binding NavigateToCommand}" CommandParameter="Merge">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Text="{loc:Loc HomePage_OpenTool_Button.Text}" VerticalAlignment="Center" />
+                <ic:SymbolIcon Symbol="ArrowRight" FontSize="13" />
+              </StackPanel>
+            </Button>
+          </Grid>
+
+          <!-- Step 1 -->
+          <Grid ColumnDefinitions="5*,6*" ColumnSpacing="18">
+            <StackPanel Grid.Column="0" Spacing="8" VerticalAlignment="Center">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentFillColorDefaultBrush}" VerticalAlignment="Center">
+                  <TextBlock Text="1" Classes="lpb-tabular" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_Tutorial_Step1_Title.Text}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+              </Grid>
+              <TextBlock Text="{loc:Loc HomePage_Tutorial_Step1_Desc.Text}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource LpbText2Brush}" />
+            </StackPanel>
+            <Button Grid.Column="1" Classes="lpb-card-btn" Padding="8" Click="OnTutorialImageClicked" Tag="avares://LivePhotoBox.Avalonia/Assets/Tutorials/combo-01.png" ToolTip.Tip="{loc:Loc HomePage_TutorialImage_ZoomHint.ToolTip}">
+              <Grid>
+                <Border CornerRadius="6" ClipToBounds="True" Background="{DynamicResource LpbCanvasBgBrush}" Padding="6">
+                  <Image x:Name="TutorialImgCombo01" Tag="avares://LivePhotoBox.Avalonia/Assets/Tutorials/combo-01.png" Stretch="Uniform" MaxHeight="200" />
+                </Border>
+                <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8" CornerRadius="12" Width="26" Height="26" Background="#8A12161E" IsHitTestVisible="False">
+                  <ic:SymbolIcon Symbol="ZoomIn" FontSize="13" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+              </Grid>
+            </Button>
+          </Grid>
+
+          <Border Classes="lpb-divider" />
+
+          <!-- Step 2 -->
+          <Grid ColumnDefinitions="5*,6*" ColumnSpacing="18">
+            <StackPanel Grid.Column="0" Spacing="8" VerticalAlignment="Center">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentFillColorDefaultBrush}" VerticalAlignment="Center">
+                  <TextBlock Text="2" Classes="lpb-tabular" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_Tutorial_Step2_Title.Text}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+              </Grid>
+              <TextBlock Text="{loc:Loc HomePage_Tutorial_Step2_Desc.Text}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource LpbText2Brush}" />
+            </StackPanel>
+            <Button Grid.Column="1" Classes="lpb-card-btn" Padding="8" Click="OnTutorialImageClicked" Tag="avares://LivePhotoBox.Avalonia/Assets/Tutorials/combo-02.png" ToolTip.Tip="{loc:Loc HomePage_TutorialImage_ZoomHint.ToolTip}">
+              <Grid>
+                <Border CornerRadius="6" ClipToBounds="True" Background="{DynamicResource LpbCanvasBgBrush}" Padding="6">
+                  <Image x:Name="TutorialImgCombo02" Tag="avares://LivePhotoBox.Avalonia/Assets/Tutorials/combo-02.png" Stretch="Uniform" MaxHeight="200" />
+                </Border>
+                <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8" CornerRadius="12" Width="26" Height="26" Background="#8A12161E" IsHitTestVisible="False">
+                  <ic:SymbolIcon Symbol="ZoomIn" FontSize="13" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+              </Grid>
+            </Button>
+          </Grid>
+
+          <Border Classes="lpb-divider" />
+
+          <!-- Step 3 -->
+          <Grid ColumnDefinitions="5*,6*" ColumnSpacing="18">
+            <StackPanel Grid.Column="0" Spacing="8" VerticalAlignment="Center">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentFillColorDefaultBrush}" VerticalAlignment="Center">
+                  <TextBlock Text="3" Classes="lpb-tabular" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_Tutorial_Step3_Title.Text}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+              </Grid>
+              <TextBlock Text="{loc:Loc HomePage_Tutorial_Step3_Desc.Text}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource LpbText2Brush}" />
+            </StackPanel>
+            <Button Grid.Column="1" Classes="lpb-card-btn" Padding="8" Click="OnTutorialImageClicked" Tag="avares://LivePhotoBox.Avalonia/Assets/Tutorials/combo-03.png" ToolTip.Tip="{loc:Loc HomePage_TutorialImage_ZoomHint.ToolTip}">
+              <Grid>
+                <Border CornerRadius="6" ClipToBounds="True" Background="{DynamicResource LpbCanvasBgBrush}" Padding="6">
+                  <Image x:Name="TutorialImgCombo03" Tag="avares://LivePhotoBox.Avalonia/Assets/Tutorials/combo-03.png" Stretch="Uniform" MaxHeight="200" />
+                </Border>
+                <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8" CornerRadius="12" Width="26" Height="26" Background="#8A12161E" IsHitTestVisible="False">
+                  <ic:SymbolIcon Symbol="ZoomIn" FontSize="13" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+              </Grid>
+            </Button>
+          </Grid>
+
+          <Border Classes="lpb-divider" />
+
+          <!-- Step 4 -->
+          <Grid ColumnDefinitions="5*,6*" ColumnSpacing="18">
+            <StackPanel Grid.Column="0" Spacing="8" VerticalAlignment="Center">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentFillColorDefaultBrush}" VerticalAlignment="Center">
+                  <TextBlock Text="4" Classes="lpb-tabular" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_Tutorial_Step4_Title.Text}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+              </Grid>
+              <TextBlock Text="{loc:Loc HomePage_Tutorial_Step4_Desc.Text}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource LpbText2Brush}" />
+            </StackPanel>
+            <Button Grid.Column="1" Classes="lpb-card-btn" Padding="8" Click="OnTutorialImageClicked" Tag="avares://LivePhotoBox.Avalonia/Assets/Tutorials/combo-04.png" ToolTip.Tip="{loc:Loc HomePage_TutorialImage_ZoomHint.ToolTip}">
+              <Grid>
+                <Border CornerRadius="6" ClipToBounds="True" Background="{DynamicResource LpbCanvasBgBrush}" Padding="6">
+                  <Image x:Name="TutorialImgCombo04" Tag="avares://LivePhotoBox.Avalonia/Assets/Tutorials/combo-04.png" Stretch="Uniform" MaxHeight="200" />
+                </Border>
+                <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8" CornerRadius="12" Width="26" Height="26" Background="#8A12161E" IsHitTestVisible="False">
+                  <ic:SymbolIcon Symbol="ZoomIn" FontSize="13" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+              </Grid>
+            </Button>
+          </Grid>
+        </StackPanel>
+      </Border>
+
+      <!-- 2. Split Tutorial -->
+      <Border Classes="lpb-card" Padding="22,20">
+        <StackPanel Spacing="18">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+              <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource LpbAccentSoftBrush}">
+                <ic:SymbolIcon Symbol="Cut" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Text="{loc:Loc HomePage_SplitTitle.Text}" FontSize="15" FontWeight="SemiBold" />
+                <TextBlock Text="{loc:Loc HomePage_SplitSubtitle.Text}" Classes="lpb-caption" TextWrapping="Wrap" />
+              </StackPanel>
+            </StackPanel>
+            <Button Grid.Column="1" Classes="lpb-btn" VerticalAlignment="Center" Command="{Binding NavigateToCommand}" CommandParameter="Split">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Text="{loc:Loc HomePage_OpenTool_Button.Text}" VerticalAlignment="Center" />
+                <ic:SymbolIcon Symbol="ArrowRight" FontSize="13" />
+              </StackPanel>
+            </Button>
+          </Grid>
+
+          <!-- Step 1 -->
+          <Grid ColumnDefinitions="5*,6*" ColumnSpacing="18">
+            <StackPanel Grid.Column="0" Spacing="8" VerticalAlignment="Center">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentFillColorDefaultBrush}" VerticalAlignment="Center">
+                  <TextBlock Text="1" Classes="lpb-tabular" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_SplitTutorial_Step1_Title.Text}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+              </Grid>
+              <TextBlock Text="{loc:Loc HomePage_SplitTutorial_Step1_Desc.Text}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource LpbText2Brush}" />
+            </StackPanel>
+            <Button Grid.Column="1" Classes="lpb-card-btn" Padding="8" Click="OnTutorialImageClicked" Tag="avares://LivePhotoBox.Avalonia/Assets/Tutorials/split-01.png" ToolTip.Tip="{loc:Loc HomePage_TutorialImage_ZoomHint.ToolTip}">
+              <Grid>
+                <Border CornerRadius="6" ClipToBounds="True" Background="{DynamicResource LpbCanvasBgBrush}" Padding="6">
+                  <Image x:Name="TutorialImgSplit01" Tag="avares://LivePhotoBox.Avalonia/Assets/Tutorials/split-01.png" Stretch="Uniform" MaxHeight="200" />
+                </Border>
+                <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8" CornerRadius="12" Width="26" Height="26" Background="#8A12161E" IsHitTestVisible="False">
+                  <ic:SymbolIcon Symbol="ZoomIn" FontSize="13" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+              </Grid>
+            </Button>
+          </Grid>
+
+          <Border Classes="lpb-divider" />
+
+          <!-- Step 2 -->
+          <Grid ColumnDefinitions="5*,6*" ColumnSpacing="18">
+            <StackPanel Grid.Column="0" Spacing="8" VerticalAlignment="Center">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentFillColorDefaultBrush}" VerticalAlignment="Center">
+                  <TextBlock Text="2" Classes="lpb-tabular" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_SplitTutorial_Step2_Title.Text}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+              </Grid>
+              <TextBlock Text="{loc:Loc HomePage_SplitTutorial_Step2_Desc.Text}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource LpbText2Brush}" />
+            </StackPanel>
+            <Button Grid.Column="1" Classes="lpb-card-btn" Padding="8" Click="OnTutorialImageClicked" Tag="avares://LivePhotoBox.Avalonia/Assets/Tutorials/split-02.png" ToolTip.Tip="{loc:Loc HomePage_TutorialImage_ZoomHint.ToolTip}">
+              <Grid>
+                <Border CornerRadius="6" ClipToBounds="True" Background="{DynamicResource LpbCanvasBgBrush}" Padding="6">
+                  <Image x:Name="TutorialImgSplit02" Tag="avares://LivePhotoBox.Avalonia/Assets/Tutorials/split-02.png" Stretch="Uniform" MaxHeight="200" />
+                </Border>
+                <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8" CornerRadius="12" Width="26" Height="26" Background="#8A12161E" IsHitTestVisible="False">
+                  <ic:SymbolIcon Symbol="ZoomIn" FontSize="13" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+              </Grid>
+            </Button>
+          </Grid>
+
+          <Border Classes="lpb-divider" />
+
+          <!-- Step 3 -->
+          <Grid ColumnDefinitions="5*,6*" ColumnSpacing="18">
+            <StackPanel Grid.Column="0" Spacing="8" VerticalAlignment="Center">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentFillColorDefaultBrush}" VerticalAlignment="Center">
+                  <TextBlock Text="3" Classes="lpb-tabular" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_SplitTutorial_Step3_Title.Text}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+              </Grid>
+              <TextBlock Text="{loc:Loc HomePage_SplitTutorial_Step3_Desc.Text}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource LpbText2Brush}" />
+            </StackPanel>
+            <Button Grid.Column="1" Classes="lpb-card-btn" Padding="8" Click="OnTutorialImageClicked" Tag="avares://LivePhotoBox.Avalonia/Assets/Tutorials/split-03.png" ToolTip.Tip="{loc:Loc HomePage_TutorialImage_ZoomHint.ToolTip}">
+              <Grid>
+                <Border CornerRadius="6" ClipToBounds="True" Background="{DynamicResource LpbCanvasBgBrush}" Padding="6">
+                  <Image x:Name="TutorialImgSplit03" Tag="avares://LivePhotoBox.Avalonia/Assets/Tutorials/split-03.png" Stretch="Uniform" MaxHeight="200" />
+                </Border>
+                <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8" CornerRadius="12" Width="26" Height="26" Background="#8A12161E" IsHitTestVisible="False">
+                  <ic:SymbolIcon Symbol="ZoomIn" FontSize="13" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+              </Grid>
+            </Button>
+          </Grid>
+        </StackPanel>
+      </Border>
+
+      <!-- 3. Repair Tutorial -->
+      <Border Classes="lpb-card" Padding="22,20">
+        <StackPanel Spacing="18">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+              <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource LpbAccentSoftBrush}">
+                <ic:SymbolIcon Symbol="Wrench" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Text="{loc:Loc HomePage_RepairTitle.Text}" FontSize="15" FontWeight="SemiBold" />
+                <TextBlock Text="{loc:Loc HomePage_RepairSubtitle.Text}" Classes="lpb-caption" TextWrapping="Wrap" />
+              </StackPanel>
+            </StackPanel>
+            <Button Grid.Column="1" Classes="lpb-btn" VerticalAlignment="Center" Command="{Binding NavigateToCommand}" CommandParameter="Repair">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Text="{loc:Loc HomePage_OpenTool_Button.Text}" VerticalAlignment="Center" />
+                <ic:SymbolIcon Symbol="ArrowRight" FontSize="13" />
+              </StackPanel>
+            </Button>
+          </Grid>
+
+          <!-- Step 1 -->
+          <Grid ColumnDefinitions="5*,6*" ColumnSpacing="18">
+            <StackPanel Grid.Column="0" Spacing="8" VerticalAlignment="Center">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentFillColorDefaultBrush}" VerticalAlignment="Center">
+                  <TextBlock Text="1" Classes="lpb-tabular" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_RepairTutorial_Step1_Title.Text}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+              </Grid>
+              <TextBlock Text="{loc:Loc HomePage_RepairTutorial_Step1_Desc.Text}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource LpbText2Brush}" />
+            </StackPanel>
+            <Button Grid.Column="1" Classes="lpb-card-btn" Padding="8" Click="OnTutorialImageClicked" Tag="avares://LivePhotoBox.Avalonia/Assets/Tutorials/repair-01.png" ToolTip.Tip="{loc:Loc HomePage_TutorialImage_ZoomHint.ToolTip}">
+              <Grid>
+                <Border CornerRadius="6" ClipToBounds="True" Background="{DynamicResource LpbCanvasBgBrush}" Padding="6">
+                  <Image x:Name="TutorialImgRepair01" Tag="avares://LivePhotoBox.Avalonia/Assets/Tutorials/repair-01.png" Stretch="Uniform" MaxHeight="200" />
+                </Border>
+                <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8" CornerRadius="12" Width="26" Height="26" Background="#8A12161E" IsHitTestVisible="False">
+                  <ic:SymbolIcon Symbol="ZoomIn" FontSize="13" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+              </Grid>
+            </Button>
+          </Grid>
+
+          <Border Classes="lpb-divider" />
+
+          <!-- Step 2 -->
+          <Grid ColumnDefinitions="5*,6*" ColumnSpacing="18">
+            <StackPanel Grid.Column="0" Spacing="8" VerticalAlignment="Center">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentFillColorDefaultBrush}" VerticalAlignment="Center">
+                  <TextBlock Text="2" Classes="lpb-tabular" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_RepairTutorial_Step2_Title.Text}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+              </Grid>
+              <TextBlock Text="{loc:Loc HomePage_RepairTutorial_Step2_Desc.Text}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource LpbText2Brush}" />
+            </StackPanel>
+            <Button Grid.Column="1" Classes="lpb-card-btn" Padding="8" Click="OnTutorialImageClicked" Tag="avares://LivePhotoBox.Avalonia/Assets/Tutorials/repair-02.png" ToolTip.Tip="{loc:Loc HomePage_TutorialImage_ZoomHint.ToolTip}">
+              <Grid>
+                <Border CornerRadius="6" ClipToBounds="True" Background="{DynamicResource LpbCanvasBgBrush}" Padding="6">
+                  <Image x:Name="TutorialImgRepair02" Tag="avares://LivePhotoBox.Avalonia/Assets/Tutorials/repair-02.png" Stretch="Uniform" MaxHeight="200" />
+                </Border>
+                <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8" CornerRadius="12" Width="26" Height="26" Background="#8A12161E" IsHitTestVisible="False">
+                  <ic:SymbolIcon Symbol="ZoomIn" FontSize="13" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+              </Grid>
+            </Button>
+          </Grid>
+
+          <Border Classes="lpb-divider" />
+
+          <!-- Step 3 -->
+          <Grid ColumnDefinitions="5*,6*" ColumnSpacing="18">
+            <StackPanel Grid.Column="0" Spacing="8" VerticalAlignment="Center">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentFillColorDefaultBrush}" VerticalAlignment="Center">
+                  <TextBlock Text="3" Classes="lpb-tabular" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_RepairTutorial_Step3_Title.Text}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+              </Grid>
+              <TextBlock Text="{loc:Loc HomePage_RepairTutorial_Step3_Desc.Text}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource LpbText2Brush}" />
+            </StackPanel>
+            <Button Grid.Column="1" Classes="lpb-card-btn" Padding="8" Click="OnTutorialImageClicked" Tag="avares://LivePhotoBox.Avalonia/Assets/Tutorials/repair-03.png" ToolTip.Tip="{loc:Loc HomePage_TutorialImage_ZoomHint.ToolTip}">
+              <Grid>
+                <Border CornerRadius="6" ClipToBounds="True" Background="{DynamicResource LpbCanvasBgBrush}" Padding="6">
+                  <Image x:Name="TutorialImgRepair03" Tag="avares://LivePhotoBox.Avalonia/Assets/Tutorials/repair-03.png" Stretch="Uniform" MaxHeight="200" />
+                </Border>
+                <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8" CornerRadius="12" Width="26" Height="26" Background="#8A12161E" IsHitTestVisible="False">
+                  <ic:SymbolIcon Symbol="ZoomIn" FontSize="13" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+              </Grid>
+            </Button>
+          </Grid>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

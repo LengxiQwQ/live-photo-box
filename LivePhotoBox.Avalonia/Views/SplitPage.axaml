@@ -1,0 +1,1214 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ic="using:FluentIcons.Avalonia.Fluent"
+             xmlns:loc="using:LivePhotoBox.Avalonia.Services"
+             xmlns:controls="using:LivePhotoBox.Avalonia.Controls"
+             xmlns:batch="using:LivePhotoBox.Avalonia.Controls.Batch"
+             xmlns:models="using:LivePhotoBox.Avalonia.Models"
+             xmlns:coreModels="using:LivePhotoBox.Models"
+             xmlns:vm="using:LivePhotoBox.Avalonia.ViewModels"
+             xmlns:ui="using:FluentAvalonia.UI.Controls"
+             x:Class="LivePhotoBox.Avalonia.Views.SplitPage"
+             x:DataType="vm:SplitViewModel"
+             Background="Transparent">
+
+  <Grid RowDefinitions="Auto,*,Auto"
+        Margin="12,8,12,10"
+        RowSpacing="8">
+
+    <!-- ═══════════ Row 0: Top Command Bar ═══════════ -->
+    <Border Grid.Row="0" Classes="lpb-card" Padding="12,9">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+        <!-- Left Title & Subtitle -->
+        <Grid Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="12" VerticalAlignment="Center">
+          <Border Grid.Column="0"
+                  Width="32" Height="32"
+                  CornerRadius="6"
+                  Background="{DynamicResource LpbAccentSoftBrush}"
+                  VerticalAlignment="Center">
+            <ic:SymbolIcon Symbol="Cut"
+                           FontSize="16"
+                           Foreground="{DynamicResource LpbAccentBrush}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center" />
+          </Border>
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+            <TextBlock Text="{loc:Loc SplitPage_PageTitle.Text}"
+                       FontSize="15"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource LpbTextBrush}"
+                       TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{loc:Loc SplitPage_PageSubtitle.Text}"
+                       FontSize="11"
+                       Foreground="{DynamicResource LpbText2Brush}"
+                       TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+        </Grid>
+
+        <!-- Right Actions -->
+        <StackPanel Grid.Column="1"
+                    Orientation="Horizontal"
+                    Spacing="8"
+                    VerticalAlignment="Center">
+          <Button x:Name="HelpButton"
+                  Classes="lpb-btn-ghost"
+                  Width="32" Height="32"
+                  Padding="0"
+                  Click="OnHelpClicked"
+                  ToolTip.Tip="{loc:Loc SplitPage_EmptyTutorialHint.Text}">
+            <ic:SymbolIcon Symbol="QuestionCircle"
+                           FontSize="16"
+                           Foreground="{DynamicResource LpbAccentBrush}" />
+          </Button>
+
+          <Border Classes="lpb-vdivider" Height="20" VerticalAlignment="Center" />
+
+          <Button x:Name="AddFilesButton"
+                  Classes="lpb-btn"
+                  Height="32"
+                  Padding="10,0"
+                  IsEnabled="{Binding CanEditInputConfiguration}"
+                  Click="OnAddFilesClicked">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <ic:SymbolIcon Symbol="DocumentAdd" FontSize="14" Foreground="{DynamicResource LpbText2Brush}" />
+              <TextBlock Text="{loc:Loc SplitPage_AddFilesBtn_Text.Text}" FontSize="12" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+
+          <Button x:Name="SecondaryActionButton"
+                  Classes="lpb-btn"
+                  Height="32"
+                  MinWidth="96"
+                  Padding="12,0"
+                  Command="{Binding ToggleSecondaryActionCommand}"
+                  IsEnabled="{Binding IsNotScanning}">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <ic:SymbolIcon Symbol="{Binding SecondaryBtnSymbol}" FontSize="14" Foreground="{DynamicResource LpbText2Brush}" />
+              <TextBlock Text="{Binding SecondaryBtnText}" FontSize="12" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+
+          <Button x:Name="StartSplitButton"
+                  Classes="lpb-btn-accent"
+                  Classes.lpb-btn-danger="{Binding IsProcessing}"
+                  Height="32"
+                  MinWidth="106"
+                  Padding="14,0"
+                  Command="{Binding ToggleProcessCommand}"
+                  IsEnabled="{Binding IsProcessingAllowed}">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <ic:SymbolIcon Symbol="{Binding ActionBtnSymbol}" FontSize="14" />
+              <TextBlock Text="{Binding ActionBtnText}" FontSize="12" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- ═══════════ Row 1: Main Split Workbench (Left Config + Splitter + Right Queue) ═══════════ -->
+    <Grid x:Name="ContentGrid" Grid.Row="1">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="295" MinWidth="220" MaxWidth="520" />
+        <ColumnDefinition Width="6" />
+        <ColumnDefinition Width="*" MinWidth="400" />
+      </Grid.ColumnDefinitions>
+
+      <!-- ▼ Left Column: Configuration & Custom Naming Template ▼ -->
+      <Border x:Name="LeftConfigSurface"
+              Grid.Column="0"
+              Classes="lpb-card"
+              DragDrop.AllowDrop="True">
+        <Grid>
+          <ScrollViewer x:Name="LeftConfigScroll"
+                        VerticalScrollBarVisibility="Auto"
+                        HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="12,10,16,14" Spacing="10">
+
+              <!-- 1. Directory Selection -->
+              <StackPanel x:Name="InputOutputSection" Spacing="8">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <ic:SymbolIcon Symbol="Folder" FontSize="14" Foreground="{DynamicResource LpbAccentBrush}" />
+                    <TextBlock Text="{loc:Loc SplitPage_InputOutputHeader.Text}"
+                               FontSize="13"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource LpbTextBrush}"
+                               VerticalAlignment="Center" />
+                  </StackPanel>
+                  <Button x:Name="ScanButton"
+                          Grid.Column="1"
+                          Classes="lpb-btn-accent"
+                          Classes.lpb-btn-danger="{Binding IsScanning}"
+                          Height="28"
+                          MinHeight="28"
+                          Padding="12,0"
+                          FontSize="12"
+                          Command="{Binding ScanDirectoryCommand}"
+                          IsEnabled="{Binding IsNotProcessing}"
+                          Content="{Binding ScanButtonText}" />
+                </Grid>
+
+                <!-- Input Dir -->
+                <StackPanel Spacing="4">
+                  <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                    <TextBlock Grid.Column="0"
+                               Text="{loc:Loc SplitPage_InputLabel.Text}"
+                               FontSize="12"
+                               Foreground="{DynamicResource LpbText2Brush}"
+                               VerticalAlignment="Center" />
+                    <Button Grid.Column="1"
+                            Classes="lpb-btn"
+                            Height="26"
+                            MinHeight="26"
+                            Padding="8,0"
+                            FontSize="12"
+                            Command="{Binding OpenSplitInputFolderCommand}"
+                            Content="{loc:Loc SplitPage_OpenInputBtn.Content}" />
+                    <Button x:Name="BrowseInputButton"
+                            Grid.Column="2"
+                            Classes="lpb-btn"
+                            Height="26"
+                            MinHeight="26"
+                            Padding="8,0"
+                            FontSize="12"
+                            IsEnabled="{Binding CanChangeInputDirectory}"
+                            Click="OnBrowseInputClicked"
+                            Content="{loc:Loc SplitPage_BrowseBtn1.Content}" />
+                  </Grid>
+                  <TextBox x:Name="InputDirBox"
+                           Text="{Binding InputDirectory, Mode=TwoWay}"
+                           IsEnabled="{Binding CanChangeInputDirectory}"
+                           PlaceholderText="{loc:Loc SplitPage_InputBox.PlaceholderText}"
+                           FontSize="12"
+                           MinHeight="30"
+                           Height="30"
+                           Padding="8,4"
+                           VerticalContentAlignment="Center" />
+                </StackPanel>
+
+                <!-- Output Dir -->
+                <StackPanel Spacing="4">
+                  <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                    <TextBlock Grid.Column="0"
+                               Text="{loc:Loc SplitPage_OutputLabel.Text}"
+                               FontSize="12"
+                               Foreground="{DynamicResource LpbText2Brush}"
+                               VerticalAlignment="Center" />
+                    <Button Grid.Column="1"
+                            Classes="lpb-btn"
+                            Height="26"
+                            MinHeight="26"
+                            Padding="8,0"
+                            FontSize="12"
+                            Command="{Binding OpenSplitOutputFolderCommand}"
+                            Content="{loc:Loc SplitPage_OpenOutputBtn.Content}" />
+                    <Button x:Name="BrowseOutputButton"
+                            Grid.Column="2"
+                            Classes="lpb-btn"
+                            Height="26"
+                            MinHeight="26"
+                            Padding="8,0"
+                            FontSize="12"
+                            IsEnabled="{Binding CanEditOutputConfiguration}"
+                            Click="OnBrowseOutputClicked"
+                            Content="{loc:Loc SplitPage_BrowseBtn2.Content}" />
+                  </Grid>
+                  <TextBox x:Name="OutputDirBox"
+                           Text="{Binding OutputDirectory, Mode=TwoWay}"
+                           IsEnabled="{Binding CanEditOutputConfiguration}"
+                           PlaceholderText="{loc:Loc SplitPage_OutputBox.PlaceholderText}"
+                           FontSize="12"
+                           MinHeight="30"
+                           Height="30"
+                           Padding="8,4"
+                           VerticalContentAlignment="Center" />
+                </StackPanel>
+
+                <!-- Match Protocol -->
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                  <TextBlock Grid.Column="0"
+                             Text="{loc:Loc SplitPage_MatchMethodLabel.Text}"
+                             FontSize="12"
+                             Foreground="{DynamicResource LpbText2Brush}"
+                             VerticalAlignment="Center" />
+                  <ComboBox x:Name="MatchProtocolComboBox"
+                            Grid.Column="1"
+                            ItemsSource="{Binding MatchProtocolOptions}"
+                            SelectedItem="{Binding SelectedMatchProtocolOption, Mode=TwoWay}"
+                            IsEnabled="{Binding CanEditInputConfiguration}"
+                            FontSize="12"
+                            MinHeight="30"
+                            Height="30"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Center">
+                    <ComboBox.SelectionBoxItemTemplate>
+                      <DataTemplate x:DataType="models:BatchSelectOption">
+                        <TextBlock Text="{Binding DisplayName}"
+                                   FontSize="12"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                      </DataTemplate>
+                    </ComboBox.SelectionBoxItemTemplate>
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="models:BatchSelectOption">
+                        <StackPanel Spacing="2" Margin="0,2" MaxWidth="260">
+                          <TextBlock Text="{Binding DisplayName}"
+                                     FontSize="12"
+                                     FontWeight="Medium"
+                                     Foreground="{DynamicResource LpbTextBrush}"
+                                     TextTrimming="CharacterEllipsis" />
+                          <TextBlock Text="{Binding Hint}"
+                                     FontSize="11"
+                                     LineHeight="15"
+                                     Foreground="{DynamicResource LpbText2Brush}"
+                                     TextWrapping="Wrap"
+                                     IsVisible="{Binding HasHint}" />
+                        </StackPanel>
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                </Grid>
+              </StackPanel>
+
+              <Border Classes="lpb-divider" />
+
+              <!-- 2. Split & Protocol Configuration -->
+              <StackPanel Spacing="8">
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <ic:SymbolIcon Symbol="Settings" FontSize="14" Foreground="{DynamicResource LpbAccentBrush}" />
+                  <TextBlock Text="{loc:Loc SplitPage_ConfigHeader.Text}"
+                             FontSize="13"
+                             FontWeight="SemiBold"
+                             Foreground="{DynamicResource LpbTextBrush}"
+                             VerticalAlignment="Center" />
+                </StackPanel>
+
+                <!-- Output Protocol -->
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                  <TextBlock Grid.Column="0"
+                             Text="{loc:Loc SplitPage_ProtocolLabel.Text}"
+                             FontSize="12"
+                             Foreground="{DynamicResource LpbText2Brush}"
+                             VerticalAlignment="Center" />
+                  <ComboBox x:Name="ProtocolComboBox"
+                            Grid.Column="1"
+                            ItemsSource="{Binding ProtocolOptions}"
+                            SelectedItem="{Binding SelectedProtocolOption, Mode=TwoWay}"
+                            IsEnabled="{Binding CanEditSelectedMode}"
+                            FontSize="12"
+                            MinHeight="30"
+                            Height="30"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Center">
+                    <ComboBox.SelectionBoxItemTemplate>
+                      <DataTemplate x:DataType="models:BatchSelectOption">
+                        <TextBlock Text="{Binding DisplayName}"
+                                   FontSize="12"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                      </DataTemplate>
+                    </ComboBox.SelectionBoxItemTemplate>
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="models:BatchSelectOption">
+                        <StackPanel Spacing="2" Margin="0,2" MaxWidth="260">
+                          <TextBlock Text="{Binding DisplayName}"
+                                     FontSize="12"
+                                     FontWeight="Medium"
+                                     Foreground="{DynamicResource LpbTextBrush}"
+                                     TextTrimming="CharacterEllipsis" />
+                          <TextBlock Text="{Binding Hint}"
+                                     FontSize="11"
+                                     LineHeight="15"
+                                     Foreground="{DynamicResource LpbText2Brush}"
+                                     TextWrapping="Wrap"
+                                     IsVisible="{Binding HasHint}" />
+                        </StackPanel>
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                </Grid>
+
+                <!-- Output Format -->
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                  <TextBlock Grid.Column="0"
+                             Text="{loc:Loc SplitPage_OutputFormatLabel.Text}"
+                             FontSize="12"
+                             Foreground="{DynamicResource LpbText2Brush}"
+                             VerticalAlignment="Center" />
+                  <ComboBox x:Name="OutputFormatComboBox"
+                            Grid.Column="1"
+                            ItemsSource="{Binding AvailableOutputFormats}"
+                            SelectedItem="{Binding SelectedOutputFormat, Mode=TwoWay}"
+                            IsEnabled="{Binding CanEditSelectedMode}"
+                            FontSize="12"
+                            MinHeight="30"
+                            Height="30"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Center">
+                    <ComboBox.SelectionBoxItemTemplate>
+                      <DataTemplate x:DataType="models:BatchSelectOption">
+                        <TextBlock Text="{Binding DisplayName}"
+                                   FontSize="12"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                      </DataTemplate>
+                    </ComboBox.SelectionBoxItemTemplate>
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="models:BatchSelectOption">
+                        <StackPanel Spacing="2" Margin="0,2" MaxWidth="260">
+                          <TextBlock Text="{Binding DisplayName}"
+                                     FontSize="12"
+                                     FontWeight="Medium"
+                                     Foreground="{DynamicResource LpbTextBrush}"
+                                     TextTrimming="CharacterEllipsis" />
+                          <TextBlock Text="{Binding Hint}"
+                                     FontSize="11"
+                                     LineHeight="15"
+                                     Foreground="{DynamicResource LpbText2Brush}"
+                                     TextWrapping="Wrap"
+                                     IsVisible="{Binding HasHint}" />
+                        </StackPanel>
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                </Grid>
+
+                <!-- Format hint banner (if available) -->
+                <Border Classes="lpb-badge-info"
+                        Padding="8,6"
+                        IsVisible="{Binding SelectedOutputFormat.HasHint, FallbackValue=False}">
+                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                    <ic:SymbolIcon Grid.Column="0"
+                                   Symbol="Info"
+                                   FontSize="13"
+                                   Foreground="{DynamicResource LpbInfoTextBrush}"
+                                   VerticalAlignment="Top"
+                                   Margin="0,1,0,0" />
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding SelectedOutputFormat.Hint}"
+                               FontSize="12"
+                               LineHeight="16"
+                               Foreground="{DynamicResource LpbInfoTextBrush}"
+                               TextWrapping="Wrap" />
+                  </Grid>
+                </Border>
+
+                <!-- 3. Custom Naming Template -->
+                <StackPanel x:Name="CustomNamingSection" Spacing="6" Margin="0,4,0,0">
+                  <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                    <TextBlock Grid.Column="0"
+                               Text="{loc:Loc SplitPage_NamingTemplate_Header.Text}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource LpbTextBrush}"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
+                    <Button x:Name="NamingClearButton"
+                            Grid.Column="1"
+                            Classes="lpb-btn"
+                            Height="26"
+                            MinHeight="26"
+                            Padding="8,0"
+                            IsEnabled="{Binding CanEditSelectedMode}"
+                            Click="OnNamingClearClicked">
+                      <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <ic:SymbolIcon Symbol="Delete" FontSize="11" Foreground="{DynamicResource LpbText2Brush}" />
+                        <TextBlock Text="{loc:Loc SplitPage_NamingTemplate_ClearBtn_Text.Text}" FontSize="11" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Button>
+                    <Button x:Name="NamingResetButton"
+                            Grid.Column="2"
+                            Classes="lpb-btn"
+                            Height="26"
+                            MinHeight="26"
+                            Padding="8,0"
+                            IsEnabled="{Binding CanEditSelectedMode}"
+                            Click="OnNamingResetClicked">
+                      <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <ic:SymbolIcon Symbol="ArrowCounterclockwise" FontSize="11" Foreground="{DynamicResource LpbText2Brush}" />
+                        <TextBlock Text="{loc:Loc SplitPage_NamingTemplate_ResetBtn_Text.Text}" FontSize="11" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Button>
+                  </Grid>
+
+                  <!-- Naming Segments List -->
+                  <Grid>
+                    <ItemsControl x:Name="NamingSegmentsControl" ItemsSource="{Binding NamingSegments}">
+                        <ItemsControl.ItemsPanel>
+                          <ItemsPanelTemplate>
+                            <StackPanel Spacing="4" />
+                          </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="coreModels:NamingSegment">
+                            <Border Background="{DynamicResource ControlFillColorDefaultBrush}"
+                                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="4"
+                                    Padding="4,4,8,4"
+                                    MinHeight="30">
+                              <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="4">
+                                <Border x:Name="DragGrip"
+                                        Grid.Column="0"
+                                        Width="18" Height="22"
+                                        Background="Transparent"
+                                        Cursor="SizeAll"
+                                        ToolTip.Tip="{loc:Loc Batch_Naming_DragHint.ToolTip}">
+                                  <ic:SymbolIcon Symbol="ReOrderDotsVertical"
+                                                 FontSize="12"
+                                                 Foreground="{DynamicResource LpbText3Brush}"
+                                                 HorizontalAlignment="Center"
+                                                 VerticalAlignment="Center" />
+                                </Border>
+                                <TextBlock Grid.Column="1"
+                                           Text="{Binding DisplayLabel}"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource LpbTextBrush}"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" />
+                                <Button Grid.Column="2"
+                                        Classes="lpb-btn-ghost"
+                                        Width="24" Height="24" MinHeight="24"
+                                        Padding="0"
+                                        Tag="{Binding}"
+                                        Click="OnNamingMoveUpClicked"
+                                        ToolTip.Tip="{loc:Loc Batch_Naming_MoveUp.ToolTip}">
+                                  <ic:SymbolIcon Symbol="ChevronUp" FontSize="11" Foreground="{DynamicResource LpbText2Brush}" />
+                                </Button>
+                                <Button Grid.Column="3"
+                                        Classes="lpb-btn-ghost"
+                                        Width="24" Height="24" MinHeight="24"
+                                        Padding="0"
+                                        Tag="{Binding}"
+                                        Click="OnNamingMoveDownClicked"
+                                        ToolTip.Tip="{loc:Loc Batch_Naming_MoveDown.ToolTip}">
+                                  <ic:SymbolIcon Symbol="ChevronDown" FontSize="11" Foreground="{DynamicResource LpbText2Brush}" />
+                                </Button>
+                                <Button Grid.Column="4"
+                                        Classes="lpb-btn-ghost"
+                                        Width="24" Height="24" MinHeight="24"
+                                        Padding="0"
+                                        Tag="{Binding}"
+                                        Click="OnNamingDeleteSegmentClicked"
+                                        ToolTip.Tip="{loc:Loc Batch_Naming_Delete.ToolTip}">
+                                  <ic:SymbolIcon Symbol="Dismiss" FontSize="11" Foreground="{DynamicResource LpbText2Brush}" />
+                                </Button>
+                              </Grid>
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+
+                      <TextBlock Text="{loc:Loc SplitPage_NamingTemplate_EmptyHint.Text}"
+                                 IsVisible="{Binding IsNamingEmpty}"
+                                 FontSize="12"
+                                 Foreground="{DynamicResource LpbText3Brush}"
+                                 TextWrapping="Wrap"
+                                 TextAlignment="Center"
+                                 Padding="8,10" />
+                  </Grid>
+
+                  <!-- Add Segment + Presets -->
+                  <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                    <Button x:Name="AddSegmentButton"
+                            Grid.Column="0"
+                            Classes="lpb-btn"
+                            Height="28" MinHeight="28"
+                            Padding="6,0"
+                            HorizontalAlignment="Stretch"
+                            IsEnabled="{Binding CanEditSelectedMode}">
+                      <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <ic:SymbolIcon Symbol="Add" FontSize="12" />
+                        <TextBlock Text="{loc:Loc SplitPage_NamingTemplate_AddBtnText.Text}" FontSize="12" VerticalAlignment="Center" />
+                      </StackPanel>
+                      <Button.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                          <MenuItem Header="{loc:Loc SplitPage_NamingTemplate_AddName.Text}" Tag="OriginalName" Click="OnNamingAddSegmentClicked" />
+                          <Separator />
+                          <MenuItem Header="{loc:Loc SplitPage_NamingTemplate_AddDate.Text}" Tag="Date" Click="OnNamingAddSegmentClicked" />
+                          <MenuItem Header="{loc:Loc SplitPage_NamingTemplate_AddTime.Text}" Tag="Time" Click="OnNamingAddSegmentClicked" />
+                          <Separator />
+                          <MenuItem Header="{loc:Loc SplitPage_NamingTemplate_AddExifDate.Text}" Tag="ExifDate" Click="OnNamingAddSegmentClicked" />
+                          <MenuItem Header="{loc:Loc SplitPage_NamingTemplate_AddExifTime.Text}" Tag="ExifTime" Click="OnNamingAddSegmentClicked" />
+                          <Separator />
+                          <MenuItem Header="{loc:Loc SplitPage_NamingTemplate_AddCounter.Text}" Tag="Counter" Click="OnNamingAddSegmentClicked" />
+                          <Separator />
+                          <MenuItem Header="{loc:Loc SplitPage_NamingTemplate_AddLiteral.Text}" Tag="Literal" Click="OnNamingAddSegmentClicked" />
+                        </MenuFlyout>
+                      </Button.Flyout>
+                    </Button>
+
+                    <Button x:Name="PresetsButton"
+                            Grid.Column="1"
+                            Classes="lpb-btn"
+                            Height="28" MinHeight="28"
+                            Padding="6,0"
+                            HorizontalAlignment="Stretch"
+                            IsEnabled="{Binding CanEditSelectedMode}">
+                      <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <ic:SymbolIcon Symbol="AppsList" FontSize="12" />
+                        <TextBlock Text="{loc:Loc SplitPage_NamingTemplate_PresetsBtn_Text.Text}" FontSize="12" VerticalAlignment="Center" />
+                      </StackPanel>
+                      <Button.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                          <MenuItem Header="{loc:Loc SplitPage_NamingTemplate_Preset_Default.Text}" Tag="Default" Click="OnNamingPresetClicked" />
+                          <MenuItem Header="{loc:Loc SplitPage_NamingTemplate_Preset_LivePhoto.Text}" Tag="LivePhoto" Click="OnNamingPresetClicked" />
+                          <MenuItem Header="{loc:Loc SplitPage_NamingTemplate_Preset_Timestamp.Text}" Tag="Timestamp" Click="OnNamingPresetClicked" />
+                          <MenuItem Header="{loc:Loc SplitPage_NamingTemplate_Preset_Full.Text}" Tag="Full" Click="OnNamingPresetClicked" />
+                        </MenuFlyout>
+                      </Button.Flyout>
+                    </Button>
+                  </Grid>
+
+                  <!-- Separator -->
+                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                    <TextBlock Grid.Column="0"
+                               Text="{loc:Loc SplitPage_NamingTemplate_SeparatorLabel.Text}"
+                               FontSize="12"
+                               Foreground="{DynamicResource LpbText2Brush}"
+                               VerticalAlignment="Center" />
+                    <ComboBox Grid.Column="1"
+                              ItemsSource="{Binding SeparatorOptions}"
+                              SelectedIndex="{Binding NamingSeparatorIndex, Mode=TwoWay}"
+                              IsEnabled="{Binding CanEditSelectedMode}"
+                              FontSize="12"
+                              MinHeight="30"
+                              Height="30"
+                              HorizontalAlignment="Stretch"
+                              VerticalAlignment="Center">
+                      <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="models:BatchSelectOption">
+                          <TextBlock Text="{Binding DisplayName}" FontSize="12" />
+                        </DataTemplate>
+                      </ComboBox.ItemTemplate>
+                    </ComboBox>
+                  </Grid>
+
+                  <!-- Live Naming Preview -->
+                  <StackPanel Spacing="2" Margin="0,2,0,0">
+                    <TextBlock Text="{loc:Loc SplitPage_NamingTemplate_PreviewLabel.Text}"
+                               FontSize="11"
+                               Foreground="{DynamicResource LpbText3Brush}" />
+                    <SelectableTextBlock Text="{Binding NamingPreviewText}"
+                                         FontSize="12"
+                                         FontWeight="Medium"
+                                         Foreground="{DynamicResource LpbTextBrush}"
+                                         TextWrapping="Wrap" />
+                  </StackPanel>
+                </StackPanel>
+
+                <!-- Overwrite Existing -->
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,2,0,0">
+                  <TextBlock Grid.Column="0"
+                             Text="{loc:Loc SplitPage_OverwriteExisting_Label.Text}"
+                             FontSize="12"
+                             Foreground="{DynamicResource LpbText2Brush}"
+                             VerticalAlignment="Center" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding OverwriteStatusText}"
+                               FontSize="12"
+                               Foreground="{DynamicResource LpbText2Brush}"
+                               VerticalAlignment="Center" />
+                    <ToggleSwitch IsChecked="{Binding OverwriteExisting, Mode=TwoWay}"
+                                  IsEnabled="{Binding CanEditSelectedMode}"
+                                  OnContent=""
+                                  OffContent=""
+                                  MinWidth="0"
+                                  VerticalAlignment="Center" />
+                  </StackPanel>
+                </Grid>
+
+                <!-- After Completion -->
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                  <TextBlock Grid.Column="0"
+                             Text="{loc:Loc SplitPage_AfterCompletionLabel.Text}"
+                             FontSize="12"
+                             Foreground="{DynamicResource LpbText2Brush}"
+                             VerticalAlignment="Center" />
+                  <ComboBox Grid.Column="1"
+                            ItemsSource="{Binding AfterCompletionOptions}"
+                            SelectedIndex="{Binding AfterCompletionActionIndex, Mode=TwoWay}"
+                            IsEnabled="{Binding CanEditSelectedMode}"
+                            FontSize="12"
+                            MinHeight="30"
+                            Height="30"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Center">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="models:BatchSelectOption">
+                        <TextBlock Text="{Binding DisplayName}" FontSize="12" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                </Grid>
+
+                <!-- Original File Move Directory (only when AfterCompletion == MoveToDir) -->
+                <StackPanel Spacing="4" IsVisible="{Binding IsOriginalDirSectionVisible}">
+                  <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                    <TextBlock Grid.Column="0"
+                               Text="{loc:Loc SplitPage_OriginalDirHeader.Text}"
+                               FontSize="12"
+                               Foreground="{DynamicResource LpbText2Brush}"
+                               VerticalAlignment="Center" />
+                    <Button Grid.Column="1"
+                            Classes="lpb-btn"
+                            Height="26" MinHeight="26"
+                            Padding="8,0"
+                            FontSize="12"
+                            Command="{Binding OpenSplitOriginalDirCommand}"
+                            Content="{loc:Loc SplitPage_OpenOriginalDirBtn.Content}" />
+                    <Button Grid.Column="2"
+                            Classes="lpb-btn"
+                            Height="26" MinHeight="26"
+                            Padding="8,0"
+                            FontSize="12"
+                            IsEnabled="{Binding CanEditSelectedMode}"
+                            Click="OnBrowseOriginalDirClicked"
+                            Content="{loc:Loc SplitPage_BrowseOriginalDirBtn.Content}" />
+                  </Grid>
+                  <TextBox Text="{Binding OriginalDirectory, Mode=TwoWay}"
+                           IsEnabled="{Binding CanEditSelectedMode}"
+                           FontSize="12"
+                           MinHeight="30"
+                           Height="30"
+                           Padding="8,4"
+                           VerticalContentAlignment="Center" />
+                </StackPanel>
+              </StackPanel>
+            </StackPanel>
+          </ScrollViewer>
+
+          <batch:BatchDragOverlay x:Name="LeftDragOverlay"
+                                  IsVisible="False"
+                                  Symbol="FolderOpen"
+                                  OverlayCornerRadius="6" />
+        </Grid>
+      </Border>
+
+      <!-- ── Column Resizer ── -->
+      <GridSplitter x:Name="ColumnSplitter"
+                    Grid.Column="1"
+                    Classes="lpb-splitter" />
+
+      <!-- ▼ Right Column: Task Queue & Diagnostics ▼ -->
+      <Border x:Name="RightQueueSurface"
+              Grid.Column="2"
+              Classes="lpb-card"
+              DragDrop.AllowDrop="True">
+        <Grid>
+          <Grid RowDefinitions="Auto,Auto,*">
+            <!-- Row 0: Queue Toolbar (Title + Stats + Search + Sort + Filter) -->
+            <Border Grid.Row="0"
+                    BorderBrush="{DynamicResource LpbDividerBrush}"
+                    BorderThickness="0,0,0,1"
+                    Padding="12,7">
+              <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="6">
+                <Grid Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="8" VerticalAlignment="Center">
+                  <TextBlock Grid.Column="0"
+                             Text="{loc:Loc SplitPage_QueueHeader.Text}"
+                             FontSize="14"
+                             FontWeight="SemiBold"
+                             Foreground="{DynamicResource LpbTextBrush}"
+                             VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="1"
+                             Classes="lpb-tabular"
+                             Text="{Binding ScanStatsText}"
+                             FontSize="11"
+                             Foreground="{DynamicResource LpbText3Brush}"
+                             TextTrimming="CharacterEllipsis"
+                             VerticalAlignment="Center" />
+                </Grid>
+
+                <TextBox x:Name="QueueSearchBox"
+                         Grid.Column="1"
+                         MinWidth="96"
+                         MaxWidth="156"
+                         Width="136"
+                         MinHeight="28"
+                         Height="28"
+                         FontSize="12"
+                         Padding="8,3"
+                         VerticalAlignment="Center"
+                         VerticalContentAlignment="Center"
+                         PlaceholderText="{loc:Loc SplitPage_SearchBox.PlaceholderText}"
+                         Text="{Binding SearchFilterText, Mode=TwoWay}"
+                         IsEnabled="{Binding CanEditSelectedMode}" />
+
+                <ComboBox Grid.Column="2"
+                          ItemsSource="{Binding SortOptions}"
+                          SelectedIndex="{Binding SortIndex, Mode=TwoWay}"
+                          IsEnabled="{Binding CanEditSelectedMode}"
+                          MinWidth="84"
+                          Height="28"
+                          MinHeight="28"
+                          FontSize="12"
+                          VerticalAlignment="Center">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="models:BatchSelectOption">
+                      <TextBlock Text="{Binding DisplayName}" FontSize="12" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+
+                <Button Grid.Column="3"
+                        Classes="lpb-btn"
+                        Width="28" Height="28" MinHeight="28"
+                        Padding="0"
+                        IsEnabled="{Binding CanEditSelectedMode}"
+                        Command="{Binding ToggleSortDirectionCommand}"
+                        ToolTip.Tip="{loc:Loc Batch_SortDirection.ToolTip}">
+                  <ic:SymbolIcon Symbol="{Binding SortDirectionSymbol}" FontSize="13" Foreground="{DynamicResource LpbText2Brush}" />
+                </Button>
+
+                <Button Grid.Column="4"
+                        Classes="lpb-btn"
+                        Height="28" MinHeight="28"
+                        Padding="8,0"
+                        IsEnabled="{Binding CanEditSelectedMode}"
+                        ToolTip.Tip="{loc:Loc Batch_StatusFilter.ToolTip}">
+                  <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <ic:SymbolIcon Symbol="Filter" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" />
+                    <TextBlock Text="{Binding FilterBadgeText}"
+                               FontSize="11"
+                               IsVisible="{Binding IsFilterActive}"
+                               VerticalAlignment="Center" />
+                  </StackPanel>
+                  <Button.Flyout>
+                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                      <MenuItem Header="{loc:Loc SplitPage_Filter_All.Text}" Tag="All" Click="OnQueueFilterClicked" />
+                      <MenuItem Header="{loc:Loc SplitPage_Filter_Pending.Text}" Tag="Pending" Click="OnQueueFilterClicked" />
+                      <MenuItem Header="{loc:Loc SplitPage_Filter_Success.Text}" Tag="Success" Click="OnQueueFilterClicked" />
+                      <MenuItem Header="{loc:Loc SplitPage_Filter_Failed.Text}" Tag="Failed" Click="OnQueueFilterClicked" />
+                    </MenuFlyout>
+                  </Button.Flyout>
+                </Button>
+              </Grid>
+            </Border>
+
+            <!-- Row 1: Column Headers -->
+            <Border Grid.Row="1"
+                    Background="{DynamicResource LpbSurfaceSubtleBrush}"
+                    BorderBrush="{DynamicResource LpbDividerBrush}"
+                    BorderThickness="0,0,0,1"
+                    Padding="18,6,22,6">
+              <Grid ColumnDefinitions="26,52,*,60,82,60" ColumnSpacing="6">
+                <TextBlock Grid.Column="0" Text="{loc:Loc SplitPage_ColSeq.Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Text="{loc:Loc SplitPage_ColFile.Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="3" Text="{loc:Loc SplitPage_ColSize.Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="4" Text="{loc:Loc SplitPage_ColStatus.Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="5" Text="{loc:Loc SplitPage_ColActions.Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Grid>
+            </Border>
+
+            <!-- Row 2: Virtualized Task List + Collapsible Diagnostics + Empty State -->
+            <Grid Grid.Row="2" RowDefinitions="*,Auto">
+              <ListBox x:Name="TaskListBox"
+                       Grid.Row="0"
+                       Classes="lpb-task-list"
+                       ItemsSource="{Binding DisplayTasks}"
+                       IsVisible="{Binding !IsQueueEmpty}"
+                       Padding="10,6,14,6"
+                       SelectionMode="Single"
+                       ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <ListBox.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <VirtualizingStackPanel />
+                  </ItemsPanelTemplate>
+                </ListBox.ItemsPanel>
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="models:SplitTaskItem">
+                    <Border Padding="8,5"
+                            Height="62"
+                            CornerRadius="6"
+                            Background="Transparent">
+                      <Grid ColumnDefinitions="26,52,*,60,82,60" ColumnSpacing="6">
+                        <!-- Index -->
+                        <TextBlock Grid.Column="0"
+                                   Classes="lpb-tabular"
+                                   Text="{Binding Index}"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource LpbText2Brush}"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center" />
+
+                        <!-- 52x52 Thumbnail backed by Phase 2 BitmapLease -->
+                        <Button Grid.Column="1"
+                                Classes="lpb-cell-btn"
+                                Width="52" Height="52" MinHeight="52"
+                                Padding="0"
+                                CornerRadius="6"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Center"
+                                Tag="{Binding}"
+                                Click="OnPreviewTaskClicked"
+                                ToolTip.Tip="{loc:Loc SplitPage_Menu_Preview.Text}">
+                          <Border Width="52" Height="52" CornerRadius="6" ClipToBounds="True"
+                                  BorderBrush="{DynamicResource LpbBorderBrush}"
+                                  BorderThickness="1">
+                            <Grid>
+                              <controls:LiveMediaPreview MediaPath="{Binding SourcePath}"
+                                                         VideoPath="{Binding SecondaryPath}"
+                                                         IsLivePhoto="True"
+                                                         BucketPx="128"
+                                                         ShowLiveBadge="False"
+                                                         PlayOnHover="False" />
+                              <Border HorizontalAlignment="Right"
+                                      VerticalAlignment="Bottom"
+                                      Margin="2"
+                                      Padding="3,0"
+                                      CornerRadius="3"
+                                      Background="#B0101218"
+                                      IsHitTestVisible="False">
+                                <TextBlock Text="LIVE"
+                                           FontSize="8"
+                                           FontWeight="Bold"
+                                           Foreground="#F5F7FA" />
+                              </Border>
+                            </Grid>
+                          </Border>
+                        </Button>
+
+                        <!-- File Name (click reveals in Explorer) -->
+                        <Button Grid.Column="2"
+                                Classes="lpb-cell-btn"
+                                Padding="4,4"
+                                MinHeight="28"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                VerticalAlignment="Center"
+                                Tag="{Binding SourcePath}"
+                                Click="OnRevealSourceFileClicked"
+                                ToolTip.Tip="{Binding SourcePath}">
+                          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                            <ic:SymbolIcon Grid.Column="0"
+                                           Symbol="Image"
+                                           FontSize="14"
+                                           Foreground="#F97316"
+                                           VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1"
+                                       controls:AdaptiveFileName.FileName="{Binding DisplaySourceFileName}"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource LpbTextBrush}"
+                                       VerticalAlignment="Center" />
+                          </Grid>
+                        </Button>
+
+                        <!-- File Size -->
+                        <TextBlock Grid.Column="3"
+                                   Classes="lpb-tabular"
+                                   Text="{Binding FileSize}"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource LpbText3Brush}"
+                                   HorizontalAlignment="Right"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
+
+                        <!-- Status Dot + Clickable Detail Label -->
+                        <Button Grid.Column="4"
+                                Classes="lpb-cell-btn"
+                                Padding="4,3"
+                                MinHeight="26"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Left"
+                                VerticalAlignment="Center"
+                                Tag="{Binding}"
+                                Click="OnTaskStatusClicked">
+                          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                            <Border Grid.Column="0"
+                                    Width="8" Height="8"
+                                    CornerRadius="4"
+                                    Background="{Binding StatusBrush}"
+                                    VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding DisplayStatusText}"
+                                       Foreground="{Binding StatusBrush}"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" />
+                          </Grid>
+                        </Button>
+
+                        <!-- Row Actions -->
+                        <StackPanel Grid.Column="5"
+                                    Orientation="Horizontal"
+                                    Spacing="4"
+                                    VerticalAlignment="Center">
+                          <Button Classes="lpb-btn-ghost"
+                                  Width="28" Height="28" MinHeight="28"
+                                  Padding="0"
+                                  Tag="{Binding}"
+                                  Click="OnDeleteTaskClicked"
+                                  ToolTip.Tip="{loc:Loc SplitPage_Menu_Delete.Text}">
+                            <ic:SymbolIcon Symbol="Delete" FontSize="13" Foreground="{DynamicResource LpbText2Brush}" />
+                          </Button>
+
+                          <Button Classes="lpb-btn-ghost"
+                                  Width="28" Height="28" MinHeight="28"
+                                  Padding="0"
+                                  Tag="{Binding}"
+                                  ToolTip.Tip="{loc:Loc Batch_MoreActions.ToolTip}">
+                            <ic:SymbolIcon Symbol="MoreHorizontal" FontSize="14" Foreground="{DynamicResource LpbText2Brush}" />
+                            <Button.Flyout>
+                              <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                <MenuItem Header="{loc:Loc SplitPage_Menu_OpenOutput.Text}"
+                                          IsEnabled="{Binding HasOutput}"
+                                          Tag="{Binding}"
+                                          Click="OnMenuOpenOutputClicked" />
+                                <MenuItem Header="{loc:Loc SplitPage_Menu_ShowInFolder.Text}"
+                                          Tag="{Binding}"
+                                          Click="OnMenuRevealInputClicked" />
+                                <MenuItem Header="{loc:Loc SplitPage_Menu_Preview.Text}"
+                                          Tag="{Binding}"
+                                          Click="OnPreviewTaskClicked" />
+                                <Separator />
+                                <MenuItem Header="{loc:Loc SplitPage_Menu_Delete.Text}"
+                                          Tag="{Binding}"
+                                          Click="OnDeleteTaskClicked" />
+                              </MenuFlyout>
+                            </Button.Flyout>
+                          </Button>
+                        </StackPanel>
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+
+              <Button x:Name="ScrollToTopButton"
+                      Grid.Row="0"
+                      Classes="lpb-btn"
+                      Width="32" Height="32" MinHeight="32"
+                      CornerRadius="16"
+                      Padding="0"
+                      HorizontalAlignment="Right"
+                      VerticalAlignment="Bottom"
+                      Margin="0,0,22,14"
+                      IsVisible="False"
+                      ToolTip.Tip="{loc:Loc Batch_ScrollToTop.ToolTip}">
+                <ic:SymbolIcon Symbol="ArrowUp" FontSize="14" Foreground="{DynamicResource LpbTextBrush}" />
+              </Button>
+
+              <!-- Collapsible Scan Diagnostics Section -->
+              <Border Grid.Row="1"
+                      IsVisible="{Binding HasScanDiagnostics}"
+                      BorderBrush="{DynamicResource LpbDividerBrush}"
+                      BorderThickness="0,1,0,0">
+                <Grid RowDefinitions="Auto,Auto">
+                  <Border Grid.Row="0"
+                          Background="{DynamicResource LpbSurfaceSubtleBrush}"
+                          Padding="12,5">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                      <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <ic:SymbolIcon Symbol="Info" FontSize="14" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="{loc:Loc ScanDiagnostic_Header.Text}"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource LpbTextBrush}"
+                                   VerticalAlignment="Center" />
+                        <Border Classes="lpb-badge-accent" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding ScanDiagnosticsCount}"
+                                     Classes="lpb-tabular"
+                                     FontSize="11"
+                                     FontWeight="SemiBold"
+                                     Foreground="{DynamicResource LpbAccentTextBrush}" />
+                        </Border>
+                      </StackPanel>
+
+                      <ToggleButton x:Name="DiagnosticsToggle"
+                                    Grid.Column="1"
+                                    Classes="lpb-toggle-btn"
+                                    Height="26" MinHeight="26"
+                                    Padding="8,0"
+                                    IsChecked="{Binding IsDiagnosticsExpanded, Mode=TwoWay}">
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                          <TextBlock x:Name="DiagnosticsToggleLabel"
+                                     Text="{loc:Loc ScanDiagnostic_ExpandLabel.Text}"
+                                     FontSize="12"
+                                     VerticalAlignment="Center" />
+                          <ic:SymbolIcon x:Name="DiagnosticsToggleIcon"
+                                         Symbol="ChevronDown"
+                                         FontSize="12" />
+                        </StackPanel>
+                      </ToggleButton>
+                    </Grid>
+                  </Border>
+
+                  <ListBox Grid.Row="1"
+                           Classes="lpb-task-list lpb-diag-list"
+                           ItemsSource="{Binding ScanDiagnostics}"
+                           IsVisible="{Binding IsDiagnosticsExpanded}"
+                           MaxHeight="210"
+                           Padding="10,5,14,6"
+                           SelectionMode="Single"
+                           ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListBox.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <VirtualizingStackPanel />
+                      </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemTemplate>
+                      <DataTemplate x:DataType="models:ScanDiagnosticItem">
+                        <Border Padding="8,4" Height="54" Background="Transparent">
+                          <Grid ColumnDefinitions="26,52,*,64,88,60" ColumnSpacing="6">
+                            <TextBlock Grid.Column="0"
+                                       Classes="lpb-tabular"
+                                       Text="{Binding Index}"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource LpbText3Brush}"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+
+                            <Border Grid.Column="1"
+                                    Width="44" Height="44"
+                                    CornerRadius="5"
+                                    ClipToBounds="True"
+                                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    Background="{DynamicResource LpbSurfaceSubtleBrush}"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Center">
+                              <Grid>
+                                <ic:SymbolIcon Symbol="{Binding FallbackSymbol}"
+                                               FontSize="16"
+                                               Foreground="{DynamicResource LpbText3Brush}"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center"
+                                               IsVisible="{Binding !CanPreviewThumbnail}" />
+                                <controls:LiveMediaPreview MediaPath="{Binding PrimaryPath}"
+                                                           BucketPx="128"
+                                                           ShowLiveBadge="False"
+                                                           PlayOnHover="False"
+                                                           IsVisible="{Binding CanPreviewThumbnail}" />
+                              </Grid>
+                            </Border>
+
+                            <Button Grid.Column="2"
+                                    Classes="lpb-cell-btn"
+                                    Padding="4,2"
+                                    MinHeight="24"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Stretch"
+                                    VerticalAlignment="Center"
+                                    Tag="{Binding PrimaryPath}"
+                                    Click="OnRevealSourceFileClicked"
+                                    ToolTip.Tip="{Binding PrimaryPath}">
+                              <TextBlock controls:AdaptiveFileName.FileName="{Binding DisplayFileName}"
+                                         FontSize="12"
+                                         Foreground="{DynamicResource LpbTextBrush}" />
+                            </Button>
+
+                            <TextBlock Grid.Column="3"
+                                       Classes="lpb-tabular"
+                                       Text="{Binding DisplayFileSize}"
+                                       FontSize="11"
+                                       Foreground="{DynamicResource LpbText3Brush}"
+                                       HorizontalAlignment="Right"
+                                       VerticalAlignment="Center" />
+
+                            <Button Grid.Column="4" Grid.ColumnSpan="2"
+                                    Classes="lpb-cell-btn"
+                                    Padding="4,2"
+                                    MinHeight="24"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Left"
+                                    VerticalAlignment="Center"
+                                    Tag="{Binding}"
+                                    Click="OnDiagnosticStatusClicked">
+                              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                                <Border Grid.Column="0"
+                                        Width="8" Height="8"
+                                        CornerRadius="4"
+                                        Background="{Binding StatusBrush}"
+                                        VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1"
+                                           Text="{Binding DisplayStatusText}"
+                                           Foreground="{Binding StatusBrush}"
+                                           FontSize="11"
+                                           FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis" />
+                              </Grid>
+                            </Button>
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+                </Grid>
+              </Border>
+
+              <!-- Empty State Hint -->
+              <StackPanel Grid.Row="0" Grid.RowSpan="2"
+                          IsVisible="{Binding IsQueueEmpty}"
+                          IsHitTestVisible="False"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Center"
+                          Spacing="14"
+                          Margin="24">
+                <Border Width="56" Height="56"
+                        CornerRadius="28"
+                        Background="{DynamicResource LpbAccentSoftBrush}"
+                        HorizontalAlignment="Center">
+                  <ic:SymbolIcon Symbol="Cut"
+                                 FontSize="26"
+                                 Foreground="{DynamicResource LpbAccentBrush}"
+                                 HorizontalAlignment="Center"
+                                 VerticalAlignment="Center" />
+                </Border>
+                <StackPanel Spacing="6" HorizontalAlignment="Center">
+                  <TextBlock Text="{loc:Loc SplitPage_EmptyQueueTitle.Text}"
+                             FontSize="14"
+                             FontWeight="SemiBold"
+                             Foreground="{DynamicResource LpbTextBrush}"
+                             TextAlignment="Center"
+                             TextWrapping="Wrap"
+                             MaxWidth="420" />
+                  <TextBlock Text="{loc:Loc SplitPage_EmptyQueueDesc.Text}"
+                             FontSize="12"
+                             Foreground="{DynamicResource LpbText2Brush}"
+                             TextAlignment="Center"
+                             TextWrapping="Wrap"
+                             MaxWidth="420" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" Margin="0,4,0,0">
+                  <ic:SymbolIcon Symbol="QuestionCircle" FontSize="13" Foreground="{DynamicResource LpbText3Brush}" />
+                  <TextBlock Text="{loc:Loc SplitPage_EmptyTutorialHint.Text}"
+                             FontSize="12"
+                             Foreground="{DynamicResource LpbText3Brush}"
+                             VerticalAlignment="Center" />
+                </StackPanel>
+              </StackPanel>
+            </Grid>
+          </Grid>
+
+          <batch:BatchDragOverlay x:Name="RightDragOverlay"
+                                  IsVisible="False"
+                                  Symbol="FolderAdd"
+                                  OverlayCornerRadius="6" />
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- ═══════════ Row 2: Shared Batch Status Footer ═══════════ -->
+    <batch:BatchStatusFooter Grid.Row="2"
+                             ProgressValue="{Binding FooterProgressValue}"
+                             IsIndeterminate="{Binding IsScanIndeterminate}"
+                             ProgressBarState="{Binding ProgressBarState}"
+                             StatusText="{Binding FooterStatusText}"
+                             TotalCount="{Binding TotalCount}"
+                             ShowTotal="{Binding ShowFooterTotal}"
+                             SuccessCount="{Binding SuccessCount}"
+                             ShowSuccess="{Binding ShowFooterSuccess}"
+                             FailedCount="{Binding FailedCount}"
+                             ShowFailed="{Binding ShowFooterFailed}"
+                             PendingCount="{Binding PendingCount}"
+                             ShowUnprocessed="{Binding ShowFooterUnprocessed}"
+                             CancelledCount="{Binding CancelledCount}"
+                             ShowCancelled="{Binding ShowFooterCancelled}"
+                             ShowProblematicItemsAction="{Binding ShowProblematicItemsAction}"
+                             ViewProblematicItemsCommand="{Binding ViewProblematicItemsCommand}"
+                             ElapsedTimeText="{Binding ElapsedTimeText}" />
+  </Grid>
+</UserControl>
