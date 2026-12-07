@@ -684,6 +684,171 @@ bool check_cancelled(const lpb_video_sidecar_io_v1* io, lpb_video_sidecar_result
 
 using PendingSei = std::map<int64_t, std::vector<lpb::media::preserved_sei_message>>;
 
+// Strip encoder-generated progressive pic_timing SEI (payloadType=1, emitted by h264_nvenc/hevc_nvenc)
+// from newly encoded Annex-B access units so subsequent Native preservation validation & re-editing
+// never reject our own hardware-encoded outputs.
+void strip_encoder_pic_timing_sei_annexb(AVPacket* packet, bool is_hevc) noexcept
+{
+    if (!packet || !packet->data || packet->size < 6)
+        return;
+
+    const uint8_t* data = packet->data;
+    const size_t size = static_cast<size_t>(packet->size);
+
+    auto find_start_code = [&](size_t from, size_t& sc_len) noexcept -> size_t {
+        for (size_t i = from; i + 3U <= size; ++i)
+        {
+            if (data[i] == 0U && data[i + 1U] == 0U)
+            {
+                if (data[i + 2U] == 1U)
+                {
+                    sc_len = 3U;
+                    return i;
+                }
+                if (i + 4U <= size && data[i + 2U] == 0U && data[i + 3U] == 1U)
+                {
+                    sc_len = 4U;
+                    return i;
+                }
+            }
+        }
+        sc_len = 0U;
+        return size;
+    };
+
+    size_t sc_len = 0U;
+    size_t pos = find_start_code(0U, sc_len);
+    if (pos != 0U || sc_len == 0U)
+        return;
+
+    std::vector<uint8_t> rebuilt;
+    bool stripped_any = false;
+    const size_t nal_hdr_len = is_hevc ? 2U : 1U;
+
+    while (pos < size)
+    {
+        const size_t nal_data_start = pos + sc_len;
+        size_t next_sc_len = 0U;
+        const size_t next_pos = find_start_code(nal_data_start, next_sc_len);
+        const size_t nal_len = next_pos - nal_data_start;
+
+        bool handled_sei = false;
+        if (nal_len > nal_hdr_len)
+        {
+            const uint8_t b0 = data[nal_data_start];
+            const unsigned nal_type = is_hevc ? ((b0 >> 1U) & 0x3FU) : (b0 & 0x1FU);
+            const bool is_sei = is_hevc ? (nal_type == 39U) : (nal_type == 6U);
+            if (is_sei)
+            {
+                // Unescape RBSP (remove 00 00 03 emulation prevention bytes)
+                std::vector<uint8_t> rbsp;
+                rbsp.reserve(nal_len - nal_hdr_len);
+                unsigned zeros = 0U;
+                bool valid_rbsp = true;
+                for (size_t i = nal_data_start + nal_hdr_len; i < next_pos; ++i)
+                {
+                    const uint8_t byte = data[i];
+                    if (zeros >= 2U && byte == 3U)
+                    {
+                        zeros = 0U;
+                        continue;
+                    }
+                    rbsp.push_back(byte);
+                    zeros = (byte == 0U) ? (zeros + 1U) : 0U;
+                }
+
+                // Parse SEI payload list
+                struct SeiMsg { uint32_t type; size_t offset; size_t len; };
+                std::vector<SeiMsg> kept;
+                bool has_pic_timing = false;
+                size_t p = 0U;
+                while (p < rbsp.size())
+                {
+                    if (rbsp.size() - p == 1U && rbsp[p] == 0x80U)
+                    {
+                        ++p;
+                        break;
+                    }
+                    uint32_t ptype = 0U, psize = 0U;
+                    for (uint32_t* val : {&ptype, &psize})
+                    {
+                        uint8_t b = 0U;
+                        do
+                        {
+                            if (p >= rbsp.size() || *val > UINT32_MAX - 255U) { valid_rbsp = false; break; }
+                            b = rbsp[p++];
+                            *val += b;
+                        } while (b == 255U);
+                        if (!valid_rbsp) break;
+                    }
+                    if (!valid_rbsp || psize >= rbsp.size() - p)
+                    {
+                        valid_rbsp = false;
+                        break;
+                    }
+                    if (ptype == 1U)
+                    {
+                        has_pic_timing = true;
+                    }
+                    else
+                    {
+                        kept.push_back({ptype, p, psize});
+                    }
+                    p += psize;
+                }
+
+                if (valid_rbsp && has_pic_timing)
+                {
+                    if (!stripped_any)
+                    {
+                        rebuilt.reserve(size);
+                        rebuilt.insert(rebuilt.end(), data, data + pos);
+                        stripped_any = true;
+                    }
+                    handled_sei = true;
+                    if (!kept.empty())
+                    {
+                        std::vector<uint8_t> new_rbsp;
+                        auto write_255 = [&](uint32_t v) {
+                            while (v >= 255U) { new_rbsp.push_back(255U); v -= 255U; }
+                            new_rbsp.push_back(static_cast<uint8_t>(v));
+                        };
+                        for (const auto& m : kept)
+                        {
+                            write_255(m.type);
+                            write_255(static_cast<uint32_t>(m.len));
+                            new_rbsp.insert(new_rbsp.end(), rbsp.begin() + m.offset, rbsp.begin() + m.offset + m.len);
+                        }
+                        new_rbsp.push_back(0x80U);
+                        rebuilt.insert(rebuilt.end(), data + pos, data + nal_data_start + nal_hdr_len);
+                        unsigned out_z = 0U;
+                        for (uint8_t b : new_rbsp)
+                        {
+                            if (out_z >= 2U && b <= 3U) { rebuilt.push_back(3U); out_z = 0U; }
+                            rebuilt.push_back(b);
+                            out_z = (b == 0U) ? (out_z + 1U) : 0U;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!handled_sei && stripped_any)
+        {
+            rebuilt.insert(rebuilt.end(), data + pos, data + next_pos);
+        }
+
+        pos = next_pos;
+        sc_len = next_sc_len;
+    }
+
+    if (stripped_any && !rebuilt.empty() && rebuilt.size() <= size && av_packet_make_writable(packet) == 0)
+    {
+        std::memcpy(packet->data, rebuilt.data(), rebuilt.size());
+        av_shrink_packet(packet, static_cast<int>(rebuilt.size()));
+    }
+}
+
 int write_encoded_packets(AVCodecContext* encoder, AVFormatContext* output, AVStream* output_stream,
     uint64_t& packet_count, PendingSei& metadata)
 {
@@ -696,6 +861,7 @@ int write_encoded_packets(AVCodecContext* encoder, AVFormatContext* output, AVSt
     int result = 0;
     while ((result = avcodec_receive_packet(encoder, packet.get())) >= 0)
     {
+        strip_encoder_pic_timing_sei_annexb(packet.get(), encoder->codec_id == AV_CODEC_ID_HEVC);
         const auto found = metadata.find(packet->pts);
         if (found != metadata.end()) {
             std::vector<uint8_t> nal;
@@ -3076,6 +3242,7 @@ struct AudioTimelineSpan
     int64_t src_start_us{0};
     int64_t src_end_us{0};
     int64_t duration_us{0};
+    float gain_multiplier{1.0f};
 };
 
 struct AudioSpanAssembler
@@ -3345,7 +3512,7 @@ struct AudioSpanAssembler
                         ? src[static_cast<size_t>(sidx)]
                         : 0.0f;
 
-                    float scale = gain;
+                    float scale = gain * span.gain_multiplier;
                     if (fade_in && i < fade_samples)
                         scale *= static_cast<float>(i) / static_cast<float>(fade_samples);
                     if (fade_out && (span_samples - 1 - i) < fade_samples)
@@ -3703,7 +3870,7 @@ int32_t edit_video_common_impl(
         ctx->pix_fmt = candidate.pix_fmt;
         ctx->time_base = input_video->time_base;
         ctx->framerate = target_fps;
-        ctx->gop_size = 30;
+        ctx->gop_size = 15;
         ctx->max_b_frames = 0;
         ctx->flags |= AV_CODEC_FLAG_FRAME_DURATION;
         ctx->color_range = input_video->codecpar->color_range != AVCOL_RANGE_UNSPECIFIED
@@ -3718,6 +3885,11 @@ int32_t edit_video_common_impl(
         ctx->colorspace = working_depth == 8U && input_video->codecpar->color_trc == AVCOL_TRC_ARIB_STD_B67
             ? AVCOL_SPC_BT709
             : input_video->codecpar->color_space;
+        if (input_video->codecpar->chroma_location >= AVCHROMA_LOC_UNSPECIFIED &&
+            input_video->codecpar->chroma_location < AVCHROMA_LOC_NB)
+        {
+            ctx->chroma_sample_location = input_video->codecpar->chroma_location;
+        }
         if ((output->oformat->flags & AVFMT_GLOBALHEADER) != 0)
             ctx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
 
@@ -3795,13 +3967,34 @@ int32_t edit_video_common_impl(
     }
     output_video->time_base = encoder_context->time_base;
     output_video->avg_frame_rate = input_video->avg_frame_rate;
-    output_video->codecpar->codec_tag = 0;
+    output_video->codecpar->codec_tag =
+        (request->target_container == LPB_VIDEO_SIDECAR_CONTAINER_MOV && target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC)
+            ? MKTAG('h', 'v', 'c', '1')
+            : 0;
 
     const bool has_frame_edits = (op_count > 0U && ops != nullptr);
+    struct MutedAudioInterval
+    {
+        int64_t start_us;
+        int64_t end_us;
+    };
+    struct EdlVideoItem
+    {
+        uint32_t kind{0U};
+        int64_t start_us{0};
+        int64_t duration_us{0};
+        int32_t frame_index{-1};
+        const lpb_video_sidecar_frame_op_v1* raw_op{nullptr};
+    };
+    std::vector<EdlVideoItem> edl_video_items;
+    std::vector<AudioTimelineSpan> edl_audio_spans;
+    bool has_explicit_edl_audio = false;
+
     std::set<int32_t> deleted_frames;
     std::unordered_map<int32_t, const lpb_video_sidecar_frame_op_v1*> replace_map;
     std::unordered_map<int32_t, std::vector<const lpb_video_sidecar_frame_op_v1*>> insert_after_map;
     std::unordered_map<int32_t, int64_t> freeze_after_map;
+    std::vector<MutedAudioInterval> muted_audio_intervals;
     if (has_frame_edits)
     {
         for (uint32_t i = 0U; i < op_count; ++i)
@@ -3834,12 +4027,93 @@ int32_t edit_video_common_impl(
                     return LPB_VIDEO_SIDECAR_INVALID_ARGUMENT;
                 freeze_after_map[op_item.frame_index] += op_item.duration_us;
             }
+            else if (op_item.kind == LPB_VIDEO_FRAME_OP_MUTE_AUDIO_RANGE)
+            {
+                const uint64_t packed_start = (static_cast<uint64_t>(op_item.rgb_width) << 32U) |
+                                              static_cast<uint32_t>(op_item.frame_index);
+                const int64_t mute_start_us = static_cast<int64_t>(packed_start);
+                if (mute_start_us < 0 || op_item.duration_us <= 0 ||
+                    mute_start_us > (std::numeric_limits<int64_t>::max)() - op_item.duration_us)
+                {
+                    return LPB_VIDEO_SIDECAR_INVALID_ARGUMENT;
+                }
+                muted_audio_intervals.push_back({mute_start_us, mute_start_us + op_item.duration_us});
+            }
+            else if (op_item.kind == LPB_VIDEO_FRAME_OP_TIMELINE_VIDEO_SEGMENT)
+            {
+                const uint64_t packed_start = (static_cast<uint64_t>(op_item.rgb_width) << 32U) |
+                                              static_cast<uint32_t>(op_item.frame_index);
+                const int64_t seg_start_us = static_cast<int64_t>(packed_start);
+                if (seg_start_us < 0 || op_item.duration_us <= 0)
+                    return LPB_VIDEO_SIDECAR_INVALID_ARGUMENT;
+                edl_video_items.push_back({op_item.kind, seg_start_us, op_item.duration_us, -1, &op_item});
+            }
+            else if (op_item.kind == LPB_VIDEO_FRAME_OP_TIMELINE_FREEZE_CLIP)
+            {
+                if (op_item.frame_index < 0 || op_item.duration_us <= 0)
+                    return LPB_VIDEO_SIDECAR_INVALID_ARGUMENT;
+                edl_video_items.push_back({op_item.kind, 0, op_item.duration_us, op_item.frame_index, &op_item});
+            }
+            else if (op_item.kind == LPB_VIDEO_FRAME_OP_TIMELINE_IMAGE_CLIP)
+            {
+                if (!op_item.rgb24_pixels || op_item.rgb_width == 0U || op_item.rgb_height == 0U || op_item.duration_us <= 0)
+                    return LPB_VIDEO_SIDECAR_INVALID_ARGUMENT;
+                edl_video_items.push_back({op_item.kind, 0, op_item.duration_us, -1, &op_item});
+            }
+            else if (op_item.kind == LPB_VIDEO_FRAME_OP_TIMELINE_EXTERNAL_VIDEO_CLIP)
+            {
+                const uint64_t packed_start = (static_cast<uint64_t>(op_item.rgb_width) << 32U) |
+                                              static_cast<uint32_t>(op_item.frame_index);
+                const int64_t seg_start_us = static_cast<int64_t>(packed_start);
+                if (!op_item.rgb24_pixels || op_item.rgb_stride == 0U || seg_start_us < 0 || op_item.duration_us <= 0)
+                    return LPB_VIDEO_SIDECAR_INVALID_ARGUMENT;
+                edl_video_items.push_back({op_item.kind, seg_start_us, op_item.duration_us, -1, &op_item});
+            }
+            else if (op_item.kind == LPB_VIDEO_FRAME_OP_TIMELINE_AUDIO_SEGMENT)
+            {
+                const uint64_t packed_start = (static_cast<uint64_t>(op_item.rgb_width & 0xFFFFU) << 32U) |
+                                              static_cast<uint32_t>(op_item.frame_index);
+                const int64_t a_start_us = static_cast<int64_t>(packed_start);
+                if (a_start_us < 0 || op_item.duration_us <= 0)
+                    return LPB_VIDEO_SIDECAR_INVALID_ARGUMENT;
+                const bool is_silent = (op_item.rgb_stride & 1U) != 0U;
+                const uint32_t clip_vol_pct = op_item.rgb_height <= 200U ? op_item.rgb_height : 100U;
+                AudioTimelineSpan sp{};
+                sp.is_silence = is_silent;
+                sp.src_start_us = a_start_us;
+                sp.src_end_us = a_start_us + op_item.duration_us;
+                sp.duration_us = op_item.duration_us;
+                sp.gain_multiplier = is_silent ? 0.0f : (static_cast<float>(clip_vol_pct) / 100.0f);
+                edl_audio_spans.push_back(sp);
+                has_explicit_edl_audio = true;
+            }
             else
             {
                 return LPB_VIDEO_SIDECAR_INVALID_ARGUMENT;
             }
         }
+
+        if (muted_audio_intervals.size() > 1U)
+        {
+            std::sort(muted_audio_intervals.begin(), muted_audio_intervals.end(),
+                [](const MutedAudioInterval& a, const MutedAudioInterval& b) noexcept {
+                    return a.start_us < b.start_us || (a.start_us == b.start_us && a.end_us < b.end_us);
+                });
+            std::vector<MutedAudioInterval> merged_mutes;
+            merged_mutes.reserve(muted_audio_intervals.size());
+            for (const auto& iv : muted_audio_intervals)
+            {
+                if (!merged_mutes.empty() && iv.start_us <= merged_mutes.back().end_us)
+                    merged_mutes.back().end_us = std::max(merged_mutes.back().end_us, iv.end_us);
+                else
+                    merged_mutes.push_back(iv);
+            }
+            muted_audio_intervals = std::move(merged_mutes);
+        }
     }
+    const bool has_edl_timeline = !edl_video_items.empty();
+    const bool has_video_timeline_rewrites =
+        has_edl_timeline || !deleted_frames.empty() || !replace_map.empty() || !insert_after_map.empty() || !freeze_after_map.empty();
 
     AVStream* output_audio = nullptr;
     bool audio_stream_copy = false;
@@ -3978,7 +4252,15 @@ int32_t edit_video_common_impl(
     Frame fallback_frame(nullptr, free_frame);
     int64_t fallback_dur_us = fallback_step_us;
 
-    const auto push_kept_audio_span = [&](int64_t src_start_us, int64_t dur_us) {
+    const auto push_silence_audio_span = [&](int64_t dur_us) {
+        if (!audio_span_transcode || dur_us <= 0) return;
+        if (!audio_spans.empty() && audio_spans.back().is_silence)
+            audio_spans.back().duration_us += dur_us;
+        else
+            audio_spans.push_back(AudioTimelineSpan{true, 0, 0, dur_us});
+    };
+
+    const auto append_raw_kept_audio_span = [&](int64_t src_start_us, int64_t dur_us) {
         if (!audio_span_transcode || dur_us <= 0) return;
         const int64_t src_end_us = src_start_us + dur_us;
         if (!audio_spans.empty() &&
@@ -3994,12 +4276,39 @@ int32_t edit_video_common_impl(
         }
     };
 
-    const auto push_silence_audio_span = [&](int64_t dur_us) {
+    const auto push_kept_audio_span = [&](int64_t src_start_us, int64_t dur_us) {
         if (!audio_span_transcode || dur_us <= 0) return;
-        if (!audio_spans.empty() && audio_spans.back().is_silence)
-            audio_spans.back().duration_us += dur_us;
-        else
-            audio_spans.push_back(AudioTimelineSpan{true, 0, 0, dur_us});
+        if (muted_audio_intervals.empty())
+        {
+            append_raw_kept_audio_span(src_start_us, dur_us);
+            return;
+        }
+
+        int64_t cursor = src_start_us;
+        const int64_t span_end = src_start_us + dur_us;
+        for (const auto& iv : muted_audio_intervals)
+        {
+            if (iv.end_us <= cursor)
+                continue;
+            if (iv.start_us >= span_end)
+                break;
+
+            if (iv.start_us > cursor)
+            {
+                append_raw_kept_audio_span(cursor, iv.start_us - cursor);
+                cursor = iv.start_us;
+            }
+            const int64_t mute_end = std::min(span_end, iv.end_us);
+            if (mute_end > cursor)
+            {
+                push_silence_audio_span(mute_end - cursor);
+                cursor = mute_end;
+            }
+        }
+        if (cursor < span_end)
+        {
+            append_raw_kept_audio_span(cursor, span_end - cursor);
+        }
     };
 
     const auto emit_packed_frame = [&](const AVFrame* pack_input, int64_t out_pts_us, int64_t frame_dur_us) -> int32_t {
@@ -4223,10 +4532,10 @@ int32_t edit_video_common_impl(
             }
         }
 
-        const bool is_deleted = has_frame_edits && deleted_frames.contains(frame_idx);
+        const bool is_deleted = has_video_timeline_rewrites && deleted_frames.contains(frame_idx);
         if (!is_deleted)
         {
-            const int64_t emit_pts_us = has_frame_edits ? out_cursor_us : (pts_us - request->trim_start_us);
+            const int64_t emit_pts_us = has_video_timeline_rewrites ? out_cursor_us : (pts_us - request->trim_start_us);
             const AVFrame* pack_used = nullptr;
             int32_t st = LPB_VIDEO_SIDECAR_OK;
             const auto rep_it = has_frame_edits ? replace_map.find(frame_idx) : replace_map.end();
@@ -4277,6 +4586,533 @@ int32_t edit_video_common_impl(
         return LPB_VIDEO_SIDECAR_OK;
     };
 
+    if (has_edl_timeline)
+    {
+        // Pass 1: 顺序扫描源容器，提取准确基准视频 PTS（与播放器 ComputeBasePtsInStreamTb 对齐）并收集源音频
+        int64_t min_video_pts = (std::numeric_limits<int64_t>::max)();
+        if (input_video->start_time != AV_NOPTS_VALUE)
+        {
+            const int64_t start_us = av_rescale_q(input_video->start_time, input_video->time_base, us_tb);
+            if (start_us >= -86400000000LL && start_us <= 86400000000LL)
+            {
+                has_base_video_pts = true;
+                base_video_pts = input_video->start_time;
+            }
+        }
+        while ((op = av_read_frame(input.get(), pkt.get())) >= 0)
+        {
+            if (check_cancel_edit())
+            {
+                av_packet_unref(pkt.get());
+                return LPB_VIDEO_SIDECAR_CANCELLED;
+            }
+            if (pkt->stream_index == video_index && !has_base_video_pts)
+            {
+                const int64_t raw_pts = pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts;
+                if (raw_pts != AV_NOPTS_VALUE && raw_pts < min_video_pts)
+                {
+                    min_video_pts = raw_pts;
+                }
+            }
+            if (primary_audio_index >= 0 && pkt->stream_index == primary_audio_index &&
+                output_audio != nullptr && audio_span_transcode)
+            {
+                op = audio_assembler.push_packet(pkt.get());
+                av_packet_unref(pkt.get());
+                if (op < 0)
+                {
+                    result_info->library_error = op;
+                    return LPB_VIDEO_SIDECAR_ENCODE_FAILURE;
+                }
+                continue;
+            }
+            av_packet_unref(pkt.get());
+        }
+        if (!has_base_video_pts && min_video_pts != (std::numeric_limits<int64_t>::max)())
+        {
+            has_base_video_pts = true;
+            base_video_pts = min_video_pts;
+        }
+
+        // Pass 2: 按 EDL 片段顺序解码并拼接视频帧（支持分割、波纹删、拖边裁、换序、定格、外图）
+        for (const auto& item : edl_video_items)
+        {
+            if (check_cancel_edit())
+                return LPB_VIDEO_SIDECAR_CANCELLED;
+
+            if (item.kind == LPB_VIDEO_FRAME_OP_TIMELINE_IMAGE_CLIP && item.raw_op != nullptr)
+            {
+                const int steps = static_cast<int>(std::clamp<int64_t>((item.duration_us + 99999LL) / 100000LL, 1, 300));
+                const int64_t base_slice = item.duration_us / steps;
+                int64_t rem = item.duration_us % steps;
+                for (int s = 0; s < steps; ++s)
+                {
+                    const int64_t slice_us = base_slice + (rem > 0 ? 1 : 0);
+                    if (rem > 0) --rem;
+                    const int32_t st = emit_rgb_replaced(*item.raw_op, out_cursor_us, slice_us, nullptr);
+                    if (st != LPB_VIDEO_SIDECAR_OK) return st;
+                }
+                if (!has_explicit_edl_audio)
+                    push_silence_audio_span(item.duration_us);
+                continue;
+            }
+
+            if (item.kind == LPB_VIDEO_FRAME_OP_TIMELINE_EXTERNAL_VIDEO_CLIP && item.raw_op != nullptr)
+            {
+                struct MemBufState
+                {
+                    const uint8_t* data;
+                    size_t size;
+                    size_t pos;
+                };
+                auto mem_read = [](void* opaque, uint8_t* buf, int buf_size) -> int {
+                    auto* st = static_cast<MemBufState*>(opaque);
+                    if (!st || st->pos >= st->size) return AVERROR_EOF;
+                    const size_t avail = st->size - st->pos;
+                    const size_t to_read = std::min<size_t>(avail, static_cast<size_t>(std::max(0, buf_size)));
+                    if (to_read == 0U) return AVERROR_EOF;
+                    std::memcpy(buf, st->data + st->pos, to_read);
+                    st->pos += to_read;
+                    return static_cast<int>(to_read);
+                };
+                auto mem_seek = [](void* opaque, int64_t offset, int whence) -> int64_t {
+                    auto* st = static_cast<MemBufState*>(opaque);
+                    if (!st) return AVERROR(EINVAL);
+                    if ((whence & AVSEEK_SIZE) != 0) return static_cast<int64_t>(st->size);
+                    int64_t next = 0;
+                    const int origin = whence & ~AVSEEK_FORCE;
+                    if (origin == SEEK_SET) next = offset;
+                    else if (origin == SEEK_CUR) next = static_cast<int64_t>(st->pos) + offset;
+                    else if (origin == SEEK_END) next = static_cast<int64_t>(st->size) + offset;
+                    else return AVERROR(EINVAL);
+                    if (next < 0 || static_cast<size_t>(next) > st->size) return AVERROR(EINVAL);
+                    st->pos = static_cast<size_t>(next);
+                    return next;
+                };
+
+                MemBufState mem_state{item.raw_op->rgb24_pixels, static_cast<size_t>(item.raw_op->rgb_stride), 0U};
+                uint8_t* io_buf = static_cast<uint8_t*>(av_malloc(65536));
+                if (!io_buf) return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+                AVIOContext* ext_avio = avio_alloc_context(io_buf, 65536, 0, &mem_state, mem_read, nullptr, mem_seek);
+                if (!ext_avio) { av_free(io_buf); return LPB_VIDEO_SIDECAR_INTERNAL_ERROR; }
+
+                AVFormatContext* ext_fmt_raw = avformat_alloc_context();
+                if (!ext_fmt_raw)
+                {
+                    av_freep(&ext_avio->buffer);
+                    avio_context_free(&ext_avio);
+                    return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+                }
+                ext_fmt_raw->pb = ext_avio;
+                ext_fmt_raw->flags |= AVFMT_FLAG_CUSTOM_IO;
+
+                auto close_ext = [&]() {
+                    if (ext_fmt_raw) avformat_close_input(&ext_fmt_raw);
+                    if (ext_avio)
+                    {
+                        av_freep(&ext_avio->buffer);
+                        avio_context_free(&ext_avio);
+                    }
+                };
+
+                if (avformat_open_input(&ext_fmt_raw, nullptr, nullptr, nullptr) < 0 ||
+                    avformat_find_stream_info(ext_fmt_raw, nullptr) < 0)
+                {
+                    close_ext();
+                    return LPB_VIDEO_SIDECAR_DECODE_FAILURE;
+                }
+
+                int ext_v_idx = av_find_best_stream(ext_fmt_raw, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+                if (ext_v_idx < 0)
+                {
+                    close_ext();
+                    return LPB_VIDEO_SIDECAR_DECODE_FAILURE;
+                }
+
+                AVStream* ext_vs = ext_fmt_raw->streams[ext_v_idx];
+                const AVCodec* ext_dec_codec = avcodec_find_decoder(ext_vs->codecpar->codec_id);
+                if (!ext_dec_codec) { close_ext(); return LPB_VIDEO_SIDECAR_DECODE_FAILURE; }
+                CodecContext ext_dec(avcodec_alloc_context3(ext_dec_codec), free_codec);
+                if (!ext_dec || avcodec_parameters_to_context(ext_dec.get(), ext_vs->codecpar) < 0 ||
+                    avcodec_open2(ext_dec.get(), ext_dec_codec, nullptr) < 0)
+                {
+                    close_ext();
+                    return LPB_VIDEO_SIDECAR_DECODE_FAILURE;
+                }
+
+                const int64_t ext_seg_start_us = item.start_us;
+                const int64_t ext_seg_end_us = item.start_us + item.duration_us;
+                if (ext_seg_start_us > 0)
+                {
+                    const int64_t seek_ts = av_rescale_q(ext_seg_start_us, us_tb, ext_vs->time_base);
+                    av_seek_frame(ext_fmt_raw, ext_v_idx, seek_ts, AVSEEK_FLAG_BACKWARD);
+                    avcodec_flush_buffers(ext_dec.get());
+                }
+
+                SwsContext* ext_sws = nullptr;
+                int ext_sws_w = 0, ext_sws_h = 0;
+                AVPixelFormat ext_sws_fmt = AV_PIX_FMT_NONE;
+                Frame ext_frame(av_frame_alloc(), free_frame);
+                Packet ext_pkt(av_packet_alloc(), free_packet);
+                bool ext_has_base_pts = false;
+                int64_t ext_base_pts = 0;
+                int64_t ext_decoded_cnt = 0;
+                int64_t ext_emitted_dur_us = 0;
+                bool ext_done = false;
+                int32_t ext_err = LPB_VIDEO_SIDECAR_OK;
+
+                auto emit_ext_frame = [&]() -> int32_t {
+                    const int64_t raw_pts = ext_frame->best_effort_timestamp != AV_NOPTS_VALUE
+                        ? ext_frame->best_effort_timestamp
+                        : ext_frame->pts;
+                    int64_t pts_us = 0;
+                    if (raw_pts != AV_NOPTS_VALUE)
+                    {
+                        if (!ext_has_base_pts) { ext_has_base_pts = true; ext_base_pts = raw_pts; }
+                        pts_us = std::max<int64_t>(0, av_rescale_q(raw_pts - ext_base_pts, ext_vs->time_base, us_tb));
+                    }
+                    else
+                    {
+                        pts_us = ext_decoded_cnt * fallback_step_us;
+                    }
+                    const int64_t dur_us = ext_frame->duration > 0
+                        ? av_rescale_q(ext_frame->duration, ext_vs->time_base, us_tb)
+                        : fallback_step_us;
+                    ++ext_decoded_cnt;
+
+                    if (pts_us + dur_us <= ext_seg_start_us)
+                    {
+                        av_frame_unref(ext_frame.get());
+                        return LPB_VIDEO_SIDECAR_OK;
+                    }
+                    if (pts_us >= ext_seg_end_us)
+                    {
+                        ext_done = true;
+                        av_frame_unref(ext_frame.get());
+                        return LPB_VIDEO_SIDECAR_OK;
+                    }
+
+                    const AVPixelFormat src_fmt = static_cast<AVPixelFormat>(ext_frame->format);
+                    if (!ext_sws || ext_sws_w != ext_frame->width || ext_sws_h != ext_frame->height || ext_sws_fmt != src_fmt)
+                    {
+                        if (ext_sws) sws_freeContext(ext_sws);
+                        ext_sws = sws_getContext(
+                            ext_frame->width, ext_frame->height, src_fmt,
+                            out_w, out_h, encoder_context->pix_fmt,
+                            SWS_BILINEAR, nullptr, nullptr, nullptr);
+                        ext_sws_w = ext_frame->width;
+                        ext_sws_h = ext_frame->height;
+                        ext_sws_fmt = src_fmt;
+                    }
+                    if (!ext_sws || av_frame_make_writable(enc_frame.get()) < 0)
+                    {
+                        av_frame_unref(ext_frame.get());
+                        return LPB_VIDEO_SIDECAR_ENCODE_FAILURE;
+                    }
+                    if (sws_scale(ext_sws, ext_frame->data, ext_frame->linesize, 0, ext_frame->height,
+                            enc_frame->data, enc_frame->linesize) != out_h)
+                    {
+                        av_frame_unref(ext_frame.get());
+                        return LPB_VIDEO_SIDECAR_ENCODE_FAILURE;
+                    }
+                    av_frame_unref(ext_frame.get());
+
+                    const int64_t clipped_dur = std::max<int64_t>(1, std::min(dur_us, ext_seg_end_us - pts_us));
+                    int64_t pts_tb = av_rescale_q(std::max<int64_t>(0, out_cursor_us), us_tb, encoder_context->time_base);
+                    if (pts_tb < next_min_pts) pts_tb = next_min_pts;
+                    int64_t dur_tb = std::max<int64_t>(1, av_rescale_q(clipped_dur, us_tb, encoder_context->time_base));
+                    next_min_pts = pts_tb + dur_tb;
+
+                    enc_frame->pts = pts_tb;
+                    enc_frame->duration = dur_tb;
+                    enc_frame->pict_type = AV_PICTURE_TYPE_NONE;
+                    enc_frame->flags &= ~AV_FRAME_FLAG_KEY;
+
+                    const int enc_res = encode_frame(
+                        encoder_context.get(), output.get(), output_video, enc_frame.get(), encoded_video_packets, empty_sei);
+                    if (enc_res < 0) return LPB_VIDEO_SIDECAR_ENCODE_FAILURE;
+                    ++emitted_video_frames;
+                    out_duration_us = std::max(out_duration_us, out_cursor_us + clipped_dur);
+                    out_cursor_us += clipped_dur;
+                    ext_emitted_dur_us += clipped_dur;
+                    return LPB_VIDEO_SIDECAR_OK;
+                };
+
+                while (!ext_done && ext_err == LPB_VIDEO_SIDECAR_OK && av_read_frame(ext_fmt_raw, ext_pkt.get()) >= 0)
+                {
+                    if (ext_pkt->stream_index == ext_v_idx)
+                    {
+                        if (avcodec_send_packet(ext_dec.get(), ext_pkt.get()) >= 0)
+                        {
+                            while (!ext_done && avcodec_receive_frame(ext_dec.get(), ext_frame.get()) >= 0)
+                            {
+                                ext_err = emit_ext_frame();
+                                if (ext_err != LPB_VIDEO_SIDECAR_OK) break;
+                            }
+                        }
+                    }
+                    av_packet_unref(ext_pkt.get());
+                }
+                if (!ext_done && ext_err == LPB_VIDEO_SIDECAR_OK)
+                {
+                    avcodec_send_packet(ext_dec.get(), nullptr);
+                    while (!ext_done && avcodec_receive_frame(ext_dec.get(), ext_frame.get()) >= 0)
+                    {
+                        ext_err = emit_ext_frame();
+                        if (ext_err != LPB_VIDEO_SIDECAR_OK) break;
+                    }
+                }
+
+                if (ext_sws) sws_freeContext(ext_sws);
+                close_ext();
+                if (ext_err != LPB_VIDEO_SIDECAR_OK) return ext_err;
+                if (!has_explicit_edl_audio && ext_emitted_dur_us > 0)
+                    push_silence_audio_span(ext_emitted_dur_us);
+                continue;
+            }
+
+            if (item.kind == LPB_VIDEO_FRAME_OP_TIMELINE_FREEZE_CLIP)
+            {
+                av_seek_frame(input.get(), video_index, has_base_video_pts ? base_video_pts : 0, AVSEEK_FLAG_BACKWARD);
+                avcodec_flush_buffers(decoder_context.get());
+                int32_t cur_idx = 0;
+                bool found_freeze = false;
+                Frame freeze_clone(nullptr, free_frame);
+
+                auto try_capture_freeze = [&]() {
+                    if (cur_idx == item.frame_index)
+                    {
+                        freeze_clone.reset(av_frame_clone(decoded.get()));
+                        found_freeze = (freeze_clone != nullptr);
+                    }
+                    ++cur_idx;
+                    av_frame_unref(decoded.get());
+                };
+
+                while (!found_freeze && av_read_frame(input.get(), pkt.get()) >= 0)
+                {
+                    if (pkt->stream_index == video_index)
+                    {
+                        if (avcodec_send_packet(decoder_context.get(), pkt.get()) >= 0)
+                        {
+                            while (!found_freeze && avcodec_receive_frame(decoder_context.get(), decoded.get()) >= 0)
+                                try_capture_freeze();
+                        }
+                    }
+                    av_packet_unref(pkt.get());
+                }
+                if (!found_freeze)
+                {
+                    avcodec_send_packet(decoder_context.get(), nullptr);
+                    while (!found_freeze && avcodec_receive_frame(decoder_context.get(), decoded.get()) >= 0)
+                        try_capture_freeze();
+                }
+
+                if (freeze_clone)
+                {
+                    const int steps = static_cast<int>(std::clamp<int64_t>((item.duration_us + 99999LL) / 100000LL, 1, 300));
+                    const int64_t base_slice = item.duration_us / steps;
+                    int64_t rem = item.duration_us % steps;
+                    const AVFrame* packed_ref = nullptr;
+                    for (int s = 0; s < steps; ++s)
+                    {
+                        const int64_t slice_us = base_slice + (rem > 0 ? 1 : 0);
+                        if (rem > 0) --rem;
+                        int32_t st = (s == 0 || packed_ref == nullptr)
+                            ? encode_single_avframe(freeze_clone.get(), out_cursor_us, slice_us, &packed_ref)
+                            : emit_packed_frame(packed_ref, out_cursor_us, slice_us);
+                        if (st != LPB_VIDEO_SIDECAR_OK) return st;
+                    }
+                    if (!has_explicit_edl_audio)
+                        push_silence_audio_span(item.duration_us);
+                }
+                continue;
+            }
+
+            if (item.kind == LPB_VIDEO_FRAME_OP_TIMELINE_VIDEO_SEGMENT)
+            {
+                const int64_t seg_start_us = item.start_us;
+                const int64_t seg_end_us = item.start_us + item.duration_us;
+                const int64_t seg_out_start_us = out_cursor_us;
+                const int64_t seek_ts = (has_base_video_pts ? base_video_pts : 0) +
+                                        av_rescale_q(seg_start_us, us_tb, input_video->time_base);
+                if (av_seek_frame(input.get(), video_index, seek_ts, AVSEEK_FLAG_BACKWARD) < 0)
+                    av_seek_frame(input.get(), -1, 0, AVSEEK_FLAG_BACKWARD);
+                avcodec_flush_buffers(decoder_context.get());
+
+                bool seg_done = false;
+                uint64_t seg_decoded_idx = 0U;
+                int64_t seg_emitted_dur_us = 0;
+
+                // 1 帧前瞻缓冲：用相邻两帧真实 PTS 差值保真还原手机实况的 VFR 帧跨度，避免代理/成品比时间轴短若干帧
+                Frame pending_edl_frame(nullptr, free_frame);
+                int64_t pending_pts_us = 0;
+                int64_t pending_raw_dur_us = fallback_step_us;
+
+                auto flush_pending_edl_frame = [&](int64_t next_pts_us, bool is_seg_tail) -> int32_t {
+                    if (!pending_edl_frame)
+                        return LPB_VIDEO_SIDECAR_OK;
+
+                    const int64_t clamped_in_pts = std::max<int64_t>(seg_start_us, pending_pts_us);
+                    const int64_t frame_out_pts_us = seg_out_start_us + (clamped_in_pts - seg_start_us);
+
+                    int64_t true_dur_us = pending_raw_dur_us;
+                    if (!is_seg_tail && next_pts_us > pending_pts_us)
+                    {
+                        true_dur_us = next_pts_us - pending_pts_us;
+                    }
+                    else if (is_seg_tail)
+                    {
+                        const int64_t rem_to_end = seg_end_us - clamped_in_pts;
+                        if (rem_to_end > 0)
+                            true_dur_us = rem_to_end;
+                    }
+
+                    const int64_t max_rem_us = std::max<int64_t>(1, seg_end_us - clamped_in_pts);
+                    const int64_t clipped_dur = std::max<int64_t>(1, std::min(true_dur_us, max_rem_us));
+                    const int32_t st = encode_single_avframe(pending_edl_frame.get(), frame_out_pts_us, clipped_dur);
+                    pending_edl_frame.reset();
+                    if (st != LPB_VIDEO_SIDECAR_OK)
+                        return st;
+                    seg_emitted_dur_us = std::max(seg_emitted_dur_us, (clamped_in_pts - seg_start_us) + clipped_dur);
+                    return LPB_VIDEO_SIDECAR_OK;
+                };
+
+                auto handle_edl_frame = [&]() -> int32_t {
+                    const int64_t raw_pts = decoded->best_effort_timestamp != AV_NOPTS_VALUE
+                        ? decoded->best_effort_timestamp
+                        : decoded->pts;
+                    int64_t pts_us = 0;
+                    if (raw_pts != AV_NOPTS_VALUE)
+                    {
+                        if (!has_base_video_pts) { has_base_video_pts = true; base_video_pts = raw_pts; }
+                        pts_us = std::max<int64_t>(0, av_rescale_q(raw_pts - base_video_pts, input_video->time_base, us_tb));
+                    }
+                    else
+                    {
+                        pts_us = static_cast<int64_t>(seg_decoded_idx) * fallback_step_us;
+                    }
+                    const int64_t dur_us = decoded->duration > 0
+                        ? av_rescale_q(decoded->duration, input_video->time_base, us_tb)
+                        : fallback_step_us;
+                    ++seg_decoded_idx;
+
+                    if (pts_us >= seg_end_us)
+                    {
+                        const int32_t st = flush_pending_edl_frame(seg_end_us, true);
+                        seg_done = true;
+                        av_frame_unref(decoded.get());
+                        return st;
+                    }
+
+                    if (!pending_edl_frame)
+                    {
+                        if (pts_us + dur_us <= seg_start_us)
+                        {
+                            // 若此帧与下一帧之间存在大 VFR 跨度（覆盖 seg_start_us），保留作候选；否则在收到下一帧时被更靠近 seg_start_us 的帧自然替换
+                            pending_edl_frame.reset(av_frame_clone(decoded.get()));
+                            pending_pts_us = pts_us;
+                            pending_raw_dur_us = dur_us;
+                            av_frame_unref(decoded.get());
+                            return pending_edl_frame ? LPB_VIDEO_SIDECAR_OK : LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+                        }
+                        pending_edl_frame.reset(av_frame_clone(decoded.get()));
+                        pending_pts_us = pts_us;
+                        pending_raw_dur_us = dur_us;
+                        av_frame_unref(decoded.get());
+                        return pending_edl_frame ? LPB_VIDEO_SIDECAR_OK : LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+                    }
+
+                    // 如果前一帧完全早于 seg_start_us 且新帧也 <= seg_start_us，直接丢弃旧候选（避免把片段前多余帧编码进去）
+                    if (pending_pts_us < seg_start_us && pts_us <= seg_start_us)
+                    {
+                        pending_edl_frame.reset(av_frame_clone(decoded.get()));
+                        pending_pts_us = pts_us;
+                        pending_raw_dur_us = dur_us;
+                        av_frame_unref(decoded.get());
+                        return pending_edl_frame ? LPB_VIDEO_SIDECAR_OK : LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+                    }
+
+                    // 前一帧落入或跨过 seg_start_us：此时新帧 pts_us 给出它的精确真实结束时刻
+                    const int32_t st = flush_pending_edl_frame(pts_us, false);
+                    if (st != LPB_VIDEO_SIDECAR_OK)
+                    {
+                        av_frame_unref(decoded.get());
+                        return st;
+                    }
+
+                    pending_edl_frame.reset(av_frame_clone(decoded.get()));
+                    pending_pts_us = pts_us;
+                    pending_raw_dur_us = dur_us;
+                    av_frame_unref(decoded.get());
+                    return pending_edl_frame ? LPB_VIDEO_SIDECAR_OK : LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+                };
+
+                while (!seg_done && av_read_frame(input.get(), pkt.get()) >= 0)
+                {
+                    if (check_cancel_edit())
+                    {
+                        av_packet_unref(pkt.get());
+                        return LPB_VIDEO_SIDECAR_CANCELLED;
+                    }
+                    if (pkt->stream_index == video_index)
+                    {
+                        op = avcodec_send_packet(decoder_context.get(), pkt.get());
+                        av_packet_unref(pkt.get());
+                        if (op < 0) { result_info->library_error = op; return LPB_VIDEO_SIDECAR_DECODE_FAILURE; }
+                        while (!seg_done && (op = avcodec_receive_frame(decoder_context.get(), decoded.get())) >= 0)
+                        {
+                            const int32_t st = handle_edl_frame();
+                            if (st != LPB_VIDEO_SIDECAR_OK) return st;
+                        }
+                        if (op != AVERROR(EAGAIN) && op != AVERROR_EOF && op < 0)
+                        {
+                            result_info->library_error = op;
+                            return LPB_VIDEO_SIDECAR_DECODE_FAILURE;
+                        }
+                    }
+                    else
+                    {
+                        av_packet_unref(pkt.get());
+                    }
+                }
+                if (!seg_done)
+                {
+                    avcodec_send_packet(decoder_context.get(), nullptr);
+                    while (!seg_done && avcodec_receive_frame(decoder_context.get(), decoded.get()) >= 0)
+                    {
+                        const int32_t st = handle_edl_frame();
+                        if (st != LPB_VIDEO_SIDECAR_OK) return st;
+                    }
+                }
+                if (pending_edl_frame)
+                {
+                    const int32_t st = flush_pending_edl_frame(seg_end_us, true);
+                    if (st != LPB_VIDEO_SIDECAR_OK) return st;
+                }
+
+                // 将段尾光标精准对齐到 seg_out_start_us + item.duration_us，保证代理总时长与时间轴有效时长微秒级一致
+                if (seg_emitted_dur_us > 0)
+                {
+                    out_cursor_us = std::max(out_cursor_us, seg_out_start_us + item.duration_us);
+                    out_duration_us = std::max(out_duration_us, out_cursor_us);
+                }
+
+                if (!has_explicit_edl_audio && item.duration_us > 0)
+                {
+                    push_kept_audio_span(seg_start_us, item.duration_us);
+                }
+            }
+        }
+
+        if (has_explicit_edl_audio)
+        {
+            audio_spans = std::move(edl_audio_spans);
+        }
+        stopped_video_at_end = true;
+    }
+    else
+    {
     while ((op = av_read_frame(input.get(), pkt.get())) >= 0)
     {
         if (check_cancel_edit())
@@ -4364,6 +5200,7 @@ int32_t edit_video_common_impl(
         result_info->library_error = op;
         return LPB_VIDEO_SIDECAR_DECODE_FAILURE;
     }
+    } // end else (!has_edl_timeline)
 
     if (!stopped_video_at_end)
     {

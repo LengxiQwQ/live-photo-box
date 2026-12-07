@@ -18,12 +18,12 @@ find_package(libjpeg-turbo CONFIG REQUIRED)
 find_package(libheif CONFIG REQUIRED)
 
 set(LPB_NATIVE_OUTPUT_ROOT "${CMAKE_SOURCE_DIR}/artifacts/native" CACHE PATH "Native artifact root")
-set(LPB_MANIFEST "${CMAKE_SOURCE_DIR}/LivePhotoBox/Package.appxmanifest")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${LPB_MANIFEST}")
-file(READ "${LPB_MANIFEST}" LPB_MANIFEST_TEXT)
-string(REGEX MATCH "<Identity[^>]*Version=\"([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)\"" LPB_VERSION_MATCH "${LPB_MANIFEST_TEXT}")
+set(LPB_VERSION_PROPS "${CMAKE_SOURCE_DIR}/Directory.Build.props")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${LPB_VERSION_PROPS}")
+file(READ "${LPB_VERSION_PROPS}" LPB_VERSION_PROPS_TEXT)
+string(REGEX MATCH "<LivePhotoBoxVersion>([0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+)</LivePhotoBoxVersion>" LPB_VERSION_MATCH "${LPB_VERSION_PROPS_TEXT}")
 if(NOT LPB_VERSION_MATCH)
-  message(FATAL_ERROR "Unable to read Native version from Package.appxmanifest")
+  message(FATAL_ERROR "Unable to read LivePhotoBoxVersion from Directory.Build.props")
 endif()
 set(LPB_PRODUCT_VERSION "${CMAKE_MATCH_1}")
 configure_file("${CMAKE_SOURCE_DIR}/LivePhotoBox.Native/src/foundation/native_version.h.in"
@@ -170,7 +170,9 @@ if(LPB_BUILD_VIDEO_SIDECAR)
     endif()
   endforeach()
 
-  add_library(LivePhotoBoxVideoLibav SHARED LivePhotoBox.Native/src/media/video_sidecar.cpp)
+  add_library(LivePhotoBoxVideoLibav SHARED
+    LivePhotoBox.Native/src/media/video_sidecar.cpp
+    LivePhotoBox.Native/src/media/video_d3d11_player.cpp)
   target_include_directories(LivePhotoBoxVideoLibav PRIVATE
     LivePhotoBox.Native/src)
   target_include_directories(LivePhotoBoxVideoLibav SYSTEM PRIVATE

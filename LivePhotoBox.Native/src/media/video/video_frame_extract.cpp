@@ -1583,8 +1583,22 @@ lpb_result edit_video_common(
             sop.kind = op.kind;
             sop.frame_index = op.frame_index;
             sop.duration_us = op.duration_us;
+            if (op.kind == LPB_VIDEO_FRAME_OP_MUTE_AUDIO_RANGE ||
+                op.kind == LPB_VIDEO_FRAME_OP_TIMELINE_VIDEO_SEGMENT ||
+                op.kind == LPB_VIDEO_FRAME_OP_TIMELINE_EXTERNAL_VIDEO_CLIP)
+            {
+                sop.rgb_width = op.reserved;
+            }
+            else if (op.kind == LPB_VIDEO_FRAME_OP_TIMELINE_AUDIO_SEGMENT)
+            {
+                sop.rgb_width = op.reserved & 0xFFFFU;
+                sop.rgb_height = (op.reserved >> 16U) & 0xFFU;
+                sop.rgb_stride = (op.reserved >> 24U) & 0xFFU;
+            }
 
-            if (op.kind == LPB_VIDEO_FRAME_OP_REPLACE_RGB || op.kind == LPB_VIDEO_FRAME_OP_INSERT_RGB)
+            if (op.kind == LPB_VIDEO_FRAME_OP_REPLACE_RGB ||
+                op.kind == LPB_VIDEO_FRAME_OP_INSERT_RGB ||
+                op.kind == LPB_VIDEO_FRAME_OP_TIMELINE_IMAGE_CLIP)
             {
                 std::vector<uint8_t> rgb;
                 uint32_t w = 0U, h = 0U;
@@ -1597,6 +1611,25 @@ lpb_result edit_video_common(
                 sop.rgb_width = w;
                 sop.rgb_height = h;
                 sop.rgb_stride = w * 3U;
+                sop.rgb24_pixels = owned_rgb_buffers.back().data();
+            }
+            else if (op.kind == LPB_VIDEO_FRAME_OP_TIMELINE_EXTERNAL_VIDEO_CLIP)
+            {
+                windows_readonly_source ext_src;
+                if (!op.image_path_utf8 || !ext_src.open(utf8_to_path(op.image_path_utf8)) ||
+                    ext_src.size() == 0U || ext_src.size() > kMaxVideoReadBytes)
+                {
+                    set_error(context, "Cannot open external video clip for timeline splicing.");
+                    return LPB_RESULT_INVALID_ARGUMENT;
+                }
+                std::vector<uint8_t> bytes(static_cast<size_t>(ext_src.size()));
+                if (!ext_src.reader().read_exact(0U, std::span<uint8_t>(bytes.data(), bytes.size())))
+                {
+                    set_error(context, "Failed to read external video clip bytes.");
+                    return LPB_RESULT_INTERNAL_ERROR;
+                }
+                owned_rgb_buffers.push_back(std::move(bytes));
+                sop.rgb_stride = static_cast<uint32_t>(owned_rgb_buffers.back().size());
                 sop.rgb24_pixels = owned_rgb_buffers.back().data();
             }
             sidecar_ops.push_back(sop);
