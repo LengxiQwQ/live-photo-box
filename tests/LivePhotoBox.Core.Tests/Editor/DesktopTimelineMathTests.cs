@@ -314,4 +314,107 @@ public sealed class DesktopTimelineMathTests
         Assert.Equal((2, 3), DesktopTimelineMath.ClampTrimBoundaries(4, 3, 5, editingStart: true, minSpanFrames: 1));
         Assert.Equal((2, 3), DesktopTimelineMath.ClampTrimBoundaries(2, 1, 5, editingStart: false, minSpanFrames: 1));
     }
+
+    [Fact]
+    public void VfrTimeMappingAndVisualKeyTiles_EliminateCoordinateDriftAndBarcodeStripes()
+    {
+        // Non-uniform VFR PTS: frame 0 lasts 400ms, frames 1..4 last 50ms each, total 600ms
+        long[] vfrPts = [0L, 400_000L, 450_000L, 500_000L, 550_000L];
+        const long totalUs = 600_000L;
+        DesktopTimelineLayout layout = DesktopTimelineMath.ComputeLayoutWithMaxZoom(
+            viewportWidth: 628.0,
+            zoomFactor: 1.0,
+            frameCount: vfrPts.Length,
+            displayMode: TimelineDisplayMode.FitToWidth,
+            maxZoomFactor: 16.0,
+            horizontalPadding: 14.0);
+
+        // Boundary 1 (400ms / 600ms = 2/3 of 600px track = 400px + 14px) matches ruler TimeUsToX(400_000) to sub-pixel precision!
+        double b1X = DesktopTimelineMath.FrameBoundaryToXByPts(1, vfrPts.Length, vfrPts, totalUs, layout);
+        double ruler400X = DesktopTimelineMath.TimeUsToX(400_000L, totalUs, layout);
+        Assert.Equal(ruler400X, b1X, 6);
+
+        // X at 250px (inside frame 0's 400ms span) maps to frame 0, NOT frame 2!
+        Assert.Equal(0, DesktopTimelineMath.XToFrameIndexByPts(14.0 + 250.0, vfrPts.Length, vfrPts, totalUs, layout));
+        Assert.Equal(2, DesktopTimelineMath.XToFrameIndexByPts(14.0 + 460.0, vfrPts.Length, vfrPts, totalUs, layout));
+
+        // 240-frame video in 800px FitToWidth: generates crisp aspect-proportioned key-tiles (~11~18 tiles), NEVER 240 3px slivers!
+        long[] densePts = new long[240];
+        for (int i = 0; i < 240; i++) densePts[i] = i * 33_333L;
+        long denseTotalUs = 240 * 33_333L;
+        double maxZoom = DesktopTimelineMath.ComputeDynamicMaxZoom(800.0, 240);
+        Assert.True(maxZoom > 15.0);
+
+        DesktopTimelineLayout fitDense = DesktopTimelineMath.ComputeLayoutWithMaxZoom(800.0, 1.0, 240, TimelineDisplayMode.FitToWidth, maxZoom);
+        var overviewTiles = DesktopTimelineMath.ComputeVisualFilmstripTiles(
+            fitDense, 0.0, 800.0, 240, densePts, denseTotalUs, videoAspectRatio: 1.333, filmstripHeight: 52.0, prefetchMarginPx: 0.0);
+        Assert.InRange(overviewTiles.Count, 8, 22);
+        Assert.True((overviewTiles[0].RightX - overviewTiles[0].LeftX) >= 34.0);
+
+        // Zoomed to maxZoom: transitions smoothly to 1:1 per-frame cards (>= 34px/frame)
+        DesktopTimelineLayout zoomedDense = DesktopTimelineMath.ComputeLayoutWithMaxZoom(800.0, maxZoom, 240, TimelineDisplayMode.FitToWidth, maxZoom);
+        Assert.True(zoomedDense.FrameWidth >= 34.0);
+        var zoomedTiles = DesktopTimelineMath.ComputeVisualFilmstripTiles(
+            zoomedDense, 0.0, 800.0, 240, densePts, denseTotalUs, videoAspectRatio: 1.333, filmstripHeight: 52.0, prefetchMarginPx: 0.0);
+        Assert.Equal(0, zoomedTiles[0].RepresentativeFrameIndex);
+        Assert.Equal(1, zoomedTiles[1].RepresentativeFrameIndex);
+    }
+
+    [Fact]
+    public void AudioRanges_NormalizeToggleSubtractAndTimeLookup_MaintainExactInvariants()
+    {
+        const long totalUs = 2_000_000L;
+
+        // 1. Overlapping, unsorted, out-of-bounds, and micro-sliver (<5ms) intervals normalize cleanly
+        var normalized = DesktopTimelineMath.NormalizeAudioRanges(
+        [
+            new TimelineAudioRange(800_000L, 1_200_000L),
+            new TimelineAudioRange(-50_000L, 300_000L),
+            new TimelineAudioRange(299_000L, 500_000L),
+            new TimelineAudioRange(1_500_000L, 1_502_000L), // < 5ms sliver -> dropped
+            new TimelineAudioRange(1_800_000L, 2_500_000L)
+        ], totalUs);
+
+        Assert.Equal(3, normalized.Count);
+        Assert.Equal(new TimelineAudioRange(0L, 500_000L), normalized[0]);
+        Assert.Equal(new TimelineAudioRange(800_000L, 1_200_000L), normalized[1]);
+        Assert.Equal(new TimelineAudioRange(1_800_000L, 2_000_000L), normalized[2]);
+
+        Assert.True(DesktopTimelineMath.IsTimeInAudioRanges(250_000L, normalized));
+        Assert.False(DesktopTimelineMath.IsTimeInAudioRanges(650_000L, normalized));
+
+        // 2. ToggleAudioMuteRange unions unmuted interval, then punches hole or fully restores when already covered
+        var (muted1, afterMute) = DesktopTimelineMath.ToggleAudioMuteRange(
+            Array.Empty<TimelineAudioRange>(),
+            new TimelineAudioRange(200_000L, 900_000L),
+            totalUs);
+        Assert.True(muted1);
+        Assert.Single(afterMute);
+        Assert.Equal(new TimelineAudioRange(200_000L, 900_000L), afterMute[0]);
+
+        // Punch middle [400ms, 600ms] back to audible -> splits into [200ms, 400ms] and [600ms, 900ms]
+        var (mutedHole, afterHole) = DesktopTimelineMath.ToggleAudioMuteRange(
+            afterMute,
+            new TimelineAudioRange(400_000L, 600_000L),
+            totalUs);
+        Assert.False(mutedHole);
+        Assert.Equal(2, afterHole.Count);
+        Assert.Equal(new TimelineAudioRange(200_000L, 400_000L), afterHole[0]);
+        Assert.Equal(new TimelineAudioRange(600_000L, 900_000L), afterHole[1]);
+
+        // Re-muting spanning [200ms, 900ms] merges them back into one span, then toggling [200ms, 900ms] clears all
+        var (reMuted, mergedAgain) = DesktopTimelineMath.ToggleAudioMuteRange(
+            afterHole,
+            new TimelineAudioRange(200_000L, 900_000L),
+            totalUs);
+        Assert.True(reMuted);
+        Assert.Single(mergedAgain);
+
+        var (restoredAll, emptyAfterRestore) = DesktopTimelineMath.ToggleAudioMuteRange(
+            mergedAgain,
+            new TimelineAudioRange(200_000L, 900_000L),
+            totalUs);
+        Assert.False(restoredAll);
+        Assert.Empty(emptyAfterRestore);
+    }
 }

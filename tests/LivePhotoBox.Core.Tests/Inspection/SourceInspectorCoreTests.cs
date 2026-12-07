@@ -1606,78 +1606,63 @@ public sealed class SourceInspectorRoutingRegressionTests
     [Fact]
     public void P0PreviewAndExport_HaveOneProtocolAuthority_AndGuardBeforePublication()
     {
-        string lightbox = ReadProductionSource("LivePhotoBox", "Services", "LightboxItemSource.cs");
-        string thumbnail = ReadProductionSource("LivePhotoBox", "Services", "MagicScalerHeicThumbnailProvider.cs");
+        string resolver = ReadProductionSource("LivePhotoBox.Avalonia", "Media", "LiveMediaSourceResolver.cs");
+        string decoder = ReadProductionSource("LivePhotoBox.Avalonia", "Media", "MediaImageDecoder.cs");
         string split = ReadProductionSource("LivePhotoBox.Core", "Services", "LivePhotoSplitService.cs");
-        foreach (string source in new[] { lightbox, thumbnail, split })
+        foreach (string source in new[] { resolver, decoder, split })
         {
             Assert.DoesNotContain("GetHuaweiEmbeddedVideoRange", source, StringComparison.Ordinal);
             Assert.DoesNotContain("GetAppendedVideoLength", source, StringComparison.Ordinal);
             Assert.DoesNotContain("Regex", source, StringComparison.Ordinal);
         }
-        Assert.Contains("InspectWithPlanAsync", thumbnail, StringComparison.Ordinal);
-        Assert.Contains("inspected.ExtractionPlan", thumbnail, StringComparison.Ordinal);
-        Assert.Contains("new SourceExtractor().ExtractAsync", thumbnail, StringComparison.Ordinal);
-        Assert.DoesNotContain("GetMpvdVideo", thumbnail, StringComparison.Ordinal);
-        Assert.DoesNotContain("catch { videoLen", lightbox, StringComparison.Ordinal);
-        string preview = ReadProductionSource("LivePhotoBox", "Controls", "LightboxPreview.xaml.cs");
-        Assert.Contains("ShowInspectionErrorAsync(ex)", preview, StringComparison.Ordinal);
-        Assert.Contains("LightboxCounter.Text = ResourceService.GetString(\"Preview_InspectionFailed\")", preview, StringComparison.Ordinal);
+        Assert.Contains("InspectWithPlanAsync", decoder, StringComparison.Ordinal);
+        Assert.Contains("inspected.ExtractionPlan", decoder, StringComparison.Ordinal);
+        Assert.Contains("new SourceExtractor()", decoder, StringComparison.Ordinal);
+        Assert.Contains(".ExtractAsync(inspected.ExtractionPlan", decoder, StringComparison.Ordinal);
+        Assert.DoesNotContain("GetMpvdVideo", decoder, StringComparison.Ordinal);
+        Assert.Contains("new SourceInspector().InspectAsync", resolver, StringComparison.Ordinal);
+        Assert.Contains("CoverChangeService.ExtractEmbeddedVideoForPreviewAsync", resolver, StringComparison.Ordinal);
+        Assert.DoesNotContain("catch { videoLen", resolver, StringComparison.Ordinal);
+
+        string preview = ReadProductionSource("LivePhotoBox.Avalonia", "Controls", "LightboxPreview.axaml.cs");
+        Assert.Contains("LiveMediaSourceResolver", preview, StringComparison.Ordinal);
+        Assert.Contains("Lightbox_VideoOpenFailed", preview, StringComparison.Ordinal);
         Assert.DoesNotContain("探测失败静默", preview, StringComparison.Ordinal);
-        foreach (string pageName in new[] { "RepairPage.xaml.cs", "SplitPage.xaml.cs" })
-            Assert.Contains(".Lightbox.ShowInspectedAsync(", ReadProductionSource("LivePhotoBox", "Views", pageName), StringComparison.Ordinal);
-        string export = ReadProductionSource("LivePhotoBox", "Services", "EditExportService.cs");
+        foreach (string pageName in new[] { "RepairPage.axaml.cs", "SplitPage.axaml.cs", "MergePage.axaml.cs" })
+            Assert.Contains("RequestOpenLightbox", ReadProductionSource("LivePhotoBox.Avalonia", "Views", pageName), StringComparison.Ordinal);
+
+        string export = ReadProductionSource("LivePhotoBox.Avalonia", "Services", "AvaloniaEditExportService.cs");
         Assert.DoesNotContain("RunExifToolAsync", export, StringComparison.Ordinal);
         Assert.DoesNotContain("CopyExifForExportAsync", export, StringComparison.Ordinal);
-        string batchEntry = ExtractMethod(export, "public Task ExportAllFramesAsync", "public Task ExportVideoAsync");
-        Assert.Contains("RunWithCleanupReportingAsync", batchEntry, StringComparison.Ordinal);
-        Assert.Contains("ExportAllFramesAsyncCore", batchEntry, StringComparison.Ordinal);
-        string batch = ExtractMethod(export, "private async Task ExportAllFramesAsyncCore", "private async Task ExportOneFrameAsync");
-        int requestGuard = batch.IndexOf("EditExportMetadataPolicy.RequestFailure", StringComparison.Ordinal);
-        int createDirectory = batch.IndexOf("OutputDirectoryAttempt.Ensure", StringComparison.Ordinal);
-        int incompleteGuard = batch.IndexOf("EditExportMetadataPolicy.IncompleteFailure", StringComparison.Ordinal);
-        Assert.True(requestGuard >= 0 && createDirectory > requestGuard);
-        Assert.True(incompleteGuard >= 0 && batch.IndexOf("progress.NotifyComplete", StringComparison.Ordinal) > incompleteGuard);
+        Assert.Contains("IsSamePath(targetPath, primaryPath)", export, StringComparison.Ordinal);
+        Assert.Contains("MediaWorkspace.TryCreate", export, StringComparison.Ordinal);
+        Assert.Contains("WindowsOutputArtifactPublisher.TryPublishCopyAsync", export, StringComparison.Ordinal);
     }
 
     [Fact]
     public void EditStillRouting_UsesNativeFacts_AndHasNoManagedRangeScanner()
     {
-        string source = ReadProductionSource("LivePhotoBox", "ViewModels", "EditViewModel.cs");
-        string exportSource = ReadProductionSource("LivePhotoBox", "Services", "EditExportService.cs");
-        string method = ExtractMethod(
-            exportSource,
-            "private static async Task<WindowsOwnedTemporaryArtifact?> ResolveStillPhotoSourceAsync",
-            "private static Exception CombineFinalizationFailures");
-
-        Assert.Contains("SourceInspector", method, StringComparison.Ordinal);
-        Assert.Contains("InspectAsync", method, StringComparison.Ordinal);
-        Assert.Contains("PrimaryImage", method, StringComparison.Ordinal);
-        Assert.Contains("MotionVideo", method, StringComparison.Ordinal);
-        Assert.Contains("ByteOffset", method, StringComparison.Ordinal);
-        Assert.Contains("ByteLength", method, StringComparison.Ordinal);
-        Assert.Contains("ExportSourcePreparation.PrepareStillRangeAsync", method, StringComparison.Ordinal);
-        Assert.Contains("facts.PrimarySha256", method, StringComparison.Ordinal);
-        Assert.DoesNotContain("GetMpvdVideoStart", method, StringComparison.Ordinal);
-        Assert.DoesNotContain("GetHuaweiEmbeddedVideoRange", method, StringComparison.Ordinal);
-        Assert.DoesNotContain("GetAppendedVideoLength", method, StringComparison.Ordinal);
-        Assert.DoesNotContain("ReadMetadataTextSync", method, StringComparison.Ordinal);
-
+        string source = ReadProductionSource("LivePhotoBox.Avalonia", "ViewModels", "EditViewModel.cs");
+        string exportSource = ReadProductionSource("LivePhotoBox.Avalonia", "Services", "AvaloniaEditExportService.cs");
         string openPipelineSource = ReadProductionSource("LivePhotoBox.Core", "Services", "EditOpenPipeline.cs");
-        Assert.DoesNotContain("FastMetadataReader", source, StringComparison.Ordinal);
-        Assert.DoesNotContain("FastMetadataReader", openPipelineSource, StringComparison.Ordinal);
+
+        foreach (string s in new[] { source, exportSource, openPipelineSource })
+        {
+            Assert.DoesNotContain("GetMpvdVideoStart", s, StringComparison.Ordinal);
+            Assert.DoesNotContain("GetHuaweiEmbeddedVideoRange", s, StringComparison.Ordinal);
+            Assert.DoesNotContain("GetAppendedVideoLength", s, StringComparison.Ordinal);
+            Assert.DoesNotContain("ReadMetadataTextSync", s, StringComparison.Ordinal);
+            Assert.DoesNotContain("FastMetadataReader", s, StringComparison.Ordinal);
+        }
+
         Assert.Contains("_openPipeline", source, StringComparison.Ordinal);
+        Assert.Contains("new EditOpenPipeline()", source, StringComparison.Ordinal);
         Assert.Contains("new SourceInspector()", openPipelineSource, StringComparison.Ordinal);
         Assert.Contains("InspectAsync", openPipelineSource, StringComparison.Ordinal);
         Assert.Contains("EditDocumentMapper.FromInspectedFacts", openPipelineSource, StringComparison.Ordinal);
-        string previewBoundary = ExtractMethod(source,
-            "private async Task UpdatePreviewForTimelineFrameAsync", "private async Task UpdatePreviewForTimelineFrameCoreAsync");
-        Assert.Contains("catch (Exception ex)", previewBoundary, StringComparison.Ordinal);
-        Assert.Contains("SetPreviewSafe(null)", previewBoundary, StringComparison.Ordinal);
-        Assert.Contains("Preview_InspectionFailed", previewBoundary, StringComparison.Ordinal);
-        string exportCommand = ExtractMethod(source, "private async Task ExportCurrentFrame()", "private static extern void SHChangeNotify");
-        Assert.Contains("catch (Exception ex)", exportCommand, StringComparison.Ordinal);
-        Assert.Contains("FailExportProgress", exportCommand, StringComparison.Ordinal);
+        Assert.Contains("EditTimingService.TryReadOriginalPhotoBytesAsync", exportSource, StringComparison.Ordinal);
+        Assert.Contains("ExportSourcePreparation.PrepareOriginalBytesAsync", exportSource, StringComparison.Ordinal);
+        Assert.Contains("NativeMediaService.TryExtractVideoFrameAsync", exportSource, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1759,12 +1744,12 @@ public sealed class SourceInspectorRoutingRegressionTests
         Assert.DoesNotContain("LivePhotoProtocolDetector", resolver, StringComparison.Ordinal);
         Assert.DoesNotContain("catch\n", resolver, StringComparison.Ordinal);
 
-        string split = ReadProductionSource("LivePhotoBox", "ViewModels", "SplitViewModel.cs");
+        string split = ReadProductionSource("LivePhotoBox.Avalonia", "ViewModels", "SplitViewModel.cs");
         Assert.Contains("LivePhotoDiscoveryService.ScanFilesAsync", split, StringComparison.Ordinal);
         Assert.Contains("result.Diagnostics", split, StringComparison.Ordinal);
         Assert.DoesNotContain("new SourceInspector()", split, StringComparison.Ordinal);
 
-        string merge = ReadProductionSource("LivePhotoBox", "ViewModels", "MergeViewModel.cs");
+        string merge = ReadProductionSource("LivePhotoBox.Avalonia", "ViewModels", "MergeViewModel.cs");
         Assert.Contains("LivePhotoMergeScanService.ScanAsync", merge, StringComparison.Ordinal);
         Assert.Contains("result.Diagnostics", merge, StringComparison.Ordinal);
         Assert.DoesNotContain("LivePhotoDiscoveryService.ScanAsync", merge, StringComparison.Ordinal);

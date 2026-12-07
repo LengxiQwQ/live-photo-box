@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <LangVersion>13.0</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -12,14 +12,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="..\..\LivePhotoBox\Collections\CollectionViewUpdater.cs" Link="Scanning\CollectionViewUpdater.cs" />
-    <Compile Include="..\..\LivePhotoBox\Collections\ScanCompletionSequence.cs" Link="Scanning\ScanCompletionSequence.cs" />
-    <Compile Include="..\..\LivePhotoBox\Collections\ScanRequestQueue.cs" Link="Scanning\ScanRequestQueue.cs" />
-    <Compile Include="..\..\LivePhotoBox\Collections\UiBatchProcessor.cs" Link="Scanning\UiBatchProcessor.cs" />
-    <Compile Include="..\..\LivePhotoBox\Controls\FileNameFitCache.cs" Link="Scanning\FileNameFitCache.cs" />
-    <Compile Include="..\..\LivePhotoBox\Helpers\ScanFollowPolicy.cs" Link="Scanning\ScanFollowPolicy.cs" />
-    <Compile Include="..\..\LivePhotoBox\Collections\BulkObservableCollection.cs" Link="Scanning\BulkObservableCollection.cs" />
-    <Compile Include="..\..\LivePhotoBox\Models\RepairQueuePolicy.cs" Link="Repair\RepairQueuePolicy.cs" />
     <PackageReference Include="coverlet.collector" Version="6.0.4">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
@@ -39,15 +31,6 @@
     <ProjectReference Include="..\..\LivePhotoBox.Core\LivePhotoBox.Core.csproj" />
   </ItemGroup>
 
-  <ItemGroup>
-    <Compile Include="..\..\LivePhotoBox\Services\EditPreviewCoordinator.cs" Link="Editor\EditPreviewCoordinator.cs" />
-    <Compile Include="..\..\LivePhotoBox\Services\ImageFormatService.cs" Link="Editor\ImageFormatService.cs" />
-    <Compile Include="..\..\LivePhotoBox\Services\ExportSourcePreparation.cs" Link="Editor\ExportSourcePreparation.cs" />
-    <Compile Include="..\..\LivePhotoBox\Services\EditExportMetadataPolicy.cs" Link="Editor\EditExportMetadataPolicy.cs" />
-    <Compile Include="..\..\LivePhotoBox\Services\MagicScalerHeicThumbnailProvider.cs" Link="Editor\MagicScalerHeicThumbnailProvider.cs" />
-    <Compile Include="..\..\LivePhotoBox\Services\IThumbnailProvider.cs" Link="Editor\IThumbnailProvider.cs" />
-  </ItemGroup>
-
   <ItemGroup Condition="Exists('..\..\artifacts\native\TestHarness\$(Configuration)\win-x64\LivePhotoBox.Native.TestHarness.dll')">
     <Content Include="..\..\artifacts\native\TestHarness\$(Configuration)\win-x64\LivePhotoBox.Native.TestHarness.dll">
       <Link>LivePhotoBox.Native.TestHarness.dll</Link>
@@ -63,10 +46,6 @@
     </Content>
     <Content Include="..\fixtures\synthetic\vfr-silent-last-short.mp4;..\fixtures\synthetic\bframes-silent-cfr.mp4;..\fixtures\synthetic\tenbit-main10-sdr.heic;..\fixtures\synthetic\neutral-audio.mp4;..\fixtures\synthetic\neutral-silent.mov">
       <Link>synthetic\%(Filename)%(Extension)</Link>
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-    <Content Include="..\..\LivePhotoBox\Tools\**\*" Condition="Exists('..\..\LivePhotoBox\Tools')">
-      <Link>Tools\%(RecursiveDir)%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

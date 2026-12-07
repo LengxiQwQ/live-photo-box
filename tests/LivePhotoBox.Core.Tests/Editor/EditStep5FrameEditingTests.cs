@@ -197,4 +197,70 @@ public sealed class EditStep5FrameEditingTests
 
         await ws.AssertSourceUnmodifiedAsync(doc.PrimaryPath, srcHashBefore);
     }
+
+    [Fact]
+    [Trait("Category", "RealSamples")]
+    public async Task SaveCopyAsync_MuteAudioRanges_SilencesTargetWaveformSliceWhilePreservingDurationAndSource()
+    {
+        using var ws = new TestFixtureWorkspace();
+        var doc = await OpenSampleDocumentAsync("oppo.jpg");
+        string srcHashBefore = await ws.ComputeFileSha256Async(doc.PrimaryPath);
+
+        VideoFacts origVideo = await ProbeEmbeddedVideoAsync(doc.PrimaryPath, ws.RootDirectory);
+        Assert.True(origVideo.HasAudio);
+        long totalUs = (long)Math.Round(origVideo.DurationSeconds * 1_000_000.0);
+        long muteStartUs = Math.Clamp(totalUs / 4, 100_000L, totalUs - 300_000L);
+        long muteEndUs = Math.Clamp((totalUs * 3) / 4, muteStartUs + 200_000L, totalUs - 50_000L);
+
+        var draft = EditDraftState.CreateInitial(doc)
+            .WithMutedAudioRanges([new TimelineAudioRange(muteStartUs, muteEndUs)], totalUs);
+
+        var eval = draft.Evaluate(doc);
+        Assert.True(eval.HasAudioChange);
+        Assert.Contains(EditDraftChangeKind.MutedAudioRanges, eval.ChangeKinds);
+
+        string outPath = Path.Combine(ws.RootDirectory, "oppo_local_audio_muted.jpg");
+        var result = await EditSavePipeline.SaveCopyAsync(new EditSaveRequest
+        {
+            Document = doc,
+            Draft = draft,
+            OutputImagePath = outPath,
+            OverwriteExisting = false
+        }, CancellationToken.None);
+
+        Assert.True(File.Exists(result.OutputImagePath));
+
+        var outFacts = await new SourceInspector().InspectAsync(result.OutputImagePath, null, CancellationToken.None);
+        Assert.True(outFacts.MotionVideo is { IsPresent: true, ByteLength: > 0 });
+        var mv = outFacts.MotionVideo!;
+        string extractedOutVideo = Path.Combine(ws.RootDirectory, "out_muted_check.mp4");
+        await using (var src = new FileStream(result.OutputImagePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        await using (var dst = new FileStream(extractedOutVideo, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            src.Position = mv.ByteOffset;
+            byte[] buf = new byte[64 * 1024];
+            long rem = mv.ByteLength;
+            while (rem > 0)
+            {
+                int n = await src.ReadAsync(buf.AsMemory(0, (int)Math.Min(buf.Length, rem)));
+                if (n <= 0) break;
+                await dst.WriteAsync(buf.AsMemory(0, n));
+                rem -= n;
+            }
+        }
+
+        VideoFacts outVideo = await NativeMediaService.ProbeVideoAsync(extractedOutVideo, CancellationToken.None);
+        Assert.True(outVideo.HasAudio);
+        Assert.InRange(Math.Abs(outVideo.DurationSeconds - origVideo.DurationSeconds), 0.0, 0.12);
+
+        float[] peaks = await NativeMediaService.TryExtractAudioWaveformAsync(extractedOutVideo, bucketCount: 100, CancellationToken.None);
+        Assert.NotEmpty(peaks);
+        // Middle buckets strictly inside [muteStartUs..muteEndUs] (around bucket 40..60) must be near silent!
+        for (int b = 42; b <= 58 && b < peaks.Length; b++)
+        {
+            Assert.True(peaks[b] < 0.06f, $"Expected muted audio bucket #{b} to be near zero, got {peaks[b]:F4}");
+        }
+
+        await ws.AssertSourceUnmodifiedAsync(doc.PrimaryPath, srcHashBefore);
+    }
 }
