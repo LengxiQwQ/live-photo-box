@@ -39,11 +39,11 @@ jobs:
     steps:
       - name: Checkout / 拉取代码
         uses: actions/checkout@v4
-      - name: Setup .NET 9 / 安装 .NET 9
+      - name: Setup .NET 10 / 安装 .NET 10
         if: matrix.language == 'csharp'
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '10.0.x'
       - name: Restore pinned Native dependencies for managed analysis / 恢复 Native 依赖（C#）
         if: matrix.language == 'csharp'
         uses: actions/cache/restore@v4
@@ -96,7 +96,7 @@ jobs:
         if: matrix.language == 'csharp'
         shell: pwsh
         run: |
-          dotnet build "LivePhotoBox/LivePhotoBox.csproj" -c Debug -p:Platform=x64 -p:SkipNativeBuild=true
+          dotnet build "LivePhotoBox.Avalonia/LivePhotoBox.Avalonia.csproj" -c Debug -p:Platform=x64 -p:SkipNativeBuild=true
           if ($LASTEXITCODE -ne 0) { throw "GUI dotnet build failed with exit code $LASTEXITCODE." }
           dotnet build "LivePhotoBox.CLI/LivePhotoBox.CLI.csproj" -c Debug -p:Platform=x64 -p:SkipNativeBuild=true
           if ($LASTEXITCODE -ne 0) { throw "CLI dotnet build failed with exit code $LASTEXITCODE." }

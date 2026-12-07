@@ -1,7 +1,7 @@
 # Shared build identity. No AI/task workspace or private sample participates.
 function Get-NativeBuildFingerprint([string]$Root, [string]$Configuration, [string]$Variant, [string]$Toolchain) {
     $files = @((Join-Path $Root 'CMakeLists.txt'), (Join-Path $Root 'vcpkg.json'),
-        (Join-Path $Root 'LivePhotoBox\Package.appxmanifest'))
+        (Join-Path $Root 'Directory.Build.props'))
     $files += @(Get-ChildItem (Join-Path $Root 'LivePhotoBox.Native\src'),(Join-Path $Root 'LivePhotoBox.Native\include'),
         (Join-Path $Root 'build\native') -Recurse -File |
         Where-Object { $_.Extension -in '.cpp','.c','.h','.hpp','.in','.cmake','.json','.ps1','.py','.patch','.diff' } |

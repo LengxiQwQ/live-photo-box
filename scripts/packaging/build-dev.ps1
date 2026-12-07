@@ -19,8 +19,9 @@ catch {
     exit 1
 }
 
-$manifest = Get-Content 'LivePhotoBox\Package.appxmanifest' -Raw -Encoding UTF8
-$version = if ($manifest -match 'Identity.*Version\s*=\s*"([^"]+)"') { $Matches[1] } else { '0.0.0.0' }
+[xml]$propsXml = Get-Content 'Directory.Build.props' -Raw -Encoding UTF8
+$version = ($propsXml.Project.PropertyGroup.LivePhotoBoxVersion | Where-Object { $_ } | Select-Object -First 1)
+if ([string]::IsNullOrWhiteSpace($version)) { $version = '2.2.2.0' }
 
 Write-Host '============================================' -ForegroundColor Cyan
 Write-Host "  Live Photo Box Dev Build v$version" -ForegroundColor Cyan
@@ -33,25 +34,27 @@ New-Item -ItemType Directory publish | Out-Null
 Write-Host 'Building Release x64 (SelfContained)...' -ForegroundColor Yellow
 
 $outDir = 'publish\portable_x64'
+$guiBuildBin = Join-Path (Resolve-Path 'publish').Path '_gui_build_bin'
 $publishArgs = @(
-    'publish', 'LivePhotoBox\LivePhotoBox.csproj',
+    'publish', 'LivePhotoBox.Avalonia\LivePhotoBox.Avalonia.csproj',
     '-c', 'Release',
     '-r', 'win-x64',
     '--self-contained', 'true',
     '-p:Platform=x64',
-    '-p:WindowsAppSDKSelfContained=true',
-    '-p:EnableMsixTooling=false',
     '-p:SkipNativeBuild=true',
+    "-p:BaseOutputPath=$guiBuildBin\",
     '-o', $outDir
 )
 dotnet @publishArgs
+$guiPublishExit = $LASTEXITCODE
+Remove-Item -Recurse -Force $guiBuildBin -ErrorAction SilentlyContinue
 
-if ($LASTEXITCODE -ne 0) {
-    throw "GUI dotnet publish failed with exit code $LASTEXITCODE."
+if ($guiPublishExit -ne 0) {
+    throw "GUI dotnet publish failed with exit code $guiPublishExit."
 }
 
-if (-not (Test-Path "$outDir\Live Photo Box.exe")) {
-    Write-Host "BUILD FAILED - exe not found in $outDir" -ForegroundColor Red
+if (-not (Test-Path "$outDir\LivePhotoBox.Avalonia.exe")) {
+    Write-Host "BUILD FAILED - LivePhotoBox.Avalonia.exe not found in $outDir" -ForegroundColor Red
     if (-not $CI) { pause }
     exit 1
 }
@@ -137,24 +140,21 @@ Remove-Item -Recurse -Force 'publish\cli_multi' -ErrorAction SilentlyContinue
 
 Write-Host '       Build OK' -ForegroundColor Green
 
-Write-Host 'Cleaning locale folders...' -ForegroundColor Yellow
+Write-Host 'Cleaning unused satellite locale folders...' -ForegroundColor Yellow
 
-# 从 csproj 读取要保留的原生语言列表
-[xml]$csprojXml = Get-Content 'LivePhotoBox\LivePhotoBox.csproj'
-$keepLocales = ($csprojXml.Project.PropertyGroup.AppSupportedNativeLocales | Where-Object { $_ }) -split ';'
-
+$keepLocales = @('zh-Hans', 'zh-CN', 'en-US', 'en-us')
 $removed = 0
-Get-ChildItem -Path $outDir -Recurse -Filter '*.mui' -ErrorAction SilentlyContinue | ForEach-Object {
-    if ($_.Directory.Name -notin $keepLocales) {
-        Remove-Item -Recurse -Force $_.Directory.FullName -ErrorAction SilentlyContinue
+foreach ($dir in (Get-ChildItem -Path $outDir -Directory -ErrorAction SilentlyContinue)) {
+    if ($dir.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]+)?$' -and $dir.Name -notin $keepLocales) {
+        Remove-Item -Recurse -Force $dir.FullName -ErrorAction SilentlyContinue
         $removed++
     }
 }
-Write-Host "       Removed $removed locale folders (kept $($keepLocales -join ', '))" -ForegroundColor Gray
+Write-Host "       Removed $removed locale folders" -ForegroundColor Gray
 
 Write-Host ''
 Write-Host "Output:" -ForegroundColor Green
-Write-Host "  GUI + CLI : $outDir\Live Photo Box.exe" -ForegroundColor Green
+Write-Host "  GUI + CLI : $outDir\LivePhotoBox.Avalonia.exe" -ForegroundColor Green
 Write-Host "  CLI only  : publish\cli_standalone\livephotobox-boot.exe  (aliases: livebox, lpb, livephoto, livephotobox)" -ForegroundColor Green
 Write-Host ''
 if (-not $CI) { pause }

@@ -7,7 +7,7 @@
 #define AppName "Live Photo Box"
 #define AppPublisher "LengxiQwQ"
 #define AppURL "https://github.com/LengxiQwQ/live-photo-box"
-#define AppExeName "Live Photo Box.exe"
+#define AppExeName "LivePhotoBox.Avalonia.exe"
 #ifndef SOURCE_DIR
   #define SourceDir "..\..\publish\portable_x64"
 #else
@@ -18,9 +18,9 @@
 #else
   #define OutputDir OUTPUT_DIR
 #endif
-#define IconFile "..\..\LivePhotoBox\Assets\Icons\AppIcon.ico"
+#define IconFile "..\..\LivePhotoBox.Avalonia\Assets\Icons\AppIcon.ico"
 
-; 版本号从 Package.appxmanifest 读取（命令行 /dVERSION=x.x.x.x 传入）
+; 版本号从 Directory.Build.props 读取（命令行 /dVERSION=x.x.x.x 传入）
 #ifndef VERSION
   #define VERSION "1.0.0.0"
 #endif

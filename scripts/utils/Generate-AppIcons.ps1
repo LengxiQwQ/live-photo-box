@@ -1,10 +1,14 @@
 Add-Type -AssemblyName System.Drawing
 
-$assetsPath = Join-Path $PSScriptRoot "..\..\LivePhotoBox\Assets"
-$sourcePath = Join-Path $assetsPath "AppIcon.png"
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$sourcePath = Join-Path $repoRoot "LivePhotoBox.Avalonia\Assets\Icons\AppIcon.png"
+$assetsPath = Join-Path $repoRoot "packaging\msix\Assets"
 
 if (-not (Test-Path $sourcePath)) {
     throw "Source icon not found: $sourcePath"
+}
+if (-not (Test-Path $assetsPath)) {
+    New-Item -ItemType Directory -Path $assetsPath -Force | Out-Null
 }
 
 function New-ResampleReadyBitmap {

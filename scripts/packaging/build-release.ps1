@@ -1,11 +1,12 @@
-﻿# LivePhotoBox Release Build — 编译 + 打包 3 个产物: 便携版 zip + CLI zip + 安装包
+﻿# LivePhotoBox Release Build — 编译 + 打包 4 个产物: 便携版 zip + CLI zip + 安装包 exe + Microsoft Store MSIX
 # 用法: powershell -ExecutionPolicy Bypass -File scripts/packaging/build-release.ps1
 #       powershell -ExecutionPolicy Bypass -File scripts/packaging/build-release.ps1 -CI  (GitHub Actions)
-#       powershell -ExecutionPolicy Bypass -File scripts/packaging/build-release.ps1 -CI -OutputRoot .ai-tmp\workspace\packaging\wave5c-release-check
+#       powershell -ExecutionPolicy Bypass -File scripts/packaging/build-release.ps1 -CI -OutputRoot .ai-tmp\workspace\packaging\phase6-release
 
 param(
     [switch]$CI,
-    [string]$OutputRoot = 'publish'
+    [string]$OutputRoot = 'publish',
+    [switch]$SkipMsix
 )
 
 # ── zip 完整性辅助函数 ──────────────────────────────────────────
@@ -89,12 +90,13 @@ catch {
     exit 1
 }
 
-$manifest = Get-Content 'LivePhotoBox\Package.appxmanifest' -Raw -Encoding UTF8
-$versionFull = if ($manifest -match 'Identity.*Version\s*=\s*"([^"]+)"') { $Matches[1] } else { '0.0.0.0' }
+[xml]$propsXml = Get-Content 'Directory.Build.props' -Raw -Encoding UTF8
+$versionFull = ($propsXml.Project.PropertyGroup.LivePhotoBoxVersion | Where-Object { $_ } | Select-Object -First 1)
+if ([string]::IsNullOrWhiteSpace($versionFull)) { $versionFull = '2.2.2.0' }
 $version = $versionFull -replace '\.0$', ''
 
 Write-Host '============================================' -ForegroundColor Cyan
-Write-Host "  Live Photo Box Release Build v$version" -ForegroundColor Cyan
+Write-Host "  Live Photo Box (Avalonia) Release Build v$version" -ForegroundColor Cyan
 Write-Host '============================================' -ForegroundColor Cyan
 Write-Host ''
 
@@ -104,30 +106,32 @@ New-Item -ItemType Directory -Force -Path $publishRoot | Out-Null
 $publishRoot = (Resolve-Path -LiteralPath $publishRoot).Path
 
 # ═══════════════════════════════════════════════════════════════
-# [1/7] Build GUI x64 (SelfContained)
+# [1/7] Build Avalonia GUI x64 (SelfContained, .NET 10 LTS)
 # ═══════════════════════════════════════════════════════════════
-Write-Host '[1/7] Building GUI x64 (SelfContained)...' -ForegroundColor Yellow
+Write-Host '[1/7] Building Avalonia GUI x64 (SelfContained)...' -ForegroundColor Yellow
 
 $outDir = Join-Path $publishRoot 'portable_x64'
+$guiBuildBin = Join-Path $publishRoot '_gui_build_bin'
 $publishArgs = @(
-    'publish', 'LivePhotoBox\LivePhotoBox.csproj',
+    'publish', 'LivePhotoBox.Avalonia\LivePhotoBox.Avalonia.csproj',
     '-c', 'Release',
     '-r', 'win-x64',
     '--self-contained', 'true',
     '-p:Platform=x64',
-    '-p:WindowsAppSDKSelfContained=true',
-    '-p:EnableMsixTooling=false',
     '-p:SkipNativeBuild=true',
+    "-p:BaseOutputPath=$guiBuildBin\",
     '-o', $outDir
 )
 dotnet @publishArgs
+$guiPublishExit = $LASTEXITCODE
+Remove-Item -Recurse -Force $guiBuildBin -ErrorAction SilentlyContinue
 
-if ($LASTEXITCODE -ne 0) {
-    throw "GUI dotnet publish failed with exit code $LASTEXITCODE."
+if ($guiPublishExit -ne 0) {
+    throw "GUI dotnet publish failed with exit code $guiPublishExit."
 }
 
-if (-not (Test-Path "$outDir\Live Photo Box.exe")) {
-    Write-Host 'BUILD FAILED - GUI exe not found in output' -ForegroundColor Red
+if (-not (Test-Path "$outDir\LivePhotoBox.Avalonia.exe")) {
+    Write-Host 'BUILD FAILED - LivePhotoBox.Avalonia.exe not found in output' -ForegroundColor Red
     if (-not $CI) { pause }
     exit 1
 }
@@ -136,7 +140,12 @@ if (-not (Test-Path "$outDir\LivePhotoBox.Native.dll")) {
     if (-not $CI) { pause }
     exit 1
 }
-Write-Host '       GUI build OK' -ForegroundColor Green
+if (-not (Test-Path "$outDir\LivePhotoBox.Video.Libav.dll")) {
+    Write-Host 'BUILD FAILED - LivePhotoBox.Video.Libav.dll not found in GUI output' -ForegroundColor Red
+    if (-not $CI) { pause }
+    exit 1
+}
+Write-Host '       Avalonia GUI build OK' -ForegroundColor Green
 
 # ═══════════════════════════════════════════════════════════════
 # [2/7] Build CLI（多文件）→ merge into portable dir
@@ -152,7 +161,6 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 if (Test-Path (Join-Path $cliMultiDir 'livephotobox-boot.exe')) {
-    # 只复制 GUI 目录中不存在的文件，避免 CLI 的 SDK 投影 DLL 覆盖 GUI 版本
     $cliMultiFullLength = (Get-Item $cliMultiDir).FullName.Length + 1
     Get-ChildItem $cliMultiDir -Recurse | ForEach-Object {
         $target = Join-Path $outDir $_.FullName.Substring($cliMultiFullLength)
@@ -188,7 +196,6 @@ if (Test-Path (Join-Path $cliSingleDir 'livephotobox-boot.exe')) {
     if (-not (Test-Path (Join-Path $cliSingleDir 'LivePhotoBox.Native.dll'))) {
         throw 'CLI single-file publish is missing LivePhotoBox.Native.dll.'
     }
-    # Replace alias copies with Go symlink-safe launchers
     $goCmd = (Get-Command go -ErrorAction SilentlyContinue).Source
     $shimSrc = Join-Path $projectRoot 'scripts\utils\alias-launcher.go'
 
@@ -200,7 +207,6 @@ if (Test-Path (Join-Path $cliSingleDir 'livephotobox-boot.exe')) {
             if ($LASTEXITCODE -eq 0 -and (Test-Path $outExe)) {
                 $shimSize = '{0:N1} KB' -f ((Get-Item $outExe).Length / 1KB)
                 Write-Host "       $alias.exe  ($shimSize)" -ForegroundColor Green
-                # Remove apphost-copy leftovers (Go shim doesn't need these)
                 Remove-Item -Force (Join-Path $cliSingleDir "$alias.runtimeconfig.json") -ErrorAction SilentlyContinue
                 Remove-Item -Force (Join-Path $cliSingleDir "$alias.deps.json") -ErrorAction SilentlyContinue
                 Remove-Item -Force (Join-Path $cliSingleDir "$alias.pdb") -ErrorAction SilentlyContinue
@@ -214,36 +220,31 @@ if (Test-Path (Join-Path $cliSingleDir 'livephotobox-boot.exe')) {
     }
 
     $cliDir = Join-Path $publishRoot 'cli_standalone'
-
-    # 复制 CLI 发布输出
     Copy-Item $cliSingleDir $cliDir -Recurse -Force
 
-    # Strip all locale satellite dirs (CLI is English-only, resw embedded in Core.dll)
     foreach ($dir in (Get-ChildItem $cliDir -Directory -ErrorAction SilentlyContinue)) {
         if ($dir.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]+)?$') {
             Remove-Item -Recurse -Force $dir.FullName -ErrorAction SilentlyContinue
         }
     }
 
-    # 删除调试符号 / XML / 残留
     Remove-Item -Force "$cliDir\*.pdb" -ErrorAction SilentlyContinue
     Remove-Item -Force "$cliDir\*.xml" -ErrorAction SilentlyContinue
     Remove-Item -Force "$cliDir\appsettings.json" -ErrorAction SilentlyContinue
 
-    # 复制文档（README + LICENSE + 使用指南）
     Copy-Item 'README.md' "$cliDir\README.md" -Force
     Copy-Item 'README.en.md' "$cliDir\README.en.md" -Force
     Copy-Item 'LICENSE' "$cliDir\LICENSE" -Force
+    Copy-Item 'THIRD-PARTY-NOTICES.md' "$cliDir\THIRD-PARTY-NOTICES.md" -Force
     Copy-Item 'docs\CLI-User-Guide.zh-CN.md' "$cliDir\CLI-User-Guide.zh-CN.md" -Force
     Copy-Item 'docs\CLI-User-Guide.en.md'    "$cliDir\CLI-User-Guide.en.md"    -Force
     Copy-Item 'scripts\packaging\add-to-path.cmd'      "$cliDir\add-to-path.cmd"      -Force
     Copy-Item 'scripts\packaging\remove-from-path.cmd' "$cliDir\remove-from-path.cmd" -Force
-    Write-Host '       Docs + PATH helper scripts copied' -ForegroundColor Green
+    Write-Host '       Docs + licenses + PATH helper scripts copied' -ForegroundColor Green
 
-    # 打包 CLI zip
     $cliZipName = "Live-Photo-Box-v$version-x64-cli.zip"
     $cliZipPath = Join-Path $publishRoot $cliZipName
-    Invoke-ReliableZip -SourceDir $cliDir -ZipPath $cliZipPath -RequiredNames @('livephotobox-boot.exe','LivePhotoBox.Native.dll','LivePhotoBox.Video.Libav.dll','FFmpeg-COPYING.GPLv3','x264-copyright.txt','x265-copyright.txt','README.md','README.en.md','LICENSE','CLI-User-Guide.zh-CN.md','CLI-User-Guide.en.md','add-to-path.cmd','remove-from-path.cmd') -CI:$CI
+    Invoke-ReliableZip -SourceDir $cliDir -ZipPath $cliZipPath -RequiredNames @('livephotobox-boot.exe','LivePhotoBox.Native.dll','LivePhotoBox.Video.Libav.dll','FFmpeg-COPYING.GPLv3','x264-copyright.txt','x265-copyright.txt','THIRD-PARTY-NOTICES.md','README.md','README.en.md','LICENSE','CLI-User-Guide.zh-CN.md','CLI-User-Guide.en.md','add-to-path.cmd','remove-from-path.cmd') -CI:$CI
     $cliZipSize = '{0:N1} MB' -f ((Get-Item $cliZipPath).Length / 1MB)
     Write-Host "       $cliZipName  ($cliZipSize)" -ForegroundColor Green
 
@@ -254,98 +255,57 @@ if (Test-Path (Join-Path $cliSingleDir 'livephotobox-boot.exe')) {
 }
 
 # ═══════════════════════════════════════════════════════════════
-# [4/7] Clean GUI portable
+# [4/7] Clean GUI portable (zero legacy WinAppSDK/AI bloat)
 # ═══════════════════════════════════════════════════════════════
 Write-Host ''
-Write-Host '[4/7] Cleaning unnecessary files...' -ForegroundColor Yellow
+Write-Host '[4/7] Cleaning debug symbols and unused satellite locales...' -ForegroundColor Yellow
 
-$keepLocales = @('zh-CN','en-us')
-
-# 删除多余语言文件夹
+$keepLocales = @('zh-Hans','zh-CN','en-US','en-us')
 $count = 0
 foreach ($dir in (Get-ChildItem $outDir -Directory -ErrorAction SilentlyContinue)) {
-    if ($dir.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]+)+$' -and $dir.Name -notin $keepLocales) {
+    if ($dir.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]+)?$' -and $dir.Name -notin $keepLocales) {
         Remove-Item -Recurse -Force $dir.FullName -ErrorAction SilentlyContinue
         $count++
     }
 }
-Write-Host "       Removed $count locale folders (kept zh-CN, en-us)" -ForegroundColor Gray
+Write-Host "       Removed $count unused satellite locale folders" -ForegroundColor Gray
 
-# 删除运行时生成的配置文件（开发机残留）
 $appSettings = Join-Path $outDir 'appsettings.json'
-if ($appSettings -and (Test-Path $appSettings)) { Remove-Item -Force $appSettings; Write-Host '       Removed appsettings.json' -ForegroundColor Gray }
+if (Test-Path $appSettings) { Remove-Item -Force $appSettings }
 
-# 删除 AI/ML 无用文件
-foreach ($f in @('DirectML.dll','onnxruntime.dll','onnxruntime_providers_shared.dll','Microsoft.ML.OnnxRuntime.dll')) {
-    $p = Join-Path $outDir $f
-    if (Test-Path $p) { Remove-Item -Force $p }
-}
-if (Test-Path "$outDir\NpuDetect") { Remove-Item -Recurse -Force "$outDir\NpuDetect" }
-
-# 删除 Microsoft.Windows.AI.*
-Get-ChildItem $outDir -Filter 'Microsoft.Windows.AI*' -ErrorAction SilentlyContinue | Remove-Item -Force
-Get-ChildItem $outDir -Filter 'Microsoft.Windows.AI*' -Directory -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
-
-# 删除 AI 负载配置和杂项
-Remove-Item -Force "$outDir\workloads.json" -ErrorAction SilentlyContinue
-Remove-Item -Force "$outDir\WindowsAppRuntime.png" -ErrorAction SilentlyContinue
-
-# 删除调试符号
-Remove-Item -Force "$outDir\Live Photo Box.pdb" -ErrorAction SilentlyContinue
-Remove-Item -Force "$outDir\livephotobox-boot.pdb" -ErrorAction SilentlyContinue
-foreach ($a in @('livebox','lpb','livephoto')) {
-    Remove-Item -Force "$outDir\$a.pdb" -ErrorAction SilentlyContinue
-}
-Remove-Item -Force "$outDir\LivePhotoBox.Core.pdb" -ErrorAction SilentlyContinue
-
-# 删除 XML 文档
+Remove-Item -Force "$outDir\*.pdb" -ErrorAction SilentlyContinue
 Remove-Item -Force "$outDir\*.xml" -ErrorAction SilentlyContinue
 
-$kb = (Get-ChildItem $outDir -Recurse -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum / 1KB
-Write-Host "       Final size: $('{0:N0}' -f $kb) KB" -ForegroundColor Green
-
-# ═══════════════════════════════════════════════════════════════
-# [5/7] Clean MUI locale folders（从 csproj 读取允许的语言列表）
-# ═══════════════════════════════════════════════════════════════
-[xml]$csprojXml = Get-Content 'LivePhotoBox\LivePhotoBox.csproj'
-$keepLocales = ($csprojXml.Project.PropertyGroup.AppSupportedNativeLocales | Where-Object { $_ }) -split ';'
-
-Write-Host '[5/7] Cleaning locale folders...' -ForegroundColor Yellow
-$removed = 0
-Get-ChildItem -Path $outDir -Recurse -Filter '*.mui' -ErrorAction SilentlyContinue | ForEach-Object {
-    if ($_.Directory.Name -notin $keepLocales) {
-        Remove-Item -Recurse -Force $_.Directory.FullName -ErrorAction SilentlyContinue
-        $removed++
-    }
-}
-Write-Host "       Removed $removed locale folders (kept $($keepLocales -join ', '))" -ForegroundColor Gray
-
-# ═══════════════════════════════════════════════════════════════
-# [6/7] Create portable zip
-# ═══════════════════════════════════════════════════════════════
-Write-Host ''
-Write-Host '[6/7] Creating portable zip...' -ForegroundColor Yellow
-
-# 复制文档（README + LICENSE + 使用指南）
+# Copy docs & third-party notices into portable payload (shared by Portable zip, Installer, and MSIX)
 Copy-Item 'README.md' "$outDir\README.md" -Force
 Copy-Item 'README.en.md' "$outDir\README.en.md" -Force
 Copy-Item 'LICENSE' "$outDir\LICENSE" -Force
+Copy-Item 'THIRD-PARTY-NOTICES.md' "$outDir\THIRD-PARTY-NOTICES.md" -Force
 Copy-Item 'docs\CLI-User-Guide.zh-CN.md' "$outDir\CLI-User-Guide.zh-CN.md" -Force
 Copy-Item 'docs\CLI-User-Guide.en.md'    "$outDir\CLI-User-Guide.en.md"    -Force
 Copy-Item 'scripts\packaging\add-to-path.cmd'      "$outDir\add-to-path.cmd"      -Force
 Copy-Item 'scripts\packaging\remove-from-path.cmd' "$outDir\remove-from-path.cmd" -Force
 
+$kb = (Get-ChildItem $outDir -Recurse -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum / 1KB
+Write-Host "       Payload size: $('{0:N0}' -f $kb) KB" -ForegroundColor Green
+
+# ═══════════════════════════════════════════════════════════════
+# [5/7] Create portable zip
+# ═══════════════════════════════════════════════════════════════
+Write-Host ''
+Write-Host '[5/7] Creating portable zip...' -ForegroundColor Yellow
+
 $zipName = "Live-Photo-Box-v$version-x64-portable.zip"
 $zipPath = Join-Path $publishRoot $zipName
-Invoke-ReliableZip -SourceDir $outDir -ZipPath $zipPath -RequiredNames @('Live Photo Box.exe','livephotobox-boot.exe','LivePhotoBox.Native.dll','LivePhotoBox.Video.Libav.dll','FFmpeg-COPYING.GPLv3','x264-copyright.txt','x265-copyright.txt','README.md','README.en.md','LICENSE','CLI-User-Guide.zh-CN.md','CLI-User-Guide.en.md','add-to-path.cmd','remove-from-path.cmd') -CI:$CI
+Invoke-ReliableZip -SourceDir $outDir -ZipPath $zipPath -RequiredNames @('LivePhotoBox.Avalonia.exe','livephotobox-boot.exe','LivePhotoBox.Native.dll','LivePhotoBox.Video.Libav.dll','FFmpeg-COPYING.GPLv3','x264-copyright.txt','x265-copyright.txt','THIRD-PARTY-NOTICES.md','README.md','README.en.md','LICENSE','CLI-User-Guide.zh-CN.md','CLI-User-Guide.en.md','add-to-path.cmd','remove-from-path.cmd') -CI:$CI
 $zipSize = '{0:N1} MB' -f ((Get-Item $zipPath).Length / 1MB)
 Write-Host "       $zipName  ($zipSize)" -ForegroundColor Green
 
 # ═══════════════════════════════════════════════════════════════
-# [7/7] Create installer (Inno Setup)
+# [6/7] Create installer (Inno Setup)
 # ═══════════════════════════════════════════════════════════════
 Write-Host ''
-Write-Host '[7/7] Creating installer...' -ForegroundColor Yellow
+Write-Host '[6/7] Creating Inno Setup installer...' -ForegroundColor Yellow
 
 & $iscc /Qp "/dVERSION=$versionFull" "/dVERSION_SHORT=$version" "/dSOURCE_DIR=$outDir" "/dOUTPUT_DIR=$publishRoot" 'scripts\packaging\setup.iss'
 if ($LASTEXITCODE -ne 0) {
@@ -359,6 +319,17 @@ if (-not (Test-Path -LiteralPath $setupPath -PathType Leaf)) {
 $setupSize = '{0:N1} MB' -f ((Get-Item $setupPath).Length / 1MB)
 Write-Host "       $setupName  ($setupSize)" -ForegroundColor Green
 
+# ═══════════════════════════════════════════════════════════════
+# [7/7] Create Microsoft Store MSIX package (LengxiQwQ.58702A0DB398F)
+# ═══════════════════════════════════════════════════════════════
+if (-not $SkipMsix) {
+    Write-Host ''
+    Write-Host '[7/7] Creating Microsoft Store MSIX package...' -ForegroundColor Yellow
+    $msixName = "Live-Photo-Box-v$version-x64.msix"
+    $msixPath = Join-Path $publishRoot $msixName
+    & "$projectRoot\scripts\packaging\build-msix.ps1" -PayloadDir $outDir -OutputMsixPath $msixPath -VersionFull $versionFull
+}
+
 Remove-Item -Recurse -Force $outDir -ErrorAction SilentlyContinue
 
 Write-Host ''
@@ -367,7 +338,7 @@ Write-Host '  Build Complete!' -ForegroundColor Cyan
 Write-Host '============================================' -ForegroundColor Cyan
 Write-Host ''
 Get-ChildItem $publishRoot | ForEach-Object {
-    $s = '{0:N1} MB' -f ($_.Length / 1MB)
+    $s = '{0:N2} MB' -f ($_.Length / 1MB)
     Write-Host "  $($_.Name)  ($s)" -ForegroundColor White
 }
 Write-Host ''

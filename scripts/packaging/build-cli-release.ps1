@@ -76,8 +76,9 @@ catch {
     exit 1
 }
 
-$manifest = Get-Content 'LivePhotoBox\Package.appxmanifest' -Raw -Encoding UTF8
-$versionFull = if ($manifest -match 'Identity.*Version\s*=\s*"([^"]+)"') { $Matches[1] } else { '0.0.0.0' }
+[xml]$propsXml = Get-Content 'Directory.Build.props' -Raw -Encoding UTF8
+$versionFull = ($propsXml.Project.PropertyGroup.LivePhotoBoxVersion | Where-Object { $_ } | Select-Object -First 1)
+if ([string]::IsNullOrWhiteSpace($versionFull)) { $versionFull = '2.2.2.0' }
 $version = $versionFull -replace '\.0$', ''
 
 Write-Host '============================================' -ForegroundColor Cyan
@@ -161,9 +162,10 @@ $kb = (Get-ChildItem $outDir -Recurse -ErrorAction SilentlyContinue | Measure-Ob
 Write-Host "       Final size: $('{0:N0}' -f $kb) KB" -ForegroundColor Green
 
 # 3.5 拷贝 PATH 辅助脚本（用户可一键把本目录加入用户 PATH）
+Copy-Item 'THIRD-PARTY-NOTICES.md' "$outDir\THIRD-PARTY-NOTICES.md" -Force
 Copy-Item 'scripts\packaging\add-to-path.cmd'      "$outDir\add-to-path.cmd"      -Force
 Copy-Item 'scripts\packaging\remove-from-path.cmd' "$outDir\remove-from-path.cmd" -Force
-Write-Host '       PATH helper scripts (add/remove-to-path.cmd) copied' -ForegroundColor Green
+Write-Host '       Licenses + PATH helper scripts (add/remove-to-path.cmd) copied' -ForegroundColor Green
 
 # ── 3. 打包 zip ───────────────────────────────────────────────
 Write-Host ''
@@ -171,7 +173,7 @@ Write-Host '[3/3] Creating CLI zip...' -ForegroundColor Yellow
 
 $zipName = "Live-Photo-Box-v$version-x64-cli.zip"
 $zipPath = "publish\$zipName"
-Invoke-ReliableZip -SourceDir $outDir -ZipPath $zipPath -RequiredNames @('livephotobox-boot.exe','LivePhotoBox.Native.dll','LivePhotoBox.Video.Libav.dll','FFmpeg-COPYING.GPLv3','x264-copyright.txt','x265-copyright.txt','add-to-path.cmd','remove-from-path.cmd') -CI:$CI
+Invoke-ReliableZip -SourceDir $outDir -ZipPath $zipPath -RequiredNames @('livephotobox-boot.exe','LivePhotoBox.Native.dll','LivePhotoBox.Video.Libav.dll','FFmpeg-COPYING.GPLv3','x264-copyright.txt','x265-copyright.txt','THIRD-PARTY-NOTICES.md','add-to-path.cmd','remove-from-path.cmd') -CI:$CI
 $zipSize = '{0:N1} MB' -f ((Get-Item $zipPath).Length / 1MB)
 Write-Host "       $zipName  ($zipSize)" -ForegroundColor Green
 
