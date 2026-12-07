@@ -503,6 +503,10 @@
     "2026-12-05": {
       "count": 25,
       "uniques": 18
+    },
+    "2026-12-06": {
+      "count": 58,
+      "uniques": 22
     }
   },
   "clones": {
@@ -1009,6 +1013,10 @@
     "2026-12-05": {
       "count": 28,
       "uniques": 17
+    },
+    "2026-12-06": {
+      "count": 5,
+      "uniques": 5
     }
   },
   "referrer_snapshots": [
@@ -7838,6 +7846,61 @@
         {
           "referrer": "yandex.ru",
           "count": 2,
+          "uniques": 1
+        }
+      ]
+    },
+    {
+      "fetched_at": "2026-12-07T11:32:32Z",
+      "referrers": [
+        {
+          "referrer": "github.com",
+          "count": 58,
+          "uniques": 34
+        },
+        {
+          "referrer": "Google",
+          "count": 50,
+          "uniques": 39
+        },
+        {
+          "referrer": "Bing",
+          "count": 42,
+          "uniques": 33
+        },
+        {
+          "referrer": "noisedaohang.netlify.app",
+          "count": 6,
+          "uniques": 6
+        },
+        {
+          "referrer": "lengxiqwq.com",
+          "count": 6,
+          "uniques": 4
+        },
+        {
+          "referrer": "noisedh.cn",
+          "count": 2,
+          "uniques": 2
+        },
+        {
+          "referrer": "l.meta.ai",
+          "count": 2,
+          "uniques": 1
+        },
+        {
+          "referrer": "wx.mail.qq.com",
+          "count": 2,
+          "uniques": 1
+        },
+        {
+          "referrer": "yandex.ru",
+          "count": 2,
+          "uniques": 1
+        },
+        {
+          "referrer": "away.vk.ru",
+          "count": 1,
           "uniques": 1
         }
       ]
@@ -16813,6 +16876,71 @@
           "uniques": 3
         }
       ]
+    },
+    {
+      "fetched_at": "2026-12-07T11:32:32Z",
+      "paths": [
+        {
+          "path": "/LengxiQwQ/live-photo-box",
+          "title": "Overview",
+          "count": 262,
+          "uniques": 170
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases",
+          "title": "/releases",
+          "count": 41,
+          "uniques": 34
+        },
+        {
+          "path": "/lengxiqwq/live-photo-box/releases",
+          "title": "/releases",
+          "count": 35,
+          "uniques": 27
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v2.2.1",
+          "title": "/releases/tag/v2.2.1",
+          "count": 33,
+          "uniques": 26
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues",
+          "title": "/issues",
+          "count": 20,
+          "uniques": 10
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues/11",
+          "title": "/issues/11",
+          "count": 8,
+          "uniques": 3
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/v2.2.1/docs/CLI-User-Guide.zh-CN.md",
+          "title": "/blob/v2.2.1/docs/CLI-User-Guide.zh-CN.md",
+          "count": 7,
+          "uniques": 4
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/README.md",
+          "title": "/blob/master/README.md",
+          "count": 6,
+          "uniques": 5
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/docs/CLI-User-Guide.zh-CN.md",
+          "title": "/blob/master/docs/CLI-User-Guide.zh-CN.md",
+          "count": 5,
+          "uniques": 4
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/actions",
+          "title": "/actions",
+          "count": 4,
+          "uniques": 1
+        }
+      ]
     }
   ],
   "repo_meta_snapshots": [
@@ -18057,7 +18185,16 @@
       "open_issues": 3,
       "network": 3,
       "pushed_at": "2026-12-05T10:41:25Z"
+    },
+    {
+      "fetched_at": "2026-12-07T11:32:32Z",
+      "stars": 76,
+      "forks": 3,
+      "watchers": 2,
+      "open_issues": 3,
+      "network": 3,
+      "pushed_at": "2026-12-06T10:22:18Z"
     }
   ],
-  "updated_at": "2026-12-06T10:22:16Z"
+  "updated_at": "2026-12-07T11:32:32Z"
 }
