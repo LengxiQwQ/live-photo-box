@@ -17,7 +17,7 @@ namespace LivePhotoBox.Avalonia.Controls.Editor;
 
 public partial class EditTimelineControl : UserControl
 {
-    private const double ZoomButtonStep = 0.25;
+    private const double ZoomGeometricStepRatio = 1.28;
     private const double MinZoom = EditTimelineCanvas.MinZoomFactor;
     private const double MaxZoom = EditTimelineCanvas.MaxZoomFactor;
     private const int VK_SHIFT = 0x10;
@@ -30,6 +30,7 @@ public partial class EditTimelineControl : UserControl
     private EditViewModel? _vm;
     private string? _lastDocPath;
     private bool _isSyncingZoomSlider;
+    private bool _isSyncingDisplayModeRadios;
 
     public event Action? UserSeekStarted;
     public event Action<TimelineHoverLoupeInfo?>? HoverLoupeChanged;
@@ -62,12 +63,45 @@ public partial class EditTimelineControl : UserControl
         {
             ApplyCompactToolbarLayout(e.NewSize.Width);
             SyncCanvasWidth();
+            UpdateZoomVisuals();
             UpdateCanvasViewport(prefetchTiles: true);
         };
 
         DataContextChanged += (_, _) => BindViewModel(DataContext as EditViewModel);
         AvaloniaLocalizationService.Instance.LanguageChanged += (_, _) => UpdateLocalizedLabels();
         UpdateLocalizedLabels();
+    }
+
+    /// <summary>
+    /// 分段对数缩放映射：滑块 [0.0 .. 0.5] 平滑映射 [0.15x .. 1.0x] 全局总览，
+    /// [0.5 .. 1.0] 平滑映射 [1.0x .. 16.0x] 逐帧精修，彻底解决线性滑块一拉就飞的问题。
+    /// </summary>
+    internal static double SliderToZoom(double sliderValue)
+    {
+        double t = Math.Clamp(sliderValue, 0.0, 1.0);
+        if (t <= 0.5)
+        {
+            double u = t / 0.5;
+            return MinZoom * Math.Pow(1.0 / MinZoom, u);
+        }
+        else
+        {
+            double u = (t - 0.5) / 0.5;
+            return Math.Pow(MaxZoom, u);
+        }
+    }
+
+    internal static double ZoomToSlider(double zoomFactor)
+    {
+        double z = Math.Clamp(zoomFactor, MinZoom, MaxZoom);
+        if (z <= 1.0)
+        {
+            return 0.5 * (Math.Log(z / MinZoom) / Math.Log(1.0 / MinZoom));
+        }
+        else
+        {
+            return 0.5 + 0.5 * (Math.Log(z) / Math.Log(MaxZoom));
+        }
     }
 
     internal static KeyModifiers ResolveRealtimeModifiers(KeyModifiers eventMods)
@@ -100,8 +134,9 @@ public partial class EditTimelineControl : UserControl
             double pointerVpX = TimelineScrollViewer.IsVisible
                 ? Math.Clamp(e.GetPosition(TimelineScrollViewer).X, 0.0, viewportW)
                 : viewportW * 0.5;
-            double stepDelta = Math.Abs(dy) > 0.001 ? dy * 0.35 : dx * 0.35;
-            ApplyZoomAnchored(stepDelta, pointerVpX);
+            double wheelTicks = Math.Abs(dy) > 0.001 ? dy : dx;
+            double targetZoom = TimelineCanvas.ZoomFactor * Math.Pow(1.24, wheelTicks);
+            SetZoomFactorAnchored(targetZoom, pointerVpX);
             e.Handled = true;
             return;
         }
@@ -119,42 +154,62 @@ public partial class EditTimelineControl : UserControl
     private void ApplyCompactToolbarLayout(double width)
     {
         if (width <= 0) return;
-        bool showFullZoom = width >= 760;
+
+        bool showFullZoom = width >= 740;
         TimelineZoomHost.IsVisible = showFullZoom;
         CompactZoomHost.IsVisible = !showFullZoom;
-        TimelineFramePosHost.IsVisible = width >= 520;
-        SplitClipLabel.IsVisible = width >= 580;
-        SetAsCoverLabel.IsVisible = width >= 520;
-        AudioLinkLabel.IsVisible = width >= 660;
+        TimelineTelemetryHost.IsVisible = width >= 460;
+
+        InsertClipLabel.IsVisible = width >= 1100;
+        ModeTimeLabel.IsVisible = width >= 1050;
+        ModeFramesLabel.IsVisible = width >= 1050;
+        TimelineSelectionPillPrefix.IsVisible = width >= 920;
+        TimelineSelectionPillDot.IsVisible = width >= 920;
+        NormalDurationLabel.IsVisible = width >= 860;
+        AdvisoryDurationLabel.IsVisible = width >= 860;
+
+        SplitClipLabel.IsVisible = width >= 860;
+        SetAsCoverLabel.IsVisible = width >= 860;
+        ZoomSlider.Width = width >= 920 ? 72 : 62;
     }
 
     private void UpdateLocalizedLabels()
     {
-        bool isZh = AvaloniaLocalizationService.Instance.IsChineseUi;
-        SplitClipLabel.Text = isZh ? "分割" : "Split";
-        ToolTip.SetTip(SplitClipButton, isZh ? "在播放头位置分割片段 (Ctrl+B / S)" : "Split clip at playhead (Ctrl+B / S)");
         UpdateDisplayModeVisual();
+        UpdateZoomVisuals();
     }
 
     private void UpdateDisplayModeVisual()
     {
-        bool isProp = TimelineCanvas.DisplayMode == TimelineDisplayMode.FrameProportional;
-        Symbol modeSym = isProp ? Symbol.Grid : Symbol.ArrowAutofitWidth;
-        DisplayModeIcon.Symbol = modeSym;
-        CompactDisplayModeIcon.Symbol = modeSym;
+        bool isFrames = TimelineCanvas.DisplayMode == TimelineDisplayMode.FrameProportional;
+        _isSyncingDisplayModeRadios = true;
+        try
+        {
+            ModeTimeRadio.IsChecked = !isFrames;
+            ModeFramesRadio.IsChecked = isFrames;
+        }
+        finally
+        {
+            _isSyncingDisplayModeRadios = false;
+        }
 
-        string key = isProp ? "EditTimeline_ModeTile" : "EditTimeline_ModeFit";
+        string key = isFrames ? "EditTimeline_ModeFrames.Text" : "EditTimeline_ModeTime.Text";
         string label = ResourceService.GetString(key);
         string resolved = string.IsNullOrWhiteSpace(label) || label == key
-            ? (AvaloniaLocalizationService.Instance.IsChineseUi ? (isProp ? "方格" : "顶格") : (isProp ? "Tile" : "Fit"))
+            ? (AvaloniaLocalizationService.Instance.IsChineseUi ? (isFrames ? "逐帧" : "连续") : (isFrames ? "Frames" : "Time"))
             : label;
-        DisplayModeLabel.Text = resolved;
         CompactDisplayModeLabel.Text = resolved;
     }
 
-    private void OnToggleDisplayModeClicked(object? sender, RoutedEventArgs e)
+    private void ApplyDisplayModeSwitch(TimelineDisplayMode targetMode)
     {
-        TimelineCanvas.ToggleDisplayMode();
+        if (TimelineCanvas.DisplayMode == targetMode)
+        {
+            UpdateDisplayModeVisual();
+            return;
+        }
+
+        TimelineCanvas.SetDisplayMode(targetMode);
         UpdateDisplayModeVisual();
         SyncCanvasWidth();
         UpdateZoomVisuals();
@@ -166,6 +221,26 @@ public partial class EditTimelineControl : UserControl
             SetScrollOffsetDirect(Math.Clamp(x - vpW * 0.5, 0.0, maxScroll));
         }
         TimelineCanvas.InvalidateVisual();
+    }
+
+    private void OnModeTimeClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_isSyncingDisplayModeRadios) return;
+        ApplyDisplayModeSwitch(TimelineDisplayMode.FitToWidth);
+    }
+
+    private void OnModeFramesClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_isSyncingDisplayModeRadios) return;
+        ApplyDisplayModeSwitch(TimelineDisplayMode.FrameProportional);
+    }
+
+    private void OnToggleDisplayModeClicked(object? sender, RoutedEventArgs e)
+    {
+        TimelineDisplayMode next = TimelineCanvas.DisplayMode == TimelineDisplayMode.FitToWidth
+            ? TimelineDisplayMode.FrameProportional
+            : TimelineDisplayMode.FitToWidth;
+        ApplyDisplayModeSwitch(next);
     }
 
     private void BindViewModel(EditViewModel? vm)
@@ -225,7 +300,7 @@ public partial class EditTimelineControl : UserControl
         double viewportW = GetEffectiveViewportWidth();
         double playheadX = TimelineCanvas.EffectiveUsToCanvasX(_vm.PlayheadEffectiveUs);
         double anchorX = Math.Clamp(playheadX - TimelineScrollViewer.Offset.X, 0.0, viewportW);
-        ApplyZoomAnchored(delta, anchorX);
+        SetZoomFactorAnchored(TimelineCanvas.ZoomFactor + delta, anchorX);
     }
 
     public void PanHorizontallyByStep(int direction)
@@ -261,6 +336,7 @@ public partial class EditTimelineControl : UserControl
     public void RefreshVisuals()
     {
         UpdateToolbarIcons();
+        UpdateDisplayModeVisual();
         UpdateZoomVisuals();
         UpdateEmptyState();
         SyncCanvasWidth();
@@ -272,8 +348,8 @@ public partial class EditTimelineControl : UserControl
     {
         UpdateEmptyState();
         UpdateToolbarIcons();
-        UpdateZoomVisuals();
         SyncCanvasWidth();
+        UpdateZoomVisuals();
         TimelineCanvas.InvalidateVisual();
     }
 
@@ -305,6 +381,7 @@ public partial class EditTimelineControl : UserControl
             else
                 HoverLoupeChanged?.Invoke(null);
             UpdateToolbarIcons();
+            UpdateZoomVisuals();
             TimelineCanvas.InvalidateVisual();
         }
         else if (name is nameof(EditViewModel.HasTimelineFrames) or nameof(EditViewModel.IsTimelineLoading) or
@@ -317,21 +394,31 @@ public partial class EditTimelineControl : UserControl
     private void UpdateToolbarIcons()
     {
         if (_vm == null) return;
-        AudioLinkIcon.Symbol = _vm.CanUnlinkSelectedClips ? Symbol.LinkDismiss : Symbol.Link;
+        AudioLinkIcon.Symbol = (_vm.HasAnySelectedClip && !_vm.IsSelectedPairLinked && !_vm.CanUnlinkSelectedClips)
+            ? Symbol.LinkDismiss
+            : Symbol.Link;
     }
 
     private void UpdateZoomVisuals()
     {
         double zoom = TimelineCanvas.ZoomFactor;
-        string zoomText = $"{(int)Math.Round(zoom * 100.0)}%";
-        ZoomResetText.Text = zoomText;
+        int zoomPct = (int)Math.Round(zoom * 100.0);
+        string zoomText = $"{zoomPct}%";
         CompactZoomResetText.Text = zoomText;
 
+        bool isZh = AvaloniaLocalizationService.Instance.IsChineseUi;
+        ToolTip.SetTip(
+            ZoomSlider,
+            isZh
+                ? $"时间轴缩放：{zoomText}（Ctrl+滚轮缩放 · 双击恢复默认比例）"
+                : $"Timeline scale: {zoomText} (Ctrl+Wheel · Double-click to reset)");
+
+        double targetSliderVal = ZoomToSlider(zoom);
         _isSyncingZoomSlider = true;
         try
         {
-            if (Math.Abs(ZoomSlider.Value - zoom) > 0.01)
-                ZoomSlider.Value = Math.Clamp(zoom, MinZoom, MaxZoom);
+            if (Math.Abs(ZoomSlider.Value - targetSliderVal) > 0.002)
+                ZoomSlider.Value = targetSliderVal;
         }
         finally
         {
@@ -345,7 +432,6 @@ public partial class EditTimelineControl : UserControl
 
         ZoomOutButton.IsEnabled = canOut;
         ZoomInButton.IsEnabled = canIn;
-        ZoomResetButton.IsEnabled = canReset;
         FitToViewportButton.IsEnabled = hasFrames;
         ZoomSlider.IsEnabled = hasFrames;
         CompactZoomOutButton.IsEnabled = canOut;
@@ -388,11 +474,11 @@ public partial class EditTimelineControl : UserControl
             TimelineCanvas.RequestVisibleTilePrefetch();
     }
 
-    private void ApplyZoomAnchored(double delta, double anchorViewportX)
+    private void SetZoomFactorAnchored(double requestedZoom, double anchorViewportX)
     {
         if (_vm == null || !_vm.HasTimelineFrames) return;
         double oldZoom = TimelineCanvas.ZoomFactor;
-        double nextZoom = Math.Clamp(oldZoom + delta, MinZoom, MaxZoom);
+        double nextZoom = Math.Clamp(requestedZoom, MinZoom, MaxZoom);
         if (Math.Abs(nextZoom - oldZoom) < 0.001) return;
 
         double viewportW = GetEffectiveViewportWidth();
@@ -411,6 +497,15 @@ public partial class EditTimelineControl : UserControl
 
         UpdateZoomVisuals();
         UpdateCanvasViewport(prefetchTiles: true);
+    }
+
+    private void AnchorZoomAtPlayhead(double targetZoom)
+    {
+        if (_vm == null || !_vm.HasTimelineFrames) return;
+        double viewportW = GetEffectiveViewportWidth();
+        double playheadX = TimelineCanvas.EffectiveUsToCanvasX(_vm.PlayheadEffectiveUs);
+        double anchorX = Math.Clamp(playheadX - TimelineScrollViewer.Offset.X, 0.0, viewportW);
+        SetZoomFactorAnchored(targetZoom, anchorX);
     }
 
     private void OnHorizontalScrollDeltaRequested(double deltaX)
@@ -442,16 +537,24 @@ public partial class EditTimelineControl : UserControl
 
     private void OnClearClipSelectionClicked(object? sender, RoutedEventArgs e)
     {
-        _vm?.ClearClipSelection();
+        _vm?.ClearAllTimelineSelections();
     }
 
     private void OnZoomSliderValueChanged(object? sender, RangeBaseValueChangedEventArgs e)
     {
         if (_isSyncingZoomSlider || _vm == null || !_vm.HasTimelineFrames)
             return;
-        double delta = e.NewValue - TimelineCanvas.ZoomFactor;
-        if (Math.Abs(delta) > 0.01)
-            AdjustZoom(delta);
+        double targetZoom = SliderToZoom(e.NewValue);
+        if (Math.Abs(targetZoom - TimelineCanvas.ZoomFactor) > 0.002)
+            AnchorZoomAtPlayhead(targetZoom);
+    }
+
+    private void OnZoomSliderDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (_vm == null || !_vm.HasTimelineFrames)
+            return;
+        OnZoomResetClicked(sender, e);
+        e.Handled = true;
     }
 
     public void FitTimelineToViewport()
@@ -469,16 +572,12 @@ public partial class EditTimelineControl : UserControl
 
     private void OnZoomOutClicked(object? sender, RoutedEventArgs e)
     {
-        double cur = TimelineCanvas.ZoomFactor;
-        double step = cur >= 2.0 ? cur * 0.28 : (cur <= 0.6 ? 0.1 : ZoomButtonStep);
-        AdjustZoom(-step);
+        AnchorZoomAtPlayhead(TimelineCanvas.ZoomFactor / ZoomGeometricStepRatio);
     }
 
     private void OnZoomInClicked(object? sender, RoutedEventArgs e)
     {
-        double cur = TimelineCanvas.ZoomFactor;
-        double step = cur >= 2.0 ? cur * 0.35 : (cur < 0.6 ? 0.15 : ZoomButtonStep);
-        AdjustZoom(step);
+        AnchorZoomAtPlayhead(TimelineCanvas.ZoomFactor * ZoomGeometricStepRatio);
     }
 
     private void OnZoomResetClicked(object? sender, RoutedEventArgs e)
@@ -500,6 +599,18 @@ public partial class EditTimelineControl : UserControl
             Header = isZh ? "在播放头处分割片段 (Ctrl+B / S)" : "Split Clip at Playhead (Ctrl+B / S)",
             Command = _vm.SplitAtPlayheadCommand,
             IsEnabled = _vm.CanSplitAtPlayhead
+        });
+        menu.Items.Add(new MenuItem
+        {
+            Header = isZh ? "将片段起点裁至播放头 ([ / I)" : "Trim Clip Start to Playhead ([ / I)",
+            Command = _vm.TrimClipStartToPlayheadCommand,
+            IsEnabled = _vm.CanTrimClipStartToPlayhead
+        });
+        menu.Items.Add(new MenuItem
+        {
+            Header = isZh ? "将片段终点裁至播放头 (] / O)" : "Trim Clip End to Playhead (] / O)",
+            Command = _vm.TrimClipEndToPlayheadCommand,
+            IsEnabled = _vm.CanTrimClipEndToPlayhead
         });
         menu.Items.Add(new MenuItem
         {
@@ -533,13 +644,13 @@ public partial class EditTimelineControl : UserControl
         });
         menu.Items.Add(new MenuItem
         {
-            Header = isZh ? "在播放头插入外部图片片段" : "Insert External Image Clip",
+            Header = isZh ? "在播放头插入外部图片片段…" : "Insert External Image Clip…",
             Command = _vm.InsertExternalImageClipAtPlayheadCommand,
             IsEnabled = _vm.HasTimelineFrames
         });
         menu.Items.Add(new MenuItem
         {
-            Header = isZh ? "在播放头拼接外部视频片段" : "Splice External Video Clip",
+            Header = isZh ? "在播放头拼接外部视频片段…" : "Splice External Video Clip…",
             Command = _vm.InsertExternalVideoClipAtPlayheadCommand,
             IsEnabled = _vm.HasTimelineFrames
         });
@@ -593,6 +704,18 @@ public partial class EditTimelineControl : UserControl
             Header = isZh ? "在播放头处分割 (Ctrl+B / S)" : "Split at Playhead (Ctrl+B / S)",
             Command = _vm.SplitAtPlayheadCommand,
             IsEnabled = _vm.CanSplitAtPlayhead
+        });
+        menu.Items.Add(new MenuItem
+        {
+            Header = isZh ? "将片段起点裁至播放头 ([ / I)" : "Trim Clip Start to Playhead ([ / I)",
+            Command = _vm.TrimClipStartToPlayheadCommand,
+            IsEnabled = _vm.CanTrimClipStartToPlayhead
+        });
+        menu.Items.Add(new MenuItem
+        {
+            Header = isZh ? "将片段终点裁至播放头 (] / O)" : "Trim Clip End to Playhead (] / O)",
+            Command = _vm.TrimClipEndToPlayheadCommand,
+            IsEnabled = _vm.CanTrimClipEndToPlayhead
         });
         menu.Items.Add(new MenuItem
         {

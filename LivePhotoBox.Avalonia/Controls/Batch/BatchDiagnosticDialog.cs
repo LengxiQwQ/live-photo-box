@@ -241,7 +241,7 @@ public static class BatchDiagnosticDialog
             _titleText = new TextBlock
             {
                 FontSize = 13,
-                FontWeight = FontWeight.SemiBold,
+                FontWeight = FontWeight.Normal,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
@@ -250,7 +250,7 @@ public static class BatchDiagnosticDialog
             _statusPillText = new TextBlock
             {
                 FontSize = 11,
-                FontWeight = FontWeight.SemiBold,
+                FontWeight = FontWeight.Normal,
                 VerticalAlignment = VerticalAlignment.Center
             };
             _statusPill = new Border
@@ -780,7 +780,7 @@ public static class BatchDiagnosticDialog
             {
                 Text = label,
                 FontSize = 11,
-                FontWeight = FontWeight.Medium,
+                FontWeight = FontWeight.Normal,
                 Margin = new Thickness(0, 1, 0, 0)
             };
             labelText.Bind(TextBlock.ForegroundProperty, labelText.GetResourceObservable("LpbText3Brush"));
@@ -812,7 +812,7 @@ public static class BatchDiagnosticDialog
                 {
                     Text = label,
                     FontSize = 11,
-                    FontWeight = FontWeight.Medium
+                    FontWeight = FontWeight.Normal
                 };
                 lbl.Bind(TextBlock.ForegroundProperty, lbl.GetResourceObservable("LpbText3Brush"));
                 innerStack.Children.Add(lbl);

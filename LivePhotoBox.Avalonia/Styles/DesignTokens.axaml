@@ -106,6 +106,13 @@
           <SolidColorBrush x:Key="LpbPopoverBgBrush" Color="{StaticResource LpbPopoverBgColor}" />
           <SolidColorBrush x:Key="LpbPopoverBorderBrush" Color="{StaticResource LpbPopoverBorderColor}" />
           <SolidColorBrush x:Key="LpbPopoverFooterBgBrush" Color="{StaticResource LpbPopoverFooterBgColor}" />
+          <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="{StaticResource LpbPopoverBgColor}" />
+          <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="{StaticResource LpbPopoverBorderColor}" />
+          <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="{StaticResource LpbPopoverBgColor}" />
+          <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="{StaticResource LpbPopoverBorderColor}" />
+          <SolidColorBrush x:Key="FlyoutPresenterBackground" Color="{StaticResource LpbPopoverBgColor}" />
+          <SolidColorBrush x:Key="FlyoutPresenterBorderBrush" Color="{StaticResource LpbPopoverBorderColor}" />
+          <SolidColorBrush x:Key="SurfaceStrokeColorFlyoutBrush" Color="{StaticResource LpbPopoverBorderColor}" />
           <SolidColorBrush x:Key="LpbTourScrimBrush" Color="{StaticResource LpbTourScrimColor}" />
           <SolidColorBrush x:Key="LpbTourGlowBrush" Color="{StaticResource LpbTourGlowColor}" />
         </ResourceDictionary>
@@ -211,6 +218,13 @@
           <SolidColorBrush x:Key="LpbPopoverBgBrush" Color="{StaticResource LpbPopoverBgColor}" />
           <SolidColorBrush x:Key="LpbPopoverBorderBrush" Color="{StaticResource LpbPopoverBorderColor}" />
           <SolidColorBrush x:Key="LpbPopoverFooterBgBrush" Color="{StaticResource LpbPopoverFooterBgColor}" />
+          <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="{StaticResource LpbPopoverBgColor}" />
+          <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="{StaticResource LpbPopoverBorderColor}" />
+          <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="{StaticResource LpbPopoverBgColor}" />
+          <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="{StaticResource LpbPopoverBorderColor}" />
+          <SolidColorBrush x:Key="FlyoutPresenterBackground" Color="{StaticResource LpbPopoverBgColor}" />
+          <SolidColorBrush x:Key="FlyoutPresenterBorderBrush" Color="{StaticResource LpbPopoverBorderColor}" />
+          <SolidColorBrush x:Key="SurfaceStrokeColorFlyoutBrush" Color="{StaticResource LpbPopoverBorderColor}" />
           <SolidColorBrush x:Key="LpbTourScrimBrush" Color="{StaticResource LpbTourScrimColor}" />
           <SolidColorBrush x:Key="LpbTourGlowBrush" Color="{StaticResource LpbTourGlowColor}" />
         </ResourceDictionary>
@@ -311,29 +325,29 @@
 
   <!-- 5-Tier Integer Desktop Typography Ladder (Zero Fractional Sizes) -->
   <Style Selector="TextBlock.lpb-page-title">
-    <Setter Property="FontSize" Value="20" />
-    <Setter Property="FontWeight" Value="SemiBold" />
-    <Setter Property="LineHeight" Value="26" />
+    <Setter Property="FontSize" Value="28" />
+    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="LineHeight" Value="36" />
     <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
   </Style>
 
   <Style Selector="TextBlock.lpb-section-title">
-    <Setter Property="FontSize" Value="15" />
-    <Setter Property="FontWeight" Value="SemiBold" />
-    <Setter Property="LineHeight" Value="20" />
+    <Setter Property="FontSize" Value="18" />
+    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="LineHeight" Value="24" />
     <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
   </Style>
 
   <Style Selector="TextBlock.lpb-card-title">
     <Setter Property="FontSize" Value="14" />
-    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="FontWeight" Value="Normal" />
     <Setter Property="LineHeight" Value="20" />
     <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
   </Style>
 
   <Style Selector="TextBlock.lpb-body">
-    <Setter Property="FontSize" Value="13" />
-    <Setter Property="LineHeight" Value="19" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="LineHeight" Value="20" />
     <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
   </Style>
 

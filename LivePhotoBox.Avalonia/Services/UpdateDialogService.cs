@@ -32,7 +32,7 @@ public static class UpdateDialogService
         {
             Text = ResourceService.GetString("Update_CheckDialog_Title"),
             FontSize = 17,
-            FontWeight = FontWeight.SemiBold,
+            FontWeight = FontWeight.Normal,
             VerticalAlignment = VerticalAlignment.Center
         });
         var releasesBtn = new Button
@@ -150,7 +150,7 @@ public static class UpdateDialogService
         {
             Text = message,
             FontSize = 14,
-            FontWeight = FontWeight.SemiBold,
+            FontWeight = FontWeight.Normal,
             TextWrapping = TextWrapping.Wrap,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,

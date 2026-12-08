@@ -293,6 +293,40 @@ internal static class UiVisualAuditor
                         totalClipped += editedFindings.Clipped.Count;
                         totalHoverBleeds += editedFindings.HoverBleeds.Count;
                         AppendPageSection(report, "Light / Edit Timeline Trim+Delete (1222x731)", editedPng, editedFindings);
+
+                        // Also audit Clip-Split + Active Selection Pill state (both 1222x731 and 900x600 narrow)
+                        if (editPage.ViewModel.EffectiveTimelineDurationUs > 400_000L)
+                        {
+                            editPage.ViewModel.SeekEffectiveTimelineUs(editPage.ViewModel.EffectiveTimelineDurationUs / 2);
+                            if (editPage.ViewModel.CanSplitAtPlayhead)
+                            {
+                                editPage.ViewModel.SplitAtPlayhead();
+                                WaitAndPump(300);
+                                LayoutWindow(win, 1222, 731);
+                                string clipSelPng = Path.Combine(outDir, "light_edit_timeline_clip_selected.png");
+                                CaptureWindow(win, clipSelPng, 1222, 731);
+                                var clipSelFindings = AuditCurrentPage(win, "Edit-ClipSelected");
+                                totalDeadButtons += clipSelFindings.DeadButtons.Count;
+                                totalOverlaps += clipSelFindings.Overlaps.Count;
+                                totalClipped += clipSelFindings.Clipped.Count;
+                                totalHoverBleeds += clipSelFindings.HoverBleeds.Count;
+                                AppendPageSection(report, "Light / Edit Timeline Clip Selected (1222x731)", clipSelPng, clipSelFindings);
+
+                                LayoutWindow(win, 900, 600);
+                                string narrowSelPng = Path.Combine(outDir, "narrow_edit_clip_selected.png");
+                                CaptureWindow(win, narrowSelPng, 900, 600);
+                                var narrowSelFindings = AuditCurrentPage(win, "Edit-ClipSelected-Narrow");
+                                totalDeadButtons += narrowSelFindings.DeadButtons.Count;
+                                totalOverlaps += narrowSelFindings.Overlaps.Count;
+                                totalClipped += narrowSelFindings.Clipped.Count;
+                                totalHoverBleeds += narrowSelFindings.HoverBleeds.Count;
+                                AppendPageSection(report, "Narrow / Edit Timeline Clip Selected (900x600)", narrowSelPng, narrowSelFindings);
+
+                                LayoutWindow(win, 1222, 731);
+                                editPage.ViewModel.Undo();
+                                WaitAndPump(150);
+                            }
+                        }
                     }
                 }
             }
@@ -531,7 +565,7 @@ internal static class UiVisualAuditor
         {
             Text = "CLI 命令行使用手册",
             FontSize = 17,
-            FontWeight = FontWeight.SemiBold,
+            FontWeight = FontWeight.Normal,
             VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Center
         });
         var extBtn = new Button

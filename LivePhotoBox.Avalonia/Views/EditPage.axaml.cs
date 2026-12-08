@@ -265,9 +265,6 @@ public partial class EditPage : UserControl
                 case Key.E:
                     if (ViewModel.CanExportCurrentFrame) { _ = ViewModel.ExportCurrentFrameAsync(); e.Handled = true; }
                     return;
-                case Key.A:
-                    if (ViewModel.HasTimelineFrames) { ViewModel.SelectAllActiveTimelineFrames(); e.Handled = true; }
-                    return;
                 case Key.OemPlus:
                 case Key.Add:
                     TimelineControl.AdjustZoom(0.5);
@@ -308,14 +305,6 @@ public partial class EditPage : UserControl
         {
             switch (e.Key)
             {
-                case Key.Left:
-                    ViewModel.ExtendFrameSelectionByStep(-1);
-                    e.Handled = true;
-                    return;
-                case Key.Right:
-                    ViewModel.ExtendFrameSelectionByStep(1);
-                    e.Handled = true;
-                    return;
                 case Key.O:
                     if (ViewModel.HasOriginalPhotoFrame)
                     {
@@ -370,11 +359,13 @@ public partial class EditPage : UserControl
                 break;
             case Key.Home:
                 PauseIfPlaying();
+                ViewModel.MarkPlayheadMovedByUser();
                 ViewModel.SeekEffectiveTimelineUs(0L, emitPreview: true);
                 e.Handled = true;
                 break;
             case Key.End:
                 PauseIfPlaying();
+                ViewModel.MarkPlayheadMovedByUser();
                 ViewModel.SeekEffectiveTimelineUs(ViewModel.EffectiveTimelineDurationUs, emitPreview: true);
                 e.Handled = true;
                 break;
@@ -382,6 +373,24 @@ public partial class EditPage : UserControl
                 if (ViewModel.CanSplitAtPlayhead)
                 {
                     ViewModel.SplitAtPlayhead();
+                    e.Handled = true;
+                }
+                break;
+            case Key.OemOpenBrackets:
+            case Key.I:
+                if (ViewModel.CanTrimClipStartToPlayhead)
+                {
+                    PauseIfPlaying();
+                    ViewModel.TrimClipStartToPlayhead();
+                    e.Handled = true;
+                }
+                break;
+            case Key.OemCloseBrackets:
+            case Key.O:
+                if (ViewModel.CanTrimClipEndToPlayhead)
+                {
+                    PauseIfPlaying();
+                    ViewModel.TrimClipEndToPlayhead();
                     e.Handled = true;
                 }
                 break;
@@ -637,7 +646,32 @@ public partial class EditPage : UserControl
                 _lastDisplayedStaticPreviewPath = null;
                 _ = LoadOppoOriginalPreviewAsync(request.ImagePath, ct);
                 break;
+
+            case CanvasPreviewKind.ExternalVideoFrame when !string.IsNullOrWhiteSpace(request.ImagePath):
+                _lastDisplayedStaticPreviewPath = null;
+                PresentExternalVideoFrameOnMonitor(request.ImagePath, request.TimestampUs, request.ResetTransform, ct);
+                break;
         }
+    }
+
+    private void PresentExternalVideoFrameOnMonitor(string externalVideoPath, long sourcePtsUs, bool resetTransform, CancellationToken ct)
+    {
+        bool useProxyForScrub = ViewModel.TryGetCachedCompositeProxyPath(out string? cachedProxyPath);
+        string desiredPath = useProxyForScrub && !string.IsNullOrWhiteSpace(cachedProxyPath)
+            ? cachedProxyPath
+            : externalVideoPath;
+        long scrubUs = useProxyForScrub ? Math.Max(0L, ViewModel.PlayheadEffectiveUs) : Math.Max(0L, sourcePtsUs);
+
+        if (_player != null &&
+            _videoSurfaceSupported &&
+            string.Equals(_loadedPlayerVideoPath, desiredPath, StringComparison.OrdinalIgnoreCase))
+        {
+            SwitchToVideoMonitorSurface(resetTransform);
+            _player.ScrubTo(TimeSpan.FromTicks(scrubUs * 10L), preferFastKeyframe: false);
+            return;
+        }
+
+        _ = OpenAndScrubVideoMonitorAsync(-1, scrubUs, desiredPath, fastKeyframeHint: false, resetTransform, ct);
     }
 
     private async Task LoadStaticPreviewAsync(string imagePath, bool resetTransform, CancellationToken ct)
@@ -921,8 +955,14 @@ public partial class EditPage : UserControl
                 ? slices[^1].TimelineStartUs
                 : Math.Max(0L, effectiveTotalUs - 35_000L);
             bool wrappedToStart = false;
+            if (!ViewModel.HasUserMovedPlayheadSinceOpen)
+            {
+                startEffUs = 0L;
+                wrappedToStart = ViewModel.PlayheadEffectiveUs > 2_000L;
+                ViewModel.MarkPlayheadMovedByUser();
+            }
             // 留出 2ms 容器时间基舍入容差：停在最后 1 帧上时从头重播；倒数第 2 帧及之前（>=16ms 余量）精准播完剩余尾帧
-            if (startEffUs >= Math.Max(0L, lastFrameStartUs - 2_000L))
+            else if (startEffUs >= Math.Max(0L, lastFrameStartUs - 2_000L))
             {
                 startEffUs = 0L;
                 wrappedToStart = true;
@@ -934,8 +974,8 @@ public partial class EditPage : UserControl
                 _isPlayingCompositeProxy = true;
                 _player.IsLooping = ViewModel.IsLoopPlaybackEnabled;
                 _player.SetLoopRange(null, null);
-                _player.IsMuted = ViewModel.IsMuted;
-                _player.Volume = 1.0;
+                _player.IsMuted = ViewModel.IsMuted || ViewModel.DraftRemoveAudio;
+                _player.Volume = Math.Clamp(ViewModel.DraftVolumePercent / 100.0, 0.0, 2.0);
 
                 // 若播放器已停在目标位置附近（±45ms）且未到达 EOF 且未从头重播，跳过冗余 exact Seek，0ms 瞬间起播！
                 long curPlayerUs = Math.Max(0L, _player.Position.Ticks / 10L);
@@ -1126,6 +1166,19 @@ public partial class EditPage : UserControl
     private void UpdateRealtimeAudioForEffectiveUs(long effectiveUs)
     {
         if (_player == null) return;
+        bool isProxyLoaded = _isPlayingCompositeProxy ||
+                             (ViewModel.TryGetCachedCompositeProxyPath(out string? cachedProxy) &&
+                              !string.IsNullOrWhiteSpace(cachedProxy) &&
+                              string.Equals(_loadedPlayerVideoPath, cachedProxy, StringComparison.OrdinalIgnoreCase));
+        if (isProxyLoaded)
+        {
+            bool shouldMuteProxy = ViewModel.IsMuted || ViewModel.DraftRemoveAudio;
+            if (_player.IsMuted != shouldMuteProxy)
+                _player.IsMuted = shouldMuteProxy;
+            _player.Volume = Math.Clamp(ViewModel.DraftVolumePercent / 100.0, 0.0, 2.0);
+            return;
+        }
+
         var audioClip = ViewModel.CurrentTimelineProjection.FindAudioClipAt(effectiveUs);
         bool clipMuted = audioClip is null || audioClip.Value.Clip.IsMuted || audioClip.Value.Clip.IsSilenceSpacer;
         bool shouldMute = ViewModel.IsMuted || ViewModel.DraftRemoveAudio || (ViewModel.HasAudioTrack && clipMuted);

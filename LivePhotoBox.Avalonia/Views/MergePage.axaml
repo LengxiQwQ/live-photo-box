@@ -34,7 +34,7 @@
           <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
             <TextBlock Text="{loc:Loc MergePage_PageTitle.Text}"
                        FontSize="15"
-                       FontWeight="SemiBold"
+                       FontWeight="Normal"
                        Foreground="{DynamicResource LpbTextBrush}"
                        TextTrimming="CharacterEllipsis" />
             <TextBlock Text="{loc:Loc MergePage_PageSubtitle.Text}"
@@ -135,7 +135,7 @@
                     <ic:SymbolIcon Symbol="Folder" FontSize="14" Foreground="{DynamicResource LpbAccentBrush}" />
                     <TextBlock Text="{loc:Loc MergePage_InputOutputHeader.Text}"
                                FontSize="13"
-                               FontWeight="SemiBold"
+                               FontWeight="Normal"
                                Foreground="{DynamicResource LpbTextBrush}"
                                VerticalAlignment="Center" />
                   </StackPanel>
@@ -233,7 +233,7 @@
                     <ComboBox.ItemTemplate>
                       <DataTemplate x:DataType="models:BatchSelectOption">
                         <StackPanel Spacing="2" Margin="0,2" MaxWidth="260">
-                          <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource LpbTextBrush}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbTextBrush}" TextTrimming="CharacterEllipsis" />
                           <TextBlock Text="{Binding Hint}" FontSize="11" LineHeight="15" Foreground="{DynamicResource LpbText2Brush}" TextWrapping="Wrap" IsVisible="{Binding HasHint}" />
                         </StackPanel>
                       </DataTemplate>
@@ -250,7 +250,7 @@
                   <ic:SymbolIcon Symbol="Settings" FontSize="14" Foreground="{DynamicResource LpbAccentBrush}" />
                   <TextBlock Text="{loc:Loc MergePage_ConfigHeader.Text}"
                              FontSize="13"
-                             FontWeight="SemiBold"
+                             FontWeight="Normal"
                              Foreground="{DynamicResource LpbTextBrush}"
                              VerticalAlignment="Center" />
                 </StackPanel>
@@ -277,7 +277,7 @@
                     <ComboBox.ItemTemplate>
                       <DataTemplate x:DataType="models:BatchSelectOption">
                         <StackPanel Spacing="2" Margin="0,2" MaxWidth="260">
-                          <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource LpbTextBrush}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbTextBrush}" TextTrimming="CharacterEllipsis" />
                           <TextBlock Text="{Binding Hint}" FontSize="11" LineHeight="15" Foreground="{DynamicResource LpbText2Brush}" TextWrapping="Wrap" IsVisible="{Binding HasHint}" />
                         </StackPanel>
                       </DataTemplate>
@@ -307,7 +307,7 @@
                     <ComboBox.ItemTemplate>
                       <DataTemplate x:DataType="models:BatchSelectOption">
                         <StackPanel Spacing="2" Margin="0,2" MaxWidth="260">
-                          <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource LpbTextBrush}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbTextBrush}" TextTrimming="CharacterEllipsis" />
                           <TextBlock Text="{Binding Hint}" FontSize="11" LineHeight="15" Foreground="{DynamicResource LpbText2Brush}" TextWrapping="Wrap" IsVisible="{Binding HasHint}" />
                         </StackPanel>
                       </DataTemplate>
@@ -373,7 +373,7 @@
                   <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
                     <TextBlock Grid.Column="0"
                                Text="{loc:Loc MergePage_NamingTemplate_Header.Text}"
-                               FontSize="12" FontWeight="SemiBold"
+                               FontSize="12" FontWeight="Normal"
                                Foreground="{DynamicResource LpbTextBrush}"
                                VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis" />
@@ -523,7 +523,7 @@
                   <!-- Preview -->
                   <StackPanel Spacing="2" Margin="0,2,0,0">
                     <TextBlock Text="{loc:Loc MergePage_NamingTemplate_PreviewLabel.Text}" FontSize="11" Foreground="{DynamicResource LpbText3Brush}" />
-                    <SelectableTextBlock Text="{Binding NamingPreviewText}" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource LpbTextBrush}" TextWrapping="Wrap" />
+                    <SelectableTextBlock Text="{Binding NamingPreviewText}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbTextBrush}" TextWrapping="Wrap" />
                   </StackPanel>
                 </StackPanel>
 
@@ -597,7 +597,7 @@
                 <Grid Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="8" VerticalAlignment="Center">
                   <TextBlock Grid.Column="0"
                              Text="{loc:Loc MergePage_QueueHeader.Text}"
-                             FontSize="14" FontWeight="SemiBold"
+                             FontSize="14" FontWeight="Normal"
                              Foreground="{DynamicResource LpbTextBrush}"
                              VerticalAlignment="Center" />
                   <TextBlock Grid.Column="1"
@@ -669,11 +669,11 @@
                     BorderThickness="0,0,0,1"
                     Padding="18,6,22,6">
               <Grid ColumnDefinitions="26,52,*,60,82,60" ColumnSpacing="6">
-                <TextBlock Grid.Column="0" Text="{loc:Loc MergePage_ColSeq.Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Text="{loc:Loc MergePage_ColFile.Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="3" Text="{loc:Loc MergePage_ColSize.Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="4" Text="{loc:Loc MergePage_ColStatus.Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" />
-                <TextBlock Grid.Column="5" Text="{loc:Loc MergePage_ColActions.Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="0" Text="{loc:Loc MergePage_ColSeq.Text}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Text="{loc:Loc MergePage_ColFile.Text}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="3" Text="{loc:Loc MergePage_ColSize.Text}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="4" Text="{loc:Loc MergePage_ColStatus.Text}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" />
+                <TextBlock Grid.Column="5" Text="{loc:Loc MergePage_ColActions.Text}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
               </Grid>
             </Border>
 
@@ -699,7 +699,7 @@
                         <TextBlock Grid.Column="0"
                                    Classes="lpb-tabular"
                                    Text="{Binding Index}"
-                                   FontSize="12" FontWeight="SemiBold"
+                                   FontSize="12" FontWeight="Normal"
                                    Foreground="{DynamicResource LpbText2Brush}"
                                    HorizontalAlignment="Center"
                                    VerticalAlignment="Center" />
@@ -732,7 +732,7 @@
                                       IsHitTestVisible="False">
                                 <TextBlock Text="LIVE"
                                            FontSize="8"
-                                           FontWeight="Bold"
+                                           FontWeight="Normal"
                                            Foreground="#F5F7FA" />
                               </Border>
                             </Grid>
@@ -784,7 +784,7 @@
                             <TextBlock Grid.Column="1"
                                        Text="{Binding DisplayStatusText}"
                                        Foreground="{Binding StatusBrush}"
-                                       FontSize="12" FontWeight="SemiBold"
+                                       FontSize="12" FontWeight="Normal"
                                        VerticalAlignment="Center"
                                        TextTrimming="CharacterEllipsis" />
                           </Grid>
@@ -838,9 +838,9 @@
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                       <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <ic:SymbolIcon Symbol="Info" FontSize="14" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
-                        <TextBlock Text="{loc:Loc ScanDiagnostic_Header.Text}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbTextBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="{loc:Loc ScanDiagnostic_Header.Text}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbTextBrush}" VerticalAlignment="Center" />
                         <Border Classes="lpb-badge-accent" VerticalAlignment="Center">
-                          <TextBlock Classes="lpb-tabular" Text="{Binding ScanDiagnosticsCount}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbAccentTextBrush}" />
+                          <TextBlock Classes="lpb-tabular" Text="{Binding ScanDiagnosticsCount}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbAccentTextBrush}" />
                         </Border>
                       </StackPanel>
                       <ToggleButton x:Name="DiagnosticsToggle"
@@ -873,7 +873,7 @@
                       <DataTemplate x:DataType="models:ScanDiagnosticItem">
                         <Border Padding="8,4" Height="54" Background="Transparent">
                           <Grid ColumnDefinitions="26,52,*,64,88,60" ColumnSpacing="6">
-                            <TextBlock Grid.Column="0" Classes="lpb-tabular" Text="{Binding Index}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbText3Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="0" Classes="lpb-tabular" Text="{Binding Index}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbText3Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             <Border Grid.Column="1" Width="44" Height="44" CornerRadius="5" ClipToBounds="True" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1" Background="{DynamicResource LpbSurfaceSubtleBrush}" HorizontalAlignment="Left" VerticalAlignment="Center">
                               <Grid>
                                 <ic:SymbolIcon Symbol="{Binding FallbackSymbol}" FontSize="16" Foreground="{DynamicResource LpbText3Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !CanPreviewThumbnail}" />
@@ -887,7 +887,7 @@
                             <Button Grid.Column="4" Grid.ColumnSpan="2" Classes="lpb-cell-btn" Padding="4,2" MinHeight="24" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" VerticalAlignment="Center" Tag="{Binding}" Click="OnDiagnosticStatusClicked">
                               <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
                                 <Border Grid.Column="0" Width="8" Height="8" CornerRadius="4" Background="{Binding StatusBrush}" VerticalAlignment="Center" />
-                                <TextBlock Grid.Column="1" Text="{Binding DisplayStatusText}" Foreground="{Binding StatusBrush}" FontSize="11" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Column="1" Text="{Binding DisplayStatusText}" Foreground="{Binding StatusBrush}" FontSize="11" FontWeight="Normal" TextTrimming="CharacterEllipsis" />
                               </Grid>
                             </Button>
                           </Grid>
@@ -908,7 +908,7 @@
                   <ic:SymbolIcon Symbol="Merge" FontSize="26" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <StackPanel Spacing="6" HorizontalAlignment="Center">
-                  <TextBlock Text="{loc:Loc MergePage_EmptyQueueTitle.Text}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource LpbTextBrush}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420" />
+                  <TextBlock Text="{loc:Loc MergePage_EmptyQueueTitle.Text}" FontSize="14" FontWeight="Normal" Foreground="{DynamicResource LpbTextBrush}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420" />
                   <TextBlock Text="{loc:Loc MergePage_EmptyQueueDesc.Text}" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" Margin="0,4,0,0">

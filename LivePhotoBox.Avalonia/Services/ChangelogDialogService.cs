@@ -53,7 +53,7 @@ public static class ChangelogDialogService
         {
             Text = ResourceService.GetString("AboutPage_ChangelogDialog_Title"),
             FontSize = 17,
-            FontWeight = FontWeight.SemiBold,
+            FontWeight = FontWeight.Normal,
             VerticalAlignment = VerticalAlignment.Center
         };
         var openBrowserBtn = new Button

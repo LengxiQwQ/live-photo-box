@@ -92,10 +92,13 @@ public sealed class EditTimelineCanvas : Control
     private int _dragOrigClipIndex = -1;
     private double _dragStartCanvasX;
     private double _dragCurrentCanvasX;
+    private double _dragGrabOffsetX;
     private double _dragStartViewportX;
     private double _dragStartScrollOffsetX;
     private double _dragStartPixelsPerUs;
     private long _dragAnchorUs;
+    private long _dragTrimInitialPlayheadUs;
+    private long _dragTrimInitialEdgeTimelineUs;
     private bool _reorderDraggingActive;
     private int _reorderTargetIndex = -1;
 
@@ -115,6 +118,8 @@ public sealed class EditTimelineCanvas : Control
     private readonly Dictionary<(string Text, bool IsDark), FormattedText> _rulerTextCache = new();
     private readonly Dictionary<(string Text, bool IsDark), FormattedText> _badgeTextCache = new();
     private readonly Dictionary<string, Bitmap?> _externalImageThumbCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(string Path, int Bucket), WriteableBitmap?> _externalVideoThumbCache = new();
+    private readonly HashSet<(string Path, int Bucket)> _externalVideoThumbPending = new();
 
     public double ZoomFactor => _zoomFactor;
     public TimelineDisplayMode DisplayMode => _displayMode;
@@ -122,9 +127,16 @@ public sealed class EditTimelineCanvas : Control
 
     public void ToggleDisplayMode()
     {
-        _displayMode = _displayMode == TimelineDisplayMode.FitToWidth
+        SetDisplayMode(_displayMode == TimelineDisplayMode.FitToWidth
             ? TimelineDisplayMode.FrameProportional
-            : TimelineDisplayMode.FitToWidth;
+            : TimelineDisplayMode.FitToWidth);
+    }
+
+    public void SetDisplayMode(TimelineDisplayMode mode)
+    {
+        if (_displayMode == mode)
+            return;
+        _displayMode = mode;
         InvalidateVisual();
     }
 
@@ -184,7 +196,7 @@ public sealed class EditTimelineCanvas : Control
     private static readonly Palette LightPalette = CreatePalette(isDark: false);
     private static readonly Palette DarkPalette = CreatePalette(isDark: true);
     private static readonly Typeface UiTypeface = new(new FontFamily("Segoe UI, Microsoft YaHei UI"));
-    private static readonly Typeface UiSemiBoldTypeface = new(new FontFamily("Segoe UI, Microsoft YaHei UI"), FontStyle.Normal, FontWeight.SemiBold);
+    private static readonly Typeface UiSemiBoldTypeface = new(new FontFamily("Segoe UI, Microsoft YaHei UI"), FontStyle.Normal, FontWeight.Normal);
     private static readonly StreamGeometry UnitPlayheadCapGeometry = CreateUnitPlayheadCapGeometry();
     private static readonly StreamGeometry UnitFivePointStarGeometry = CreateUnitFivePointStarGeometry();
 
@@ -192,7 +204,7 @@ public sealed class EditTimelineCanvas : Control
     {
         Height = CanvasHeightDip;
         ClipToBounds = true;
-        TextOptions.SetTextRenderingMode(this, TextRenderingMode.SubpixelAntialias);
+        TextOptions.SetTextRenderingMode(this, TextRenderingMode.Antialias);
         TextOptions.SetBaselinePixelAlignment(this, BaselinePixelAlignment.Aligned);
         RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.HighQuality);
     }
@@ -217,6 +229,25 @@ public sealed class EditTimelineCanvas : Control
     /// </summary>
     public bool FitToViewport()
     {
+        if (!TryComputeFitZoomFactor(out double fitZoom))
+            return false;
+
+        _zoomFactor = fitZoom;
+        _needsInitialFit = false;
+        InvalidateVisual();
+        return true;
+    }
+
+    public bool IsFittedToViewport()
+    {
+        if (!TryComputeFitZoomFactor(out double fitZoom))
+            return false;
+        return Math.Abs(_zoomFactor - fitZoom) <= Math.Max(0.012, fitZoom * 0.025);
+    }
+
+    private bool TryComputeFitZoomFactor(out double fitZoom)
+    {
+        fitZoom = 1.0;
         long effUs = GetEffectiveTotalUs();
         if (effUs <= 0L || _viewportWidth <= TrackHorizontalPadding * 2.0 + 10.0)
             return false;
@@ -227,15 +258,12 @@ public sealed class EditTimelineCanvas : Control
         {
             double fps = _viewModel.EffectiveTimelineFps;
             double estFrames = Math.Max(1.0, effSec * fps);
-            _zoomFactor = Math.Clamp(targetTrackW / (estFrames * ProportionalBaseFrameWidth), MinZoomFactor, MaxZoomFactor);
+            fitZoom = Math.Clamp(targetTrackW / (estFrames * ProportionalBaseFrameWidth), MinZoomFactor, MaxZoomFactor);
         }
         else
         {
-            _zoomFactor = Math.Clamp((targetTrackW / effSec) / BasePixelsPerSecond, MinZoomFactor, MaxZoomFactor);
+            fitZoom = Math.Clamp((targetTrackW / effSec) / BasePixelsPerSecond, MinZoomFactor, MaxZoomFactor);
         }
-
-        _needsInitialFit = false;
-        InvalidateVisual();
         return true;
     }
 
@@ -249,6 +277,7 @@ public sealed class EditTimelineCanvas : Control
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         StopAutoScrollTimer();
+        ClearExternalImageCache();
         base.OnDetachedFromVisualTree(e);
     }
 
@@ -313,17 +342,17 @@ public sealed class EditTimelineCanvas : Control
     public long CanvasXToEffectiveUs(double canvasX)
     {
         long totalUs = GetEffectiveTotalUs();
-        if (totalUs <= 0L) return 0L;
         double ppu = GetPixelsPerUs();
         if (ppu <= 0.0) return 0L;
+        long rulerMaxUs = Math.Max(totalUs, (long)Math.Floor(Math.Max(0.0, GetCanvasWidth() - TrackHorizontalPadding) / ppu));
         long raw = (long)Math.Round((canvasX - TrackHorizontalPadding) / ppu);
-        return Math.Clamp(raw, 0L, totalUs);
+        return Math.Clamp(raw, 0L, rulerMaxUs);
     }
 
     private long GetEffectiveTotalUs()
     {
         if (_viewModel == null) return 0L;
-        long eff = _viewModel.EffectiveTimelineDurationUs;
+        long eff = _viewModel.EffectiveCanvasDurationUs;
         return eff > 0L ? eff : _viewModel.TotalDurationUs;
     }
 
@@ -418,6 +447,7 @@ public sealed class EditTimelineCanvas : Control
         DrawRulerLane(context, effectiveTotalUs, isDark, p);
         DrawVideoClipsLane(context, vm, proj, isDark, p);
         DrawAudioClipsLane(context, vm, proj, isDark, p);
+        DrawFloatingReorderClip(context, vm, proj, isDark, p);
         DrawHoverGhostCursor(context, p);
         DrawMagneticSnapGuide(context, p);
         DrawCoverMarker(context, vm, p);
@@ -465,6 +495,278 @@ public sealed class EditTimelineCanvas : Control
         }
     }
 
+    private bool TryGetAlignedLinkedAudio(TimelineProjection proj, ProjectedVideoClip vc, out ProjectedAudioClip linkedAudio)
+    {
+        linkedAudio = default;
+        for (int i = 0; i < proj.AudioClips.Count; i++)
+        {
+            var pa = proj.AudioClips[i];
+            if (pa.Clip.LinkedVideoClipId == vc.Clip.ClipId)
+            {
+                double vL = EffectiveUsToCanvasX(vc.TimelineStartUs);
+                double vR = EffectiveUsToCanvasX(vc.TimelineEndUs);
+                double aL = EffectiveUsToCanvasX(pa.TimelineStartUs);
+                double aR = EffectiveUsToCanvasX(pa.TimelineEndUs);
+                if (Math.Abs(vL - aL) <= 2.5 && Math.Abs(vR - aR) <= 2.5)
+                {
+                    linkedAudio = pa;
+                    return true;
+                }
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private bool IsAudioAlignedWithLinkedVideo(TimelineProjection proj, ProjectedAudioClip pa)
+    {
+        if (!pa.Clip.LinkedVideoClipId.HasValue) return false;
+        var vc = proj.FindVideoClip(pa.Clip.LinkedVideoClipId.Value);
+        if (!vc.HasValue) return false;
+        return TryGetAlignedLinkedAudio(proj, vc.Value, out _);
+    }
+
+    private void GetVisualClipHorizontalBounds(
+        Guid clipId,
+        bool isAudio,
+        long baseStartUs,
+        long baseEndUs,
+        double insetL,
+        double insetR,
+        EditViewModel vm,
+        out double origL,
+        out double origR,
+        out double visL,
+        out double visR,
+        out bool isBeingTrimmed)
+    {
+        origL = EffectiveUsToCanvasX(baseStartUs) + insetL;
+        origR = Math.Max(origL + 4.0, EffectiveUsToCanvasX(baseEndUs) - insetR);
+        visL = origL;
+        visR = origR;
+        isBeingTrimmed = false;
+
+        if (vm.LiveEdgeTrimVisual is { } trim)
+        {
+            double ppu = GetPixelsPerUs();
+            bool match = (!isAudio && !trim.IsAudioPrimary && trim.ClipId == clipId) ||
+                         (!isAudio && trim.IsAudioPrimary && trim.LinkedCompanionClipId == clipId) ||
+                         (isAudio && trim.IsAudioPrimary && trim.ClipId == clipId) ||
+                         (isAudio && !trim.IsAudioPrimary && trim.LinkedCompanionClipId == clipId);
+            if (match)
+            {
+                isBeingTrimmed = true;
+                double deltaPx = trim.AppliedDeltaUs * ppu;
+                if (trim.IsStartEdge)
+                {
+                    if (trim.AppliedDeltaUs > 0L)
+                    {
+                        // 左边缘向内裁短：原地收缩留空，右侧纹丝不动，松手再替补
+                        visL = Math.Min(origR - 4.0, origL + deltaPx);
+                    }
+                    else if (trim.AppliedDeltaUs < 0L)
+                    {
+                        // 左边缘向外拉回延长：左端锚定不撞前段，实时向右撑开
+                        visL = origL;
+                        visR = origR + (-deltaPx);
+                    }
+                }
+                else
+                {
+                    // 右边缘向内裁短（deltaPx < 0）原地留空；向外延长（deltaPx > 0）实时向右撑开
+                    visR = Math.Max(origL + 4.0, origR + deltaPx);
+                }
+            }
+            else if (trim.ExtendDeltaUs > 0L && baseStartUs >= trim.OrigClipEndUs)
+            {
+                // 向外延长时，受影响轨道上位于其后的片段实时向右让位，避免重叠
+                bool trackAffected = (!isAudio && (!trim.IsAudioPrimary || trim.LinkedCompanionClipId.HasValue)) ||
+                                     (isAudio && (trim.IsAudioPrimary || trim.LinkedCompanionClipId.HasValue));
+                if (trackAffected)
+                {
+                    double shiftPx = trim.ExtendDeltaUs * ppu;
+                    visL += shiftPx;
+                    visR += shiftPx;
+                }
+            }
+        }
+    }
+
+    private void DrawTrimmedGapOverlay(DrawingContext ctx, double origL, double origR, double visL, double visR, double top, double height, Palette p)
+    {
+        // 左端向内裁切留空 [origL .. visL]
+        if (visL > origL + 1.0)
+        {
+            var gap = new Rect(origL, top, visL - origL, height);
+            ctx.FillRectangle(p.AudioMutedBg, gap, 4.0f);
+            ctx.DrawRectangle(null, p.ClipIdleBorderPen, gap, 4.0f, 4.0f);
+        }
+        // 右端向内裁切留空 [visR .. origR]
+        if (visR < origR - 1.0)
+        {
+            var gap = new Rect(visR, top, origR - visR, height);
+            ctx.FillRectangle(p.AudioMutedBg, gap, 4.0f);
+            ctx.DrawRectangle(null, p.ClipIdleBorderPen, gap, 4.0f, 4.0f);
+        }
+    }
+
+    private long GetEffectiveVisualSourceStartUs(Guid clipId, bool isAudio, long baseSourceStartUs, EditViewModel vm)
+    {
+        if (vm.LiveEdgeTrimVisual is { } trim && trim.IsStartEdge)
+        {
+            bool match = (!isAudio && !trim.IsAudioPrimary && trim.ClipId == clipId) ||
+                         (!isAudio && trim.IsAudioPrimary && trim.LinkedCompanionClipId == clipId) ||
+                         (isAudio && trim.IsAudioPrimary && trim.ClipId == clipId) ||
+                         (isAudio && !trim.IsAudioPrimary && trim.LinkedCompanionClipId == clipId);
+            if (match)
+                return Math.Max(0L, baseSourceStartUs + trim.AppliedDeltaUs);
+        }
+        return baseSourceStartUs;
+    }
+
+    private void DrawVideoClipCardContent(
+        DrawingContext ctx,
+        EditViewModel vm,
+        ProjectedVideoClip pc,
+        Rect clipRect,
+        long[] pts,
+        int count,
+        double tileW,
+        int nearestFallbackDist,
+        bool isDark,
+        Palette p,
+        bool usePerFrameTileGrid,
+        IReadOnlyList<(long TimelineStartUs, long TimelineEndUs, int SourceFrameIndex, int ClipIndex)> effectiveSlices,
+        double clipOffsetX = 0.0,
+        bool applyRoundedClip = true)
+    {
+        bool isZh = AvaloniaLocalizationService.Instance.IsChineseUi;
+        using (applyRoundedClip ? ctx.PushClip(new RoundedRect(clipRect, 5.0)) : ctx.PushClip(clipRect))
+        {
+            if (pc.Clip.Kind == TimelineClipKind.ExternalImage)
+            {
+                Bitmap? extBmp = TryGetExternalImageBitmap(pc.Clip.AssetPath);
+                DrawRepeatedThumbTiles(ctx, extBmp, clipRect, tileW, p);
+                DrawStaticClipBadge(ctx, clipRect, $"{(isZh ? "图片" : "Img")} {pc.DurationUs / 1_000_000.0:F1}s", isDark, p);
+            }
+            else if (pc.Clip.Kind == TimelineClipKind.ExternalVideo)
+            {
+                double ppu = GetPixelsPerUs();
+                long effSrcStartUs = GetEffectiveVisualSourceStartUs(pc.Clip.ClipId, isAudio: false, pc.Clip.SourceStartUs, vm);
+                double mediaOriginX = ppu > 0.0 ? clipRect.X - effSrcStartUs * ppu : clipRect.X;
+                int tStart = (int)Math.Floor((clipRect.X - mediaOriginX) / tileW);
+                int tEnd = (int)Math.Ceiling((clipRect.Right - mediaOriginX) / tileW);
+                for (int t = tStart; t < tEnd; t++)
+                {
+                    double tx = mediaOriginX + t * tileW;
+                    if (tx + tileW < _viewportLeft - 20.0 || tx > _viewportLeft + _viewportWidth + 20.0)
+                        continue;
+                    long srcUs = ppu > 0.0
+                        ? Math.Clamp((long)Math.Round(((t + 0.5) * tileW) / ppu), 0L, Math.Max(0L, pc.Clip.SourceDurationUs))
+                        : pc.Clip.SourceStartUs;
+                    var dest = new Rect(tx, clipRect.Y, tileW + 0.5, clipRect.Height);
+                    Bitmap? extThumb = TryGetOrRequestExternalVideoThumb(pc.Clip.AssetPath, srcUs, pc.Clip.SourceDurationUs);
+                    if (extThumb != null)
+                    {
+                        Rect srcRect = ComputeAspectFillSourceRect(extThumb, dest.Width, dest.Height);
+                        ctx.DrawImage(extThumb, srcRect, dest);
+                    }
+                    else
+                    {
+                        ctx.FillRectangle((t & 1) == 0 ? p.PlaceholderEven : p.PlaceholderOdd, dest);
+                    }
+                }
+                string name = !string.IsNullOrWhiteSpace(pc.Clip.AssetPath)
+                    ? Path.GetFileNameWithoutExtension(pc.Clip.AssetPath)
+                    : (isZh ? "外部视频" : "Ext Video");
+                if (name.Length > 14) name = name[..14] + "…";
+                DrawStaticClipBadge(ctx, clipRect, $"{name} · {pc.DurationUs / 1_000_000.0:F1}s", isDark, p);
+            }
+            else if (pc.Clip.Kind == TimelineClipKind.FreezeFrame)
+            {
+                int fIdx = Math.Clamp(pc.Clip.FreezeSourceFrameIndex, 0, Math.Max(0, count - 1));
+                using var lease = vm.FrameCache.TryAcquireFilmstripBitmapOrNearest(fIdx, out _, nearestFallbackDist);
+                DrawRepeatedThumbTiles(ctx, lease?.Bitmap, clipRect, tileW, p);
+                DrawStaticClipBadge(ctx, clipRect, $"{(isZh ? "定格" : "Freeze")} {pc.DurationUs / 1_000_000.0:F1}s", isDark, p);
+            }
+            else if (usePerFrameTileGrid && Math.Abs(clipOffsetX) < 0.01)
+            {
+                for (int s = 0; s < effectiveSlices.Count; s++)
+                {
+                    var sl = effectiveSlices[s];
+                    if (sl.ClipIndex != pc.Index) continue;
+                    double fl = EffectiveUsToCanvasX(sl.TimelineStartUs);
+                    double fr = EffectiveUsToCanvasX(sl.TimelineEndUs);
+                    if (fr < _viewportLeft - 24.0 || fl > _viewportLeft + _viewportWidth + 24.0)
+                        continue;
+
+                    double fw = Math.Max(1.0, fr - fl);
+                    var dest = new Rect(fl, clipRect.Y, fw + 0.5, clipRect.Height);
+                    using var lease = sl.SourceFrameIndex >= 0
+                        ? vm.FrameCache.TryAcquireFilmstripBitmapOrNearest(sl.SourceFrameIndex, out _, nearestFallbackDist)
+                        : null;
+                    if (lease != null)
+                    {
+                        Rect srcRect = ComputeAspectFillSourceRect(lease.Bitmap, dest.Width, dest.Height);
+                        ctx.DrawImage(lease.Bitmap, srcRect, dest);
+                    }
+                    else
+                    {
+                        ctx.FillRectangle((s & 1) == 0 ? p.PlaceholderEven : p.PlaceholderOdd, dest);
+                    }
+
+                    if (fl > clipRect.X + 1.0)
+                    {
+                        double sepX = Math.Floor(fl) + 0.5;
+                        ctx.DrawLine(p.ClipIdleBorderPen, new Point(sepX, clipRect.Y), new Point(sepX, clipRect.Bottom));
+                    }
+
+                    if (fw >= 36.0 && sl.SourceFrameIndex >= 0)
+                    {
+                        string numText = $"#{sl.SourceFrameIndex + 1}";
+                        FormattedText ft = GetOrCreateBadgeText(numText, isDark, p.StaticClipBadgeFg);
+                        var badgeRect = new Rect(fl + 3.0, clipRect.Bottom - 15.0, ft.Width + 6.0, 12.0);
+                        ctx.FillRectangle(p.StaticClipBadgeBg, badgeRect, 3.0f);
+                        ctx.DrawText(ft, new Point(badgeRect.X + 3.0, badgeRect.Y + (badgeRect.Height - ft.Height) * 0.5));
+                    }
+                }
+            }
+            else
+            {
+                // 按源时间坐标系固定物理格宽 tileW 平铺：拖边裁切时缩略图纹丝不动，像拉窗帘一样裁剪/露出，零压缩感
+                double ppu = GetPixelsPerUs();
+                long effSrcStartUs = GetEffectiveVisualSourceStartUs(pc.Clip.ClipId, isAudio: false, pc.Clip.SourceStartUs, vm);
+                double mediaOriginX = ppu > 0.0 ? clipRect.X - effSrcStartUs * ppu : clipRect.X;
+                int tStart = (int)Math.Floor((clipRect.X - mediaOriginX) / tileW);
+                int tEnd = (int)Math.Ceiling((clipRect.Right - mediaOriginX) / tileW);
+                for (int t = tStart; t < tEnd; t++)
+                {
+                    double tx = mediaOriginX + t * tileW;
+                    if (tx + tileW < _viewportLeft - 20.0 || tx > _viewportLeft + _viewportWidth + 20.0)
+                        continue;
+
+                    long srcUs = ppu > 0.0
+                        ? Math.Clamp((long)Math.Round(((t + 0.5) * tileW) / ppu), 0L, Math.Max(0L, pc.Clip.SourceDurationUs))
+                        : pc.Clip.SourceStartUs;
+                    int repIdx = EditTimelineMetrics.FindNearestFrameIndex(pts, srcUs);
+                    var dest = new Rect(tx, clipRect.Y, tileW + 0.5, clipRect.Height);
+                    using var lease = repIdx >= 0
+                        ? vm.FrameCache.TryAcquireFilmstripBitmapOrNearest(repIdx, out _, nearestFallbackDist)
+                        : null;
+                    if (lease != null)
+                    {
+                        Rect srcRect = ComputeAspectFillSourceRect(lease.Bitmap, dest.Width, dest.Height);
+                        ctx.DrawImage(lease.Bitmap, srcRect, dest);
+                    }
+                    else
+                    {
+                        ctx.FillRectangle((t & 1) == 0 ? p.PlaceholderEven : p.PlaceholderOdd, dest);
+                    }
+                }
+            }
+        }
+    }
+
     private void DrawVideoClipsLane(DrawingContext ctx, EditViewModel vm, TimelineProjection proj, bool isDark, Palette p)
     {
         long[] pts = vm.GetCachedTimelineFrameStartUs();
@@ -472,7 +774,6 @@ public sealed class EditTimelineCanvas : Control
         double tileAspect = Math.Clamp(vm.EffectiveVideoAspectRatio, 0.55, 2.2);
         double tileW = Math.Max(28.0, FilmstripHeight * tileAspect);
         int nearestFallbackDist = Math.Max(10, count / 4);
-        bool isZh = AvaloniaLocalizationService.Instance.IsChineseUi;
         double fps = vm.EffectiveTimelineFps;
         var effectiveSlices = proj.ComputeEffectiveFrameSlices(pts, vm.TotalDurationUs, fps);
         double avgFrameWidthPx = effectiveSlices.Count > 0 ? GetTrackWidth() / effectiveSlices.Count : 0.0;
@@ -481,128 +782,97 @@ public sealed class EditTimelineCanvas : Control
         for (int i = 0; i < proj.VideoClips.Count; i++)
         {
             var pc = proj.VideoClips[i];
-            double rawL = EffectiveUsToCanvasX(pc.TimelineStartUs);
-            double rawR = EffectiveUsToCanvasX(pc.TimelineEndUs);
             double insetL = i > 0 ? 1.0 : 0.0;
             double insetR = i < proj.VideoClips.Count - 1 ? 1.0 : 0.0;
-            double clipL = rawL + insetL;
-            double clipR = Math.Max(clipL + 4.0, rawR - insetR);
+            GetVisualClipHorizontalBounds(
+                pc.Clip.ClipId, isAudio: false, pc.TimelineStartUs, pc.TimelineEndUs, insetL, insetR, vm,
+                out double origL, out double origR, out double clipL, out double clipR, out bool isBeingTrimmed);
 
-            if (clipR < _viewportLeft - 40.0 || clipL > _viewportLeft + _viewportWidth + 40.0)
+            if (Math.Max(origR, clipR) < _viewportLeft - 40.0 || Math.Min(origL, clipL) > _viewportLeft + _viewportWidth + 40.0)
                 continue;
 
-            var clipRect = new Rect(clipL, FilmstripTop, clipR - clipL, FilmstripHeight);
-            bool isSelected = vm.SelectedVideoClipId == pc.Clip.ClipId;
-            bool isHovered = _hoveredVideoClipId == pc.Clip.ClipId;
+            ProjectedAudioClip linkedAudio = default;
+            bool hasUnifiedLinkedAudio = vm.HasAudioTrack &&
+                                         vm.FrameCache.WaveformState != TimelineWaveformState.NoAudio &&
+                                         TryGetAlignedLinkedAudio(proj, pc, out linkedAudio);
 
-            using (ctx.PushClip(new RoundedRect(clipRect, 5.0)))
+            if (hasUnifiedLinkedAudio)
             {
-                if (pc.Clip.Kind == TimelineClipKind.ExternalImage)
-                {
-                    Bitmap? extBmp = TryGetExternalImageBitmap(pc.Clip.AssetPath);
-                    DrawRepeatedThumbTiles(ctx, extBmp, clipRect, tileW, p);
-                    DrawStaticClipBadge(ctx, clipRect, $"{(isZh ? "图片" : "Img")} {pc.DurationUs / 1_000_000.0:F1}s", isDark, p);
-                }
-                else if (pc.Clip.Kind == TimelineClipKind.ExternalVideo)
-                {
-                    ctx.FillRectangle(p.PlaceholderEven, clipRect);
-                    ctx.FillRectangle(p.ReorderGhostFill, clipRect);
-                    string name = !string.IsNullOrWhiteSpace(pc.Clip.AssetPath)
-                        ? Path.GetFileNameWithoutExtension(pc.Clip.AssetPath)
-                        : (isZh ? "外部视频" : "Ext Video");
-                    if (name.Length > 14) name = name[..14] + "…";
-                    DrawStaticClipBadge(ctx, clipRect, $"{name} · {pc.DurationUs / 1_000_000.0:F1}s", isDark, p);
-                }
-                else if (pc.Clip.Kind == TimelineClipKind.FreezeFrame)
-                {
-                    int fIdx = Math.Clamp(pc.Clip.FreezeSourceFrameIndex, 0, Math.Max(0, count - 1));
-                    using var lease = vm.FrameCache.TryAcquireFilmstripBitmapOrNearest(fIdx, out _, nearestFallbackDist);
-                    DrawRepeatedThumbTiles(ctx, lease?.Bitmap, clipRect, tileW, p);
-                    DrawStaticClipBadge(ctx, clipRect, $"{(isZh ? "定格" : "Freeze")} {pc.DurationUs / 1_000_000.0:F1}s", isDark, p);
-                }
-                else if (usePerFrameTileGrid)
-                {
-                    // 方格模式 / 高倍放大模式：严格一帧一格渲染 + 帧分隔线 + #帧号角标
-                    for (int s = 0; s < effectiveSlices.Count; s++)
-                    {
-                        var sl = effectiveSlices[s];
-                        if (sl.ClipIndex != i) continue;
-                        double fl = EffectiveUsToCanvasX(sl.TimelineStartUs);
-                        double fr = EffectiveUsToCanvasX(sl.TimelineEndUs);
-                        if (fr < _viewportLeft - 24.0 || fl > _viewportLeft + _viewportWidth + 24.0)
-                            continue;
+                if (isBeingTrimmed)
+                    DrawTrimmedGapOverlay(ctx, origL, origR, clipL, clipR, FilmstripTop, WaveformBottom - FilmstripTop, p);
 
-                        double fw = Math.Max(1.0, fr - fl);
-                        var dest = new Rect(fl, FilmstripTop, fw + 0.5, FilmstripHeight);
-                        using var lease = sl.SourceFrameIndex >= 0
-                            ? vm.FrameCache.TryAcquireFilmstripBitmapOrNearest(sl.SourceFrameIndex, out _, nearestFallbackDist)
-                            : null;
-                        if (lease != null)
-                        {
-                            Rect srcRect = ComputeAspectFillSourceRect(lease.Bitmap, dest.Width, dest.Height);
-                            ctx.DrawImage(lease.Bitmap, srcRect, dest);
-                        }
-                        else
-                        {
-                            ctx.FillRectangle((s & 1) == 0 ? p.PlaceholderEven : p.PlaceholderOdd, dest);
-                        }
+                var unifiedRect = new Rect(clipL, FilmstripTop, Math.Max(4.0, clipR - clipL), WaveformBottom - FilmstripTop);
+                var videoSubRect = new Rect(clipL, FilmstripTop, unifiedRect.Width, FilmstripHeight);
+                var audioSubRect = new Rect(clipL, FilmstripBottom, unifiedRect.Width, WaveformBottom - FilmstripBottom);
 
-                        if (fl > clipL + 1.0)
-                        {
-                            double sepX = Math.Floor(fl) + 0.5;
-                            ctx.DrawLine(p.ClipIdleBorderPen, new Point(sepX, FilmstripTop), new Point(sepX, FilmstripBottom));
-                        }
+                bool isSelected = vm.IsVideoClipSelected(pc.Clip.ClipId) || vm.IsAudioClipSelected(linkedAudio.Clip.ClipId);
+                bool isHovered = _hoveredVideoClipId == pc.Clip.ClipId || _hoveredAudioClipId == linkedAudio.Clip.ClipId;
+                bool isBeingReordered = _dragKind == CanvasDragKind.ReorderVideoClip && _reorderDraggingActive && _dragClipId == pc.Clip.ClipId;
 
-                        if (fw >= 36.0 && sl.SourceFrameIndex >= 0)
-                        {
-                            string numText = $"#{sl.SourceFrameIndex + 1}";
-                            FormattedText ft = GetOrCreateBadgeText(numText, isDark, p.StaticClipBadgeFg);
-                            var badgeRect = new Rect(fl + 3.0, FilmstripBottom - 15.0, ft.Width + 6.0, 12.0);
-                            ctx.FillRectangle(p.StaticClipBadgeBg, badgeRect, 3.0f);
-                            ctx.DrawText(ft, new Point(badgeRect.X + 3.0, badgeRect.Y + (badgeRect.Height - ft.Height) * 0.5));
-                        }
-                    }
-                }
-                else
+                using (isBeingReordered ? ctx.PushOpacity(0.28) : default)
+                using (ctx.PushClip(new RoundedRect(unifiedRect, 5.0)))
                 {
-                    int tileCount = Math.Max(1, (int)Math.Ceiling(clipRect.Width / tileW));
-                    double actualTileW = clipRect.Width / tileCount;
-                    for (int t = 0; t < tileCount; t++)
-                    {
-                        double tx = clipRect.X + t * actualTileW;
-                        if (tx + actualTileW < _viewportLeft - 20.0 || tx > _viewportLeft + _viewportWidth + 20.0)
-                            continue;
+                    DrawVideoClipCardContent(
+                        ctx, vm, pc, videoSubRect, pts, count, tileW, nearestFallbackDist,
+                        isDark, p, usePerFrameTileGrid && !isBeingTrimmed, effectiveSlices,
+                        applyRoundedClip: false);
+                    DrawAudioClipCardContent(
+                        ctx, vm, linkedAudio, audioSubRect, vm.AudioWaveformPeaks, Math.Max(1L, vm.TotalDurationUs),
+                        isDark, p, applyRoundedClip: false);
 
-                        double u = (t + 0.5) / tileCount;
-                        long srcUs = pc.Clip.SourceStartUs + (long)Math.Round(u * pc.Clip.DurationUs);
-                        int repIdx = EditTimelineMetrics.FindNearestFrameIndex(pts, srcUs);
-                        var dest = new Rect(tx, FilmstripTop, actualTileW + 0.5, FilmstripHeight);
-                        using var lease = repIdx >= 0
-                            ? vm.FrameCache.TryAcquireFilmstripBitmapOrNearest(repIdx, out _, nearestFallbackDist)
-                            : null;
-                        if (lease != null)
-                        {
-                            Rect srcRect = ComputeAspectFillSourceRect(lease.Bitmap, dest.Width, dest.Height);
-                            ctx.DrawImage(lease.Bitmap, srcRect, dest);
-                        }
-                        else
-                        {
-                            ctx.FillRectangle((t & 1) == 0 ? p.PlaceholderEven : p.PlaceholderOdd, dest);
-                        }
-                    }
+                    double splitY = Math.Floor(FilmstripBottom) + 0.5;
+                    ctx.DrawLine(p.ClipIdleBorderPen, new Point(unifiedRect.X, splitY), new Point(unifiedRect.Right, splitY));
+
+                    if (unifiedRect.Width >= 24.0)
+                        DrawChainLinkBadge(ctx, unifiedRect.X + 4.0, FilmstripBottom + 3.0, p);
                 }
+
+                IPen unifiedBorder = isSelected ? p.ClipSelectedBorderPen : (isHovered ? p.ClipHoverBorderPen : p.ClipIdleBorderPen);
+                ctx.DrawRectangle(null, unifiedBorder,
+                    new Rect(unifiedRect.X + 0.75, unifiedRect.Y + 0.75, Math.Max(2.0, unifiedRect.Width - 1.5), unifiedRect.Height - 1.5),
+                    5.0f, 5.0f);
+
+                if ((isSelected || isHovered) && unifiedRect.Width >= 22.0)
+                    DrawUnifiedLinkedEdgeHandles(ctx, unifiedRect, isSelected, p);
+
+                bool activeStart =
+                    (_dragKind == CanvasDragKind.TrimVideoStart && _dragClipId == pc.Clip.ClipId) ||
+                    (_dragKind == CanvasDragKind.TrimAudioStart && _dragClipId == linkedAudio.Clip.ClipId) ||
+                    (_dragKind == CanvasDragKind.None && _hoveredEdgeIsStart &&
+                     ((!_hoveredEdgeIsAudio && _hoveredEdgeClipId == pc.Clip.ClipId) ||
+                      (_hoveredEdgeIsAudio && _hoveredEdgeClipId == linkedAudio.Clip.ClipId)));
+                bool activeEnd =
+                    (_dragKind == CanvasDragKind.TrimVideoEnd && _dragClipId == pc.Clip.ClipId) ||
+                    (_dragKind == CanvasDragKind.TrimAudioEnd && _dragClipId == linkedAudio.Clip.ClipId) ||
+                    (_dragKind == CanvasDragKind.None && !_hoveredEdgeIsStart &&
+                     ((!_hoveredEdgeIsAudio && _hoveredEdgeClipId == pc.Clip.ClipId) ||
+                      (_hoveredEdgeIsAudio && _hoveredEdgeClipId == linkedAudio.Clip.ClipId)));
+                if (activeStart) DrawDirectionalTrimBracket(ctx, unifiedRect, isStartEdge: true, p);
+                if (activeEnd) DrawDirectionalTrimBracket(ctx, unifiedRect, isStartEdge: false, p);
+                continue;
             }
 
-            // 片段卡片边框与选中态无损收边把手
-            IPen borderPen = isSelected ? p.ClipSelectedBorderPen : (isHovered ? p.ClipHoverBorderPen : p.ClipIdleBorderPen);
+            if (isBeingTrimmed)
+                DrawTrimmedGapOverlay(ctx, origL, origR, clipL, clipR, FilmstripTop, FilmstripHeight, p);
+
+            var clipRect = new Rect(clipL, FilmstripTop, Math.Max(4.0, clipR - clipL), FilmstripHeight);
+            bool isSelectedSolo = vm.IsVideoClipSelected(pc.Clip.ClipId);
+            bool isHoveredSolo = _hoveredVideoClipId == pc.Clip.ClipId;
+            bool isBeingReorderedSolo = _dragKind == CanvasDragKind.ReorderVideoClip && _reorderDraggingActive && _dragClipId == pc.Clip.ClipId;
+
+            using (isBeingReorderedSolo ? ctx.PushOpacity(0.28) : default)
+            {
+                DrawVideoClipCardContent(
+                    ctx, vm, pc, clipRect, pts, count, tileW, nearestFallbackDist,
+                    isDark, p, usePerFrameTileGrid && !isBeingTrimmed, effectiveSlices);
+            }
+
+            IPen borderPen = isSelectedSolo ? p.ClipSelectedBorderPen : (isHoveredSolo ? p.ClipHoverBorderPen : p.ClipIdleBorderPen);
             ctx.DrawRectangle(null, borderPen, new Rect(clipRect.X + 0.75, clipRect.Y + 0.75, Math.Max(2.0, clipRect.Width - 1.5), clipRect.Height - 1.5), 5.0f, 5.0f);
 
-            if ((isSelected || isHovered) && clipRect.Width >= 22.0)
-            {
-                DrawClipEdgeHandles(ctx, clipRect, isSelected, p);
-            }
+            if ((isSelectedSolo || isHoveredSolo) && clipRect.Width >= 22.0)
+                DrawClipEdgeHandles(ctx, clipRect, isSelectedSolo, p);
 
-            // PR 风格方向方括号高亮：清晰指示正在裁剪哪一段的哪一侧（左 [ 或 右 ]）
             bool activeEdgeStart = (_dragKind == CanvasDragKind.TrimVideoStart && _dragClipId == pc.Clip.ClipId) ||
                                    (_dragKind == CanvasDragKind.None && !_hoveredEdgeIsAudio && _hoveredEdgeClipId == pc.Clip.ClipId && _hoveredEdgeIsStart);
             bool activeEdgeEnd = (_dragKind == CanvasDragKind.TrimVideoEnd && _dragClipId == pc.Clip.ClipId) ||
@@ -610,20 +880,82 @@ public sealed class EditTimelineCanvas : Control
             if (activeEdgeStart) DrawDirectionalTrimBracket(ctx, clipRect, isStartEdge: true, p);
             if (activeEdgeEnd) DrawDirectionalTrimBracket(ctx, clipRect, isStartEdge: false, p);
         }
+    }
 
-        // 片段拖拽换序时的幽灵块与插入指示线
-        if (_dragKind == CanvasDragKind.ReorderVideoClip && _reorderDraggingActive && _reorderTargetIndex >= 0)
+    private void DrawAudioClipCardContent(
+        DrawingContext ctx,
+        EditViewModel vm,
+        ProjectedAudioClip pa,
+        Rect aRect,
+        IReadOnlyList<float> peaks,
+        long srcTotalUs,
+        bool isDark,
+        Palette p,
+        bool applyRoundedClip = true)
+    {
+        bool isZh = AvaloniaLocalizationService.Instance.IsChineseUi;
+        double aL = aRect.X;
+        double aR = aRect.Right;
+        double baseY = aRect.Bottom - 3.5;
+        double maxBarH = aRect.Height - 7.5;
+        const double barW = 2.5;
+        const double barPitch = 4.0;
+        bool clipMuted = vm.DraftRemoveAudio || pa.Clip.IsMuted || pa.Clip.IsSilenceSpacer;
+
+        using (applyRoundedClip ? ctx.PushClip(new RoundedRect(aRect, 4.0)) : ctx.PushClip(aRect))
         {
-            double ghostW = 72.0;
-            var ghostRect = new Rect(_dragCurrentCanvasX - ghostW * 0.5, FilmstripTop + 3.0, ghostW, FilmstripHeight - 6.0);
-            ctx.FillRectangle(p.ReorderGhostFill, ghostRect, 5.0f);
-            ctx.DrawRectangle(null, p.ClipSelectedBorderPen, ghostRect, 5.0f, 5.0f);
+            ctx.FillRectangle(clipMuted ? p.AudioMutedBg : p.AudioTrackBg, aRect);
+            double midY = Math.Floor(aRect.Y + aRect.Height * 0.5) + 0.5;
+            ctx.DrawLine(p.AudioGridLinePen, new Point(aL, midY), new Point(aR, midY));
+            ctx.DrawLine(p.WaveformBaselinePen, new Point(aL, Math.Floor(baseY) + 0.5), new Point(aR, Math.Floor(baseY) + 0.5));
 
-            double insertX = _reorderTargetIndex >= proj.VideoClips.Count
-                ? EffectiveUsToCanvasX(proj.EffectiveVideoDurationUs)
-                : EffectiveUsToCanvasX(proj.VideoClips[_reorderTargetIndex].TimelineStartUs);
-            insertX = Math.Floor(insertX) + 0.5;
-            ctx.DrawLine(p.ReorderInsertPen, new Point(insertX, FilmstripTop - 4.0), new Point(insertX, FilmstripBottom + 4.0));
+            if (clipMuted || peaks.Count == 0)
+            {
+                if (aRect.Width >= 34.0)
+                {
+                    string tag = pa.Clip.IsSilenceSpacer ? (isZh ? "静音段" : "Silent") : (isZh ? "已静音" : "Muted");
+                    FormattedText ft = GetOrCreateBadgeText(tag, isDark, p.AudioEmptyTextBrush);
+                    ctx.DrawText(ft, new Point(aRect.X + (aRect.Width - ft.Width) * 0.5, aRect.Y + (aRect.Height - ft.Height) * 0.5));
+                }
+            }
+            else
+            {
+                // 按源时间坐标系固定物理柱距 barPitch 渲染声波：拖边裁切时波形纹丝不动，彻底消除挤压变形感
+                double ppu = GetPixelsPerUs();
+                double volMult = Math.Clamp((vm.DraftVolumePercent / 100.0) * (pa.Clip.VolumePercent / 100.0), 0.0, 2.0);
+                long effSrcStartUs = GetEffectiveVisualSourceStartUs(pa.Clip.ClipId, isAudio: true, pa.Clip.SourceStartUs, vm);
+                double mediaOriginX = ppu > 0.0 ? aRect.X - effSrcStartUs * ppu : aRect.X;
+                double innerL = aL + 1.5;
+                double innerR = aR - 1.5;
+                if (ppu > 0.0 && innerR > innerL)
+                {
+                    int colStart = (int)Math.Floor((innerL - mediaOriginX) / barPitch);
+                    int colEnd = (int)Math.Ceiling((innerR - mediaOriginX) / barPitch);
+                    for (int col = colStart; col < colEnd; col++)
+                    {
+                        double bx = mediaOriginX + col * barPitch;
+                        if (bx + barW < innerL || bx > innerR)
+                            continue;
+                        if (bx + barW < _viewportLeft - 8.0 || bx > _viewportLeft + _viewportWidth + 8.0)
+                            continue;
+
+                        double t0Us = (col * barPitch) / ppu;
+                        double t1Us = ((col + 1) * barPitch) / ppu;
+                        double u0 = Math.Clamp(t0Us / srcTotalUs, 0.0, 1.0);
+                        double u1 = Math.Clamp(t1Us / srcTotalUs, u0, 1.0);
+                        double peak = SampleSpectrumPeak(peaks, u0, u1);
+                        double level = Math.Clamp(peak * volMult, 0.0, 1.0);
+                        double barH = Math.Clamp(2.0 + level * (maxBarH - 2.0), 2.0, maxBarH);
+                        double barTop = baseY - barH;
+                        ctx.FillRectangle(p.WaveformActive, new Rect(bx, barTop, barW, barH), 1.0f);
+                        if (barH >= 6.0)
+                        {
+                            IBrush capBrush = level >= 0.92 ? p.WaveformClipAccent : p.WaveformPeakCap;
+                            ctx.FillRectangle(capBrush, new Rect(bx, barTop, barW, 1.5), 0.75f);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -645,76 +977,40 @@ public sealed class EditTimelineCanvas : Control
 
         IReadOnlyList<float> peaks = vm.AudioWaveformPeaks;
         long srcTotalUs = Math.Max(1L, vm.TotalDurationUs);
-        double baseY = WaveformBottom - 3.5;
-        double maxBarH = WaveformHeight - 7.5;
-        const double barW = 2.5;
-        const double barPitch = 4.0;
+        double visualVideoEndX = GetVisualVideoTrackEndX(proj, vm);
 
         for (int i = 0; i < proj.AudioClips.Count; i++)
         {
             var pa = proj.AudioClips[i];
-            double rawL = EffectiveUsToCanvasX(pa.TimelineStartUs);
-            double rawR = EffectiveUsToCanvasX(pa.TimelineEndUs);
-            double insetL = i > 0 ? 1.0 : 0.0;
-            double insetR = i < proj.AudioClips.Count - 1 ? 1.0 : 0.0;
-            double aL = rawL + insetL;
-            double aR = Math.Max(aL + 4.0, rawR - insetR);
-
-            if (aR < _viewportLeft - 40.0 || aL > _viewportLeft + _viewportWidth + 40.0)
+            // 已与视频段合体渲染为一体大卡片的音频段无需重复绘制
+            if (IsAudioAlignedWithLinkedVideo(proj, pa))
                 continue;
 
-            var aRect = new Rect(aL, WaveformTop, aR - aL, WaveformHeight);
-            bool isSelected = vm.SelectedAudioClipId == pa.Clip.ClipId;
-            bool isLinkedHighlight = !isSelected && vm.IsAudioLinked && vm.SelectedVideoClipId.HasValue && pa.Clip.LinkedVideoClipId == vm.SelectedVideoClipId;
+            double insetL = i > 0 ? 1.0 : 0.0;
+            double insetR = i < proj.AudioClips.Count - 1 ? 1.0 : 0.0;
+            GetVisualClipHorizontalBounds(
+                pa.Clip.ClipId, isAudio: true, pa.TimelineStartUs, pa.TimelineEndUs, insetL, insetR, vm,
+                out double origL, out double origR, out double aL, out double aR, out bool isBeingTrimmed);
+
+            if (Math.Max(origR, aR) < _viewportLeft - 40.0 || Math.Min(origL, aL) > _viewportLeft + _viewportWidth + 40.0)
+                continue;
+
+            if (isBeingTrimmed)
+                DrawTrimmedGapOverlay(ctx, origL, origR, aL, aR, WaveformTop, WaveformHeight, p);
+
+            var aRect = new Rect(aL, WaveformTop, Math.Max(4.0, aR - aL), WaveformHeight);
+            bool isSelected = vm.IsAudioClipSelected(pa.Clip.ClipId);
+            bool isLinkedHighlight = !isSelected && vm.IsAudioLinked && pa.Clip.LinkedVideoClipId.HasValue && vm.IsVideoClipSelected(pa.Clip.LinkedVideoClipId.Value);
             bool isHovered = _hoveredAudioClipId == pa.Clip.ClipId;
-            bool clipMuted = vm.DraftRemoveAudio || pa.Clip.IsMuted || pa.Clip.IsSilenceSpacer;
+            bool isBeingReordered =
+                (_dragKind == CanvasDragKind.ReorderAudioClip && _reorderDraggingActive && _dragClipId == pa.Clip.ClipId) ||
+                (_dragKind == CanvasDragKind.ReorderVideoClip && _reorderDraggingActive && vm.IsAudioLinked && pa.Clip.LinkedVideoClipId == _dragClipId);
 
-            using (ctx.PushClip(new RoundedRect(aRect, 4.0)))
+            using (isBeingReordered ? ctx.PushOpacity(0.28) : default)
             {
-                ctx.FillRectangle(clipMuted ? p.AudioMutedBg : p.AudioTrackBg, aRect);
-                double midY = Math.Floor(WaveformTop + WaveformHeight * 0.5) + 0.5;
-                ctx.DrawLine(p.AudioGridLinePen, new Point(aL, midY), new Point(aR, midY));
-                ctx.DrawLine(p.WaveformBaselinePen, new Point(aL, Math.Floor(baseY) + 0.5), new Point(aR, Math.Floor(baseY) + 0.5));
-
-                if (clipMuted || peaks.Count == 0)
-                {
-                    if (aRect.Width >= 34.0)
-                    {
-                        string tag = pa.Clip.IsSilenceSpacer ? (isZh ? "静音段" : "Silent") : (isZh ? "已静音" : "Muted");
-                        FormattedText ft = GetOrCreateBadgeText(tag, isDark, p.AudioEmptyTextBrush);
-                        ctx.DrawText(ft, new Point(aRect.X + (aRect.Width - ft.Width) * 0.5, aRect.Y + (aRect.Height - ft.Height) * 0.5));
-                    }
-                }
-                else
-                {
-                    double volMult = Math.Clamp((vm.DraftVolumePercent / 100.0) * (pa.Clip.VolumePercent / 100.0), 0.0, 2.0);
-                    double innerL = aL + 2.5;
-                    double innerR = aR - 2.5;
-                    double usableW = Math.Max(1.0, innerR - innerL);
-                    int cols = Math.Max(1, (int)Math.Floor(usableW / barPitch));
-                    double srcUStart = Math.Clamp((double)pa.Clip.SourceStartUs / srcTotalUs, 0.0, 1.0);
-                    double srcUEnd = Math.Clamp((double)pa.Clip.SourceEndUs / srcTotalUs, srcUStart, 1.0);
-
-                    for (int col = 0; col < cols; col++)
-                    {
-                        double bx = innerL + col * barPitch;
-                        if (bx + barW < _viewportLeft - 8.0 || bx > _viewportLeft + _viewportWidth + 8.0)
-                            continue;
-
-                        double u0 = srcUStart + ((double)col / cols) * (srcUEnd - srcUStart);
-                        double u1 = srcUStart + ((double)(col + 1) / cols) * (srcUEnd - srcUStart);
-                        double peak = SampleSpectrumPeak(peaks, u0, u1);
-                        double level = Math.Clamp(peak * volMult, 0.0, 1.0);
-                        double barH = Math.Clamp(2.0 + level * (maxBarH - 2.0), 2.0, maxBarH);
-                        double barTop = baseY - barH;
-                        ctx.FillRectangle(p.WaveformActive, new Rect(bx, barTop, barW, barH), 1.0f);
-                        if (barH >= 6.0)
-                        {
-                            IBrush capBrush = level >= 0.92 ? p.WaveformClipAccent : p.WaveformPeakCap;
-                            ctx.FillRectangle(capBrush, new Rect(bx, barTop, barW, 1.5), 0.75f);
-                        }
-                    }
-                }
+                DrawAudioClipCardContent(ctx, vm, pa, aRect, peaks, srcTotalUs, isDark, p);
+                if (aRect.Right > visualVideoEndX + 1.0)
+                    DrawUnplayedAudioTailOverlay(ctx, aRect, visualVideoEndX, isDark, p);
             }
 
             IPen borderPen = isSelected
@@ -722,10 +1018,8 @@ public sealed class EditTimelineCanvas : Control
                 : (isLinkedHighlight ? p.LinkedAudioBorderPen : (isHovered ? p.ClipHoverBorderPen : p.ClipIdleBorderPen));
             ctx.DrawRectangle(null, borderPen, new Rect(aRect.X + 0.75, aRect.Y + 0.75, Math.Max(2.0, aRect.Width - 1.5), aRect.Height - 1.5), 4.0f, 4.0f);
 
-            if (isSelected && aRect.Width >= 20.0)
-            {
-                DrawClipEdgeHandles(ctx, aRect, isSelected: true, p);
-            }
+            if ((isSelected || isHovered) && aRect.Width >= 20.0)
+                DrawClipEdgeHandles(ctx, aRect, isSelected, p);
 
             bool activeAudioStart = (_dragKind == CanvasDragKind.TrimAudioStart && _dragClipId == pa.Clip.ClipId) ||
                                     (_dragKind == CanvasDragKind.None && _hoveredEdgeIsAudio && _hoveredEdgeClipId == pa.Clip.ClipId && _hoveredEdgeIsStart);
@@ -734,20 +1028,211 @@ public sealed class EditTimelineCanvas : Control
             if (activeAudioStart) DrawDirectionalTrimBracket(ctx, aRect, isStartEdge: true, p);
             if (activeAudioEnd) DrawDirectionalTrimBracket(ctx, aRect, isStartEdge: false, p);
 
-            // 锁链矢量图标：取代“链”字，一眼分辨哪些音频段已绑定、哪些已解绑
             if (pa.Clip.LinkedVideoClipId.HasValue && aRect.Width >= 24.0)
             {
                 DrawChainLinkBadge(ctx, aRect.X + 4.0, aRect.Y + 3.0, p);
             }
         }
+    }
 
-        // 独立音频段拖拽换序幽灵块与插入线
-        if (_dragKind == CanvasDragKind.ReorderAudioClip && _reorderDraggingActive && _reorderTargetIndex >= 0)
+    private double GetVisualVideoTrackEndX(TimelineProjection proj, EditViewModel vm)
+    {
+        if (proj.VideoClips.Count == 0)
+            return TrackHorizontalPadding;
+        double maxR = TrackHorizontalPadding;
+        for (int i = 0; i < proj.VideoClips.Count; i++)
         {
-            double ghostW = 64.0;
-            var ghostRect = new Rect(_dragCurrentCanvasX - ghostW * 0.5, WaveformTop + 2.0, ghostW, WaveformHeight - 4.0);
-            ctx.FillRectangle(p.ReorderGhostFill, ghostRect, 4.0f);
-            ctx.DrawRectangle(null, p.ClipSelectedBorderPen, ghostRect, 4.0f, 4.0f);
+            var vc = proj.VideoClips[i];
+            double insetL = i > 0 ? 1.0 : 0.0;
+            double insetR = i < proj.VideoClips.Count - 1 ? 1.0 : 0.0;
+            GetVisualClipHorizontalBounds(
+                vc.Clip.ClipId, isAudio: false, vc.TimelineStartUs, vc.TimelineEndUs, insetL, insetR, vm,
+                out _, out _, out _, out double visR, out _);
+            if (visR > maxR) maxR = visR;
+        }
+        return maxR;
+    }
+
+    /// <summary>
+    /// 当音频段超出视频总时长时，对超出部分叠绘灰色半透明遮罩 + 45° 斜线阴影 + 画面终点分界线，直观标示播放时不会播到的尾部。
+    /// </summary>
+    private void DrawUnplayedAudioTailOverlay(DrawingContext ctx, Rect aRect, double videoEndX, bool isDark, Palette p)
+    {
+        double tailL = Math.Max(aRect.X, videoEndX);
+        double tailW = aRect.Right - tailL;
+        if (tailW <= 1.0) return;
+
+        var tailRect = new Rect(tailL, aRect.Y, tailW, aRect.Height);
+        using (ctx.PushClip(new RoundedRect(aRect, 4.0)))
+        using (ctx.PushClip(tailRect))
+        {
+            // 1. 灰色半透明压暗层
+            IBrush veilBrush = isDark
+                ? new SolidColorBrush(Color.FromArgb(155, 16, 18, 22))
+                : new SolidColorBrush(Color.FromArgb(145, 210, 214, 222));
+            ctx.FillRectangle(veilBrush, tailRect);
+
+            // 2. 45° 细斜线阴影纹理
+            IPen hatchPen = new Pen(
+                isDark
+                    ? new SolidColorBrush(Color.FromArgb(65, 226, 232, 240))
+                    : new SolidColorBrush(Color.FromArgb(75, 71, 85, 105)),
+                1.0);
+            const double spacing = 7.0;
+            double h = tailRect.Height;
+            for (double x = tailRect.X - h; x < tailRect.Right + h; x += spacing)
+            {
+                ctx.DrawLine(hatchPen, new Point(x, tailRect.Bottom), new Point(x + h, tailRect.Y));
+            }
+
+            // 3. 若音频段跨过视频终点，在切点绘制清晰虚线分界线
+            if (videoEndX > aRect.X + 1.0 && videoEndX < aRect.Right - 1.0)
+            {
+                double cutX = Math.Floor(videoEndX) + 0.5;
+                var cutPen = new Pen(
+                    isDark
+                        ? new SolidColorBrush(Color.FromArgb(175, 148, 163, 184))
+                        : new SolidColorBrush(Color.FromArgb(190, 100, 116, 139)),
+                    1.2,
+                    new DashStyle(new[] { 3.0, 2.0 }, 0.0));
+                ctx.DrawLine(cutPen, new Point(cutX, aRect.Y), new Point(cutX, aRect.Bottom));
+            }
+
+            // 4. 宽度充足时居中显示柔和说明胶囊
+            if (tailW >= 54.0)
+            {
+                bool isZh = AvaloniaLocalizationService.Instance.IsChineseUi;
+                string label = isZh ? "超出画面" : "Past video";
+                FormattedText ft = GetOrCreateBadgeText(label, isDark, p.AudioEmptyTextBrush);
+                double pillW = ft.Width + 10.0;
+                double pillH = 14.0;
+                var pill = new Rect(
+                    tailRect.X + (tailW - pillW) * 0.5,
+                    tailRect.Y + (tailRect.Height - pillH) * 0.5,
+                    pillW, pillH);
+                IBrush pillBg = isDark
+                    ? new SolidColorBrush(Color.FromArgb(185, 24, 27, 34))
+                    : new SolidColorBrush(Color.FromArgb(200, 241, 245, 249));
+                ctx.FillRectangle(pillBg, pill, 3.0f);
+                ctx.DrawText(ft, new Point(pill.X + 5.0, pill.Y + (pillH - ft.Height) * 0.5));
+            }
+        }
+    }
+
+    private static void DrawUnifiedLinkedEdgeHandles(DrawingContext ctx, Rect unifiedRect, bool isSelected, Palette p)
+    {
+        double hW = isSelected ? 5.5 : 3.5;
+        double hH = Math.Max(18.0, unifiedRect.Height - 12.0);
+        double hy = unifiedRect.Y + (unifiedRect.Height - hH) * 0.5;
+
+        var leftRect = new Rect(unifiedRect.X + 1.5, hy, hW, hH);
+        var rightRect = new Rect(unifiedRect.Right - 1.5 - hW, hy, hW, hH);
+        ctx.FillRectangle(p.ClipHandleBrush, leftRect, 2.5f);
+        ctx.FillRectangle(p.ClipHandleBrush, rightRect, 2.5f);
+
+        if (isSelected)
+        {
+            double gxL = leftRect.X + leftRect.Width * 0.5;
+            double gxR = rightRect.X + rightRect.Width * 0.5;
+            ctx.DrawLine(p.ClipHandleGripPen, new Point(gxL, hy + 12.0), new Point(gxL, hy + hH - 12.0));
+            ctx.DrawLine(p.ClipHandleGripPen, new Point(gxR, hy + 12.0), new Point(gxR, hy + hH - 12.0));
+        }
+    }
+
+    /// <summary>
+    /// 拖拽片段换序时，完整渲染真实尺寸与真实缩略图/波形的浮动片段 + 插入指示线。
+    /// </summary>
+    private void DrawFloatingReorderClip(DrawingContext ctx, EditViewModel vm, TimelineProjection proj, bool isDark, Palette p)
+    {
+        if (!_reorderDraggingActive || _reorderTargetIndex < 0)
+            return;
+
+        if (_dragKind == CanvasDragKind.ReorderVideoClip)
+        {
+            var dragVc = proj.FindVideoClip(_dragClipId);
+            if (!dragVc.HasValue) return;
+
+            double origL = EffectiveUsToCanvasX(dragVc.Value.TimelineStartUs);
+            double origR = EffectiveUsToCanvasX(dragVc.Value.TimelineEndUs);
+            double fullW = Math.Max(16.0, origR - origL);
+            double floatL = _dragCurrentCanvasX - _dragGrabOffsetX;
+
+            long[] pts = vm.GetCachedTimelineFrameStartUs();
+            int count = vm.TimelineFrames.Count;
+            double tileAspect = Math.Clamp(vm.EffectiveVideoAspectRatio, 0.55, 2.2);
+            double tileW = Math.Max(28.0, FilmstripHeight * tileAspect);
+            int nearestFallbackDist = Math.Max(10, count / 4);
+            var emptySlices = Array.Empty<(long TimelineStartUs, long TimelineEndUs, int SourceFrameIndex, int ClipIndex)>();
+
+            ProjectedAudioClip linkedA = default;
+            bool hasLinkedAudio = vm.IsAudioLinked &&
+                                  vm.HasAudioTrack &&
+                                  vm.FrameCache.WaveformState != TimelineWaveformState.NoAudio &&
+                                  TryGetAlignedLinkedAudio(proj, dragVc.Value, out linkedA);
+
+            if (hasLinkedAudio)
+            {
+                var floatUnifiedRect = new Rect(floatL, FilmstripTop - 2.0, fullW, WaveformBottom - FilmstripTop);
+                var floatVSub = new Rect(floatL, FilmstripTop - 2.0, fullW, FilmstripHeight);
+                var floatASub = new Rect(floatL, FilmstripBottom - 2.0, fullW, WaveformBottom - FilmstripBottom);
+
+                using (ctx.PushOpacity(0.94))
+                {
+                    ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(95, 0, 0, 0)),
+                        new Rect(floatUnifiedRect.X + 2.0, floatUnifiedRect.Y + 3.0, floatUnifiedRect.Width, floatUnifiedRect.Height), 5.0f);
+                    using (ctx.PushClip(new RoundedRect(floatUnifiedRect, 5.0)))
+                    {
+                        DrawVideoClipCardContent(
+                            ctx, vm, dragVc.Value, floatVSub, pts, count, tileW, nearestFallbackDist,
+                            isDark, p, usePerFrameTileGrid: false, emptySlices, clipOffsetX: floatL - origL, applyRoundedClip: false);
+                        DrawAudioClipCardContent(
+                            ctx, vm, linkedA, floatASub, vm.AudioWaveformPeaks, Math.Max(1L, vm.TotalDurationUs),
+                            isDark, p, applyRoundedClip: false);
+                        double splitY = Math.Floor(FilmstripBottom - 2.0) + 0.5;
+                        ctx.DrawLine(p.ClipIdleBorderPen, new Point(floatUnifiedRect.X, splitY), new Point(floatUnifiedRect.Right, splitY));
+                    }
+                    ctx.DrawRectangle(null, p.ClipSelectedBorderPen, floatUnifiedRect, 5.0f, 5.0f);
+                }
+            }
+            else
+            {
+                var floatVRect = new Rect(floatL, FilmstripTop - 2.0, fullW, FilmstripHeight);
+                using (ctx.PushOpacity(0.94))
+                {
+                    ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(90, 0, 0, 0)),
+                        new Rect(floatVRect.X + 2.0, floatVRect.Y + 3.0, floatVRect.Width, floatVRect.Height), 5.0f);
+                    DrawVideoClipCardContent(
+                        ctx, vm, dragVc.Value, floatVRect, pts, count, tileW, nearestFallbackDist,
+                        isDark, p, usePerFrameTileGrid: false, emptySlices, clipOffsetX: floatL - origL);
+                    ctx.DrawRectangle(null, p.ClipSelectedBorderPen, floatVRect, 5.0f, 5.0f);
+                }
+            }
+
+            double insertX = _reorderTargetIndex >= proj.VideoClips.Count
+                ? EffectiveUsToCanvasX(proj.EffectiveVideoDurationUs)
+                : EffectiveUsToCanvasX(proj.VideoClips[_reorderTargetIndex].TimelineStartUs);
+            insertX = Math.Floor(insertX) + 0.5;
+            double insertBottom = hasLinkedAudio ? WaveformBottom + 4.0 : FilmstripBottom + 4.0;
+            ctx.DrawLine(p.ReorderInsertPen, new Point(insertX, FilmstripTop - 4.0), new Point(insertX, insertBottom));
+        }
+        else if (_dragKind == CanvasDragKind.ReorderAudioClip)
+        {
+            var dragAc = proj.FindAudioClip(_dragClipId);
+            if (!dragAc.HasValue) return;
+
+            double origL = EffectiveUsToCanvasX(dragAc.Value.TimelineStartUs);
+            double origR = EffectiveUsToCanvasX(dragAc.Value.TimelineEndUs);
+            double fullW = Math.Max(16.0, origR - origL);
+            double floatL = _dragCurrentCanvasX - _dragGrabOffsetX;
+
+            var floatARect = new Rect(floatL, WaveformTop - 2.0, fullW, WaveformHeight);
+            using (ctx.PushOpacity(0.92))
+            {
+                ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(80, 0, 0, 0)),
+                    new Rect(floatARect.X + 2.0, floatARect.Y + 3.0, floatARect.Width, floatARect.Height), 4.0f);
+                DrawAudioClipCardContent(ctx, vm, dragAc.Value, floatARect, vm.AudioWaveformPeaks, Math.Max(1L, vm.TotalDurationUs), isDark, p);
+                ctx.DrawRectangle(null, p.ClipSelectedBorderPen, floatARect, 4.0f, 4.0f);
+            }
 
             double insertX = _reorderTargetIndex >= proj.AudioClips.Count
                 ? EffectiveUsToCanvasX(proj.EffectiveAudioDurationUs)
@@ -841,10 +1326,47 @@ public sealed class EditTimelineCanvas : Control
 
     private void DrawCoverMarker(DrawingContext ctx, EditViewModel vm, Palette p)
     {
+        bool hasReplacedExternalCover = !string.IsNullOrWhiteSpace(vm.CurrentDraft.ReplacedCoverPath);
         var cov = vm.GetEffectiveCoverMapping();
-        if (!cov.HasValue) return;
-        double cx = EffectiveUsToCanvasX(cov.Value.TimelineUs);
+        double? covX = cov.HasValue ? EffectiveUsToCanvasX(cov.Value.TimelineUs) : null;
+
+        // OPPO 原始封面次级星标（与当前封面相距 >= 4px 或已替换外部封面时显示）
+        if (vm.IsOriginalCoverAvailable && vm.OriginalCoverFrameIndex >= 0)
+        {
+            var origCov = vm.CurrentTimelineProjection.MapSourceFrameToTimeline(
+                vm.OriginalCoverFrameIndex, vm.GetCachedTimelineFrameStartUs(), vm.TotalDurationUs);
+            if (origCov.HasValue)
+            {
+                double ox = EffectiveUsToCanvasX(origCov.Value.TimelineUs);
+                bool farFromCurrent = !covX.HasValue || hasReplacedExternalCover || Math.Abs(ox - covX.Value) >= 4.0;
+                if (farFromCurrent)
+                {
+                    const double rOrig = 5.5;
+                    var origFill = new SolidColorBrush(Color.FromArgb(46, 100, 116, 139));
+                    var origStroke = new Pen(new SolidColorBrush(Color.FromRgb(100, 116, 139)), 1.4);
+                    ctx.DrawEllipse(origFill, origStroke, new Point(ox, CoverPinCenterY), rOrig, rOrig);
+                    using (ctx.PushTransform(Matrix.CreateScale(3.0, 3.0) * Matrix.CreateTranslation(ox, CoverPinCenterY)))
+                    {
+                        ctx.DrawGeometry(new SolidColorBrush(Color.FromRgb(100, 116, 139)), null, UnitFivePointStarGeometry);
+                    }
+                }
+            }
+        }
+
+        if (!covX.HasValue) return;
+        double cx = covX.Value;
         const double r = 6.5;
+        if (hasReplacedExternalCover)
+        {
+            // 外部自定义封面：绘制半透明虚线环，避免误导为源视频某帧是封面
+            var dashedPen = new Pen(
+                new SolidColorBrush(Color.FromArgb(150, 245, 158, 11)),
+                1.4,
+                new DashStyle(new[] { 2.5, 2.0 }, 0.0));
+            ctx.DrawEllipse(new SolidColorBrush(Color.FromArgb(30, 245, 158, 11)), dashedPen, new Point(cx, CoverPinCenterY), r, r);
+            return;
+        }
+
         ctx.DrawEllipse(p.CurrentPinFill, p.PinStrokePen, new Point(cx, CoverPinCenterY), r, r);
         using (ctx.PushTransform(Matrix.CreateScale(4.0, 4.0) * Matrix.CreateTranslation(cx, CoverPinCenterY)))
         {
@@ -885,7 +1407,7 @@ public sealed class EditTimelineCanvas : Control
             : (vm.PlayheadEffectiveFrameEndUs > posUs
                 ? vm.PlayheadEffectiveFrameEndUs
                 : posUs + (long)Math.Round(1_000_000.0 / vm.EffectiveTimelineFps));
-        double rightX = Math.Max(x + 6.0, Math.Floor(EffectiveUsToCanvasX(Math.Min(GetEffectiveTotalUs(), frameEndUs))) + 0.5);
+        double rightX = Math.Max(x + 6.0, Math.Floor(EffectiveUsToCanvasX(frameEndUs)) + 0.5);
         double spanW = Math.Max(6.0, rightX - x);
 
         // 1. 标尺与胶片顶部的当前整帧高亮罩层
@@ -941,8 +1463,8 @@ public sealed class EditTimelineCanvas : Control
                 var hitA = HitTestAudioClip(proj, pos.X);
                 if (hitA.HasValue)
                 {
-                    vm.SelectAudioClip(hitA.Value.Clip.ClipId);
-                    vm.SeekEffectiveTimelineUs(clickUs, emitPreview: true);
+                    if (!vm.IsAudioClipSelected(hitA.Value.Clip.ClipId))
+                        vm.SelectAudioClip(hitA.Value.Clip.ClipId);
                     AudioClipContextMenuRequested?.Invoke(hitA.Value, clickUs, pos);
                 }
             }
@@ -951,8 +1473,8 @@ public sealed class EditTimelineCanvas : Control
                 var hitV = HitTestVideoClip(proj, pos.X);
                 if (hitV.HasValue)
                 {
-                    vm.SelectVideoClip(hitV.Value.Clip.ClipId);
-                    vm.SeekEffectiveTimelineUs(clickUs, emitPreview: true);
+                    if (!vm.IsVideoClipSelected(hitV.Value.Clip.ClipId))
+                        vm.SelectVideoClip(hitV.Value.Clip.ClipId);
                     VideoClipContextMenuRequested?.Invoke(hitV.Value, clickUs, pos);
                 }
             }
@@ -964,12 +1486,45 @@ public sealed class EditTimelineCanvas : Control
             return;
 
         Focus();
-        UserSeekStarted?.Invoke();
+        KeyModifiers mods = EditTimelineControl.ResolveRealtimeModifiers(e.KeyModifiers);
+        bool bypassSnap = mods.HasFlag(KeyModifiers.Shift);
+        bool ctrlMod = mods.HasFlag(KeyModifiers.Control);
+        bool shiftMod = mods.HasFlag(KeyModifiers.Shift);
 
-        // 1. 标尺区或封面星标区：拖动播放头
-        if (pos.Y < FilmstripTop)
+        // 0. 点击封面星标 / OPPO 原始封面星标（±8px）：一键精准跳转，不误触发随机拖拽
+        if (pos.Y <= FilmstripTop + 6.0)
         {
-            long snappedUs = ApplyMagneticSnap(CanvasXToEffectiveUs(pos.X), proj, vm, out double? snapX);
+            bool hasReplacedCover = !string.IsNullOrWhiteSpace(vm.CurrentDraft.ReplacedCoverPath);
+            var covPin = vm.GetEffectiveCoverMapping();
+            if (!hasReplacedCover && covPin.HasValue && Math.Abs(pos.X - EffectiveUsToCanvasX(covPin.Value.TimelineUs)) <= 8.0)
+            {
+                UserSeekStarted?.Invoke();
+                vm.MarkPlayheadMovedByUser();
+                vm.GoToKeyPhoto();
+                e.Handled = true;
+                return;
+            }
+            if (vm.IsOriginalCoverAvailable && vm.OriginalCoverFrameIndex >= 0)
+            {
+                var origPin = proj.MapSourceFrameToTimeline(vm.OriginalCoverFrameIndex, vm.GetCachedTimelineFrameStartUs(), vm.TotalDurationUs);
+                if (origPin.HasValue && Math.Abs(pos.X - EffectiveUsToCanvasX(origPin.Value.TimelineUs)) <= 8.0)
+                {
+                    UserSeekStarted?.Invoke();
+                    vm.MarkPlayheadMovedByUser();
+                    vm.GoToOriginalPhoto();
+                    e.Handled = true;
+                    return;
+                }
+            }
+        }
+
+        // 1. 标尺区或任意高度直接命中播放头白线（±6px，且不抢占片段裁剪边缘）：拖动播放头
+        double playheadX = EffectiveUsToCanvasX(vm.PlayheadEffectiveUs);
+        if (pos.Y < FilmstripTop || (!HitTestAnyClipEdge(proj, pos) && Math.Abs(pos.X - playheadX) <= 6.0))
+        {
+            UserSeekStarted?.Invoke();
+            vm.MarkPlayheadMovedByUser();
+            long snappedUs = ApplyMagneticSnap(CanvasXToEffectiveUs(pos.X), proj, vm, out double? snapX, bypassSnap);
             _activeSnapGuideX = snapX;
             _dragKind = CanvasDragKind.ScrubPlayhead;
             vm.SeekEffectiveTimelineUs(snappedUs, emitPreview: true);
@@ -978,18 +1533,21 @@ public sealed class EditTimelineCanvas : Control
             return;
         }
 
-        // 2. 视频片段区（严格区分切缝左侧 ] 与右侧 [，不串边）
-        bool additiveSelect = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        // 2. 视频片段区（单击仅选中片段，绝不移动播放头；Ctrl 多选 / Shift 连选；边缘拖裁原地留空，松手再波纹替补）
         if (pos.Y >= FilmstripTop && pos.Y <= FilmstripBottom)
         {
             if (HitTestVideoClipEdge(proj, pos.X, out ProjectedVideoClip edgeClipV, out bool isStartV))
             {
-                vm.SelectVideoClip(edgeClipV.Clip.ClipId, additive: additiveSelect);
+                UserSeekStarted?.Invoke();
+                if (!vm.IsVideoClipSelected(edgeClipV.Clip.ClipId))
+                    vm.SelectVideoClip(edgeClipV.Clip.ClipId);
                 _dragKind = isStartV ? CanvasDragKind.TrimVideoStart : CanvasDragKind.TrimVideoEnd;
                 _dragClipId = edgeClipV.Clip.ClipId;
                 _dragStartCanvasX = pos.X;
                 _dragStartPixelsPerUs = GetPixelsPerUs();
                 _dragAnchorUs = CanvasXToEffectiveUs(pos.X);
+                _dragTrimInitialPlayheadUs = vm.PlayheadEffectiveUs;
+                _dragTrimInitialEdgeTimelineUs = isStartV ? edgeClipV.TimelineStartUs : edgeClipV.TimelineEndUs;
                 _lastPointerViewportX = GetViewportX(e);
                 _hasLastPointerViewportX = true;
                 vm.BeginClipEdgeTrim();
@@ -1002,19 +1560,17 @@ public sealed class EditTimelineCanvas : Control
             var hitV = HitTestVideoClip(proj, pos.X);
             if (hitV.HasValue)
             {
-                vm.SelectVideoClip(hitV.Value.Clip.ClipId, additive: additiveSelect);
+                vm.SelectVideoClip(hitV.Value.Clip.ClipId, additive: ctrlMod, range: shiftMod);
 
-                // 单击选整段 + 定位播放头到点击处（便于“点一下 -> 点分割”两步完成）；若拖拽 > 8px 且有多段则转为拖拽换序
-                long clickUs = ApplyMagneticSnap(CanvasXToEffectiveUs(pos.X), proj, vm, out _);
-                vm.SeekEffectiveTimelineUs(clickUs, emitPreview: true);
-
-                if (proj.VideoClips.Count > 1)
+                // 点击缩略图片段主体不移动播放头；多片段且非修饰键多选时，拖拽 >= 8px 激活整块真实拖拽换序
+                if (!ctrlMod && !shiftMod && proj.VideoClips.Count > 1)
                 {
                     _dragKind = CanvasDragKind.ReorderVideoClip;
                     _dragClipId = hitV.Value.Clip.ClipId;
                     _dragOrigClipIndex = hitV.Value.Index;
                     _dragStartCanvasX = pos.X;
                     _dragCurrentCanvasX = pos.X;
+                    _dragGrabOffsetX = pos.X - EffectiveUsToCanvasX(hitV.Value.TimelineStartUs);
                     _lastPointerViewportX = GetViewportX(e);
                     _hasLastPointerViewportX = true;
                     _reorderDraggingActive = false;
@@ -1026,17 +1582,24 @@ public sealed class EditTimelineCanvas : Control
             }
         }
 
-        // 3. 音频片段区（严格区分切缝左右侧 + 双向一体绑定裁剪）
-        if (pos.Y >= WaveformTop && pos.Y <= WaveformBottom)
+        // 3. 音频片段区（对已合体的音画一体卡片，延伸至 FilmstripBottom 消除 5px 缝隙死区）
+        bool inUnifiedAudioBridge = pos.Y > FilmstripBottom && pos.Y < WaveformTop &&
+                                    HitTestAudioClip(proj, pos.X) is { } bridgeA &&
+                                    IsAudioAlignedWithLinkedVideo(proj, bridgeA);
+        if ((pos.Y >= WaveformTop && pos.Y <= WaveformBottom) || inUnifiedAudioBridge)
         {
             if (HitTestAudioClipEdge(proj, pos.X, out ProjectedAudioClip edgeClipA, out bool isStartA))
             {
-                vm.SelectAudioClip(edgeClipA.Clip.ClipId, additive: additiveSelect);
+                UserSeekStarted?.Invoke();
+                if (!vm.IsAudioClipSelected(edgeClipA.Clip.ClipId))
+                    vm.SelectAudioClip(edgeClipA.Clip.ClipId);
                 _dragKind = isStartA ? CanvasDragKind.TrimAudioStart : CanvasDragKind.TrimAudioEnd;
                 _dragClipId = edgeClipA.Clip.ClipId;
                 _dragStartCanvasX = pos.X;
                 _dragStartPixelsPerUs = GetPixelsPerUs();
                 _dragAnchorUs = CanvasXToEffectiveUs(pos.X);
+                _dragTrimInitialPlayheadUs = vm.PlayheadEffectiveUs;
+                _dragTrimInitialEdgeTimelineUs = isStartA ? edgeClipA.TimelineStartUs : edgeClipA.TimelineEndUs;
                 _lastPointerViewportX = GetViewportX(e);
                 _hasLastPointerViewportX = true;
                 vm.BeginClipEdgeTrim();
@@ -1049,26 +1612,24 @@ public sealed class EditTimelineCanvas : Control
             var hitA = HitTestAudioClip(proj, pos.X);
             if (hitA.HasValue)
             {
-                vm.SelectAudioClip(hitA.Value.Clip.ClipId, additive: additiveSelect);
+                vm.SelectAudioClip(hitA.Value.Clip.ClipId, additive: ctrlMod, range: shiftMod);
 
-                long clickUs = CanvasXToEffectiveUs(pos.X);
-                vm.SeekEffectiveTimelineUs(clickUs, emitPreview: true);
-
-                // 未绑定的音频段支持独立拖拽换序；已绑定的音频段拖动时联动移动对应视频段
-                if (!hitA.Value.Clip.LinkedVideoClipId.HasValue && proj.AudioClips.Count > 1)
+                // 未绑定的音频段支持独立拖拽换序；已绑定的音频段拖动时联动移动对应视频+音频整块
+                if (!ctrlMod && !shiftMod && !hitA.Value.Clip.LinkedVideoClipId.HasValue && proj.AudioClips.Count > 1)
                 {
                     _dragKind = CanvasDragKind.ReorderAudioClip;
                     _dragClipId = hitA.Value.Clip.ClipId;
                     _dragOrigClipIndex = hitA.Value.Index;
                     _dragStartCanvasX = pos.X;
                     _dragCurrentCanvasX = pos.X;
+                    _dragGrabOffsetX = pos.X - EffectiveUsToCanvasX(hitA.Value.TimelineStartUs);
                     _lastPointerViewportX = GetViewportX(e);
                     _hasLastPointerViewportX = true;
                     _reorderDraggingActive = false;
                     _reorderTargetIndex = hitA.Value.Index;
                     CapturePointerSafe(e.Pointer);
                 }
-                else if (hitA.Value.Clip.LinkedVideoClipId.HasValue && proj.VideoClips.Count > 1)
+                else if (!ctrlMod && !shiftMod && hitA.Value.Clip.LinkedVideoClipId.HasValue && proj.VideoClips.Count > 1)
                 {
                     var linkedV = proj.FindVideoClip(hitA.Value.Clip.LinkedVideoClipId.Value);
                     if (linkedV.HasValue)
@@ -1078,6 +1639,7 @@ public sealed class EditTimelineCanvas : Control
                         _dragOrigClipIndex = linkedV.Value.Index;
                         _dragStartCanvasX = pos.X;
                         _dragCurrentCanvasX = pos.X;
+                        _dragGrabOffsetX = pos.X - EffectiveUsToCanvasX(linkedV.Value.TimelineStartUs);
                         _lastPointerViewportX = GetViewportX(e);
                         _hasLastPointerViewportX = true;
                         _reorderDraggingActive = false;
@@ -1115,12 +1677,14 @@ public sealed class EditTimelineCanvas : Control
             return;
         }
 
+        bool bypassSnap = EditTimelineControl.ResolveRealtimeModifiers(e.KeyModifiers).HasFlag(KeyModifiers.Shift);
+
         if (_dragKind == CanvasDragKind.ScrubPlayhead)
         {
             _lastPointerViewportX = GetViewportX(e);
             _hasLastPointerViewportX = true;
             UpdateAutoScrollTimerState();
-            ApplyDragStepAtCanvasX(pos.X, vm, proj);
+            ApplyDragStepAtCanvasX(pos.X, vm, proj, bypassSnap);
             e.Handled = true;
             return;
         }
@@ -1130,7 +1694,7 @@ public sealed class EditTimelineCanvas : Control
             _lastPointerViewportX = GetViewportX(e);
             _hasLastPointerViewportX = true;
             UpdateAutoScrollTimerState();
-            ApplyDragStepAtCanvasX(pos.X, vm, proj);
+            ApplyDragStepAtCanvasX(pos.X, vm, proj, bypassSnap);
             e.Handled = true;
             return;
         }
@@ -1140,7 +1704,7 @@ public sealed class EditTimelineCanvas : Control
             _lastPointerViewportX = GetViewportX(e);
             _hasLastPointerViewportX = true;
             UpdateAutoScrollTimerState();
-            ApplyDragStepAtCanvasX(pos.X, vm, proj);
+            ApplyDragStepAtCanvasX(pos.X, vm, proj, bypassSnap);
             e.Handled = true;
             return;
         }
@@ -1218,6 +1782,32 @@ public sealed class EditTimelineCanvas : Control
         bool isZh = AvaloniaLocalizationService.Instance.IsChineseUi;
         long hoverUs = CanvasXToEffectiveUs(pos.X);
 
+        if (pos.Y <= FilmstripTop + 6.0)
+        {
+            bool hasReplacedCover = !string.IsNullOrWhiteSpace(vm.CurrentDraft.ReplacedCoverPath);
+            var covPin = vm.GetEffectiveCoverMapping();
+            if (covPin.HasValue && Math.Abs(pos.X - EffectiveUsToCanvasX(covPin.Value.TimelineUs)) <= 8.0)
+            {
+                Cursor = hasReplacedCover ? Cursor.Default : new Cursor(StandardCursorType.Hand);
+                HoverReadoutChanged?.Invoke(hasReplacedCover
+                    ? (isZh ? "已使用外部自定义封面" : "Using External Custom Cover")
+                    : (isZh ? "当前封面 · 点击定位" : "Current Cover · Click to Jump"));
+                HoverLoupeChanged?.Invoke(null);
+                return;
+            }
+            if (vm.IsOriginalCoverAvailable && vm.OriginalCoverFrameIndex >= 0)
+            {
+                var origPin = proj.MapSourceFrameToTimeline(vm.OriginalCoverFrameIndex, vm.GetCachedTimelineFrameStartUs(), vm.TotalDurationUs);
+                if (origPin.HasValue && Math.Abs(pos.X - EffectiveUsToCanvasX(origPin.Value.TimelineUs)) <= 8.0)
+                {
+                    Cursor = new Cursor(StandardCursorType.Hand);
+                    HoverReadoutChanged?.Invoke(isZh ? "OPPO 原始封面 · 点击定位" : "OPPO Original Cover · Click to Jump");
+                    HoverLoupeChanged?.Invoke(null);
+                    return;
+                }
+            }
+        }
+
         if (pos.Y >= FilmstripTop && pos.Y <= FilmstripBottom)
         {
             if (HitTestVideoClipEdge(proj, pos.X, out ProjectedVideoClip edgeV, out bool isStartV))
@@ -1261,7 +1851,10 @@ public sealed class EditTimelineCanvas : Control
                 return;
             }
         }
-        else if (pos.Y >= WaveformTop && pos.Y <= WaveformBottom)
+        else if ((pos.Y >= WaveformTop && pos.Y <= WaveformBottom) ||
+                 (pos.Y > FilmstripBottom && pos.Y < WaveformTop &&
+                  HitTestAudioClip(proj, pos.X) is { } hoverBridgeA &&
+                  IsAudioAlignedWithLinkedVideo(proj, hoverBridgeA)))
         {
             if (HitTestAudioClipEdge(proj, pos.X, out ProjectedAudioClip edgeA, out bool isStartA))
             {
@@ -1281,7 +1874,17 @@ public sealed class EditTimelineCanvas : Control
             {
                 _hoveredAudioClipId = hitA.Value.Clip.ClipId;
                 Cursor = new Cursor(StandardCursorType.Hand);
-                HoverReadoutChanged?.Invoke($"{(isZh ? "音频" : "Audio")} · {EditViewModel.FormatTabularSeconds(hoverUs / 1_000_000.0)}");
+                double vidEndX = GetVisualVideoTrackEndX(proj, vm);
+                if (pos.X > vidEndX + 1.0)
+                {
+                    HoverReadoutChanged?.Invoke(isZh
+                        ? $"音频超出画面（不播放）· {EditViewModel.FormatTabularSeconds(hoverUs / 1_000_000.0)}"
+                        : $"Past video end (unplayed) · {EditViewModel.FormatTabularSeconds(hoverUs / 1_000_000.0)}");
+                }
+                else
+                {
+                    HoverReadoutChanged?.Invoke($"{(isZh ? "音频" : "Audio")} · {EditViewModel.FormatTabularSeconds(hoverUs / 1_000_000.0)}");
+                }
                 HoverLoupeChanged?.Invoke(null);
                 return;
             }
@@ -1292,11 +1895,11 @@ public sealed class EditTimelineCanvas : Control
         HoverLoupeChanged?.Invoke(null);
     }
 
-    private void ApplyDragStepAtCanvasX(double canvasX, EditViewModel vm, TimelineProjection proj)
+    private void ApplyDragStepAtCanvasX(double canvasX, EditViewModel vm, TimelineProjection proj, bool bypassSnap)
     {
         if (_dragKind == CanvasDragKind.ScrubPlayhead)
         {
-            long snappedUs = ApplyMagneticSnap(CanvasXToEffectiveUs(canvasX), proj, vm, out double? snapX);
+            long snappedUs = ApplyMagneticSnap(CanvasXToEffectiveUs(canvasX), proj, vm, out double? snapX, bypassSnap);
             _activeSnapGuideX = snapX;
             vm.SeekEffectiveTimelineUs(snappedUs, emitPreview: true);
             HoverReadoutChanged?.Invoke(EditViewModel.FormatTabularSeconds(snappedUs / 1_000_000.0));
@@ -1308,9 +1911,14 @@ public sealed class EditTimelineCanvas : Control
         if (_dragKind is CanvasDragKind.TrimVideoStart or CanvasDragKind.TrimVideoEnd)
         {
             double ppu = _dragStartPixelsPerUs > 0.0 ? _dragStartPixelsPerUs : GetPixelsPerUs();
-            long deltaUs = ppu > 0.0 ? (long)Math.Round((canvasX - _dragStartCanvasX) / ppu) : 0L;
+            long rawDeltaUs = ppu > 0.0 ? (long)Math.Round((canvasX - _dragStartCanvasX) / ppu) : 0L;
+            long deltaUs = ApplyEdgeTrimMagneticSnap(
+                rawDeltaUs, _dragTrimInitialEdgeTimelineUs, ppu, proj, vm,
+                isAudioTrack: false, bypassSnap, out double? snapX);
+            _activeSnapGuideX = snapX;
             vm.PreviewVideoClipEdgeTrim(_dragClipId, isStartEdge: _dragKind == CanvasDragKind.TrimVideoStart, deltaUs);
-            HoverReadoutChanged?.Invoke(EditViewModel.FormatTabularSeconds(vm.PlayheadEffectiveUs / 1_000_000.0));
+            long displayUs = vm.LiveEdgeTrimVisual?.PreviewEdgeTimelineUs ?? vm.PlayheadEffectiveUs;
+            HoverReadoutChanged?.Invoke(EditViewModel.FormatTabularSeconds(Math.Max(0L, displayUs) / 1_000_000.0));
             HoverLoupeChanged?.Invoke(null);
             InvalidateVisual();
             return;
@@ -1319,9 +1927,14 @@ public sealed class EditTimelineCanvas : Control
         if (_dragKind is CanvasDragKind.TrimAudioStart or CanvasDragKind.TrimAudioEnd)
         {
             double ppu = _dragStartPixelsPerUs > 0.0 ? _dragStartPixelsPerUs : GetPixelsPerUs();
-            long deltaUs = ppu > 0.0 ? (long)Math.Round((canvasX - _dragStartCanvasX) / ppu) : 0L;
+            long rawDeltaUs = ppu > 0.0 ? (long)Math.Round((canvasX - _dragStartCanvasX) / ppu) : 0L;
+            long deltaUs = ApplyEdgeTrimMagneticSnap(
+                rawDeltaUs, _dragTrimInitialEdgeTimelineUs, ppu, proj, vm,
+                isAudioTrack: true, bypassSnap, out double? snapX);
+            _activeSnapGuideX = snapX;
             vm.PreviewAudioClipEdgeTrim(_dragClipId, isStartEdge: _dragKind == CanvasDragKind.TrimAudioStart, deltaUs);
-            HoverReadoutChanged?.Invoke(EditViewModel.FormatTabularSeconds(vm.PlayheadEffectiveUs / 1_000_000.0));
+            long displayUs = vm.LiveEdgeTrimVisual?.PreviewEdgeTimelineUs ?? vm.PlayheadEffectiveUs;
+            HoverReadoutChanged?.Invoke(EditViewModel.FormatTabularSeconds(Math.Max(0L, displayUs) / 1_000_000.0));
             HoverLoupeChanged?.Invoke(null);
             InvalidateVisual();
             return;
@@ -1421,7 +2034,8 @@ public sealed class EditTimelineCanvas : Control
         {
             ScrollOffsetRequested?.Invoke(nextScroll);
             double clampedVpX = Math.Clamp(_lastPointerViewportX, 0.0, _viewportWidth);
-            ApplyDragStepAtCanvasX(nextScroll + clampedVpX, vm, vm.CurrentTimelineProjection);
+            bool bypassSnap = EditTimelineControl.ResolveRealtimeModifiers(KeyModifiers.None).HasFlag(KeyModifiers.Shift);
+            ApplyDragStepAtCanvasX(nextScroll + clampedVpX, vm, vm.CurrentTimelineProjection, bypassSnap);
         }
     }
 
@@ -1644,9 +2258,21 @@ public sealed class EditTimelineCanvas : Control
         return proj.AudioClips.Count;
     }
 
-    private long ApplyMagneticSnap(long rawUs, TimelineProjection proj, EditViewModel vm, out double? snapGuideX)
+    private bool HitTestAnyClipEdge(TimelineProjection proj, Point pos)
+    {
+        if (pos.Y >= FilmstripTop && pos.Y <= FilmstripBottom)
+            return HitTestVideoClipEdge(proj, pos.X, out _, out _);
+        if (pos.Y >= WaveformTop && pos.Y <= WaveformBottom)
+            return HitTestAudioClipEdge(proj, pos.X, out _, out _);
+        return false;
+    }
+
+    private long ApplyMagneticSnap(long rawUs, TimelineProjection proj, EditViewModel vm, out double? snapGuideX, bool bypassSnap = false)
     {
         snapGuideX = null;
+        if (bypassSnap)
+            return rawUs;
+
         double rawX = EffectiveUsToCanvasX(rawUs);
         double bestDist = SnapThresholdPx + 0.01;
         long bestUs = rawUs;
@@ -1678,8 +2304,98 @@ public sealed class EditTimelineCanvas : Control
             }
         }
 
+        if (vm.IsOriginalCoverAvailable && vm.OriginalCoverFrameIndex >= 0)
+        {
+            var origCov = proj.MapSourceFrameToTimeline(vm.OriginalCoverFrameIndex, vm.GetCachedTimelineFrameStartUs(), vm.TotalDurationUs);
+            if (origCov.HasValue)
+            {
+                double ox = EffectiveUsToCanvasX(origCov.Value.TimelineUs);
+                double d = Math.Abs(rawX - ox);
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    bestUs = origCov.Value.TimelineUs;
+                    bestX = ox;
+                }
+            }
+        }
+
         snapGuideX = bestX;
         return bestUs;
+    }
+
+    private long ApplyEdgeTrimMagneticSnap(
+        long rawDeltaUs,
+        long initialEdgeTimelineUs,
+        double ppu,
+        TimelineProjection proj,
+        EditViewModel vm,
+        bool isAudioTrack,
+        bool bypassSnap,
+        out double? snapGuideX)
+    {
+        snapGuideX = null;
+        if (bypassSnap || ppu <= 0.0)
+            return rawDeltaUs;
+
+        long candidateTimelineUs = initialEdgeTimelineUs + rawDeltaUs;
+        double candidateX = TrackHorizontalPadding + candidateTimelineUs * ppu;
+        double bestDist = SnapThresholdPx + 0.01;
+        long bestAnchorUs = candidateTimelineUs;
+        double? bestX = null;
+
+        void TryAnchor(long anchorUs)
+        {
+            double ax = TrackHorizontalPadding + anchorUs * ppu;
+            double d = Math.Abs(candidateX - ax);
+            if (d < bestDist)
+            {
+                bestDist = d;
+                bestAnchorUs = anchorUs;
+                bestX = ax;
+            }
+        }
+
+        TryAnchor(_dragTrimInitialPlayheadUs);
+
+        var cov = vm.GetEffectiveCoverMapping();
+        if (cov.HasValue)
+            TryAnchor(cov.Value.TimelineUs);
+
+        if (vm.IsOriginalCoverAvailable && vm.OriginalCoverFrameIndex >= 0)
+        {
+            var origCov = proj.MapSourceFrameToTimeline(vm.OriginalCoverFrameIndex, vm.GetCachedTimelineFrameStartUs(), vm.TotalDurationUs);
+            if (origCov.HasValue)
+                TryAnchor(origCov.Value.TimelineUs);
+        }
+
+        if (!isAudioTrack)
+        {
+            for (int i = 0; i < proj.AudioClips.Count; i++)
+            {
+                var pa = proj.AudioClips[i];
+                if (pa.Clip.LinkedVideoClipId == _dragClipId)
+                    continue;
+                TryAnchor(pa.TimelineStartUs);
+                TryAnchor(pa.TimelineEndUs);
+            }
+        }
+        else
+        {
+            for (int i = 0; i < proj.VideoClips.Count; i++)
+            {
+                var pv = proj.VideoClips[i];
+                TryAnchor(pv.TimelineStartUs);
+                TryAnchor(pv.TimelineEndUs);
+            }
+        }
+
+        if (bestX.HasValue)
+        {
+            snapGuideX = bestX;
+            return bestAnchorUs - initialEdgeTimelineUs;
+        }
+        return rawDeltaUs;
     }
 
     private double GetViewportX(PointerEventArgs e)
@@ -1728,11 +2444,64 @@ public sealed class EditTimelineCanvas : Control
         }
     }
 
+    private Bitmap? TryGetOrRequestExternalVideoThumb(string? assetPath, long srcUs, long sourceDurationUs)
+    {
+        if (string.IsNullOrWhiteSpace(assetPath) || !File.Exists(assetPath))
+            return null;
+
+        const int bucketCount = 4;
+        long total = Math.Max(1L, sourceDurationUs);
+        int bucket = Math.Clamp((int)((double)Math.Clamp(srcUs, 0L, total) / total * bucketCount), 0, bucketCount - 1);
+        string normPath = assetPath.ToLowerInvariant();
+        var key = (normPath, bucket);
+
+        if (_externalVideoThumbCache.TryGetValue(key, out var cached))
+            return cached;
+
+        if (_externalVideoThumbPending.Add(key))
+        {
+            long sampleUs = (long)Math.Round((bucket + 0.5) / bucketCount * total);
+            string capturedPath = assetPath;
+            _ = System.Threading.Tasks.Task.Run(() =>
+            {
+                ExtractedBgraFrame? frame = null;
+                try
+                {
+                    frame = NativeVideoFrameExtractor.TryExtractFrameBgra32(
+                        capturedPath, sampleUs, -1, maxDimension: 240, exactSeek: false);
+                }
+                catch { }
+
+                Dispatcher.UIThread.Post(() =>
+                {
+                    _externalVideoThumbPending.Remove(key);
+                    if (_externalVideoThumbCache.TryGetValue(key, out var old))
+                        old?.Dispose();
+                    _externalVideoThumbCache[key] = frame?.Bitmap;
+                    InvalidateVisual();
+                });
+            });
+        }
+
+        // 若当前分桶尚未就绪，先回退同视频已缓存的任意一帧避免纯灰闪烁
+        for (int b = 0; b < bucketCount; b++)
+        {
+            if (_externalVideoThumbCache.TryGetValue((normPath, b), out var fallback) && fallback != null)
+                return fallback;
+        }
+        return null;
+    }
+
     private void ClearExternalImageCache()
     {
         foreach (var kv in _externalImageThumbCache)
             kv.Value?.Dispose();
         _externalImageThumbCache.Clear();
+
+        foreach (var kv in _externalVideoThumbCache)
+            kv.Value?.Dispose();
+        _externalVideoThumbCache.Clear();
+        _externalVideoThumbPending.Clear();
     }
 
     private static double SampleSpectrumPeak(IReadOnlyList<float> peaks, double u0, double u1)

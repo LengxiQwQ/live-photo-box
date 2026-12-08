@@ -239,7 +239,7 @@ public sealed class BatchTutorialCoach
         _stepBadgeText = new TextBlock
         {
             FontSize = 11,
-            FontWeight = FontWeight.SemiBold,
+            FontWeight = FontWeight.Normal,
             VerticalAlignment = VerticalAlignment.Center
         };
         _stepBadgeText.Bind(TextBlock.ForegroundProperty, _stepBadgeText.GetResourceObservable("LpbAccentBrush"));
@@ -279,7 +279,7 @@ public sealed class BatchTutorialCoach
         _titleText = new TextBlock
         {
             FontSize = 14,
-            FontWeight = FontWeight.SemiBold,
+            FontWeight = FontWeight.Normal,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 6, 0, 0)
         };
@@ -371,7 +371,7 @@ public sealed class BatchTutorialCoach
         {
             Text = Resolve(_nextKey, "下一步"),
             FontSize = 12,
-            FontWeight = FontWeight.SemiBold,
+            FontWeight = FontWeight.Normal,
             VerticalAlignment = VerticalAlignment.Center
         };
         _nextButtonIcon = new SymbolIcon
@@ -806,7 +806,7 @@ public sealed class BatchTutorialCoach
             var boldRun = new Run
             {
                 Text = para[(start + 2)..end],
-                FontWeight = FontWeight.SemiBold
+                FontWeight = FontWeight.Normal
             };
             boldRun.Bind(TextElement.ForegroundProperty, tb.GetResourceObservable("LpbTextBrush"));
             tb.Inlines?.Add(boldRun);

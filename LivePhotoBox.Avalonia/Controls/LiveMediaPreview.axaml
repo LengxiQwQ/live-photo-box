@@ -51,7 +51,7 @@
         <TextBlock x:Name="LiveBadgeText"
                    Text="LIVE"
                    FontSize="10"
-                   FontWeight="SemiBold"
+                   FontWeight="Normal"
                    Foreground="#FFFFFF"
                    VerticalAlignment="Center" />
       </StackPanel>

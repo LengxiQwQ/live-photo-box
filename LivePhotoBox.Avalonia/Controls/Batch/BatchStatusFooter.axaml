@@ -23,7 +23,7 @@
         <TextBlock x:Name="StatusTextBlock"
                    Grid.Column="0"
                    FontSize="12"
-                   FontWeight="SemiBold"
+                   FontWeight="Normal"
                    Foreground="{DynamicResource LpbTextBrush}"
                    VerticalAlignment="Center"
                    TextTrimming="CharacterEllipsis"
@@ -37,35 +37,35 @@
           <StackPanel x:Name="TotalPanel" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" IsVisible="False">
             <Border Width="7" Height="7" CornerRadius="4" Background="#888888" VerticalAlignment="Center" />
             <TextBlock Text="{loc:Loc MergePage_FooterTotal.Text}" FontSize="11" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-            <TextBlock x:Name="TotalCountText" Classes="lpb-tabular" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+            <TextBlock x:Name="TotalCountText" Classes="lpb-tabular" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
           </StackPanel>
 
           <!-- Success -->
           <StackPanel x:Name="SuccessPanel" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" IsVisible="False">
             <Border Width="7" Height="7" CornerRadius="4" Background="#10B981" VerticalAlignment="Center" />
             <TextBlock Text="{loc:Loc MergePage_FooterSuccess.Text}" FontSize="11" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-            <TextBlock x:Name="SuccessCountText" Classes="lpb-tabular" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+            <TextBlock x:Name="SuccessCountText" Classes="lpb-tabular" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
           </StackPanel>
 
           <!-- Failed -->
           <StackPanel x:Name="FailedPanel" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" IsVisible="False">
             <Border Width="7" Height="7" CornerRadius="4" Background="#EF4444" VerticalAlignment="Center" />
             <TextBlock Text="{loc:Loc MergePage_FooterFailed.Text}" FontSize="11" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-            <TextBlock x:Name="FailedCountText" Classes="lpb-tabular" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+            <TextBlock x:Name="FailedCountText" Classes="lpb-tabular" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
           </StackPanel>
 
           <!-- Pending / Unprocessed -->
           <StackPanel x:Name="UnprocessedPanel" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" IsVisible="False">
             <Border Width="7" Height="7" CornerRadius="4" Background="#F59E0B" VerticalAlignment="Center" />
             <TextBlock Text="{loc:Loc MergePage_FooterUnprocessed.Text}" FontSize="11" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-            <TextBlock x:Name="PendingCountText" Classes="lpb-tabular" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+            <TextBlock x:Name="PendingCountText" Classes="lpb-tabular" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
           </StackPanel>
 
           <!-- Cancelled -->
           <StackPanel x:Name="CancelledPanel" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" IsVisible="False">
             <Border Width="7" Height="7" CornerRadius="4" Background="#6B7280" VerticalAlignment="Center" />
             <TextBlock Text="{loc:Loc MergePage_FooterCancelled.Text}" FontSize="11" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-            <TextBlock x:Name="CancelledCountText" Classes="lpb-tabular" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+            <TextBlock x:Name="CancelledCountText" Classes="lpb-tabular" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
           </StackPanel>
 
           <!-- Problematic items quick filter -->

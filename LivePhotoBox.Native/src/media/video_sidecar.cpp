@@ -3243,6 +3243,8 @@ struct AudioTimelineSpan
     int64_t src_end_us{0};
     int64_t duration_us{0};
     float gain_multiplier{1.0f};
+    const uint8_t* ext_media_data{nullptr};
+    size_t ext_media_size{0U};
 };
 
 struct AudioSpanAssembler
@@ -3316,6 +3318,227 @@ struct AudioSpanAssembler
 
         fifo.reset(av_audio_fifo_alloc(AV_SAMPLE_FMT_FLTP, channels, 1));
         return fifo ? 0 : AVERROR(ENOMEM);
+    }
+
+    int open_encoder_only(AVStream* out, AVFormatContext* mux, int target_sr = 48000, int target_ch = 2)
+    {
+        source = nullptr;
+        destination = out;
+        output = mux;
+
+        const AVCodec* enc = avcodec_find_encoder_by_name("aac");
+        if (!enc) return AVERROR(ENOSYS);
+
+        encoder.reset(avcodec_alloc_context3(enc));
+        if (!encoder) return AVERROR(ENOMEM);
+
+        sample_rate = target_sr > 0 ? target_sr : 48000;
+        channels = std::clamp(target_ch, 1, 2);
+        pcm.assign(static_cast<size_t>(channels), {});
+
+        encoder->sample_rate = sample_rate;
+        encoder->sample_fmt = AV_SAMPLE_FMT_FLTP;
+        encoder->time_base = AVRational{1, sample_rate};
+        encoder->bit_rate = static_cast<int64_t>(128000) * channels;
+        av_channel_layout_default(&encoder->ch_layout, channels);
+        if ((mux->oformat->flags & AVFMT_GLOBALHEADER) != 0)
+            encoder->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+        int r = avcodec_open2(encoder.get(), enc, nullptr);
+        if (r < 0) return r;
+
+        if ((r = avcodec_parameters_from_context(out->codecpar, encoder.get())) < 0)
+            return r;
+        out->codecpar->codec_tag = 0;
+        out->time_base = encoder->time_base;
+
+        fifo.reset(av_audio_fifo_alloc(AV_SAMPLE_FMT_FLTP, channels, 1));
+        return fifo ? 0 : AVERROR(ENOMEM);
+    }
+
+    static bool decode_external_audio_pcm(
+        const uint8_t* data,
+        size_t size,
+        int target_sr,
+        int target_ch,
+        std::vector<std::vector<float>>& out_pcm,
+        int64_t& out_first_pts_us)
+    {
+        out_pcm.assign(static_cast<size_t>(target_ch), {});
+        out_first_pts_us = 0;
+        if (!data || size == 0U || target_sr <= 0 || target_ch <= 0)
+            return false;
+
+        struct MemBuf
+        {
+            const uint8_t* ptr;
+            size_t len;
+            size_t pos;
+        };
+        auto mread = [](void* opaque, uint8_t* buf, int buf_size) -> int {
+            auto* st = static_cast<MemBuf*>(opaque);
+            if (!st || st->pos >= st->len) return AVERROR_EOF;
+            const size_t n = std::min<size_t>(st->len - st->pos, static_cast<size_t>(std::max(0, buf_size)));
+            if (n == 0U) return AVERROR_EOF;
+            std::memcpy(buf, st->ptr + st->pos, n);
+            st->pos += n;
+            return static_cast<int>(n);
+        };
+        auto mseek = [](void* opaque, int64_t offset, int whence) -> int64_t {
+            auto* st = static_cast<MemBuf*>(opaque);
+            if (!st) return AVERROR(EINVAL);
+            if ((whence & AVSEEK_SIZE) != 0) return static_cast<int64_t>(st->len);
+            int64_t next = 0;
+            const int origin = whence & ~AVSEEK_FORCE;
+            if (origin == SEEK_SET) next = offset;
+            else if (origin == SEEK_CUR) next = static_cast<int64_t>(st->pos) + offset;
+            else if (origin == SEEK_END) next = static_cast<int64_t>(st->len) + offset;
+            else return AVERROR(EINVAL);
+            if (next < 0 || static_cast<size_t>(next) > st->len) return AVERROR(EINVAL);
+            st->pos = static_cast<size_t>(next);
+            return next;
+        };
+
+        MemBuf mb{data, size, 0U};
+        uint8_t* io_buf = static_cast<uint8_t*>(av_malloc(65536));
+        if (!io_buf) return false;
+        AVIOContext* avio = avio_alloc_context(io_buf, 65536, 0, &mb, mread, nullptr, mseek);
+        if (!avio) { av_free(io_buf); return false; }
+
+        AVFormatContext* fmt = avformat_alloc_context();
+        if (!fmt) { av_freep(&avio->buffer); avio_context_free(&avio); return false; }
+        fmt->pb = avio;
+        fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
+
+        auto cleanup = [&]() {
+            if (fmt) avformat_close_input(&fmt);
+            if (avio) { av_freep(&avio->buffer); avio_context_free(&avio); }
+        };
+
+        if (avformat_open_input(&fmt, nullptr, nullptr, nullptr) < 0 ||
+            avformat_find_stream_info(fmt, nullptr) < 0)
+        {
+            cleanup();
+            return false;
+        }
+
+        const int a_idx = av_find_best_stream(fmt, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+        if (a_idx < 0) { cleanup(); return false; }
+        AVStream* a_st = fmt->streams[a_idx];
+        const AVCodec* a_dec_codec = avcodec_find_decoder(a_st->codecpar->codec_id);
+        if (!a_dec_codec) { cleanup(); return false; }
+        CodecContext a_dec(avcodec_alloc_context3(a_dec_codec), free_codec);
+        if (!a_dec || avcodec_parameters_to_context(a_dec.get(), a_st->codecpar) < 0 ||
+            avcodec_open2(a_dec.get(), a_dec_codec, nullptr) < 0)
+        {
+            cleanup();
+            return false;
+        }
+
+        const int src_sr = a_dec->sample_rate > 0 ? a_dec->sample_rate : target_sr;
+        std::vector<std::vector<float>> raw_pcm(static_cast<size_t>(target_ch));
+        int64_t first_pts = -1;
+        int64_t fallback_cursor = 0;
+
+        Frame af(av_frame_alloc(), free_frame);
+        Packet ap(av_packet_alloc(), free_packet);
+        auto ingest = [&]() {
+            if (!af || af->nb_samples <= 0 || !af->extended_data) return;
+            const AVSampleFormat sfmt = static_cast<AVSampleFormat>(af->format);
+            const AVSampleFormat packed = av_get_packed_sample_fmt(sfmt);
+            const bool is_planar = av_sample_fmt_is_planar(sfmt) != 0;
+            if (packed != AV_SAMPLE_FMT_FLT && packed != AV_SAMPLE_FMT_S16 && packed != AV_SAMPLE_FMT_S32)
+                return;
+            const int64_t pts = af->pts != AV_NOPTS_VALUE ? af->pts : af->best_effort_timestamp;
+            int64_t pts_us = fallback_cursor * 1000000LL / std::max(1, src_sr);
+            if (pts != AV_NOPTS_VALUE)
+                pts_us = av_rescale_q(pts, a_st->time_base, AVRational{1, 1000000});
+            if (first_pts < 0) first_pts = std::max<int64_t>(0, pts_us);
+            fallback_cursor += af->nb_samples;
+
+            const size_t cur_len = raw_pcm[0].size();
+            if (cur_len >= kMaxBufferedSamples) return;
+            const size_t take = std::min<size_t>(static_cast<size_t>(af->nb_samples), kMaxBufferedSamples - cur_len);
+            const int src_ch_cnt = std::max(1, af->ch_layout.nb_channels);
+            for (int ch = 0; ch < target_ch; ++ch)
+            {
+                const int sc = std::min(ch, src_ch_cnt - 1);
+                const uint8_t* ptr = af->extended_data[is_planar ? sc : 0];
+                if (!ptr) continue;
+                auto& dst = raw_pcm[static_cast<size_t>(ch)];
+                dst.reserve(dst.size() + take);
+                for (size_t i = 0; i < take; ++i)
+                {
+                    const size_t idx = is_planar ? i : i * static_cast<size_t>(src_ch_cnt) + static_cast<size_t>(sc);
+                    float s = 0.0f;
+                    if (packed == AV_SAMPLE_FMT_FLT)
+                        std::memcpy(&s, ptr + idx * sizeof(float), sizeof(float));
+                    else if (packed == AV_SAMPLE_FMT_S16)
+                    {
+                        int16_t v = 0;
+                        std::memcpy(&v, ptr + idx * sizeof(int16_t), sizeof(int16_t));
+                        s = static_cast<float>(v) / 32768.0f;
+                    }
+                    else
+                    {
+                        int32_t v = 0;
+                        std::memcpy(&v, ptr + idx * sizeof(int32_t), sizeof(int32_t));
+                        s = static_cast<float>(static_cast<double>(v) / 2147483648.0);
+                    }
+                    dst.push_back(s);
+                }
+            }
+        };
+
+        while (av_read_frame(fmt, ap.get()) >= 0)
+        {
+            if (ap->stream_index == a_idx && avcodec_send_packet(a_dec.get(), ap.get()) >= 0)
+            {
+                while (avcodec_receive_frame(a_dec.get(), af.get()) >= 0)
+                {
+                    ingest();
+                    av_frame_unref(af.get());
+                }
+            }
+            av_packet_unref(ap.get());
+        }
+        avcodec_send_packet(a_dec.get(), nullptr);
+        while (avcodec_receive_frame(a_dec.get(), af.get()) >= 0)
+        {
+            ingest();
+            av_frame_unref(af.get());
+        }
+        cleanup();
+
+        out_first_pts_us = first_pts >= 0 ? first_pts : 0;
+        const size_t src_len = raw_pcm[0].size();
+        if (src_len == 0U) return false;
+
+        if (src_sr == target_sr)
+        {
+            out_pcm = std::move(raw_pcm);
+            return true;
+        }
+
+        // 线性重采样匹配输出采样率
+        const size_t dst_len = std::min<size_t>(
+            kMaxBufferedSamples,
+            static_cast<size_t>(std::llround(static_cast<double>(src_len) * static_cast<double>(target_sr) / static_cast<double>(src_sr))));
+        const double ratio = static_cast<double>(src_sr) / static_cast<double>(target_sr);
+        for (int ch = 0; ch < target_ch; ++ch)
+        {
+            const auto& svec = raw_pcm[static_cast<size_t>(ch)];
+            auto& dvec = out_pcm[static_cast<size_t>(ch)];
+            dvec.resize(dst_len, 0.0f);
+            for (size_t i = 0; i < dst_len; ++i)
+            {
+                const double pos = static_cast<double>(i) * ratio;
+                const size_t i0 = std::min<size_t>(static_cast<size_t>(pos), src_len - 1U);
+                const size_t i1 = std::min<size_t>(i0 + 1U, src_len - 1U);
+                const float frac = static_cast<float>(pos - static_cast<double>(i0));
+                dvec[i] = svec[i0] * (1.0f - frac) + svec[i1] * frac;
+            }
+        }
+        return true;
     }
 
     int capture_decoded_frame(const AVFrame* frame)
@@ -3458,18 +3681,30 @@ struct AudioSpanAssembler
 
     int finish_spans(const std::vector<AudioTimelineSpan>& spans, uint32_t volume_percent)
     {
-        int r = avcodec_send_packet(decoder.get(), nullptr);
-        if (r == AVERROR(EAGAIN))
+        int r = 0;
+        if (decoder)
         {
-            if ((r = receive_decode()) < 0) return r;
             r = avcodec_send_packet(decoder.get(), nullptr);
+            if (r == AVERROR(EAGAIN))
+            {
+                if ((r = receive_decode()) < 0) return r;
+                r = avcodec_send_packet(decoder.get(), nullptr);
+            }
+            if (r < 0 && r != AVERROR_EOF) return r;
+            if ((r = receive_decode()) < 0) return r;
         }
-        if (r < 0 && r != AVERROR_EOF) return r;
-        if ((r = receive_decode()) < 0) return r;
 
         const float gain = std::clamp(static_cast<float>(volume_percent) / 100.0f, 0.0f, 2.0f);
         const size_t total_pcm = pcm.empty() ? 0U : pcm[0].size();
         const int64_t fade_samples = std::max<int64_t>(1, sample_rate / 100); // 10ms micro fade
+
+        struct CachedExtAudio
+        {
+            std::vector<std::vector<float>> pcm;
+            int64_t first_pts_us{0};
+            bool valid{false};
+        };
+        std::unordered_map<const uint8_t*, CachedExtAudio> ext_audio_cache;
 
         std::vector<std::vector<float>> out_buf(static_cast<size_t>(channels));
         int64_t accum_us = 0;
@@ -3485,7 +3720,34 @@ struct AudioSpanAssembler
             const int64_t span_samples = std::max<int64_t>(0, target_total_samples - emitted_samples);
             if (span_samples == 0) continue;
 
-            if (span.is_silence || total_pcm == 0U)
+            const std::vector<std::vector<float>>* active_pcm = &pcm;
+            size_t active_total = total_pcm;
+            int64_t active_first_pts_us = std::max<int64_t>(0, first_audio_pts_us);
+
+            if (!span.is_silence && span.ext_media_data != nullptr && span.ext_media_size > 0U)
+            {
+                auto it = ext_audio_cache.find(span.ext_media_data);
+                if (it == ext_audio_cache.end())
+                {
+                    CachedExtAudio entry{};
+                    entry.valid = decode_external_audio_pcm(
+                        span.ext_media_data, span.ext_media_size, sample_rate, channels,
+                        entry.pcm, entry.first_pts_us);
+                    it = ext_audio_cache.emplace(span.ext_media_data, std::move(entry)).first;
+                }
+                if (it->second.valid && !it->second.pcm.empty())
+                {
+                    active_pcm = &it->second.pcm;
+                    active_total = it->second.pcm[0].size();
+                    active_first_pts_us = it->second.first_pts_us;
+                }
+                else
+                {
+                    active_total = 0U;
+                }
+            }
+
+            if (span.is_silence || active_total == 0U)
             {
                 for (int ch = 0; ch < channels; ++ch)
                     out_buf[static_cast<size_t>(ch)].insert(out_buf[static_cast<size_t>(ch)].end(),
@@ -3494,7 +3756,7 @@ struct AudioSpanAssembler
                 continue;
             }
 
-            const int64_t rel_start_us = std::max<int64_t>(0, span.src_start_us - std::max<int64_t>(0, first_audio_pts_us));
+            const int64_t rel_start_us = std::max<int64_t>(0, span.src_start_us - active_first_pts_us);
             const int64_t src_start_sample = av_rescale_q(rel_start_us, AVRational{1, 1000000}, AVRational{1, sample_rate});
             const bool fade_in = (si > 0) || (span.src_start_us > 10000);
             const bool fade_out = (si + 1 < spans.size());
@@ -3502,13 +3764,13 @@ struct AudioSpanAssembler
             for (int ch = 0; ch < channels; ++ch)
             {
                 auto& dst = out_buf[static_cast<size_t>(ch)];
-                const auto& src = pcm[static_cast<size_t>(ch)];
+                const auto& src = (*active_pcm)[static_cast<size_t>(ch)];
                 dst.reserve(dst.size() + static_cast<size_t>(span_samples));
 
                 for (int64_t i = 0; i < span_samples; ++i)
                 {
                     const int64_t sidx = src_start_sample + i;
-                    float sample = (sidx >= 0 && static_cast<size_t>(sidx) < total_pcm)
+                    float sample = (sidx >= 0 && static_cast<size_t>(sidx) < active_total)
                         ? src[static_cast<size_t>(sidx)]
                         : 0.0f;
 
@@ -4084,6 +4346,16 @@ int32_t edit_video_common_impl(
                 sp.src_end_us = a_start_us + op_item.duration_us;
                 sp.duration_us = op_item.duration_us;
                 sp.gain_multiplier = is_silent ? 0.0f : (static_cast<float>(clip_vol_pct) / 100.0f);
+                if (!is_silent && op_item.rgb24_pixels != nullptr)
+                {
+                    uint64_t ext_sz = 0U;
+                    std::memcpy(&ext_sz, op_item.rgb24_pixels, sizeof(uint64_t));
+                    if (ext_sz > 0U)
+                    {
+                        sp.ext_media_data = op_item.rgb24_pixels + sizeof(uint64_t);
+                        sp.ext_media_size = static_cast<size_t>(ext_sz);
+                    }
+                }
                 edl_audio_spans.push_back(sp);
                 has_explicit_edl_audio = true;
             }
@@ -4162,6 +4434,25 @@ int32_t edit_video_common_impl(
                 return LPB_VIDEO_SIDECAR_ENCODE_FAILURE;
             }
             audio_edit_transcode = true;
+        }
+    }
+    else if (request->remove_audio == 0U && has_explicit_edl_audio)
+    {
+        const bool has_ext_audio = std::any_of(edl_audio_spans.begin(), edl_audio_spans.end(),
+            [](const AudioTimelineSpan& s) noexcept {
+                return !s.is_silence && s.ext_media_data != nullptr && s.ext_media_size > 0U;
+            });
+        if (has_ext_audio)
+        {
+            output_audio = avformat_new_stream(output.get(), nullptr);
+            if (!output_audio) return LPB_VIDEO_SIDECAR_MUX_FAILURE;
+            op = audio_assembler.open_encoder_only(output_audio, output.get(), 48000, 2);
+            if (op < 0)
+            {
+                result_info->library_error = op;
+                return LPB_VIDEO_SIDECAR_ENCODE_FAILURE;
+            }
+            audio_span_transcode = true;
         }
     }
 
@@ -4588,8 +4879,9 @@ int32_t edit_video_common_impl(
 
     if (has_edl_timeline)
     {
-        // Pass 1: 顺序扫描源容器，提取准确基准视频 PTS（与播放器 ComputeBasePtsInStreamTb 对齐）并收集源音频
+        // Pass 1: 顺序扫描源容器，提取准确基准视频 PTS（与播放器 ComputeBasePtsInStreamTb 对齐）并收集源音频与源帧 PTS 表
         int64_t min_video_pts = (std::numeric_limits<int64_t>::max)();
+        std::vector<int64_t> sorted_source_raw_pts;
         if (input_video->start_time != AV_NOPTS_VALUE)
         {
             const int64_t start_us = av_rescale_q(input_video->start_time, input_video->time_base, us_tb);
@@ -4606,12 +4898,19 @@ int32_t edit_video_common_impl(
                 av_packet_unref(pkt.get());
                 return LPB_VIDEO_SIDECAR_CANCELLED;
             }
-            if (pkt->stream_index == video_index && !has_base_video_pts)
+            if (pkt->stream_index == video_index)
             {
                 const int64_t raw_pts = pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts;
-                if (raw_pts != AV_NOPTS_VALUE && raw_pts < min_video_pts)
+                if (raw_pts != AV_NOPTS_VALUE)
                 {
-                    min_video_pts = raw_pts;
+                    if (!has_base_video_pts && raw_pts < min_video_pts)
+                    {
+                        min_video_pts = raw_pts;
+                    }
+                    if (!replace_map.empty())
+                    {
+                        sorted_source_raw_pts.push_back(raw_pts);
+                    }
                 }
             }
             if (primary_audio_index >= 0 && pkt->stream_index == primary_audio_index &&
@@ -4633,6 +4932,48 @@ int32_t edit_video_common_impl(
             has_base_video_pts = true;
             base_video_pts = min_video_pts;
         }
+        std::vector<int64_t> sorted_source_pts_us;
+        if (!replace_map.empty() && !sorted_source_raw_pts.empty())
+        {
+            std::sort(sorted_source_raw_pts.begin(), sorted_source_raw_pts.end());
+            sorted_source_pts_us.reserve(sorted_source_raw_pts.size());
+            const int64_t base_pts = has_base_video_pts ? base_video_pts : sorted_source_raw_pts.front();
+            for (const int64_t rp : sorted_source_raw_pts)
+            {
+                sorted_source_pts_us.push_back(
+                    std::max<int64_t>(0, av_rescale_q(rp - base_pts, input_video->time_base, us_tb)));
+            }
+        }
+        auto find_replace_op_for_pts_us = [&](int64_t target_pts_us) -> const lpb_video_sidecar_frame_op_v1* {
+            if (replace_map.empty() || sorted_source_pts_us.empty())
+                return nullptr;
+            auto it = std::lower_bound(sorted_source_pts_us.begin(), sorted_source_pts_us.end(), target_pts_us);
+            int32_t best_idx = -1;
+            int64_t best_diff = 2500LL;
+            if (it != sorted_source_pts_us.end())
+            {
+                const int64_t d = std::abs(*it - target_pts_us);
+                if (d <= best_diff)
+                {
+                    best_diff = d;
+                    best_idx = static_cast<int32_t>(it - sorted_source_pts_us.begin());
+                }
+            }
+            if (it != sorted_source_pts_us.begin())
+            {
+                auto prev = std::prev(it);
+                const int64_t d = std::abs(*prev - target_pts_us);
+                if (d <= best_diff)
+                {
+                    best_diff = d;
+                    best_idx = static_cast<int32_t>(prev - sorted_source_pts_us.begin());
+                }
+            }
+            if (best_idx < 0)
+                return nullptr;
+            auto rep_it = replace_map.find(best_idx);
+            return rep_it != replace_map.end() ? rep_it->second : nullptr;
+        };
 
         // Pass 2: 按 EDL 片段顺序解码并拼接视频帧（支持分割、波纹删、拖边裁、换序、定格、外图）
         for (const auto& item : edl_video_items)
@@ -4749,9 +5090,39 @@ int32_t edit_video_common_impl(
                     avcodec_flush_buffers(ext_dec.get());
                 }
 
-                SwsContext* ext_sws = nullptr;
-                int ext_sws_w = 0, ext_sws_h = 0;
-                AVPixelFormat ext_sws_fmt = AV_PIX_FMT_NONE;
+                // 读取外部视频流旋转矩阵，并与用户全局旋转/镜像组合，确保手机竖屏视频转正且等比黑边居中
+                int ext_src_rot_cw = 0;
+                uint32_t ext_src_refl = 0U;
+                extract_stream_orientation(ext_vs, ext_src_rot_cw, ext_src_refl);
+                int ext_eff_rot_cw = 0;
+                uint32_t ext_eff_refl = 0U;
+                compose_video_transform(
+                    ext_src_rot_cw, ext_src_refl,
+                    user_rot_cw, request->flip_horizontal != 0U,
+                    ext_eff_rot_cw, ext_eff_refl);
+                const bool ext_need_xform = (ext_eff_rot_cw != 0 || ext_eff_refl != 0U);
+                const bool ext_swap_wh = (ext_eff_rot_cw == 90 || ext_eff_rot_cw == 270);
+
+                SwsContext* ext_to_work_sws = nullptr;
+                int ext_in_w = 0, ext_in_h = 0;
+                AVPixelFormat ext_in_fmt = AV_PIX_FMT_NONE;
+                SwsContext* ext_fit_sws = nullptr;
+                int ext_fit_src_w = 0, ext_fit_src_h = 0, ext_fit_w = 0, ext_fit_h = 0;
+
+                Frame ext_work(nullptr, free_frame);
+                Frame ext_oriented(nullptr, free_frame);
+                Frame ext_scaled(nullptr, free_frame);
+                Frame ext_canvas(av_frame_alloc(), free_frame);
+                if (!ext_canvas) { close_ext(); return LPB_VIDEO_SIDECAR_INTERNAL_ERROR; }
+                ext_canvas->format = working_fmt;
+                ext_canvas->width = out_w;
+                ext_canvas->height = out_h;
+                if (av_frame_get_buffer(ext_canvas.get(), 32) < 0)
+                {
+                    close_ext();
+                    return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+                }
+
                 Frame ext_frame(av_frame_alloc(), free_frame);
                 Packet ext_pkt(av_packet_alloc(), free_packet);
                 bool ext_has_base_pts = false;
@@ -4792,48 +5163,133 @@ int32_t edit_video_common_impl(
                         return LPB_VIDEO_SIDECAR_OK;
                     }
 
-                    const AVPixelFormat src_fmt = static_cast<AVPixelFormat>(ext_frame->format);
-                    if (!ext_sws || ext_sws_w != ext_frame->width || ext_sws_h != ext_frame->height || ext_sws_fmt != src_fmt)
+                    const AVPixelFormat ext_src_fmt = static_cast<AVPixelFormat>(ext_frame->format);
+                    const int raw_w = std::max(2, ext_frame->width & ~1);
+                    const int raw_h = std::max(2, ext_frame->height & ~1);
+                    if (!ext_to_work_sws || ext_in_w != ext_frame->width || ext_in_h != ext_frame->height || ext_in_fmt != ext_src_fmt)
                     {
-                        if (ext_sws) sws_freeContext(ext_sws);
-                        ext_sws = sws_getContext(
-                            ext_frame->width, ext_frame->height, src_fmt,
-                            out_w, out_h, encoder_context->pix_fmt,
+                        if (ext_to_work_sws) sws_freeContext(ext_to_work_sws);
+                        ext_to_work_sws = sws_getContext(
+                            ext_frame->width, ext_frame->height, ext_src_fmt,
+                            raw_w, raw_h, working_fmt,
                             SWS_BILINEAR, nullptr, nullptr, nullptr);
-                        ext_sws_w = ext_frame->width;
-                        ext_sws_h = ext_frame->height;
-                        ext_sws_fmt = src_fmt;
+                        ext_in_w = ext_frame->width;
+                        ext_in_h = ext_frame->height;
+                        ext_in_fmt = ext_src_fmt;
+                        ext_work.reset(av_frame_alloc());
+                        if (!ext_work) { av_frame_unref(ext_frame.get()); return LPB_VIDEO_SIDECAR_INTERNAL_ERROR; }
+                        ext_work->format = working_fmt;
+                        ext_work->width = raw_w;
+                        ext_work->height = raw_h;
+                        if (av_frame_get_buffer(ext_work.get(), 32) < 0)
+                        {
+                            av_frame_unref(ext_frame.get());
+                            return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+                        }
                     }
-                    if (!ext_sws || av_frame_make_writable(enc_frame.get()) < 0)
+                    if (!ext_to_work_sws || av_frame_make_writable(ext_work.get()) < 0)
                     {
                         av_frame_unref(ext_frame.get());
                         return LPB_VIDEO_SIDECAR_ENCODE_FAILURE;
                     }
-                    if (sws_scale(ext_sws, ext_frame->data, ext_frame->linesize, 0, ext_frame->height,
-                            enc_frame->data, enc_frame->linesize) != out_h)
+                    if (sws_scale(ext_to_work_sws, ext_frame->data, ext_frame->linesize, 0, ext_frame->height,
+                            ext_work->data, ext_work->linesize) != raw_h)
                     {
                         av_frame_unref(ext_frame.get());
                         return LPB_VIDEO_SIDECAR_ENCODE_FAILURE;
                     }
                     av_frame_unref(ext_frame.get());
 
+                    const AVFrame* oriented_ref = ext_work.get();
+                    const int orient_w = ext_swap_wh ? raw_h : raw_w;
+                    const int orient_h = ext_swap_wh ? raw_w : raw_h;
+                    if (ext_need_xform)
+                    {
+                        if (!ext_oriented || ext_oriented->width != orient_w || ext_oriented->height != orient_h)
+                        {
+                            ext_oriented.reset(av_frame_alloc());
+                            if (!ext_oriented) return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+                            ext_oriented->format = working_fmt;
+                            ext_oriented->width = orient_w;
+                            ext_oriented->height = orient_h;
+                            if (av_frame_get_buffer(ext_oriented.get(), 32) < 0)
+                                return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+                        }
+                        if (av_frame_make_writable(ext_oriented.get()) < 0 ||
+                            !rotate_frame(ext_work.get(), ext_oriented.get(), ext_eff_rot_cw, working_depth, ext_eff_refl))
+                        {
+                            return LPB_VIDEO_SIDECAR_ENCODE_FAILURE;
+                        }
+                        oriented_ref = ext_oriented.get();
+                    }
+
+                    // 计算在 out_w × out_h 内的等比居中偶数矩形 (fit_x, fit_y, fit_w, fit_h)
+                    const double scale = std::min(
+                        static_cast<double>(out_w) / static_cast<double>(orient_w),
+                        static_cast<double>(out_h) / static_cast<double>(orient_h));
+                    int fit_w = std::clamp(static_cast<int>(std::lround(static_cast<double>(orient_w) * scale)) & ~1, 2, out_w & ~1);
+                    int fit_h = std::clamp(static_cast<int>(std::lround(static_cast<double>(orient_h) * scale)) & ~1, 2, out_h & ~1);
+                    const int fit_x = ((out_w - fit_w) / 2) & ~1;
+                    const int fit_y = ((out_h - fit_h) / 2) & ~1;
+
+                    if (!ext_fit_sws || ext_fit_src_w != orient_w || ext_fit_src_h != orient_h ||
+                        ext_fit_w != fit_w || ext_fit_h != fit_h)
+                    {
+                        if (ext_fit_sws) sws_freeContext(ext_fit_sws);
+                        ext_fit_sws = sws_getContext(
+                            orient_w, orient_h, working_fmt,
+                            fit_w, fit_h, working_fmt,
+                            SWS_BICUBIC, nullptr, nullptr, nullptr);
+                        ext_fit_src_w = orient_w;
+                        ext_fit_src_h = orient_h;
+                        ext_fit_w = fit_w;
+                        ext_fit_h = fit_h;
+                        ext_scaled.reset(av_frame_alloc());
+                        if (!ext_scaled) return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+                        ext_scaled->format = working_fmt;
+                        ext_scaled->width = fit_w;
+                        ext_scaled->height = fit_h;
+                        if (av_frame_get_buffer(ext_scaled.get(), 32) < 0)
+                            return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+                    }
+                    if (!ext_fit_sws || av_frame_make_writable(ext_scaled.get()) < 0 ||
+                        av_frame_make_writable(ext_canvas.get()) < 0)
+                    {
+                        return LPB_VIDEO_SIDECAR_ENCODE_FAILURE;
+                    }
+                    if (sws_scale(ext_fit_sws, oriented_ref->data, oriented_ref->linesize, 0, orient_h,
+                            ext_scaled->data, ext_scaled->linesize) != fit_h)
+                    {
+                        return LPB_VIDEO_SIDECAR_ENCODE_FAILURE;
+                    }
+
+                    clear_planar_yuv_black(ext_canvas.get(), working_fmt, encoder_context->color_range);
+                    const size_t px_bytes = (working_fmt == AV_PIX_FMT_YUV420P10LE) ? 2U : 1U;
+                    for (int row = 0; row < fit_h; ++row)
+                    {
+                        std::memcpy(
+                            ext_canvas->data[0] + static_cast<size_t>(fit_y + row) * static_cast<size_t>(ext_canvas->linesize[0]) + static_cast<size_t>(fit_x) * px_bytes,
+                            ext_scaled->data[0] + static_cast<size_t>(row) * static_cast<size_t>(ext_scaled->linesize[0]),
+                            static_cast<size_t>(fit_w) * px_bytes);
+                    }
+                    const int c_fit_h = fit_h / 2;
+                    const int c_fit_w = fit_w / 2;
+                    const int c_ox = fit_x / 2;
+                    const int c_oy = fit_y / 2;
+                    for (int p = 1; p <= 2; ++p)
+                    {
+                        for (int row = 0; row < c_fit_h; ++row)
+                        {
+                            std::memcpy(
+                                ext_canvas->data[p] + static_cast<size_t>(c_oy + row) * static_cast<size_t>(ext_canvas->linesize[p]) + static_cast<size_t>(c_ox) * px_bytes,
+                                ext_scaled->data[p] + static_cast<size_t>(row) * static_cast<size_t>(ext_scaled->linesize[p]),
+                                static_cast<size_t>(c_fit_w) * px_bytes);
+                        }
+                    }
+
                     const int64_t clipped_dur = std::max<int64_t>(1, std::min(dur_us, ext_seg_end_us - pts_us));
-                    int64_t pts_tb = av_rescale_q(std::max<int64_t>(0, out_cursor_us), us_tb, encoder_context->time_base);
-                    if (pts_tb < next_min_pts) pts_tb = next_min_pts;
-                    int64_t dur_tb = std::max<int64_t>(1, av_rescale_q(clipped_dur, us_tb, encoder_context->time_base));
-                    next_min_pts = pts_tb + dur_tb;
-
-                    enc_frame->pts = pts_tb;
-                    enc_frame->duration = dur_tb;
-                    enc_frame->pict_type = AV_PICTURE_TYPE_NONE;
-                    enc_frame->flags &= ~AV_FRAME_FLAG_KEY;
-
-                    const int enc_res = encode_frame(
-                        encoder_context.get(), output.get(), output_video, enc_frame.get(), encoded_video_packets, empty_sei);
-                    if (enc_res < 0) return LPB_VIDEO_SIDECAR_ENCODE_FAILURE;
-                    ++emitted_video_frames;
-                    out_duration_us = std::max(out_duration_us, out_cursor_us + clipped_dur);
-                    out_cursor_us += clipped_dur;
+                    const int32_t st = emit_packed_frame(ext_canvas.get(), out_cursor_us, clipped_dur);
+                    if (st != LPB_VIDEO_SIDECAR_OK) return st;
                     ext_emitted_dur_us += clipped_dur;
                     return LPB_VIDEO_SIDECAR_OK;
                 };
@@ -4863,7 +5319,8 @@ int32_t edit_video_common_impl(
                     }
                 }
 
-                if (ext_sws) sws_freeContext(ext_sws);
+                if (ext_to_work_sws) sws_freeContext(ext_to_work_sws);
+                if (ext_fit_sws) sws_freeContext(ext_fit_sws);
                 close_ext();
                 if (ext_err != LPB_VIDEO_SIDECAR_OK) return ext_err;
                 if (!has_explicit_edl_audio && ext_emitted_dur_us > 0)
@@ -4873,6 +5330,27 @@ int32_t edit_video_common_impl(
 
             if (item.kind == LPB_VIDEO_FRAME_OP_TIMELINE_FREEZE_CLIP)
             {
+                auto rep_freeze_it = replace_map.find(item.frame_index);
+                if (rep_freeze_it != replace_map.end() && rep_freeze_it->second != nullptr)
+                {
+                    const int steps = static_cast<int>(std::clamp<int64_t>((item.duration_us + 99999LL) / 100000LL, 1, 300));
+                    const int64_t base_slice = item.duration_us / steps;
+                    int64_t rem = item.duration_us % steps;
+                    const AVFrame* packed_ref = nullptr;
+                    for (int s = 0; s < steps; ++s)
+                    {
+                        const int64_t slice_us = base_slice + (rem > 0 ? 1 : 0);
+                        if (rem > 0) --rem;
+                        int32_t st = (s == 0 || packed_ref == nullptr)
+                            ? emit_rgb_replaced(*rep_freeze_it->second, out_cursor_us, slice_us, &packed_ref)
+                            : emit_packed_frame(packed_ref, out_cursor_us, slice_us);
+                        if (st != LPB_VIDEO_SIDECAR_OK) return st;
+                    }
+                    if (!has_explicit_edl_audio)
+                        push_silence_audio_span(item.duration_us);
+                    continue;
+                }
+
                 av_seek_frame(input.get(), video_index, has_base_video_pts ? base_video_pts : 0, AVSEEK_FLAG_BACKWARD);
                 avcodec_flush_buffers(decoder_context.get());
                 int32_t cur_idx = 0;
@@ -4970,7 +5448,10 @@ int32_t edit_video_common_impl(
 
                     const int64_t max_rem_us = std::max<int64_t>(1, seg_end_us - clamped_in_pts);
                     const int64_t clipped_dur = std::max<int64_t>(1, std::min(true_dur_us, max_rem_us));
-                    const int32_t st = encode_single_avframe(pending_edl_frame.get(), frame_out_pts_us, clipped_dur);
+                    const lpb_video_sidecar_frame_op_v1* rep_op = find_replace_op_for_pts_us(pending_pts_us);
+                    const int32_t st = rep_op != nullptr
+                        ? emit_rgb_replaced(*rep_op, frame_out_pts_us, clipped_dur, nullptr)
+                        : encode_single_avframe(pending_edl_frame.get(), frame_out_pts_us, clipped_dur);
                     pending_edl_frame.reset();
                     if (st != LPB_VIDEO_SIDECAR_OK)
                         return st;

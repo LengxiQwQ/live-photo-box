@@ -10,6 +10,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using FluentAvalonia.UI.Controls;
+using LivePhotoBox.Avalonia.Media;
 using LivePhotoBox.Avalonia.Models;
 using LivePhotoBox.Helpers;
 using LivePhotoBox.Interop;
@@ -52,7 +53,8 @@ public sealed class AvaloniaEditExportService : IDisposable
         string? playableVideoPath,
         IEditExportProgressNotifier progress,
         string? explicitTargetPath = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        TimelinePositionMapping? positionMapping = null)
     {
         if (doc == null)
         {
@@ -106,8 +108,39 @@ public sealed class AvaloniaEditExportService : IDisposable
                 ? ImageContainer.Heic
                 : ImageContainer.Jpeg;
 
+            // Case 0: External image or external video clip at playhead
+            if (positionMapping is { Clip.Kind: TimelineClipKind.ExternalImage } extImgMap &&
+                !string.IsNullOrWhiteSpace(extImgMap.Clip.AssetPath) && File.Exists(extImgMap.Clip.AssetPath))
+            {
+                await ExportStaticImageWithDraftTransformsAsync(extImgMap.Clip.AssetPath, targetPath, doc, draft, cancellationToken);
+            }
+            else if (positionMapping is { Clip.Kind: TimelineClipKind.ExternalVideo } extVidMap &&
+                     !string.IsNullOrWhiteSpace(extVidMap.Clip.AssetPath) && File.Exists(extVidMap.Clip.AssetPath))
+            {
+                string? metadataSource = !isVideoDoc && File.Exists(primaryPath!) ? primaryPath : null;
+                using var workspace = MediaWorkspace.TryCreate(cancellationToken).Workspace
+                    ?? throw new IOException("Cannot create temporary export workspace.");
+                string stagedPath = workspace.AllocateFilePath("native-ext-frame", targetExt);
+
+                var attempt = await NativeMediaService.TryExtractVideoFrameAsync(
+                    extVidMap.Clip.AssetPath,
+                    stagedPath,
+                    targetContainer,
+                    targetPtsUs: Math.Max(0L, extVidMap.SourceUs),
+                    targetFrameIndex: -1,
+                    metadataSourceImagePath: metadataSource,
+                    maxDimension: 0,
+                    quality: 95,
+                    token: cancellationToken).ConfigureAwait(false);
+
+                if (!attempt.Succeeded)
+                    throw attempt.Failure ?? new InvalidOperationException(attempt.Diagnostic ?? "External video frame extraction failed.");
+
+                string publishSource = await ApplyDraftImageEditsIfNeededAsync(stagedPath, targetExt, doc, draft, workspace, cancellationToken).ConfigureAwait(false);
+                await PublishCopySafeAsync(publishSource, targetPath, MediaArtifactKind.PrimaryImage, overwrite: true, cancellationToken);
+            }
             // Case 1: Externally edited frame override
-            if (frame != null &&
+            else if (frame != null &&
                 draft.ExternallyEditedFrames.TryGetValue(frame.FrameIndex, out string? extFramePath) &&
                 !string.IsNullOrWhiteSpace(extFramePath) && File.Exists(extFramePath))
             {
@@ -226,9 +259,18 @@ public sealed class AvaloniaEditExportService : IDisposable
             scope = opts.Scope;
         }
 
-        IReadOnlyList<AvaloniaTimelineFrame> targetFrames = FilterFramesByExportScope(frames, draft, scope, selectedFrameIndices);
-        if (targetFrames.Count == 0)
-            targetFrames = frames;
+        List<BatchFrameExportItem> exportItems = BuildBatchExportItems(
+            doc, frames, draft, scope, selectedFrameIndices, baseName, formatExt);
+        if (exportItems.Count == 0)
+        {
+            exportItems = frames.Select(f => new BatchFrameExportItem(
+                Kind: BatchFrameExportItemKind.SourceVideoFrame,
+                FileName: f.IsStillPhoto ? $"{baseName}{formatExt}" : $"{baseName}_frame_{f.FrameIndex + 1:D3}{formatExt}",
+                SourceFrame: f,
+                AssetPath: null,
+                TargetPtsUs: f.TimestampUs,
+                TargetFrameIndex: f.FrameIndex)).ToList();
+        }
 
         Directory.CreateDirectory(exportDir);
 
@@ -236,7 +278,7 @@ public sealed class AvaloniaEditExportService : IDisposable
         _activeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         CancellationToken token = _activeCts.Token;
 
-        progress.NotifyBegin($"0/{targetFrames.Count}", ResourceService.GetString("EditPage_ExportAllFramesInProgress"));
+        progress.NotifyBegin($"0/{exportItems.Count}", ResourceService.GetString("EditPage_ExportAllFramesInProgress"));
 
         try
         {
@@ -255,41 +297,67 @@ public sealed class AvaloniaEditExportService : IDisposable
                 ?? throw new IOException("Cannot create temporary export workspace.");
 
             using var semaphore = new SemaphoreSlim(Math.Clamp(Environment.ProcessorCount / 2, 2, 4));
-            var tasks = targetFrames.Select(async frame =>
+            var tasks = exportItems.Select(async (item, seqIdx) =>
             {
                 await semaphore.WaitAsync(token).ConfigureAwait(false);
                 try
                 {
                     token.ThrowIfCancellationRequested();
-                    string fileName = frame.IsStillPhoto
-                        ? $"{baseName}{formatExt}"
-                        : $"{baseName}_frame_{frame.FrameIndex + 1:D3}{formatExt}";
-                    string finalPath = PathHelper.FindAvailableFilePath(exportDir, fileName);
+                    string finalPath = PathHelper.FindAvailableFilePath(exportDir, item.FileName);
 
-                    if (draft.ExternallyEditedFrames.TryGetValue(frame.FrameIndex, out string? editedPath) &&
-                        !string.IsNullOrWhiteSpace(editedPath) && File.Exists(editedPath))
+                    if (item.Kind == BatchFrameExportItemKind.StaticImage &&
+                        !string.IsNullOrWhiteSpace(item.AssetPath) && File.Exists(item.AssetPath))
                     {
-                        await ExportStaticImageWithDraftTransformsAsync(editedPath, finalPath, doc, draft, token).ConfigureAwait(false);
+                        await ExportStaticImageWithDraftTransformsAsync(item.AssetPath, finalPath, doc, draft, token).ConfigureAwait(false);
                     }
-                    else
+                    else if (item.Kind == BatchFrameExportItemKind.ExternalVideoFrame &&
+                             !string.IsNullOrWhiteSpace(item.AssetPath) && File.Exists(item.AssetPath))
                     {
-                        string staged = workspace.AllocateFilePath($"f{frame.FrameIndex}", formatExt);
+                        string staged = workspace.AllocateFilePath($"extf{seqIdx}", formatExt);
                         var attempt = await NativeMediaService.TryExtractVideoFrameAsync(
-                            playableVideoPath,
+                            item.AssetPath,
                             staged,
                             container,
-                            targetPtsUs: frame.TimestampUs,
-                            targetFrameIndex: frame.FrameIndex,
+                            targetPtsUs: item.TargetPtsUs,
+                            targetFrameIndex: item.TargetFrameIndex,
                             metadataSourceImagePath: metadataSource,
                             maxDimension: 0,
                             quality: 90,
                             token: token).ConfigureAwait(false);
 
                         if (!attempt.Succeeded)
-                            throw attempt.Failure ?? new InvalidOperationException(attempt.Diagnostic ?? "Frame extract failed.");
+                            throw attempt.Failure ?? new InvalidOperationException(attempt.Diagnostic ?? "External frame extract failed.");
 
                         string publishSource = await ApplyDraftImageEditsIfNeededAsync(staged, formatExt, doc, draft, workspace, token).ConfigureAwait(false);
                         await PublishCopySafeAsync(publishSource, finalPath, MediaArtifactKind.PrimaryImage, overwrite: false, token).ConfigureAwait(false);
+                    }
+                    else if (item.SourceFrame is { } frame)
+                    {
+                        if (draft.ExternallyEditedFrames.TryGetValue(frame.FrameIndex, out string? editedPath) &&
+                            !string.IsNullOrWhiteSpace(editedPath) && File.Exists(editedPath))
+                        {
+                            await ExportStaticImageWithDraftTransformsAsync(editedPath, finalPath, doc, draft, token).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            string staged = workspace.AllocateFilePath($"f{seqIdx}_{frame.FrameIndex}", formatExt);
+                            var attempt = await NativeMediaService.TryExtractVideoFrameAsync(
+                                playableVideoPath,
+                                staged,
+                                container,
+                                targetPtsUs: frame.TimestampUs,
+                                targetFrameIndex: frame.FrameIndex,
+                                metadataSourceImagePath: metadataSource,
+                                maxDimension: 0,
+                                quality: 90,
+                                token: token).ConfigureAwait(false);
+
+                            if (!attempt.Succeeded)
+                                throw attempt.Failure ?? new InvalidOperationException(attempt.Diagnostic ?? "Frame extract failed.");
+
+                            string publishSource = await ApplyDraftImageEditsIfNeededAsync(staged, formatExt, doc, draft, workspace, token).ConfigureAwait(false);
+                            await PublishCopySafeAsync(publishSource, finalPath, MediaArtifactKind.PrimaryImage, overwrite: false, token).ConfigureAwait(false);
+                        }
                     }
 
                     Interlocked.Increment(ref succeeded);
@@ -305,18 +373,18 @@ public sealed class AvaloniaEditExportService : IDisposable
                 finally
                 {
                     int done = Interlocked.Increment(ref completed);
-                    progress.NotifyProgress(done, targetFrames.Count);
+                    progress.NotifyProgress(done, exportItems.Count);
                     semaphore.Release();
                 }
             }).ToArray();
 
             await Task.WhenAll(tasks).ConfigureAwait(false);
 
-            if (succeeded < targetFrames.Count)
+            if (succeeded < exportItems.Count)
             {
                 progress.NotifyFailure(
                     ResourceService.GetString("EditPage_ExportAllFramesFailed"),
-                    firstError ?? $"Exported {succeeded}/{targetFrames.Count} frames.",
+                    firstError ?? $"Exported {succeeded}/{exportItems.Count} frames.",
                     exportDir);
             }
             else
@@ -564,6 +632,178 @@ public sealed class AvaloniaEditExportService : IDisposable
         return editedPath;
     }
 
+    private enum BatchFrameExportItemKind
+    {
+        SourceVideoFrame,
+        StaticImage,
+        ExternalVideoFrame
+    }
+
+    private sealed record BatchFrameExportItem(
+        BatchFrameExportItemKind Kind,
+        string FileName,
+        AvaloniaTimelineFrame? SourceFrame,
+        string? AssetPath,
+        long TargetPtsUs,
+        int TargetFrameIndex);
+
+    private static List<BatchFrameExportItem> BuildBatchExportItems(
+        EditDocument doc,
+        IReadOnlyList<AvaloniaTimelineFrame> allFrames,
+        EditDraftState draft,
+        BatchExportFrameScope scope,
+        IReadOnlySet<int>? selectedFrameIndices,
+        string baseName,
+        string formatExt)
+    {
+        if (scope == BatchExportFrameScope.ActiveEditedFrames &&
+            draft.HasModifiedTimelineClips(doc) &&
+            draft.VideoClips.Count > 0)
+        {
+            var proj = TimelineProjection.Build(draft.VideoClips, draft.AudioClips);
+            var items = new List<BatchFrameExportItem>();
+            int seq = 0;
+            foreach (var pc in proj.VideoClips)
+            {
+                var vc = pc.Clip;
+                switch (vc.Kind)
+                {
+                    case TimelineClipKind.VideoSource:
+                    {
+                        var matched = allFrames
+                            .Where(f => f.TimestampUs >= vc.SourceStartUs && f.TimestampUs < vc.SourceEndUs)
+                            .ToList();
+                        if (matched.Count == 0 && allFrames.Count > 0)
+                        {
+                            var nearest = allFrames.OrderBy(f => Math.Abs(f.TimestampUs - vc.SourceStartUs)).First();
+                            matched.Add(nearest);
+                        }
+                        foreach (var f in matched)
+                        {
+                            seq++;
+                            items.Add(new BatchFrameExportItem(
+                                BatchFrameExportItemKind.SourceVideoFrame,
+                                $"{baseName}_frame_{seq:D3}{formatExt}",
+                                f,
+                                null,
+                                f.TimestampUs,
+                                f.FrameIndex));
+                        }
+                        break;
+                    }
+                    case TimelineClipKind.FreezeFrame:
+                    {
+                        if (allFrames.Count > 0)
+                        {
+                            int idx = Math.Clamp(vc.FreezeSourceFrameIndex, 0, allFrames.Count - 1);
+                            var f = allFrames[idx];
+                            seq++;
+                            items.Add(new BatchFrameExportItem(
+                                BatchFrameExportItemKind.SourceVideoFrame,
+                                $"{baseName}_frame_{seq:D3}{formatExt}",
+                                f,
+                                null,
+                                f.TimestampUs,
+                                f.FrameIndex));
+                        }
+                        break;
+                    }
+                    case TimelineClipKind.ExternalImage:
+                    {
+                        if (!string.IsNullOrWhiteSpace(vc.AssetPath) && File.Exists(vc.AssetPath))
+                        {
+                            seq++;
+                            items.Add(new BatchFrameExportItem(
+                                BatchFrameExportItemKind.StaticImage,
+                                $"{baseName}_frame_{seq:D3}{formatExt}",
+                                null,
+                                vc.AssetPath,
+                                0L,
+                                -1));
+                        }
+                        break;
+                    }
+                    case TimelineClipKind.ExternalVideo:
+                    {
+                        if (!string.IsNullOrWhiteSpace(vc.AssetPath) && File.Exists(vc.AssetPath))
+                        {
+                            long stepUs = 33_333L;
+                            long[]? extPts = null;
+                            try
+                            {
+                                using var extSession = NativeVideoFrameSession.TryOpen(vc.AssetPath);
+                                if (extSession != null)
+                                {
+                                    if (extSession.Probe.Fps > 1.0)
+                                        stepUs = Math.Max(16_667L, (long)Math.Round(1_000_000.0 / extSession.Probe.Fps));
+                                    if (extSession.Probe.FramePtsUs is { Length: > 0 })
+                                        extPts = extSession.Probe.FramePtsUs;
+                                }
+                            }
+                            catch { }
+
+                            if (extPts != null)
+                            {
+                                bool anyAdded = false;
+                                for (int i = 0; i < extPts.Length; i++)
+                                {
+                                    if (extPts[i] >= vc.SourceStartUs && extPts[i] < vc.SourceEndUs)
+                                    {
+                                        seq++;
+                                        anyAdded = true;
+                                        items.Add(new BatchFrameExportItem(
+                                            BatchFrameExportItemKind.ExternalVideoFrame,
+                                            $"{baseName}_frame_{seq:D3}{formatExt}",
+                                            null,
+                                            vc.AssetPath,
+                                            extPts[i],
+                                            i));
+                                    }
+                                }
+                                if (!anyAdded)
+                                {
+                                    seq++;
+                                    items.Add(new BatchFrameExportItem(
+                                        BatchFrameExportItemKind.ExternalVideoFrame,
+                                        $"{baseName}_frame_{seq:D3}{formatExt}",
+                                        null,
+                                        vc.AssetPath,
+                                        vc.SourceStartUs,
+                                        -1));
+                                }
+                            }
+                            else
+                            {
+                                for (long t = vc.SourceStartUs; t < vc.SourceEndUs; t += stepUs)
+                                {
+                                    seq++;
+                                    items.Add(new BatchFrameExportItem(
+                                        BatchFrameExportItemKind.ExternalVideoFrame,
+                                        $"{baseName}_frame_{seq:D3}{formatExt}",
+                                        null,
+                                        vc.AssetPath,
+                                        t,
+                                        -1));
+                                }
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+            return items;
+        }
+
+        IReadOnlyList<AvaloniaTimelineFrame> targetFrames = FilterFramesByExportScope(allFrames, draft, scope, selectedFrameIndices);
+        return targetFrames.Select(f => new BatchFrameExportItem(
+            BatchFrameExportItemKind.SourceVideoFrame,
+            f.IsStillPhoto ? $"{baseName}{formatExt}" : $"{baseName}_frame_{f.FrameIndex + 1:D3}{formatExt}",
+            f,
+            null,
+            f.TimestampUs,
+            f.FrameIndex)).ToList();
+    }
+
     private static IReadOnlyList<AvaloniaTimelineFrame> FilterFramesByExportScope(
         IReadOnlyList<AvaloniaTimelineFrame> allFrames,
         EditDraftState draft,
@@ -722,13 +962,13 @@ public sealed class AvaloniaEditExportService : IDisposable
                     FontSize = 13,
                     TextWrapping = TextWrapping.Wrap
                 },
-                new TextBlock { Text = ResourceService.GetString("EditPage_ExportDialog_FolderPathLabel"), FontSize = 12, FontWeight = FontWeight.SemiBold },
+                new TextBlock { Text = ResourceService.GetString("EditPage_ExportDialog_FolderPathLabel"), FontSize = 12, FontWeight = FontWeight.Normal },
                 pathRow,
-                new TextBlock { Text = ResourceService.GetString("EditPage_ExportDialog_FolderNameLabel"), FontSize = 12, FontWeight = FontWeight.SemiBold },
+                new TextBlock { Text = ResourceService.GetString("EditPage_ExportDialog_FolderNameLabel"), FontSize = 12, FontWeight = FontWeight.Normal },
                 folderNameBox,
-                new TextBlock { Text = isZh ? "导出范围" : "Export Scope", FontSize = 12, FontWeight = FontWeight.SemiBold },
+                new TextBlock { Text = isZh ? "导出范围" : "Export Scope", FontSize = 12, FontWeight = FontWeight.Normal },
                 scopeCombo,
-                new TextBlock { Text = ResourceService.GetString("EditPage_ExportDialog_FormatLabel"), FontSize = 12, FontWeight = FontWeight.SemiBold },
+                new TextBlock { Text = ResourceService.GetString("EditPage_ExportDialog_FormatLabel"), FontSize = 12, FontWeight = FontWeight.Normal },
                 formatCombo
             }
         };

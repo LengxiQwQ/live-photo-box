@@ -62,11 +62,59 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [Console]::OutputEncoding = $utf8NoBom
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+
+if ($PSBoundParameters.Count -eq 0) {
+    Write-Host ''
+    Write-Host '=== Live Photo Box: 一键导出所有变体 (交互模式) ===' -ForegroundColor Cyan
+    Write-Host '请选择导出方式:'
+    Write-Host '  [1] 按目标设备分文件夹 (TargetDevice - 推荐，适合直接导入各手机相册)'
+    Write-Host '  [2] 按目标设备分文件夹 + 跳过同设备 (TargetDevice + ExcludeSameDevice)'
+    Write-Host '  [3] 全部平铺在一个文件夹 (Flat)'
+    Write-Host '  [4] 按原样本分文件夹 (Source)'
+    Write-Host '  [Q] 退出'
+    Write-Host ''
+
+    while ($true) {
+        $choice = (Read-Host '请输入选项 (1/2/3/4/Q)').Trim()
+        switch ($choice.ToUpperInvariant()) {
+            '1' {
+                $GroupBy = 'TargetDevice'
+                $ExcludeSameDevice = $false
+                break
+            }
+            '2' {
+                $GroupBy = 'TargetDevice'
+                $ExcludeSameDevice = $true
+                break
+            }
+            '3' {
+                $GroupBy = 'Flat'
+                $ExcludeSameDevice = $false
+                break
+            }
+            '4' {
+                $GroupBy = 'Source'
+                $ExcludeSameDevice = $false
+                break
+            }
+            'Q' {
+                Write-Host '已取消导出。'
+                return
+            }
+            default {
+                Write-Host '无效选项，请输入 1、2、3、4 或 Q。' -ForegroundColor Yellow
+                continue
+            }
+        }
+        break
+    }
+}
+
 if ([string]::IsNullOrWhiteSpace($InputDir)) {
     $InputDir = Join-Path $repoRoot 'designs\各个机型测试'
 }
 if ([string]::IsNullOrWhiteSpace($OutputDir)) {
-    $OutputDir = Join-Path $repoRoot '.ai-tmp\workspace\split-merge\all-variants-matrix'
+    $OutputDir = Join-Path $repoRoot 'output-all-variants'
 }
 if ([string]::IsNullOrWhiteSpace($CacheDir)) {
     $CacheDir = Join-Path $repoRoot '.ai-tmp\cache\samples\all-variants-matrix'

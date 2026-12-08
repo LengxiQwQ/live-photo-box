@@ -248,11 +248,30 @@ public sealed partial class EditViewModel
     public bool IsDraftClean => !IsDraftDirty;
     public bool CanSaveCopy => HasEffectiveLivePhoto && !IsExportInProgress;
 
-    public bool CanMarkSelectedFrameAsCover =>
-        HasDocument && HasEffectiveMotionVideo && !IsMultiFrameSelection && SelectedTimelineFrame != null &&
-        (!SelectedTimelineFrame.IsStillPhoto ||
-         !string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath) ||
-         (IsSelectedFileVideo && !CurrentDraft.SelectedCoverFrameIndex.HasValue && !CurrentDraft.SelectedCoverTimestampUs.HasValue));
+    public bool CanMarkSelectedFrameAsCover
+    {
+        get
+        {
+            if (!HasDocument || !HasEffectiveMotionVideo || IsMultiFrameSelection || IsExportInProgress)
+                return false;
+
+            if (!HasExplicitFrameSelection)
+            {
+                var mapped = CurrentTimelineProjection.MapTimelineToSource(
+                    _playheadEffectiveUs, GetCachedTimelineFrameStartUs(), TotalDurationUs);
+                if (mapped.HasValue && mapped.Value.Clip.Kind is TimelineClipKind.ExternalImage or TimelineClipKind.ExternalVideo)
+                    return true;
+            }
+
+            var targetFrame = PrimarySelectedTimelineFrame ?? PlayheadTimelineFrame ?? SelectedTimelineFrame;
+            if (targetFrame == null)
+                return false;
+
+            return !targetFrame.IsStillPhoto ||
+                   !string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath) ||
+                   (IsSelectedFileVideo && !CurrentDraft.SelectedCoverFrameIndex.HasValue && !CurrentDraft.SelectedCoverTimestampUs.HasValue);
+        }
+    }
 
     public string HeaderDraftBadgeText =>
         IsDraftDirty ? ResourceService.Format("EditPage_DraftPendingCount", DraftEvaluation.ChangeKinds.Count) : string.Empty;
@@ -742,17 +761,74 @@ public sealed partial class EditViewModel
     [RelayCommand]
     public void MarkSelectedFrameAsCover(AvaloniaTimelineFrame? targetOverride = null)
     {
-        var frame = targetOverride ?? PlayheadTimelineFrame ?? SelectedTimelineFrame;
-        if (frame == null || !HasDocument) return;
+        if (!HasDocument) return;
 
         var mapped = CurrentTimelineProjection.MapTimelineToSource(
             _playheadEffectiveUs, GetCachedTimelineFrameStartUs(), TotalDurationUs);
+
+        if (targetOverride == null && mapped.HasValue)
+        {
+            if (mapped.Value.Clip.Kind == TimelineClipKind.ExternalImage &&
+                !string.IsNullOrWhiteSpace(mapped.Value.Clip.AssetPath) &&
+                File.Exists(mapped.Value.Clip.AssetPath))
+            {
+                StopExternalCoverEdit();
+                _historyStack.Commit(CurrentDraft.WithReplacedCover(mapped.Value.Clip.AssetPath, externallyEdited: false));
+                RequestCanvasPreview(new CanvasPreviewRequest(CanvasPreviewKind.StaticImagePath, mapped.Value.Clip.AssetPath, ResetTransform: false));
+                return;
+            }
+
+            if (mapped.Value.Clip.Kind == TimelineClipKind.ExternalVideo &&
+                !string.IsNullOrWhiteSpace(mapped.Value.Clip.AssetPath) &&
+                File.Exists(mapped.Value.Clip.AssetPath))
+            {
+                _ = MarkExternalVideoFrameAsCoverAsync(mapped.Value.Clip.AssetPath, mapped.Value.SourceUs);
+                return;
+            }
+        }
+
+        var frame = targetOverride ?? PlayheadTimelineFrame ?? SelectedTimelineFrame;
+        if (frame == null) return;
+
         Guid? clipId = mapped?.Clip.ClipId;
 
         if (frame.IsSourceStillFrame && !IsSelectedFileVideo)
             _historyStack.Commit(CurrentDraft.WithOriginalCover());
         else
             _historyStack.Commit(CurrentDraft.WithCoverFrame(Math.Max(0, frame.FrameIndex), Math.Max(0L, frame.TimestampUs), clipId));
+    }
+
+    private async Task MarkExternalVideoFrameAsCoverAsync(string externalVideoPath, long sourceUs)
+    {
+        try
+        {
+            string cacheDir = Path.Combine(Path.GetTempPath(), "LivePhotoBox", "edit-ext-cover-cache");
+            Directory.CreateDirectory(cacheDir);
+            string coverPath = Path.Combine(cacheDir, $"ext_cover_{Guid.NewGuid():N}.jpg");
+            var attempt = await NativeMediaService.TryExtractVideoFrameAsync(
+                externalVideoPath,
+                coverPath,
+                ImageContainer.Jpeg,
+                targetPtsUs: Math.Max(0L, sourceUs),
+                targetFrameIndex: -1,
+                metadataSourceImagePath: null,
+                maxDimension: 0,
+                quality: 95).ConfigureAwait(false);
+            if (!attempt.Succeeded || !File.Exists(coverPath))
+                return;
+
+            RunOnUi(() =>
+            {
+                if (!HasDocument) return;
+                StopExternalCoverEdit();
+                _historyStack.Commit(CurrentDraft.WithReplacedCover(coverPath, externallyEdited: false));
+                RequestCanvasPreview(new CanvasPreviewRequest(CanvasPreviewKind.StaticImagePath, coverPath, ResetTransform: false));
+            });
+        }
+        catch (Exception ex)
+        {
+            LogService.Warn($"MarkExternalVideoFrameAsCoverAsync failed: {ex.Message}", source: LogSource.UI);
+        }
     }
 
     [RelayCommand]
@@ -1019,7 +1095,7 @@ public sealed partial class EditViewModel
         }
     }
 
-    public bool HasTrimDraft => TotalDurationUs > 0 && (EffectiveTrimStartUs > 0 || EffectiveTrimEndUs < TotalDurationUs);
+    public bool HasTrimDraft => HasModifiedTimelineClips || (TotalDurationUs > 0 && (EffectiveTrimStartUs > 0 || EffectiveTrimEndUs < TotalDurationUs));
     public bool CanEditTrim => HasDocument && !IsSelectedPairIncomplete && HasEffectiveMotionVideo && HasTimelineFrames && TotalDurationUs > 0;
 
     public string TrimSummaryText
@@ -1028,6 +1104,19 @@ public sealed partial class EditViewModel
         {
             long total = TotalDurationUs;
             if (total <= 0) return "—";
+            var proj = CurrentTimelineProjection;
+            if (proj.VideoClips.Count == 1 && proj.VideoClips[0].Clip.Kind == TimelineClipKind.VideoSource)
+            {
+                var vc = proj.VideoClips[0].Clip;
+                return $"{vc.SourceStartUs / 1_000_000.0:F2}s → {vc.SourceEndUs / 1_000_000.0:F2}s";
+            }
+            if (proj.VideoClips.Count > 0)
+            {
+                bool isZh = AvaloniaLocalizationService.Instance.IsChineseUi;
+                return isZh
+                    ? $"{proj.VideoClips.Count} 段片段（源 {total / 1_000_000.0:F2}s）"
+                    : $"{proj.VideoClips.Count} clips (Src {total / 1_000_000.0:F2}s)";
+            }
             return $"{EffectiveTrimStartUs / 1_000_000.0:F2}s → {EffectiveTrimEndUs / 1_000_000.0:F2}s";
         }
     }
@@ -1038,7 +1127,7 @@ public sealed partial class EditViewModel
         {
             long total = TotalDurationUs;
             if (total <= 0) return "—";
-            return $"{Math.Max(0L, EffectiveTrimEndUs - EffectiveTrimStartUs) / 1_000_000.0:F2}s";
+            return $"{EffectiveTimelineDurationUs / 1_000_000.0:F2}s";
         }
     }
 
@@ -1224,7 +1313,14 @@ public sealed partial class EditViewModel
     public void ResetTrimRange()
     {
         _isTrimPreviewing = false;
-        _historyStack.Commit(CurrentDraft.WithTrimRange(null, null));
+        _selectedVideoClipId = null;
+        _selectedAudioClipId = null;
+        _historyStack.Commit(CurrentDraft.WithResetTimelineClips().WithTrimRange(null, null));
+        var cover = TimelineFrames.FirstOrDefault(f => f.IsStillPhoto) ?? TimelineFrames.FirstOrDefault();
+        if (cover != null)
+            SelectTimelineFrameProgrammatically(cover);
+        else
+            SeekEffectiveTimelineUs(0L, emitPreview: true);
     }
 
     public bool CanEditExportAudio => HasDocument && !IsSelectedPairIncomplete && HasEffectiveMotionVideo;
@@ -2030,6 +2126,7 @@ public sealed partial class EditViewModel
         OnPropertyChanged(nameof(IsSelectedFrameExternallyEdited));
         OnPropertyChanged(nameof(HasSelectedFrameInsertedFrames));
         OnPropertyChanged(nameof(CanEditSelectedFrameExternal));
+        NotifyTimelineTelemetryChanged();
     }
 
     private void RefreshTimelineAndCanvasBindings()

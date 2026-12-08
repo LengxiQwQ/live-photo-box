@@ -10,8 +10,8 @@
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D7?style=flat-square" alt="Platform">
   <img src="https://img.shields.io/badge/C%23-13.0-239120?style=flat-square" alt="C# 13" />
   <img src="https://img.shields.io/badge/C%2B%2B-20-00599C?style=flat-square" alt="C++20" />
-  <img src="https://img.shields.io/badge/.NET-9.0-512BD4?style=flat-square" alt=".NET 9" />
-  <img src="https://img.shields.io/badge/WinUI%203-1.8-0078D7?style=flat-square" alt="WinUI 3" />
+  <img src="https://img.shields.io/badge/.NET-10.0-512BD4?style=flat-square" alt=".NET 10" />
+  <img src="https://img.shields.io/badge/Avalonia%20UI-12.2-8B44AC?style=flat-square" alt="Avalonia UI" />
 </p>
 
 ---
@@ -145,8 +145,8 @@ Live Photo Box ships a **command-line interface** — `livephotobox` — that sh
 | ------------------------- | ------------ | -------------------------------------------------------------------- |
 | C#                        | 13.0         | GUI, CLI, application workflows and orchestration                    |
 | C++                       | C++20        | Low-level media containers, metadata and Live/Motion Photo protocols |
-| .NET                      | 9.0          | Application runtime                                                  |
-| WinUI 3 / Windows App SDK | 1.8          | Windows desktop UI                                                   |
+| .NET                      | 10.0         | Application runtime                                                  |
+| Avalonia UI / FluentAvaloniaUI | 12.2.1 / 3.1.0 | Desktop UI and Fluent Design system                              |
 | CommunityToolkit.Mvvm     | 8.4.2        | MVVM and state management                                            |
 | LivePhotoBox.Native       | Stable C ABI | Bridge between C# and the Native C++ core                            |
 | WIC                       | Windows      | Image decoding, encoding and conversion                              |
@@ -163,8 +163,8 @@ Live Photo Box ships a **command-line interface** — `livephotobox` — that sh
 ### Prerequisites
 
 - [Visual Studio 2022](https://visualstudio.microsoft.com/) or later
-- In VS Installer, select: **.NET desktop development** + **Universal Windows Platform development** + **Desktop development with C++** (MSVC x64 toolchain)
-- [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0)
+- In VS Installer, select: **.NET desktop development** + **Desktop development with C++** (MSVC x64 toolchain)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
 
 ### Build
 

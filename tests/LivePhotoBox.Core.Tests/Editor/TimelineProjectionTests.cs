@@ -277,4 +277,135 @@ public sealed class TimelineProjectionTests
         Assert.Equal(59, boxIdx);
         Assert.Equal(frames[59], boxStart);
     }
+
+    [Fact]
+    public void TrimVideoClipEdge_RightEdge_PlayheadMapsToTrimmedClipLastFrameNotNextClip()
+    {
+        var frames = Enumerable.Range(0, 60).Select(i => i * 50_000L).ToArray();
+        long totalDurUs = 3_000_000L;
+        var (v0, a0) = TimelineProjection.CreateDefaultClips(totalDurUs, hasAudio: true);
+        var split = TimelineProjection.SplitAt(v0, a0, 1_500_000L, isAudioLinked: true);
+        Assert.True(split.Changed);
+        Assert.Equal(2, split.VideoClips.Count);
+
+        Guid firstClipId = split.VideoClips[0].ClipId;
+        var trimmed = TimelineProjection.TrimVideoClipEdge(
+            split.VideoClips, split.AudioClips, firstClipId,
+            isStartEdge: false, deltaUs: -300_000L, isAudioLinked: true);
+
+        Assert.True(trimmed.Changed);
+        var proj = TimelineProjection.Build(trimmed.VideoClips, trimmed.AudioClips);
+        var firstProj = proj.FindVideoClip(firstClipId);
+        Assert.NotNull(firstProj);
+        Assert.Equal(1_200_000L, firstProj.Value.TimelineEndUs);
+        Assert.Equal(firstProj.Value.TimelineEndUs - 1L, trimmed.NextPlayheadTimelineUs);
+
+        // Must map strictly inside the first clip (last frame), NEVER spilling into the second clip's first frame!
+        var mapped = proj.MapTimelineToSource(trimmed.NextPlayheadTimelineUs, frames, totalDurUs);
+        Assert.NotNull(mapped);
+        Assert.Equal(firstClipId, mapped.Value.Clip.ClipId);
+        Assert.Equal(0, mapped.Value.ClipIndex);
+        Assert.True(mapped.Value.SourceUs < 1_200_000L);
+    }
+
+    [Fact]
+    public void TrimClipToPlayhead_LeftAndRightBoundaries_RespectsMinDurationAndSyncsLinkedAudio()
+    {
+        long totalDurUs = 3_000_000L;
+        var (v0, a0) = TimelineProjection.CreateDefaultClips(totalDurUs, hasAudio: true);
+
+        // At 0us: cannot trim start (nothing to trim on left), cannot trim end (0 < minClipDurationUs)
+        Assert.False(TimelineProjection.CanTrimClipToPlayhead(v0, a0, 0L, trimStartToPlayhead: true, isAudioLinked: true));
+        Assert.False(TimelineProjection.CanTrimClipToPlayhead(v0, a0, 0L, trimStartToPlayhead: false, isAudioLinked: true));
+
+        // Trim start to 1.0s ([ / I)
+        Assert.True(TimelineProjection.CanTrimClipToPlayhead(v0, a0, 1_000_000L, trimStartToPlayhead: true, isAudioLinked: true));
+        var trimIn = TimelineProjection.TrimClipToPlayhead(v0, a0, 1_000_000L, trimStartToPlayhead: true, isAudioLinked: true);
+        Assert.True(trimIn.Changed);
+        Assert.Equal(1_000_000L, trimIn.VideoClips[0].SourceStartUs);
+        Assert.Equal(3_000_000L, trimIn.VideoClips[0].SourceEndUs);
+        Assert.Equal(1_000_000L, trimIn.AudioClips[0].SourceStartUs);
+        Assert.Equal(3_000_000L, trimIn.AudioClips[0].SourceEndUs);
+        Assert.Equal(0L, trimIn.NextPlayheadTimelineUs);
+
+        // Trim end to 1.2s on effective timeline (source 2.2s) (] / O)
+        Assert.True(TimelineProjection.CanTrimClipToPlayhead(trimIn.VideoClips, trimIn.AudioClips, 1_200_000L, trimStartToPlayhead: false, isAudioLinked: true));
+        var trimOut = TimelineProjection.TrimClipToPlayhead(trimIn.VideoClips, trimIn.AudioClips, 1_200_000L, trimStartToPlayhead: false, isAudioLinked: true);
+        Assert.True(trimOut.Changed);
+        Assert.Equal(1_000_000L, trimOut.VideoClips[0].SourceStartUs);
+        Assert.Equal(2_200_000L, trimOut.VideoClips[0].SourceEndUs);
+        Assert.Equal(1_000_000L, trimOut.AudioClips[0].SourceStartUs);
+        Assert.Equal(2_200_000L, trimOut.AudioClips[0].SourceEndUs);
+        Assert.Equal(1_199_999L, trimOut.NextPlayheadTimelineUs);
+
+        // Min duration protection: remaining < DefaultMinClipDurationUs is rejected
+        Assert.False(TimelineProjection.CanTrimClipToPlayhead(
+            trimOut.VideoClips, trimOut.AudioClips, 1_180_000L, trimStartToPlayhead: true, isAudioLinked: true));
+        Assert.False(TimelineProjection.CanTrimClipToPlayhead(
+            trimOut.VideoClips, trimOut.AudioClips, 20_000L, trimStartToPlayhead: false, isAudioLinked: true));
+    }
+
+    [Fact]
+    public void InsertExternalVideoClipAt_WithAudioOnSilentMainVideo_BackfillsSilenceSpacersAndLinksAudio()
+    {
+        long mainDurUs = 2_000_000L;
+        var (v0, a0) = TimelineProjection.CreateDefaultClips(mainDurUs, hasAudio: false);
+        Assert.Empty(a0);
+
+        var extClip = TimelineVideoClip.CreateExternalVideo(@"C:\temp\ext_clip.mp4", 1_000_000L);
+        var res = TimelineProjection.InsertExternalVideoClipAt(
+            v0, a0, timelineUs: 1_000_000L, extClip, extHasAudio: true, isAudioLinked: true);
+
+        Assert.True(res.Changed);
+        Assert.Equal(3, res.VideoClips.Count);
+        Assert.Equal(TimelineClipKind.ExternalVideo, res.VideoClips[1].Kind);
+        Assert.Equal(3, res.AudioClips.Count);
+
+        // Left & right main video clips get silence spacers; middle external video gets linked real audio with AssetPath
+        Assert.True(res.AudioClips[0].IsSilenceSpacer);
+        Assert.Equal(res.VideoClips[0].ClipId, res.AudioClips[0].LinkedVideoClipId);
+        Assert.Equal(1_000_000L, res.AudioClips[0].DurationUs);
+
+        Assert.False(res.AudioClips[1].IsSilenceSpacer);
+        Assert.Equal(extClip.ClipId, res.AudioClips[1].LinkedVideoClipId);
+        Assert.Equal(@"C:\temp\ext_clip.mp4", res.AudioClips[1].AssetPath);
+        Assert.Equal(1_000_000L, res.AudioClips[1].DurationUs);
+
+        Assert.True(res.AudioClips[2].IsSilenceSpacer);
+        Assert.Equal(res.VideoClips[2].ClipId, res.AudioClips[2].LinkedVideoClipId);
+        Assert.Equal(1_000_000L, res.AudioClips[2].DurationUs);
+
+        // MapTimelineToSource on ExternalVideo returns SourceFrameIndex == -1 and exact external SourceUs
+        var proj = TimelineProjection.Build(res.VideoClips, res.AudioClips);
+        var mapped = proj.MapTimelineToSource(1_400_000L, [0L, 500_000L, 1_000_000L, 1_500_000L], mainDurUs);
+        Assert.NotNull(mapped);
+        Assert.Equal(TimelineClipKind.ExternalVideo, mapped.Value.Clip.Kind);
+        Assert.Equal(-1, mapped.Value.SourceFrameIndex);
+        Assert.Equal(400_000L, mapped.Value.SourceUs);
+    }
+
+    [Fact]
+    public void RippleDeleteVideoClips_MultiSelect_DeletesSelectedAndProtectsLastClip()
+    {
+        long totalDurUs = 3_000_000L;
+        var (v0, a0) = TimelineProjection.CreateDefaultClips(totalDurUs, hasAudio: true);
+        var s1 = TimelineProjection.SplitAt(v0, a0, 1_000_000L, isAudioLinked: true);
+        var s2 = TimelineProjection.SplitAt(s1.VideoClips, s1.AudioClips, 2_000_000L, isAudioLinked: true);
+        Assert.Equal(3, s2.VideoClips.Count);
+        Assert.Equal(3, s2.AudioClips.Count);
+
+        // Selecting all 3 clips must be rejected (must keep at least 1 clip)
+        var allIds = new HashSet<Guid>(s2.VideoClips.Select(c => c.ClipId));
+        var rejected = TimelineProjection.RippleDeleteVideoClips(s2.VideoClips, s2.AudioClips, allIds, isAudioLinked: true);
+        Assert.False(rejected.Changed);
+
+        // Selecting 2 clips (clip 0 and clip 2) deletes both and their linked audio clips, keeping clip 1
+        var twoIds = new HashSet<Guid> { s2.VideoClips[0].ClipId, s2.VideoClips[2].ClipId };
+        var deleted = TimelineProjection.RippleDeleteVideoClips(s2.VideoClips, s2.AudioClips, twoIds, isAudioLinked: true);
+        Assert.True(deleted.Changed);
+        Assert.Single(deleted.VideoClips);
+        Assert.Single(deleted.AudioClips);
+        Assert.Equal(s2.VideoClips[1].ClipId, deleted.VideoClips[0].ClipId);
+        Assert.Equal(s2.VideoClips[1].ClipId, deleted.AudioClips[0].LinkedVideoClipId);
+    }
 }

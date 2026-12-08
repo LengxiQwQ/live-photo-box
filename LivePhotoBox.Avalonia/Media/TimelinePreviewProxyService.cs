@@ -59,7 +59,7 @@ public sealed class TimelinePreviewProxyService : IDisposable
     public static string ComputeEdlHash(string sourceVideoPath, EditDraftState draft)
     {
         var sb = new StringBuilder(512);
-        sb.Append("v2|src=").Append(sourceVideoPath.ToLowerInvariant());
+        sb.Append("v3|src=").Append(sourceVideoPath.ToLowerInvariant());
         try
         {
             var fi = new FileInfo(sourceVideoPath);
@@ -67,11 +67,6 @@ public sealed class TimelinePreviewProxyService : IDisposable
                 sb.Append('|').Append(fi.Length).Append('|').Append(fi.LastWriteTimeUtc.Ticks);
         }
         catch { }
-
-        sb.Append("|rot=").Append(draft.RotationDegrees)
-          .Append("|flip=").Append(draft.FlipHorizontal ? '1' : '0')
-          .Append("|rmA=").Append(draft.RemoveAudioTrack ? '1' : '0')
-          .Append("|vol=").Append(draft.VolumePercent);
 
         sb.Append("|V[");
         foreach (var vc in draft.VideoClips)
@@ -223,10 +218,10 @@ public sealed class TimelinePreviewProxyService : IDisposable
                 TargetContainer = VideoContainer.Mp4,
                 TargetCodec = VideoCodec.H264,
                 Crf = 23,
-                RotationDegrees = draft.RotationDegrees,
-                FlipHorizontal = draft.FlipHorizontal,
-                RemoveAudio = draft.RemoveAudioTrack,
-                VolumePercent = draft.VolumePercent,
+                RotationDegrees = 0,
+                FlipHorizontal = false,
+                RemoveAudio = false,
+                VolumePercent = 100,
                 PreferHardware = HardwareService.ShouldPreferHardwareAcceleration(),
                 TrimStartUs = 0L,
                 TrimEndUs = 0L

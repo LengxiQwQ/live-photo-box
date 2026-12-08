@@ -131,7 +131,7 @@
           <TextBlock x:Name="TitleFileName"
                      Grid.Column="0"
                      FontSize="13"
-                     FontWeight="SemiBold"
+                     FontWeight="Normal"
                      Foreground="#F5F7FA"
                      TextTrimming="CharacterEllipsis"
                      VerticalAlignment="Center" />
@@ -216,7 +216,7 @@
         <TextBlock x:Name="LiveToggleText"
                    Text="LIVE"
                    FontSize="12"
-                   FontWeight="SemiBold"
+                   FontWeight="Normal"
                    VerticalAlignment="Center" />
       </StackPanel>
     </Button>

@@ -57,6 +57,7 @@ cache/
 .codegraph/
 graphify-out/
 .ai-tmp/
+/output-all-variants/
 
 .backups/
 .tmp-ico/
@@ -432,6 +433,7 @@ docs/实况照片协议分析文档
 /.c2c.json
 /scripts/local/Connections.ps1
 
-# Test evidence belongs in ignored .ai-tmp/evidence; also guard the retired path.
+# Test evidence belongs in ignored .ai-tmp/
+/output-all-variants/evidence; also guard the retired path.
 /docs/测试证据/
 .zed/

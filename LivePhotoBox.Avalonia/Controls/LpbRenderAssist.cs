@@ -21,7 +21,7 @@ public static class LpbRenderAssist
         {
             TextOptions.SetTextRenderingMode(
                 visual,
-                args.GetNewValue<bool>() ? TextRenderingMode.SubpixelAntialias : TextRenderingMode.Unspecified);
+                args.GetNewValue<bool>() ? TextRenderingMode.Antialias : TextRenderingMode.Unspecified);
         });
 
         AlignBaselinesProperty.Changed.AddClassHandler<Visual>((visual, args) =>

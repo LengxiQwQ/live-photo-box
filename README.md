@@ -9,8 +9,8 @@
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D7?style=flat-square" alt="Platform">
   <img src="https://img.shields.io/badge/C%23-13.0-239120?style=flat-square" alt="C# 13" />
   <img src="https://img.shields.io/badge/C%2B%2B-20-00599C?style=flat-square" alt="C++20" />
-  <img src="https://img.shields.io/badge/.NET-9.0-512BD4?style=flat-square" alt=".NET 9" />
-  <img src="https://img.shields.io/badge/WinUI%203-1.8-0078D7?style=flat-square" alt="WinUI 3" />
+  <img src="https://img.shields.io/badge/.NET-10.0-512BD4?style=flat-square" alt=".NET 10" />
+  <img src="https://img.shields.io/badge/Avalonia%20UI-12.2-8B44AC?style=flat-square" alt="Avalonia UI" />
 </p>
 </div>
 
@@ -144,8 +144,8 @@ Live Photo Box 提供**命令行工具** —— `livephotobox`，与 GUI 共享 
 | ------------------------- | ------------ | ----------------------- |
 | C#                        | 13.0         | GUI、CLI、业务流程与任务编排       |
 | C++                       | C++20        | 底层媒体容器、元数据与实况照片协议处理     |
-| .NET                      | 9.0          | 应用运行时                   |
-| WinUI 3 / Windows App SDK | 1.8          | Windows 桌面界面            |
+| .NET                      | 10.0         | 应用运行时                   |
+| Avalonia UI / FluentAvaloniaUI | 12.2.1 / 3.1.0 | 桌面界面与 Fluent 设计体系      |
 | CommunityToolkit.Mvvm     | 8.4.2        | MVVM 与状态管理              |
 | LivePhotoBox.Native       | Stable C ABI | C# 与 Native C++ 之间的调用接口 |
 | WIC                       | Windows      | 图片解码、编码与格式转换            |
@@ -164,8 +164,8 @@ Live Photo Box 提供**命令行工具** —— `livephotobox`，与 GUI 共享 
 ### 环境
 
 - [Visual Studio 2022](https://visualstudio.microsoft.com/) 及以上
-- 在 VS Installer 中勾选：**.NET 桌面开发** + **通用 Windows 平台开发** + **使用 C++ 的桌面开发**（MSVC x64 工具链）
-- [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0)
+- 在 VS Installer 中勾选：**.NET 桌面开发** + **使用 C++ 的桌面开发**（MSVC x64 工具链）
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
 
 ### 构建
 

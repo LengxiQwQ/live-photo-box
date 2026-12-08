@@ -34,14 +34,16 @@ public enum CanvasPreviewKind
     None = 0,
     StaticImagePath = 1,
     VideoFrameIndex = 2,
-    OppoOriginalPhoto = 3
+    OppoOriginalPhoto = 3,
+    ExternalVideoFrame = 4
 }
 
 public sealed record CanvasPreviewRequest(
     CanvasPreviewKind Kind,
     string? ImagePath = null,
     int FrameIndex = -1,
-    bool ResetTransform = false);
+    bool ResetTransform = false,
+    long TimestampUs = 0L);
 
 /// <summary>
 /// 单张实况照片精修工作台 ViewModel（零旧壳依赖，严格三层解耦 + 三类帧分离）。
@@ -954,11 +956,41 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     public bool HasOriginalPhotoFrame => _cachedHasOriginalPhotoFrame;
     public bool IsGoToOriginalPhotoEnabled => PlayheadTimelineFrame != null && !PlayheadTimelineFrame.IsOriginalPhoto && HasOriginalPhotoFrame;
 
-    public bool CanNavigatePreviousFrame =>
-        TimelineFrames.Count > 1 && _playheadFrameIndex > 0;
+    public bool CanNavigatePreviousFrame
+    {
+        get
+        {
+            var slices = CurrentTimelineProjection.ComputeEffectiveFrameSlices(
+                GetCachedTimelineFrameStartUs(), TotalDurationUs, EffectiveTimelineFps);
+            if (slices.Count <= 1) return false;
+            int curSliceIdx = FindCurrentEffectiveSliceIndex(slices);
+            return curSliceIdx > 0;
+        }
+    }
 
-    public bool CanNavigateNextFrame =>
-        TimelineFrames.Count > 1 && _playheadFrameIndex >= 0 && _playheadFrameIndex < TimelineFrames.Count - 1;
+    public bool CanNavigateNextFrame
+    {
+        get
+        {
+            var slices = CurrentTimelineProjection.ComputeEffectiveFrameSlices(
+                GetCachedTimelineFrameStartUs(), TotalDurationUs, EffectiveTimelineFps);
+            if (slices.Count <= 1) return false;
+            int curSliceIdx = FindCurrentEffectiveSliceIndex(slices);
+            return curSliceIdx >= 0 && curSliceIdx < slices.Count - 1;
+        }
+    }
+
+    private int FindCurrentEffectiveSliceIndex(
+        IReadOnlyList<(long TimelineStartUs, long TimelineEndUs, int SourceFrameIndex, int ClipIndex)> slices)
+    {
+        if (slices.Count == 0) return -1;
+        for (int i = 0; i < slices.Count; i++)
+        {
+            if (_playheadEffectiveUs < slices[i].TimelineEndUs || i == slices.Count - 1)
+                return i;
+        }
+        return slices.Count - 1;
+    }
 
     partial void OnHasTimelineFramesChanged(bool value)
     {
@@ -1335,6 +1367,36 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         SetSelectedFrameIndicesDiff(null);
         _primarySelectedFrameIndex = -1;
         _selectionAnchorFrameIndex = idx;
+
+        EnsureProjectionUpToDate();
+        var proj = CurrentTimelineProjection;
+        long[] pts = GetCachedTimelineFrameStartUs();
+        double fps = EffectiveTimelineFps;
+        var coverMap = proj.MapSourceFrameToTimeline(idx, pts, TotalDurationUs, CurrentDraft.SelectedCoverClipId);
+        long targetEffUs = coverMap.HasValue ? coverMap.Value.TimelineUs : 0L;
+        if (proj.TrySnapEffectiveUsToFrameSpan(targetEffUs, pts, TotalDurationUs, fps, out long fStart, out long fEnd, out _))
+        {
+            _playheadEffectiveUs = fStart;
+            _playheadEffectiveFrameEndUs = fEnd;
+        }
+        else
+        {
+            long maxUs = Math.Max(0L, proj.EffectiveVideoDurationUs > 0L ? proj.EffectiveVideoDurationUs : TotalDurationUs);
+            _playheadEffectiveUs = Math.Clamp(targetEffUs, 0L, maxUs);
+            long stepUs = Math.Max(16_667L, (long)Math.Round(1_000_000.0 / fps));
+            _playheadEffectiveFrameEndUs = Math.Min(maxUs, _playheadEffectiveUs + stepUs);
+        }
+
+        OnPropertyChanged(nameof(PlayheadEffectiveUs));
+        OnPropertyChanged(nameof(PlayheadEffectiveFrameEndUs));
+        OnPropertyChanged(nameof(FormattedCurrentTimecode));
+        OnPropertyChanged(nameof(CanSplitAtPlayhead));
+        OnPropertyChanged(nameof(CanTrimClipStartToPlayhead));
+        OnPropertyChanged(nameof(CanTrimClipEndToPlayhead));
+        OnPropertyChanged(nameof(CanNavigatePreviousFrame));
+        OnPropertyChanged(nameof(CanNavigateNextFrame));
+        NotifyTimelineTelemetryChanged();
+
         SyncStateAfterPlayheadOrSelectionChange(
             emitPlayheadPreview: true,
             requestScrollToTarget: true,
@@ -1363,7 +1425,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             SetSelectedFrameIndicesDiff(null);
             _primarySelectedFrameIndex = -1;
         }
-        StepPlayheadOnly(-1);
+        StepEffectiveFrame(-1);
     }
 
     [RelayCommand]
@@ -1375,18 +1437,18 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             SetSelectedFrameIndicesDiff(null);
             _primarySelectedFrameIndex = -1;
         }
-        StepPlayheadOnly(1);
+        StepEffectiveFrame(1);
     }
 
     [RelayCommand]
-    private void GoToKeyPhoto()
+    public void GoToKeyPhoto()
     {
         var cover = TimelineFrames.FirstOrDefault(f => f.IsStillPhoto);
         if (cover != null) SelectTimelineFrameProgrammatically(cover);
     }
 
     [RelayCommand]
-    private void GoToOriginalPhoto()
+    public void GoToOriginalPhoto()
     {
         var orig = TimelineFrames.FirstOrDefault(f => f.IsOriginalPhoto)
             ?? TimelineFrames.FirstOrDefault(f => f.IsSourceStillFrame);
@@ -1648,6 +1710,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
                 UpdateTimelineFrameTrimStates();
                 SyncTimelineFrameEditsFromDraft();
 
+                _hasUserMovedPlayheadSinceOpen = false;
                 var initialFrame = (_cachedCurrentCoverFrameIndex >= 0 && _cachedCurrentCoverFrameIndex < TimelineFrames.Count)
                     ? TimelineFrames[_cachedCurrentCoverFrameIndex]
                     : TimelineFrames[0];
@@ -2092,13 +2155,21 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     {
         if (IsExportInProgress) return;
         string? videoPath = _activePlayableVideoPath ?? await GetPlayableMotionVideoAsync();
-        await _exportService.ExportCurrentFrameAsync(CurrentDocument, CurrentDraft, SelectedTimelineFrame, videoPath, this);
+        var mapped = CurrentTimelineProjection.MapTimelineToSource(
+            _playheadEffectiveUs, GetCachedTimelineFrameStartUs(), TotalDurationUs);
+        await _exportService.ExportCurrentFrameAsync(
+            CurrentDocument, CurrentDraft, SelectedTimelineFrame, videoPath, this,
+            positionMapping: mapped);
     }
 
     public async Task ExportCurrentFrameToPathAsync(string targetPath, CancellationToken ct = default)
     {
         string? videoPath = _activePlayableVideoPath ?? await GetPlayableMotionVideoAsync(ct: ct);
-        await _exportService.ExportCurrentFrameAsync(CurrentDocument, CurrentDraft, SelectedTimelineFrame, videoPath, this, targetPath, ct);
+        var mapped = CurrentTimelineProjection.MapTimelineToSource(
+            _playheadEffectiveUs, GetCachedTimelineFrameStartUs(), TotalDurationUs);
+        await _exportService.ExportCurrentFrameAsync(
+            CurrentDocument, CurrentDraft, SelectedTimelineFrame, videoPath, this,
+            targetPath, ct, positionMapping: mapped);
     }
 
     [RelayCommand]

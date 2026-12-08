@@ -129,7 +129,7 @@ public partial class RepairPage : UserControl
                 {
                     Text = Resolve("RepairOptions_ImageSection", "图片修复"),
                     FontSize = 14,
-                    FontWeight = FontWeight.SemiBold
+                    FontWeight = FontWeight.Normal
                 },
                 cbRotation,
                 cbHeic,
@@ -138,7 +138,7 @@ public partial class RepairPage : UserControl
                 {
                     Text = Resolve("RepairOptions_VideoSection", "视频修复"),
                     FontSize = 14,
-                    FontWeight = FontWeight.SemiBold,
+                    FontWeight = FontWeight.Normal,
                     Margin = new Thickness(0, 6, 0, 0)
                 },
                 cbVideo
@@ -191,7 +191,7 @@ public partial class RepairPage : UserControl
                     Spacing = 6,
                     Children =
                     {
-                        new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeight.SemiBold },
+                        new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeight.Normal },
                         new TextBlock { Text = countText, FontSize = 12, Opacity = 0.65, VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Center }
                     }
                 },

@@ -35,7 +35,7 @@
           <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
             <TextBlock Text="{loc:Loc SplitPage_PageTitle.Text}"
                        FontSize="15"
-                       FontWeight="SemiBold"
+                       FontWeight="Normal"
                        Foreground="{DynamicResource LpbTextBrush}"
                        TextTrimming="CharacterEllipsis" />
             <TextBlock Text="{loc:Loc SplitPage_PageSubtitle.Text}"
@@ -131,7 +131,7 @@
                     <ic:SymbolIcon Symbol="Folder" FontSize="14" Foreground="{DynamicResource LpbAccentBrush}" />
                     <TextBlock Text="{loc:Loc SplitPage_InputOutputHeader.Text}"
                                FontSize="13"
-                               FontWeight="SemiBold"
+                               FontWeight="Normal"
                                Foreground="{DynamicResource LpbTextBrush}"
                                VerticalAlignment="Center" />
                   </StackPanel>
@@ -254,7 +254,7 @@
                         <StackPanel Spacing="2" Margin="0,2" MaxWidth="260">
                           <TextBlock Text="{Binding DisplayName}"
                                      FontSize="12"
-                                     FontWeight="Medium"
+                                     FontWeight="Normal"
                                      Foreground="{DynamicResource LpbTextBrush}"
                                      TextTrimming="CharacterEllipsis" />
                           <TextBlock Text="{Binding Hint}"
@@ -278,7 +278,7 @@
                   <ic:SymbolIcon Symbol="Settings" FontSize="14" Foreground="{DynamicResource LpbAccentBrush}" />
                   <TextBlock Text="{loc:Loc SplitPage_ConfigHeader.Text}"
                              FontSize="13"
-                             FontWeight="SemiBold"
+                             FontWeight="Normal"
                              Foreground="{DynamicResource LpbTextBrush}"
                              VerticalAlignment="Center" />
                 </StackPanel>
@@ -313,7 +313,7 @@
                         <StackPanel Spacing="2" Margin="0,2" MaxWidth="260">
                           <TextBlock Text="{Binding DisplayName}"
                                      FontSize="12"
-                                     FontWeight="Medium"
+                                     FontWeight="Normal"
                                      Foreground="{DynamicResource LpbTextBrush}"
                                      TextTrimming="CharacterEllipsis" />
                           <TextBlock Text="{Binding Hint}"
@@ -358,7 +358,7 @@
                         <StackPanel Spacing="2" Margin="0,2" MaxWidth="260">
                           <TextBlock Text="{Binding DisplayName}"
                                      FontSize="12"
-                                     FontWeight="Medium"
+                                     FontWeight="Normal"
                                      Foreground="{DynamicResource LpbTextBrush}"
                                      TextTrimming="CharacterEllipsis" />
                           <TextBlock Text="{Binding Hint}"
@@ -399,7 +399,7 @@
                     <TextBlock Grid.Column="0"
                                Text="{loc:Loc SplitPage_NamingTemplate_Header.Text}"
                                FontSize="12"
-                               FontWeight="SemiBold"
+                               FontWeight="Normal"
                                Foreground="{DynamicResource LpbTextBrush}"
                                VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis" />
@@ -591,7 +591,7 @@
                                Foreground="{DynamicResource LpbText3Brush}" />
                     <SelectableTextBlock Text="{Binding NamingPreviewText}"
                                          FontSize="12"
-                                         FontWeight="Medium"
+                                         FontWeight="Normal"
                                          Foreground="{DynamicResource LpbTextBrush}"
                                          TextWrapping="Wrap" />
                   </StackPanel>
@@ -707,7 +707,7 @@
                   <TextBlock Grid.Column="0"
                              Text="{loc:Loc SplitPage_QueueHeader.Text}"
                              FontSize="14"
-                             FontWeight="SemiBold"
+                             FontWeight="Normal"
                              Foreground="{DynamicResource LpbTextBrush}"
                              VerticalAlignment="Center" />
                   <TextBlock Grid.Column="1"
@@ -792,11 +792,11 @@
                     BorderThickness="0,0,0,1"
                     Padding="18,6,22,6">
               <Grid ColumnDefinitions="26,52,*,60,82,60" ColumnSpacing="6">
-                <TextBlock Grid.Column="0" Text="{loc:Loc SplitPage_ColSeq.Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Text="{loc:Loc SplitPage_ColFile.Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="3" Text="{loc:Loc SplitPage_ColSize.Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="4" Text="{loc:Loc SplitPage_ColStatus.Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="5" Text="{loc:Loc SplitPage_ColActions.Text}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="0" Text="{loc:Loc SplitPage_ColSeq.Text}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Text="{loc:Loc SplitPage_ColFile.Text}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="3" Text="{loc:Loc SplitPage_ColSize.Text}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="4" Text="{loc:Loc SplitPage_ColStatus.Text}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="5" Text="{loc:Loc SplitPage_ColActions.Text}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
               </Grid>
             </Border>
 
@@ -827,7 +827,7 @@
                                    Classes="lpb-tabular"
                                    Text="{Binding Index}"
                                    FontSize="12"
-                                   FontWeight="SemiBold"
+                                   FontWeight="Normal"
                                    Foreground="{DynamicResource LpbText2Brush}"
                                    HorizontalAlignment="Center"
                                    VerticalAlignment="Center" />
@@ -862,7 +862,7 @@
                                       IsHitTestVisible="False">
                                 <TextBlock Text="LIVE"
                                            FontSize="8"
-                                           FontWeight="Bold"
+                                           FontWeight="Normal"
                                            Foreground="#F5F7FA" />
                               </Border>
                             </Grid>
@@ -924,7 +924,7 @@
                                        Text="{Binding DisplayStatusText}"
                                        Foreground="{Binding StatusBrush}"
                                        FontSize="12"
-                                       FontWeight="SemiBold"
+                                       FontWeight="Normal"
                                        VerticalAlignment="Center"
                                        TextTrimming="CharacterEllipsis" />
                           </Grid>
@@ -1004,14 +1004,14 @@
                         <ic:SymbolIcon Symbol="Info" FontSize="14" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
                         <TextBlock Text="{loc:Loc ScanDiagnostic_Header.Text}"
                                    FontSize="12"
-                                   FontWeight="SemiBold"
+                                   FontWeight="Normal"
                                    Foreground="{DynamicResource LpbTextBrush}"
                                    VerticalAlignment="Center" />
                         <Border Classes="lpb-badge-accent" VerticalAlignment="Center">
                           <TextBlock Text="{Binding ScanDiagnosticsCount}"
                                      Classes="lpb-tabular"
                                      FontSize="11"
-                                     FontWeight="SemiBold"
+                                     FontWeight="Normal"
                                      Foreground="{DynamicResource LpbAccentTextBrush}" />
                         </Border>
                       </StackPanel>
@@ -1056,7 +1056,7 @@
                                        Classes="lpb-tabular"
                                        Text="{Binding Index}"
                                        FontSize="12"
-                                       FontWeight="SemiBold"
+                                       FontWeight="Normal"
                                        Foreground="{DynamicResource LpbText3Brush}"
                                        HorizontalAlignment="Center"
                                        VerticalAlignment="Center" />
@@ -1127,7 +1127,7 @@
                                            Text="{Binding DisplayStatusText}"
                                            Foreground="{Binding StatusBrush}"
                                            FontSize="11"
-                                           FontWeight="SemiBold"
+                                           FontWeight="Normal"
                                            TextTrimming="CharacterEllipsis" />
                               </Grid>
                             </Button>
@@ -1160,7 +1160,7 @@
                 <StackPanel Spacing="6" HorizontalAlignment="Center">
                   <TextBlock Text="{loc:Loc SplitPage_EmptyQueueTitle.Text}"
                              FontSize="14"
-                             FontWeight="SemiBold"
+                             FontWeight="Normal"
                              Foreground="{DynamicResource LpbTextBrush}"
                              TextAlignment="Center"
                              TextWrapping="Wrap"

@@ -1594,6 +1594,26 @@ lpb_result edit_video_common(
                 sop.rgb_width = op.reserved & 0xFFFFU;
                 sop.rgb_height = (op.reserved >> 16U) & 0xFFU;
                 sop.rgb_stride = (op.reserved >> 24U) & 0xFFU;
+                if (op.image_path_utf8 != nullptr && op.image_path_utf8[0] != '\0')
+                {
+                    windows_readonly_source ext_src;
+                    if (!ext_src.open(utf8_to_path(op.image_path_utf8)) ||
+                        ext_src.size() == 0U || ext_src.size() > kMaxVideoReadBytes)
+                    {
+                        set_error(context, "Cannot open external audio media for timeline splicing.");
+                        return LPB_RESULT_INVALID_ARGUMENT;
+                    }
+                    const uint64_t ext_size = static_cast<uint64_t>(ext_src.size());
+                    std::vector<uint8_t> bytes(sizeof(uint64_t) + static_cast<size_t>(ext_size));
+                    std::memcpy(bytes.data(), &ext_size, sizeof(uint64_t));
+                    if (!ext_src.reader().read_exact(0U, std::span<uint8_t>(bytes.data() + sizeof(uint64_t), static_cast<size_t>(ext_size))))
+                    {
+                        set_error(context, "Failed to read external audio media bytes.");
+                        return LPB_RESULT_INTERNAL_ERROR;
+                    }
+                    owned_rgb_buffers.push_back(std::move(bytes));
+                    sop.rgb24_pixels = owned_rgb_buffers.back().data();
+                }
             }
 
             if (op.kind == LPB_VIDEO_FRAME_OP_REPLACE_RGB ||

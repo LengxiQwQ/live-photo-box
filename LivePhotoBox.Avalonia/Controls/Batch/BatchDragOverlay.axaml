@@ -25,7 +25,7 @@
                        HorizontalAlignment="Center" />
         <TextBlock x:Name="OverlayText"
                    FontSize="13"
-                   FontWeight="SemiBold"
+                   FontWeight="Normal"
                    Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                    HorizontalAlignment="Center"
                    TextAlignment="Center"

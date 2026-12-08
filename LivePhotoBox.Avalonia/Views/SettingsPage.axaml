@@ -22,7 +22,7 @@
         <!-- ══════════════════════════════════════════════════ -->
         <StackPanel Spacing="4">
           <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
-            <ic:SymbolIcon Symbol="PaintBrush" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+            <ic:SymbolIcon Symbol="PaintBrush" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
             <TextBlock Text="{loc:Loc SettingsPage_Appearance_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
           </StackPanel>
 
@@ -83,7 +83,7 @@
                 <Slider Minimum="0.0" Maximum="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True"
                         Value="{Binding AcrylicTintOpacity, Mode=TwoWay}" Width="180" VerticalAlignment="Center" />
                 <Border Classes="lpb-pill" MinWidth="52" Height="30" Padding="8,0" VerticalAlignment="Center">
-                  <TextBlock Text="{Binding AcrylicTintOpacityText}" Classes="lpb-tabular" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding AcrylicTintOpacityText}" Classes="lpb-tabular" FontSize="12" FontWeight="Normal" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
               </StackPanel>
             </ui:FASettingsExpander.Footer>
@@ -99,8 +99,8 @@
               <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                 <Slider Minimum="0.1" Maximum="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True"
                         Value="{Binding WindowOpacity, Mode=TwoWay}" Width="180" VerticalAlignment="Center" />
-                <Border Classes="lpb-pill" MinWidth="52" Height="30" Padding="8,0" VerticalAlignment="Center">
-                  <TextBlock Text="{Binding WindowOpacityText}" Classes="lpb-tabular" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <Border Classes="lpb-pill" MinWidth="54" Height="30" Padding="8,0" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding WindowOpacityText}" Classes="lpb-tabular" FontSize="13" FontWeight="Normal" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
               </StackPanel>
             </ui:FASettingsExpander.Footer>
@@ -162,7 +162,7 @@
                   </Border>
                   <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
                     <TextBlock Text="{loc:Loc SettingsPage_Banner_CurrentLabel.Text}" Classes="lpb-caption" />
-                    <TextBlock Text="{Binding CurrentBannerPresetName}" FontSize="15" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding CurrentBannerPresetName}" FontSize="15" FontWeight="Normal" />
                     <Border Classes="lpb-pill" HorizontalAlignment="Left" Padding="8,2" Margin="0,4,0,0">
                       <TextBlock Text="{Binding CurrentBannerIndexText}"
                                  Classes="lpb-tabular"
@@ -181,7 +181,7 @@
         <!-- ══════════════════════════════════════════════════ -->
         <StackPanel Spacing="4">
           <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
-            <ic:SymbolIcon Symbol="Settings" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+            <ic:SymbolIcon Symbol="Settings" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
             <TextBlock Text="{loc:Loc SettingsPage_General_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
           </StackPanel>
 
@@ -226,7 +226,7 @@
         <!-- Video Transcode -->
         <StackPanel Spacing="4">
           <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
-            <ic:SymbolIcon Symbol="Video" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+            <ic:SymbolIcon Symbol="Video" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
             <TextBlock Text="{loc:Loc SettingsPage_Transcode_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
           </StackPanel>
 
@@ -273,7 +273,7 @@
                 <Slider Minimum="1" Maximum="{Binding MaxThreadCount}" TickFrequency="1" IsSnapToTickEnabled="True"
                         Value="{Binding ThreadCount, Mode=TwoWay}" Width="180" VerticalAlignment="Center" />
                 <Border Classes="lpb-pill" MinWidth="52" Height="30" Padding="8,0" VerticalAlignment="Center">
-                  <TextBlock Text="{Binding ThreadCount}" Classes="lpb-tabular" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding ThreadCount}" Classes="lpb-tabular" FontSize="12" FontWeight="Normal" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
               </StackPanel>
             </ui:FASettingsExpander.Footer>
@@ -283,7 +283,7 @@
         <!-- Edit / Merge / Repair -->
         <StackPanel Spacing="4">
           <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
-            <ic:SymbolIcon Symbol="Edit" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+            <ic:SymbolIcon Symbol="Edit" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
             <TextBlock Text="{loc:Loc SettingsPage_LivePhotoEdit_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
           </StackPanel>
 
@@ -302,7 +302,7 @@
 
         <StackPanel Spacing="4">
           <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
-            <ic:SymbolIcon Symbol="Merge" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+            <ic:SymbolIcon Symbol="Merge" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
             <TextBlock Text="{loc:Loc SettingsPage_Merge_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
           </StackPanel>
 
@@ -316,7 +316,7 @@
                 <Slider Minimum="1" Maximum="{Binding MaxMergeThreadCount}" TickFrequency="1" IsSnapToTickEnabled="True"
                         Value="{Binding MergeThreadCount, Mode=TwoWay}" Width="180" VerticalAlignment="Center" />
                 <Border Classes="lpb-pill" MinWidth="52" Height="30" Padding="8,0" VerticalAlignment="Center">
-                  <TextBlock Text="{Binding MergeThreadCount}" Classes="lpb-tabular" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding MergeThreadCount}" Classes="lpb-tabular" FontSize="12" FontWeight="Normal" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
               </StackPanel>
             </ui:FASettingsExpander.Footer>
@@ -325,7 +325,7 @@
 
         <StackPanel Spacing="4">
           <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
-            <ic:SymbolIcon Symbol="Wrench" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+            <ic:SymbolIcon Symbol="Wrench" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
             <TextBlock Text="{loc:Loc SettingsPage_Repair_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
           </StackPanel>
 
@@ -383,7 +383,7 @@
         <!-- ══════════════════════════════════════════════════ -->
         <StackPanel Spacing="4">
           <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
-            <ic:SymbolIcon Symbol="Alert" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+            <ic:SymbolIcon Symbol="Alert" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
             <TextBlock Text="{loc:Loc SettingsPage_Notifications_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
           </StackPanel>
 
@@ -450,7 +450,7 @@
         <!-- Sample Content -->
         <StackPanel Spacing="4">
           <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
-            <ic:SymbolIcon Symbol="ImageMultiple" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+            <ic:SymbolIcon Symbol="ImageMultiple" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
             <TextBlock Text="{loc:Loc SettingsPage_SampleContent_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
           </StackPanel>
 
@@ -516,7 +516,7 @@
             <!-- Application Logs -->
             <StackPanel Spacing="4">
               <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
-                <ic:SymbolIcon Symbol="DocumentText" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+                <ic:SymbolIcon Symbol="DocumentText" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
                 <TextBlock Text="{loc:Loc SettingsPage_Crash_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
               </StackPanel>
 
@@ -528,13 +528,13 @@
                       <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,20,4">
                         <TextBlock Text="{loc:Loc SettingsPage_CrashCurrentTime_Label.Text}" Classes="lpb-caption" VerticalAlignment="Center" />
                         <Button Classes="lpb-btn-text accent" Padding="2,1" MinHeight="20" Command="{Binding OpenCurrentLogCommand}">
-                          <TextBlock Text="{Binding CurrentLogFileNameText}" Classes="lpb-tabular" FontWeight="SemiBold" />
+                          <TextBlock Text="{Binding CurrentLogFileNameText}" Classes="lpb-tabular" FontWeight="Normal" />
                         </Button>
                       </StackPanel>
                       <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,0,4">
                         <TextBlock Text="{loc:Loc SettingsPage_CrashLastTime_Label.Text}" Classes="lpb-caption" VerticalAlignment="Center" />
                         <Button Classes="lpb-btn-text accent" Padding="2,1" MinHeight="20" Command="{Binding OpenPreviousLogCommand}">
-                          <TextBlock Text="{Binding PreviousLogFileNameText}" Classes="lpb-tabular" FontWeight="SemiBold" />
+                          <TextBlock Text="{Binding PreviousLogFileNameText}" Classes="lpb-tabular" FontWeight="Normal" />
                         </Button>
                       </StackPanel>
                     </WrapPanel>
@@ -581,7 +581,7 @@
             <!-- Debug / Experimental Tools (red warning semantics) -->
             <StackPanel Spacing="4">
               <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
-                <ic:SymbolIcon Symbol="Warning" FontSize="16" Foreground="{DynamicResource LpbDangerBrush}" VerticalAlignment="Center" />
+                <ic:SymbolIcon Symbol="Warning" FontSize="18" Foreground="{DynamicResource LpbDangerBrush}" VerticalAlignment="Center" />
                 <TextBlock Text="{loc:Loc SettingsPage_Test_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
               </StackPanel>
 
@@ -720,7 +720,7 @@
                       </Slider.Resources>
                     </Slider>
                     <Border Classes="lpb-pill" MinWidth="52" Height="30" Padding="8,0" VerticalAlignment="Center">
-                      <TextBlock Text="{Binding HeicConcurrency}" Classes="lpb-tabular" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                      <TextBlock Text="{Binding HeicConcurrency}" Classes="lpb-tabular" FontSize="12" FontWeight="Normal" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                   </StackPanel>
                 </ui:FASettingsExpander.Footer>

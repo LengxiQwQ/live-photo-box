@@ -82,7 +82,7 @@
         <TextBlock x:Name="TitleBarDocumentText"
                    Grid.Column="2"
                    FontSize="12"
-                   FontWeight="Medium"
+                   FontWeight="Normal"
                    Foreground="{DynamicResource LpbText2Brush}"
                    TextTrimming="CharacterEllipsis"
                    VerticalAlignment="Center" />
@@ -227,7 +227,7 @@
                          HorizontalAlignment="Center" />
           <TextBlock x:Name="DragDropOverlayText"
                      FontSize="14"
-                     FontWeight="SemiBold"
+                     FontWeight="Normal"
                      HorizontalAlignment="Center" />
         </StackPanel>
       </Border>

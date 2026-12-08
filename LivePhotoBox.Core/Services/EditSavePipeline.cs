@@ -788,13 +788,15 @@ public static class EditSavePipeline
                 foreach (var ac in draft.AudioClips)
                 {
                     if (ac.DurationUs <= 0L) continue;
+                    bool isSilent = ac.IsMuted || ac.IsSilenceSpacer;
                     ops.Add(new NativeMediaService.EditVideoFrameOp(
                         NativeMediaService.EditVideoFrameOpKind.TimelineAudioSegment,
                         FrameIndex: 0,
                         DurationUs: ac.DurationUs,
+                        ImagePath: !isSilent && !string.IsNullOrWhiteSpace(ac.AssetPath) ? ac.AssetPath : null,
                         StartUs: ac.SourceStartUs,
                         VolumePercent: ac.VolumePercent,
-                        IsSilenceOrMuted: ac.IsMuted || ac.IsSilenceSpacer));
+                        IsSilenceOrMuted: isSilent));
                 }
             }
 

@@ -339,8 +339,12 @@ public:
     }
 
     void SetAudioParams(bool muted, float volume) noexcept {
-        muted_.store(muted);
+        const bool prevMuted = muted_.exchange(muted);
         volume_.store(std::clamp(volume, 0.0f, 2.0f));
+        if (prevMuted != muted) {
+            audio_params_dirty_.store(true);
+            pump_cv_.notify_all();
+        }
     }
 
     void Shutdown() noexcept {
@@ -490,6 +494,7 @@ private:
 
         ComPtr<IAudioClient> client;
         ComPtr<IAudioRenderClient> render;
+        ComPtr<ISimpleAudioVolume> simpleVol;
         bool isFloat = true;
         int bitsPerSample = 32;
         int mixSampleRate = 48000;
@@ -540,6 +545,12 @@ private:
                 break;
             }
 
+            // 获取会话级硬件/混音器静音接口，确保静音瞬间零延迟生效（即使环形缓冲内已有 ~100ms 残留 PCM 也绝不漏音）
+            (void)client->GetService(__uuidof(ISimpleAudioVolume), reinterpret_cast<void**>(simpleVol.put()));
+            if (simpleVol) {
+                simpleVol->SetMute(muted_.load() ? TRUE : FALSE, nullptr);
+            }
+
             ok = (bufferFrames > 0 && mixSampleRate > 0 && mixChannels > 0);
         } while (false);
 
@@ -557,6 +568,7 @@ private:
         init_cv_.notify_all();
 
         if (!ok) {
+            simpleVol.reset();
             render.reset();
             client.reset();
             if (coInit) CoUninitialize();
@@ -564,10 +576,23 @@ private:
         }
 
         bool started = false;
+        bool appliedHardwareMute = muted_.load();
         int64_t playStartQpcUs = 0;
         std::vector<float> drainBuf;
 
+        auto syncHardwareMute = [&]() noexcept {
+            const bool wantMuted = muted_.load();
+            if (audio_params_dirty_.exchange(false) || wantMuted != appliedHardwareMute) {
+                if (simpleVol) {
+                    simpleVol->SetMute(wantMuted ? TRUE : FALSE, nullptr);
+                }
+                appliedHardwareMute = wantMuted;
+            }
+        };
+
         while (!stop_pump_.load()) {
+            syncHardwareMute();
+
             if (reset_pending_.exchange(false)) {
                 if (started) {
                     client->Stop();
@@ -585,7 +610,7 @@ private:
                 playStartQpcUs = 0;
                 std::unique_lock<std::mutex> lock(pump_wait_mutex_);
                 pump_cv_.wait_for(lock, std::chrono::milliseconds(20), [&] {
-                    return stop_pump_.load() || playing_.load() || reset_pending_.load();
+                    return stop_pump_.load() || playing_.load() || reset_pending_.load() || audio_params_dirty_.load();
                 });
                 continue;
             }
@@ -645,6 +670,7 @@ private:
                     const UINT32 minPreroll = static_cast<UINT32>((mixSampleRate * 60) / 1000);
                     const bool elapsedTimeout = (GetQpcMicroseconds() - playStartQpcUs) >= 100000LL;
                     if (totalBuffered >= minPreroll || eos_.load() || elapsedTimeout) {
+                        syncHardwareMute();
                         if (SUCCEEDED(client->Start())) {
                             started = true;
                         }
@@ -661,13 +687,14 @@ private:
 
             std::unique_lock<std::mutex> lock(pump_wait_mutex_);
             pump_cv_.wait_for(lock, std::chrono::milliseconds(8), [&] {
-                return stop_pump_.load() || !playing_.load() || reset_pending_.load();
+                return stop_pump_.load() || !playing_.load() || reset_pending_.load() || audio_params_dirty_.load();
             });
         }
 
         if (started) {
             client->Stop();
         }
+        simpleVol.reset();
         render.reset();
         client.reset();
         if (coInit) CoUninitialize();
@@ -695,6 +722,7 @@ private:
     std::atomic<bool> eos_{false};
     std::atomic<bool> muted_{false};
     std::atomic<float> volume_{1.0f};
+    std::atomic<bool> audio_params_dirty_{false};
     std::atomic<int64_t> last_submit_qpc_us_{0};
     std::atomic<uint64_t> submitted_frames_{0};
     std::atomic<uint64_t> dropped_frames_{0};
