@@ -2,7 +2,8 @@
 param(
     [ValidatePattern('^[a-z0-9][a-z0-9-]{0,31}$')][string]$BuildId = 'r5-v3',
     [ValidateRange(1, 64)][int]$Jobs = [Math]::Min([Environment]::ProcessorCount, 8),
-    [string]$WorkspaceRootOverride = ''
+    [string]$WorkspaceRootOverride = '',
+    [switch]$BindMediaFoundationAdapters
 )
 
 $ErrorActionPreference = 'Stop'
@@ -372,6 +373,12 @@ $prefix = Join-Path $buildRoot 'prefix'
 $buildRecordPath = Join-Path $buildRoot 'minimal-libav-build-record.json'
 $recordOutPath = Join-Path $workspaceRoot "$BuildId-libav-prerequisites.json"
 $codecManifestHash = Get-LocalFileHash -LiteralPath $dependencyManifest -Algorithm SHA256
+$adapterPatch = $null
+$adapterPatchHash = $null
+if ($BindMediaFoundationAdapters) {
+    $adapterPatch = Join-Path $projectRoot 'build\native\video\sources\ffmpeg-mf-adapter.patch'
+    $adapterPatchHash = Get-LocalFileHash -LiteralPath $adapterPatch -Algorithm SHA256
+}
 $resumeConfiguredBuild = $false
 $alreadyBuilt = $false
 # Keep interrupted configure output for diagnosis, then retry from the verified
@@ -393,6 +400,7 @@ if (Test-Path -LiteralPath $buildRoot) {
     if (Test-Path -LiteralPath $buildRecordPath -PathType Leaf) {
         $existingRecord = Get-Content -LiteralPath $buildRecordPath -Raw | ConvertFrom-Json
         if ($existingRecord.sourceArchiveSha256 -ne $archiveSha256 -or
+            $existingRecord.adapterPatchSha256 -ne $adapterPatchHash -or
             $existingRecord.codecManifestSha256 -ne $codecManifestHash -or
             $existingRecord.codecIdentitySha256 -ne $codecIdentitySha256 -or
             $existingRecord.x265OverlaySha256 -ne $x265OverlaySha256 -or
@@ -465,6 +473,18 @@ else {
 }
 
 if (-not $alreadyBuilt) {
+    if ($adapterPatch) {
+        $buildSource = Join-Path $buildRoot 'src'
+        $projectPrefix = $projectRoot.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
+        if (-not $buildSource.StartsWith($projectPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'The patched FFmpeg build source must be inside the project workspace.'
+        }
+        $relativeSource = $buildSource.Substring($projectPrefix.Length).Replace('\','/')
+        $patchArgs = if ($resumeConfiguredBuild) { @('--check', '--reverse') } else { @() }
+        & git -C $projectRoot apply --no-index @patchArgs "--directory=$relativeSource" -- $adapterPatch
+        if ($LASTEXITCODE -ne 0) { throw 'The FFmpeg build source does not match the adapter-specific Media Foundation patch.' }
+    }
+
     & $env:ComSpec /d /s /c "`"$vsDevCmd`" -arch=x64 -host_arch=x64 >nul && set" |
         ForEach-Object {
             if ($_ -match '^([^=]+)=(.*)$') {
@@ -590,6 +610,7 @@ if (-not $alreadyBuilt) {
         schemaVersion = 1
         version = $buildInfo.source.version
         sourceArchiveSha256 = $archiveSha256
+        adapterPatchSha256 = $adapterPatchHash
         sourceArchiveSha512 = $archiveSha512
         codecManifestSha256 = $codecManifestHash
         codecIdentitySha256 = $codecIdentitySha256
@@ -615,6 +636,7 @@ if (-not (Test-Path -LiteralPath $recordOutPath -PathType Leaf)) {
         ffmpegPrefix = $prefix
         codecPrefix = $codecPrefix
         sourceArchiveSha256 = $archiveSha256
+        adapterPatchSha256 = $adapterPatchHash
         codecManifestSha256 = $codecManifestHash
         codecIdentitySha256 = $codecIdentitySha256
         x265OverlaySha256 = $x265OverlaySha256
@@ -624,6 +646,7 @@ if (-not (Test-Path -LiteralPath $recordOutPath -PathType Leaf)) {
 $outputRecord = Get-Content -LiteralPath $recordOutPath -Raw | ConvertFrom-Json
 if ($outputRecord.buildId -ne $BuildId -or
     $outputRecord.sourceArchiveSha256 -ne $archiveSha256 -or
+    $outputRecord.adapterPatchSha256 -ne $adapterPatchHash -or
     $outputRecord.codecManifestSha256 -ne $codecManifestHash -or
     $outputRecord.codecIdentitySha256 -ne $codecIdentitySha256 -or
     $outputRecord.x265OverlaySha256 -ne $x265OverlaySha256 -or

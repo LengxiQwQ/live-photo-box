@@ -5,6 +5,8 @@ using System.Linq;
 using System.Management;
 using System.Threading.Tasks;
 using LivePhotoBox.Interop;
+using Windows.Devices.Display.Core;
+using Windows.Devices.Enumeration;
 using LogSource = LivePhotoBox.Models.LogSource;
 
 namespace LivePhotoBox.Services
@@ -16,7 +18,8 @@ namespace LivePhotoBox.Services
         public enum HardwareType
         {
             Cpu,
-            Gpu
+            Gpu,
+            Automatic
         }
 
         // 硬件加速器信息
@@ -27,12 +30,17 @@ namespace LivePhotoBox.Services
             public HardwareType Type { get; set; }
             public bool IsHardwareEncodingSupported { get; set; }
             public string? FfmpegEncoder { get; set; }
+            public string? DeviceInstanceId { get; init; }
+            public ulong AdapterLuid { get; init; }
+            public uint VendorId { get; init; }
         }
 
         private static List<HardwareInfo>? _cachedHardwareList;
         private static readonly object _hwLock = new();
         private static HashSet<string>? _cachedEncoders;
         private static readonly object _encLock = new();
+        private const string VideoHardwareKey = "VideoTranscodeHardware";
+        public const string CpuVideoHardware = "cpu";
 
         // 异步获取所有可用的硬件加速器（不阻塞 UI 线程）
         public static Task<List<HardwareInfo>> GetAvailableHardwareAsync()
@@ -41,7 +49,7 @@ namespace LivePhotoBox.Services
         }
 
         // 获取所有可用的硬件加速器（线程安全，带缓存）。
-        // 首次调用执行 WMI + FFmpeg 检测（约 1-3 秒），后续调用直接返回缓存。
+        // 首次调用执行 Windows 设备枚举与编码器探测，后续调用直接返回缓存。
         // 使用双检锁确保多个并发调用者不会重复执行检测。
         public static List<HardwareInfo> GetAvailableHardware()
         {
@@ -53,19 +61,15 @@ namespace LivePhotoBox.Services
                 if (_cachedHardwareList != null)
                     return _cachedHardwareList;
 
-                var hardware = new List<HardwareInfo>();
-
-                // 检测 CPU
-                var cpuInfo = DetectCpu();
-                if (cpuInfo != null)
+                var hardware = new List<HardwareInfo>
                 {
-                    hardware.Add(cpuInfo);
-                }
+                    DetectCpu() ?? new HardwareInfo { Name = "CPU", Type = HardwareType.Cpu }
+                };
 
-                // 检测 GPU（按性能排序：NVIDIA > AMD > Intel > 其他）
-                // 先通过 WMI 获取 GPU 列表，再通过 Native 探测可用硬件编码器
-                var gpus = DetectGpus();
-                gpus = gpus.OrderByDescending(g => GetGpuPerformanceScore(g.Name)).ToList();
+                var gpus = DetectGpus()
+                    .Where(g => g.IsHardwareEncodingSupported)
+                    .OrderByDescending(g => GetGpuPerformanceScore(g.VendorId))
+                    .ToList();
                 hardware.AddRange(gpus);
 
                 // 单行紧凑汇总 — 包含 CPU 名称/核心数、GPU 名称/编码器
@@ -84,21 +88,13 @@ namespace LivePhotoBox.Services
             }
         }
 
-        // 根据 GPU 名称估算性能分数，用于排序（分数越高越优先推荐）。
-        // 排序结果影响硬件加速编码器的默认选择顺序。
-        private static int GetGpuPerformanceScore(string gpuName)
+        private static int GetGpuPerformanceScore(uint vendorId) => vendorId switch
         {
-            string lower = gpuName.ToLowerInvariant();
-            if (lower.Contains("nvidia") || lower.Contains("geforce") ||
-                lower.Contains("gtx") || lower.Contains("rtx") || lower.Contains("quadro"))
-                return 300; // NVIDIA 独立显卡，通常性能最强
-            if (lower.Contains("amd") || lower.Contains("radeon") ||
-                lower.Contains("rx ") || lower.Contains("vega"))
-                return 200; // AMD 独立显卡，性能次之
-            if (lower.Contains("intel"))
-                return 100; // Intel 集成/独立显卡
-            return 50; // 其他（如 Microsoft Basic Display Adapter）
-        }
+            0x10de => 300,
+            0x1002 => 200,
+            0x8086 => 100,
+            _ => 0
+        };
 
         // 检测 CPU 信息
         private static HardwareInfo? DetectCpu()
@@ -130,71 +126,57 @@ namespace LivePhotoBox.Services
             }
         }
 
-        // 使用 WMI 检测 GPU，并通过 Native 探测可用硬件编码器
+        // Keep the persistent PnP identity separate from the current Windows adapter LUID.
         private static List<HardwareInfo> DetectGpus()
         {
             var gpus = new List<HardwareInfo>();
-
-            // 需要过滤的关键词（模拟器、虚拟化软件等）
-            string[] excludeKeywords = {
-                "模拟器", "simulator", "emu", "android", "bluestacks", "nox", "mumu",
-                "ldplayer", "leidian", "逍遥", "天天", "雷电", "夜神",
-                "virtual", "vmware", "parallels", "hyper-v", "wsl",
-                "microsoft basic", "llvmpipe", "swiftshader", "software"
-            };
+            const string instanceIdKey = "System.Devices.DeviceInstanceId";
 
             try
             {
-                using var searcher = new ManagementObjectSearcher("SELECT Name, Description FROM Win32_VideoController");
-                foreach (ManagementObject obj in searcher.Get())
+                uint compiledEncoders = NativeRuntime.ProbeVideoHardwareEncoders().CompiledFlags;
+                using var manager = DisplayManager.Create(DisplayManagerOptions.None);
+                foreach (DisplayAdapter adapter in manager.GetCurrentAdapters())
                 {
-                    string? name = obj["Name"]?.ToString();
-                    string? description = obj["Description"]?.ToString();
+                    if (GetGpuPerformanceScore(adapter.PciVendorId) == 0)
+                        continue;
 
-                    if (!string.IsNullOrEmpty(name))
+                    try
                     {
-                        // 检查是否应该过滤
-                        string lowerName = name.ToLowerInvariant();
-                        bool shouldExclude = false;
-                        string? excludeReason = null;
-
-                        foreach (var keyword in excludeKeywords)
-                        {
-                            if (lowerName.Contains(keyword))
-                            {
-                                shouldExclude = true;
-                                excludeReason = keyword;
-                                break;
-                            }
-                        }
-
-                        if (shouldExclude)
-                        {
+                        string path = adapter.DeviceInterfacePath;
+                        if (string.IsNullOrEmpty(path))
                             continue;
-                        }
 
-                        (bool supported, string? encoder) = DetermineFfmpegEncoder(name);
-                        string baseDescription = string.IsNullOrEmpty(description) ? name : description;
-                        string modeSuffix = !supported
-                            ? "(CPU 软件编码)"
-                            : encoder is not null && encoder.Contains("nvenc", StringComparison.OrdinalIgnoreCase)
-                                ? "(NVENC 硬件加速)"
-                                : "(Media Foundation 硬件加速)";
-                        var gpuInfo = new HardwareInfo
+                        var device = DeviceInformation.CreateFromIdAsync(
+                            path, [instanceIdKey], DeviceInformationKind.DeviceInterface).AsTask().GetAwaiter().GetResult();
+                        if (!device.Properties.TryGetValue(instanceIdKey, out object? value) || value is not string instanceId)
+                            continue;
+
+                        var parent = DeviceInformation.CreateFromIdAsync(
+                            instanceId, [], DeviceInformationKind.Device).AsTask().GetAwaiter().GetResult();
+                        string? encoder = GetCandidateEncoder(adapter.PciVendorId, compiledEncoders);
+                        var id = adapter.Id;
+                        gpus.Add(new HardwareInfo
                         {
-                            Name = name,
-                            Description = $"{baseDescription} {modeSuffix}",
+                            Name = parent.Name,
+                            Description = parent.Name,
                             Type = HardwareType.Gpu,
-                            IsHardwareEncodingSupported = supported,
-                            FfmpegEncoder = encoder
-                        };
-                        gpus.Add(gpuInfo);
+                            IsHardwareEncodingSupported = encoder != null,
+                            FfmpegEncoder = encoder,
+                            VendorId = adapter.PciVendorId,
+                            DeviceInstanceId = instanceId,
+                            AdapterLuid = ((ulong)unchecked((uint)id.HighPart) << 32) | id.LowPart
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        LogService.Debug($"Could not identify display adapter: {ex.Message}", LogSource.System);
                     }
                 }
             }
             catch (Exception ex)
             {
-                LogService.Warn($"DetectGpus WMI error: {ex.Message}", source: LogSource.System);
+                LogService.Warn($"Windows display adapter enumeration failed: {ex.Message}", source: LogSource.System);
             }
 
             return gpus;
@@ -231,6 +213,10 @@ namespace LivePhotoBox.Services
         // 是否在产品转码流程中优先使用 GPU 硬件编码（支持环境变量覆盖与设置页 CPU 强制选择）。
         public static bool ShouldPreferHardwareAcceleration()
         {
+            string? preference = GetVideoHardwarePreference();
+            if (preference == CpuVideoHardware)
+                return false;
+
             string? envMode = Environment.GetEnvironmentVariable("LPB_VIDEO_HARDWARE_MODE");
             if (!string.IsNullOrWhiteSpace(envMode))
             {
@@ -254,52 +240,55 @@ namespace LivePhotoBox.Services
                 }
             }
 
-            try
-            {
-                int savedIndex = AppSettingsService.GetValue("SplitHardwareIndex", -1);
-                string savedEncoder = AppSettingsService.GetValue<string?>("SplitHardwareEncoder", null) ?? string.Empty;
-                if (savedIndex == 0 && string.IsNullOrWhiteSpace(savedEncoder))
-                {
-                    return false;
-                }
-            }
-            catch
-            {
-                // Non-fatal in headless / test environments where settings storage is absent.
-            }
-
             return true;
         }
 
-        // 根据 GPU 名称与 Native 视频 sidecar 实测可用硬件编码器能力，返回真实可用的内置硬件编码器。
-        private static (bool supported, string? encoder) DetermineFfmpegEncoder(string gpuName)
+        public static string? GetVideoHardwarePreference()
         {
-            var encoders = GetAvailableEncoders();
-            if (encoders.Count == 0)
+            string? saved = AppSettingsService.GetValue<string?>(VideoHardwareKey, null);
+            if (saved != null)
+                return saved.Length == 0 ? null : saved;
+
+            // The legacy GPU entry was written even for automatic recommendations.
+            // Only the legacy software slot can be restored without guessing a device.
+            int oldIndex = AppSettingsService.GetValue("SplitHardwareIndex", -1);
+            string oldEncoder = AppSettingsService.GetValue("SplitHardwareEncoder", string.Empty);
+            return oldIndex >= 0 && string.IsNullOrWhiteSpace(oldEncoder) ? CpuVideoHardware : null;
+        }
+
+        public static void SaveVideoHardwarePreference(HardwareInfo hardware)
+        {
+            string? device = hardware.Type switch
             {
-                return (false, null);
+                HardwareType.Cpu => CpuVideoHardware,
+                HardwareType.Automatic => string.Empty,
+                _ => hardware.DeviceInstanceId
+            };
+            if (device != null)
+                AppSettingsService.SetValue(VideoHardwareKey, device);
+        }
+
+        internal static HardwareInfo[] GetVideoEncoderAdapters(string? preference)
+        {
+            return GetAvailableHardware()
+                .Where(adapter => adapter.Type == HardwareType.Gpu && adapter.AdapterLuid != 0
+                    && (preference == null || string.Equals(
+                        adapter.DeviceInstanceId, preference, StringComparison.OrdinalIgnoreCase)))
+                .ToArray();
+        }
+
+        // The actual codec and driver are validated for this adapter when it is opened.
+        private static string? GetCandidateEncoder(uint vendorId, uint compiled)
+        {
+            if (vendorId == 0x10de)
+            {
+                if ((compiled & NativeVideoHardwareCapabilities.HevcNvencBit) != 0) return "hevc_nvenc";
+                if ((compiled & NativeVideoHardwareCapabilities.H264NvencBit) != 0) return "h264_nvenc";
             }
 
-            string lower = gpuName.ToLowerInvariant();
-            if (lower.Contains("nvidia") || lower.Contains("geforce") ||
-                lower.Contains("gtx") || lower.Contains("rtx") || lower.Contains("quadro"))
-            {
-                if (encoders.Contains("hevc_nvenc")) return (true, "hevc_nvenc");
-                if (encoders.Contains("h264_nvenc")) return (true, "h264_nvenc");
-                if (encoders.Contains("hevc_mf")) return (true, "hevc_mf");
-                if (encoders.Contains("h264_mf")) return (true, "h264_mf");
-                return (false, null);
-            }
-
-            if (lower.Contains("intel") || lower.Contains("amd") ||
-                lower.Contains("radeon") || lower.Contains("rx ") || lower.Contains("vega"))
-            {
-                if (encoders.Contains("hevc_mf")) return (true, "hevc_mf");
-                if (encoders.Contains("h264_mf")) return (true, "h264_mf");
-                return (false, null);
-            }
-
-            return (false, null);
+            if ((compiled & NativeVideoHardwareCapabilities.HevcMfBit) != 0) return "hevc_mf";
+            if ((compiled & NativeVideoHardwareCapabilities.H264MfBit) != 0) return "h264_mf";
+            return null;
         }
 
         // 获取 CPU 名称
@@ -370,9 +359,9 @@ namespace LivePhotoBox.Services
         {
             lock (_hwLock)
             {
+                ClearEncoderCache();
                 _cachedHardwareList = null;
             }
-            ClearEncoderCache();
         }
 
         // 清除编码器缓存，强制重新检测（下次获取硬件信息时会重新检测）

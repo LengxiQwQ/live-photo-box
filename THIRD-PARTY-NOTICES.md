@@ -19,6 +19,15 @@ This application incorporates or links against the following third-party open-so
 | **System.Management** | 8.0.0 | MIT | https://github.com/dotnet/runtime |
 | **.NET 10 Runtime** | 10.0.x | MIT | https://github.com/dotnet/runtime |
 
+## Interface Fonts
+
+| Font | License | Source |
+| :--- | :--- | :--- |
+| **Inter**, supplied by `Avalonia.Fonts.Inter` | SIL Open Font License 1.1 | https://github.com/rsms/inter/tree/0a5106e0b |
+| **LPB Noto Sans SC**, derived from Noto Sans SC | SIL Open Font License 1.1 | https://github.com/google/fonts/tree/2894aab31764f10f29c421bdfd2340d3b382d384/ofl/notosanssc |
+
+The Noto Sans SC files cover GB2312, common punctuation, and characters used by the interface translations. The three static weights (400, 600, and 700) are derived from the pinned variable font. The GUI ships both license texts in `licenses/fonts/`.
+
 ## Native Media & Codec Dependencies
 
 | Component | License | Notice / Source |

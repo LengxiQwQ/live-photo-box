@@ -63,7 +63,8 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 
-if ($PSBoundParameters.Count -eq 0) {
+$isInteractiveMode = ($PSBoundParameters.Count -eq 0)
+if ($isInteractiveMode) {
     Write-Host ''
     Write-Host '=== Live Photo Box: 一键导出所有变体 (交互模式) ===' -ForegroundColor Cyan
     Write-Host '请选择导出方式:'
@@ -644,10 +645,17 @@ function Resolve-VariantDestinationDir {
         [Parameter(Mandatory)][string]$OutputsRoot,
         [Parameter(Mandatory)][string]$Mode,
         [Parameter(Mandatory)][string]$TargetDevice,
-        [Parameter(Mandatory)][string]$SampleId
+        [Parameter(Mandatory)][string]$SampleId,
+        [string]$TargetTag = ''
     )
     switch ($Mode) {
-        'TargetDevice' { return (Join-Path $OutputsRoot $TargetDevice) }
+        'TargetDevice' {
+            if ($TargetDevice -eq 'vivo' -and -not [string]::IsNullOrWhiteSpace($TargetTag)) {
+                if ($TargetTag -match '^vivo\[Legacy') { return (Join-Path $OutputsRoot 'vivo-Legacy') }
+                if ($TargetTag -match '^vivo\[LivePhoto') { return (Join-Path $OutputsRoot 'vivo-LivePhoto') }
+            }
+            return (Join-Path $OutputsRoot $TargetDevice)
+        }
         'Flat'         { return $OutputsRoot }
         'Source'       { return (Join-Path $OutputsRoot $SampleId) }
         default        { return (Join-Path $OutputsRoot $TargetDevice) }
@@ -996,7 +1004,7 @@ foreach ($sample in $selectedSamples) {
                 })
             }
 
-            $destDir = Resolve-VariantDestinationDir -OutputsRoot $outputsRoot -Mode $GroupBy -TargetDevice $spec.TargetDevice -SampleId $sample.Id
+            $destDir = Resolve-VariantDestinationDir -OutputsRoot $outputsRoot -Mode $GroupBy -TargetDevice $spec.TargetDevice -SampleId $sample.Id -TargetTag $spec.TargetTag
             $stemBase = Build-SelfExplainingStem -SampleBaseName $sample.BaseName -SourceDevice $sourceDevice -SourceFormat $sourceFormat -TargetTag $spec.TargetTag
             $archivedOutputs = @()
             $plannedStem = $stemBase
@@ -1519,3 +1527,12 @@ Write-Host ("Total: {0} cases | Green={1} | Red={2} | Skipped={3} | Archived={4}
 Write-Host "Report:  $reportMdPath" -ForegroundColor Green
 Write-Host "Summary: $summaryJsonPath" -ForegroundColor Green
 Write-Host "Outputs: $outputsRoot" -ForegroundColor Green
+
+if ($isInteractiveMode) {
+    $esc = [char]27
+    $outputsUri = ([System.Uri]$outputsRoot).AbsoluteUri
+    $clickablePath = "${esc}]8;;${outputsUri}${esc}\${outputsRoot}${esc}]8;;${esc}\"
+    Write-Host ''
+    Write-Host "导出目录 (Ctrl+点击打开): $clickablePath" -ForegroundColor Yellow
+    [void](Read-Host '按回车键退出')
+}

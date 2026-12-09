@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidatePattern('^[a-z0-9][a-z0-9-]{0,23}$')][string]$BuildId = 'r4-hevc-v4-gpu',
+    [ValidatePattern('^[a-z0-9][a-z0-9-]{0,23}$')][string]$BuildId = 'r4-hevc-v5-device',
     [ValidateRange(1,64)][int]$Jobs = [Math]::Min([Environment]::ProcessorCount,8)
 )
 $ErrorActionPreference='Stop'
@@ -17,10 +17,10 @@ function Get-HevcPrerequisiteSha256([string]$LiteralPath) {
 $projectRoot=(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $workspace=Join-Path $projectRoot 'artifacts\deps\video'
 $baseWorkspace=Join-Path $workspace 'base-prerequisites'
-# Keep the old frozen profile/cache untouched. It supplies the same pinned
-# minimal FFmpeg/x264; only the final x265 archive is replaced by static 8+10.
+# Use the pinned FFmpeg source with adapter-bound Media Foundation and
+# retain the project's static 8+10-bit x265.
 & (Join-Path $PSScriptRoot 'restore-video-base.ps1') `
-    -BuildId "$BuildId-base" -Jobs $Jobs -WorkspaceRootOverride $baseWorkspace
+    -BuildId "$BuildId-base" -Jobs $Jobs -WorkspaceRootOverride $baseWorkspace -BindMediaFoundationAdapters
 if(-not $?){throw 'Pinned minimal FFmpeg/x264 prerequisite build failed.'}
 $baseRecord=Join-Path $baseWorkspace "$BuildId-base-libav-prerequisites.json"
 $base=Get-Content -LiteralPath $baseRecord -Raw -Encoding UTF8 | ConvertFrom-Json
