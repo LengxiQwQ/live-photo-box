@@ -13,11 +13,31 @@ using LivePhotoBox.Media.Extraction;
 using LivePhotoBox.Media.Models;
 using LivePhotoBox.Media.Inspection;
 using LivePhotoBox.Protocols.Cleaning;
+using LivePhotoBox.Services;
 using LivePhotoBox.Media.Workspace;
 namespace LivePhotoBox.Interop;
 
 public static partial class NativeMediaService
 {
+    private static unsafe bool ConfigureVideoEncoderAdapters(NativeContext context, bool preferHardware)
+    {
+        if (!preferHardware)
+            return false;
+
+        string? preference = HardwareService.GetVideoHardwarePreference();
+        if (preference == HardwareService.CpuVideoHardware)
+            return false;
+
+        var devices = HardwareService.GetVideoEncoderAdapters(preference);
+        int count = Math.Min(devices.Length, 32);
+        NativeVideoEncoderAdapter* adapters = stackalloc NativeVideoEncoderAdapter[count];
+        for (int i = 0; i < count; i++)
+        {
+            adapters[i] = new NativeVideoEncoderAdapter { Luid = devices[i].AdapterLuid, VendorId = devices[i].VendorId };
+        }
+        return NativeMethods.SetVideoEncoderAdapters(context.Handle, adapters, (uint)count) == NativeResult.Ok;
+    }
+
     internal static async Task<(VideoFacts Facts, uint Reflection)> ProbeVideoRepairAsync(string path, CancellationToken token)
     {
         var attempt = await TryProbeVideoRepairAsync(path, token).ConfigureAwait(false);
@@ -167,19 +187,20 @@ public static partial class NativeMediaService
         return Task.Run(() =>
         {
             using var ctx = NativeContext.Create(cancellationToken);
+            bool attemptHardware = ConfigureVideoEncoderAdapters(ctx, preferHardware);
             unsafe
             {
-                var native = new NativeVideoBackendDiagnostics
+                var native = new NativeVideoBackendDiagnosticsV2
                 {
-                    StructSize = checked((uint)sizeof(NativeVideoBackendDiagnostics))
+                    Base = new NativeVideoBackendDiagnostics { StructSize = (uint)sizeof(NativeVideoBackendDiagnosticsV2) }
                 };
                 bool useDisplayAreaPolicy = !repairOrientation && preservationPolicy != PreservationPolicy.Strict &&
                     (targetCodec != VideoCodec.Copy || keepVideoStabilizationEdges);
-                uint apiVersion = repairOrientation ? 2u : (requireAllIntra || useDisplayAreaPolicy || preferHardware) ? 3u : 1u;
+                uint apiVersion = repairOrientation ? 2u : (requireAllIntra || useDisplayAreaPolicy || attemptHardware) ? 3u : 1u;
                 uint reserved = apiVersion == 3u
-                    ? ((useDisplayAreaPolicy && keepVideoStabilizationEdges ? 1u : 0u) | (requireAllIntra ? 2u : 0u) | (preferHardware ? 4u : 0u))
+                    ? ((useDisplayAreaPolicy && keepVideoStabilizationEdges ? 1u : 0u) | (requireAllIntra ? 2u : 0u) | (attemptHardware ? 4u : 0u))
                     : apiVersion == 2u
-                        ? (preferHardware ? 4u : 0u)
+                        ? (attemptHardware ? 4u : 0u)
                         : 0u;
                 var preservationRequest = new NativeVideoPreservationRequestV1
                 {
@@ -191,7 +212,7 @@ public static partial class NativeMediaService
                 if (sizeof(NativeVideoPreservationResultV2) != 192)
                     throw new InvalidDataException("Complete video proof ABI layout mismatch.");
                 var complete = new NativeVideoPreservationResultV2 { StructSize = 192, ApiVersion = 2 };
-                NativeResult res = NativeMethods.TranscodeVideoV4(
+                NativeResult res = NativeMethods.TranscodeVideoV4WithAdapter(
                     ctx.Handle,
                     inputVideoPath,
                     outputVideoPath,
@@ -201,11 +222,19 @@ public static partial class NativeMediaService
                     in preservationRequest, ref native, ref complete);
                 var preservation = complete.Metadata;
                 var diagnostics = ProjectVideoDiagnostics(
-                    (VideoBackend)native.Backend,
-                    (VideoHardwareMode)native.HardwareMode,
-                    native.HardwareFallbackOccurred != 0,
-                    ReadFixedUtf8(native.SelectedEncoder, 64),
-                    ReadFixedUtf8(native.FallbackReason, 128));
+                    (VideoBackend)native.Base.Backend,
+                    (VideoHardwareMode)native.Base.HardwareMode,
+                    native.Base.HardwareFallbackOccurred != 0,
+                    ReadFixedUtf8(native.Base.SelectedEncoder, 64),
+                    ReadFixedUtf8(native.Base.FallbackReason, 128));
+                ulong selectedAdapter = native.SelectedAdapterLuid;
+                if (selectedAdapter != 0 && diagnostics.HardwareMode == VideoHardwareMode.HardwareAccelerated)
+                {
+                    string adapterName = HardwareService.GetAvailableHardware()
+                        .FirstOrDefault(h => h.AdapterLuid == selectedAdapter)?.Name
+                        ?? $"GPU {selectedAdapter:X16}";
+                    diagnostics = diagnostics with { SelectedEncoder = $"{diagnostics.SelectedEncoder} ({adapterName})" };
+                }
                 string? lastError = res == NativeResult.Ok ? null : ctx.GetLastError();
                 Exception? failureException = null;
                 if (res != NativeResult.Ok)
@@ -981,7 +1010,7 @@ public static partial class NativeMediaService
                     FlipHorizontal = options.FlipHorizontal ? 1u : 0u,
                     RemoveAudio = options.RemoveAudio ? 1u : 0u,
                     VolumePercent = (uint)Math.Clamp(options.VolumePercent, 0, 200),
-                    PreferHardware = options.PreferHardware ? 1u : 0u,
+                    PreferHardware = ConfigureVideoEncoderAdapters(context, options.PreferHardware) ? 1u : 0u,
                     TrimStartUs = Math.Max(0L, options.TrimStartUs),
                     TrimEndUs = Math.Max(0L, options.TrimEndUs)
                 };
@@ -1204,7 +1233,7 @@ public static partial class NativeMediaService
                         FlipHorizontal = options.FlipHorizontal ? 1u : 0u,
                         RemoveAudio = options.RemoveAudio ? 1u : 0u,
                         VolumePercent = (uint)Math.Clamp(options.VolumePercent, 0, 200),
-                        PreferHardware = options.PreferHardware ? 1u : 0u,
+                        PreferHardware = ConfigureVideoEncoderAdapters(context, options.PreferHardware) ? 1u : 0u,
                         TrimStartUs = Math.Max(0L, options.TrimStartUs),
                         TrimEndUs = Math.Max(0L, options.TrimEndUs)
                     };

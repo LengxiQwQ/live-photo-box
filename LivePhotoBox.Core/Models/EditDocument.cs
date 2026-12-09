@@ -82,6 +82,9 @@ public sealed record EditKeyPhotoInfo
 /// </summary>
 public sealed record EditMetadataFacts
 {
+    internal PhotoMetadata.Snapshot? Photo { get; init; }
+    internal EditorVideoMetadata? Video { get; init; }
+    internal EditorPhotoColor? PhotoColor { get; init; }
     /// <summary>相机/设备型号，如 "Apple iPhone 15 Pro"</summary>
     public string CameraModel { get; init; } = string.Empty;
 

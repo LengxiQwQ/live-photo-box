@@ -204,8 +204,14 @@ public sealed class EditOpenPipeline : IDisposable
                         vf.HasAudio) with
                     {
                         RotationDegrees = vf.RotationDegrees,
-                        TotalFrames = estFrames
+                        TotalFrames = estFrames,
+                        Metadata = new EditMetadataFacts
+                        {
+                            Video = await NativeMediaService.ReadEditorVideoAsync(primaryPath, 0, 0, token).ConfigureAwait(false)
+                        }
                     };
+                    token.ThrowIfCancellationRequested();
+                    if (myGen != Volatile.Read(ref _generation)) return false;
 
                     CurrentDocument = videoDoc;
                     SessionState = EditSessionState.Ready;
@@ -243,12 +249,29 @@ public sealed class EditOpenPipeline : IDisposable
                 }
             }
 
+            EditMetadataFacts? metadata = null;
+            if (facts.PrimaryImage is { IsPresent: true, Container: ImageContainer.Jpeg or ImageContainer.Heic } still)
+            {
+                var photo = await NativeMediaService.ReadPhotoMetadataAsync(primaryPath, token).ConfigureAwait(false);
+                var color = await NativeMediaService.ReadEditorPhotoColorAsync(primaryPath, facts.Protocol,
+                    still.Container, facts.GainMap?.IsPresent == true, token).ConfigureAwait(false);
+                metadata = new EditMetadataFacts { DateTaken = photo?.CaptureTime, Photo = photo, PhotoColor = color };
+            }
+            if (facts.MotionVideo is { IsPresent: true } motion && pairState != EditPairState.MissingVideo)
+            {
+                string videoPath = request.MotionPath ?? primaryPath;
+                var video = await NativeMediaService.ReadEditorVideoAsync(videoPath, Math.Max(0, motion.ByteOffset),
+                    Math.Max(0, motion.ByteLength), token).ConfigureAwait(false);
+                metadata = (metadata ?? new EditMetadataFacts()) with { Video = video };
+            }
+
             var finalDoc = EditDocumentMapper.FromInspectedFacts(
                 primaryPath,
                 request.MotionPath,
                 livePhotoType,
                 pairState,
-                facts);
+                facts,
+                metadata);
 
             token.ThrowIfCancellationRequested();
             if (myGen != Volatile.Read(ref _generation))

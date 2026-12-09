@@ -1,10 +1,14 @@
 #include "media/video/video_internal.h"
 
 #include "containers/heif_internal.h"
+#include "containers/isobmff_mebx_transplant.h"
+#include "containers/isobmff_video_profile.h"
 #include "media/heic_backend.h"
 #include "media/jpeg_backend.h"
+#include "media/jpeg_gainmap_mpf.h"
 #include "media/jpeg_observation.h"
 #include "metadata/exif.h"
+#include "metadata/edit_photo_tags.h"
 
 #include <cmath>
 #include <cstdio>
@@ -79,7 +83,7 @@ bool extract_heic_exif_payload(std::span<const uint8_t> bytes, std::vector<uint8
             (static_cast<uint32_t>(bytes[pos + 1U]) << 16U) |
             (static_cast<uint32_t>(bytes[pos + 2U]) << 8U) |
             static_cast<uint32_t>(bytes[pos + 3U]);
-        if (size32 < 8U)
+        if (size32 != 1U && size32 < 8U)
             break;
         uint64_t box_size = size32;
         if (size32 == 1U)
@@ -1665,11 +1669,6 @@ lpb_result edit_video_common(
 
     const fs::path dest = utf8_to_path(output_video_path);
     windows_owned_output output;
-    if (!output.create(dest, L"lpb-edit-video"))
-    {
-        set_error(context, "Cannot create output staging file for video edit.");
-        return LPB_RESULT_INTERNAL_ERROR;
-    }
 
     lpb_video_sidecar_edit_request_v1 sidecar_req{};
     sidecar_req.struct_size = sizeof(sidecar_req);
@@ -1684,15 +1683,46 @@ lpb_result edit_video_common(
     sidecar_req.flip_horizontal = request->flip_horizontal;
     sidecar_req.remove_audio = request->remove_audio;
     sidecar_req.volume_percent = request->volume_percent;
-    sidecar_req.prefer_hardware = request->prefer_hardware;
     sidecar_req.trim_start_us = request->trim_start_us;
     sidecar_req.trim_end_us = request->trim_end_us;
 
-    const auto bridge = sidecar_ops.empty()
-        ? run_video_sidecar_edit(context, reader.reader(), output, sidecar_req)
-        : run_video_sidecar_edit_frames(
-            context, reader.reader(), output, sidecar_req,
-            sidecar_ops.data(), static_cast<uint32_t>(sidecar_ops.size()));
+    const video_encoder_attempts attempts(context, request->prefer_hardware != 0U);
+    std::array<char, 256> hardware_failure{};
+    if (attempts.uses_adapter_policy() && attempts.count() == 1U)
+        strncpy_s(hardware_failure.data(), hardware_failure.size(), "Preferred GPU unavailable.", _TRUNCATE);
+
+    video_sidecar_edit_bridge_result bridge{};
+    for (size_t attempt = 0; attempt < attempts.count(); ++attempt) {
+        const bool hardware = attempts.is_hardware(attempt);
+        const auto* adapter = attempts.adapter(attempt);
+        if (!hardware && hardware_failure[0] != '\0')
+            log_encoder_adapter(context, nullptr, nullptr, hardware_failure.data());
+
+        if (!output.create(dest, L"lpb-edit-video")) {
+            set_error(context, "Cannot create output staging file for video edit.");
+            return LPB_RESULT_INTERNAL_ERROR;
+        }
+
+        sidecar_req.prefer_hardware = hardware ? 1U : 0U;
+        bridge = sidecar_ops.empty()
+            ? run_video_sidecar_edit(context, reader.reader(), output, sidecar_req, adapter)
+            : run_video_sidecar_edit_frames(
+                context, reader.reader(), output, sidecar_req,
+                sidecar_ops.data(), static_cast<uint32_t>(sidecar_ops.size()), adapter);
+        if (bridge.native_result == LPB_RESULT_OK || bridge.native_result == LPB_RESULT_CANCELLED ||
+            !hardware || std::strncmp(bridge.reason.data(), "BackendUnavailable:", 19) == 0)
+        {
+            if (bridge.native_result == LPB_RESULT_OK && bridge.sidecar_result.used_hardware != 0U && adapter != nullptr)
+                log_encoder_adapter(context, adapter, bridge.sidecar_result.encoder_name, nullptr);
+            break;
+        }
+        if (!output.abort_and_confirm()) {
+            set_error(context, "Cannot safely retire the failed hardware edit staging file.");
+            return LPB_RESULT_INTERNAL_ERROR;
+        }
+        hardware_failure = bridge.reason;
+        log_encoder_adapter(context, adapter, nullptr, hardware_failure.data());
+    }
 
     if (bridge.native_result != LPB_RESULT_OK)
     {
@@ -2032,6 +2062,231 @@ lpb_result edit_image(
         set_error(context, "Image edit failed unexpectedly.");
         return LPB_RESULT_INTERNAL_ERROR;
     }
+}
+
+static lpb_result read_photo_tags(lpb_context* context, std::span<const uint8_t> bytes,
+    uint8_t* data, uint32_t capacity, uint32_t* written)
+{
+    std::vector<uint8_t> exif, wire;
+    *written = 0;
+    if (!extract_jpeg_exif_payload(bytes, exif) && !extract_heic_exif_payload(bytes, exif))
+        return LPB_RESULT_OK;
+    if (exif.size() < 6 || !photo_tags::snapshot(std::span(exif).subspan(6), wire)) {
+        set_error(context, "Photo EXIF directories could not be read.");
+        return LPB_RESULT_INVALID_ARGUMENT;
+    }
+    *written = static_cast<uint32_t>(wire.size());
+    if (wire.empty()) return LPB_RESULT_OK;
+    if (!data || capacity < wire.size()) return LPB_RESULT_BUFFER_TOO_SMALL;
+    std::memcpy(data, wire.data(), wire.size());
+    return LPB_RESULT_OK;
+}
+
+extern "C" LPB_API lpb_result LPB_CALL lpb_read_photo_tags_v1(
+    lpb_context* context, const char* path, uint8_t* data, uint32_t capacity, uint32_t* written)
+try {
+    if (!context || !path || !written) return LPB_RESULT_INVALID_ARGUMENT;
+    const auto cancelled = lpb_context_check_cancelled(context);
+    if (cancelled != LPB_RESULT_OK) return cancelled;
+    windows_readonly_source source;
+    std::vector<uint8_t> bytes;
+    if (!source.open(utf8_to_path(path)) || !source.read_all_bounded(4, kMaxImageReadBytes, bytes))
+        return LPB_RESULT_INVALID_ARGUMENT;
+    return read_photo_tags(context, bytes, data, capacity, written);
+} catch (...) {
+    set_error(context, "Reading photo metadata failed.");
+    return LPB_RESULT_INTERNAL_ERROR;
+}
+
+extern "C" LPB_API lpb_result LPB_CALL lpb_read_photo_tags_bytes_v1(
+    lpb_context* context, const uint8_t* image, uint32_t length, uint8_t* data, uint32_t capacity, uint32_t* written)
+try {
+    if (!context || !image || length < 4 || length > kMaxImageReadBytes || !written)
+        return LPB_RESULT_INVALID_ARGUMENT;
+    const auto cancelled = lpb_context_check_cancelled(context);
+    if (cancelled != LPB_RESULT_OK) return cancelled;
+    return read_photo_tags(context, {image, length}, data, capacity, written);
+} catch (...) {
+    set_error(context, "Reading photo metadata failed.");
+    return LPB_RESULT_INTERNAL_ERROR;
+}
+
+extern "C" LPB_API lpb_result LPB_CALL lpb_write_photo_tags_v1(
+    lpb_context* context, const char* source_path, const char* output_path,
+    const uint8_t* patch_data, uint32_t patch_size)
+try {
+    if (!context || !source_path || !output_path || !patch_data || paths_alias(source_path, output_path))
+        return LPB_RESULT_INVALID_ARGUMENT;
+    const auto cancelled = lpb_context_check_cancelled(context);
+    if (cancelled != LPB_RESULT_OK) return cancelled;
+    std::vector<photo_tags::tag_value> patch;
+    if (!photo_tags::read_patch({patch_data, patch_size}, patch)) return LPB_RESULT_INVALID_ARGUMENT;
+    windows_readonly_source source;
+    std::vector<uint8_t> bytes, exif, tiff;
+    if (!source.open(utf8_to_path(source_path)) || !source.read_all_bounded(4, kMaxImageReadBytes, bytes))
+        return LPB_RESULT_INVALID_ARGUMENT;
+    const bool jpeg = bytes[0] == 0xff && bytes[1] == 0xd8;
+    if (jpeg) extract_jpeg_exif_payload(bytes, exif);
+    else extract_heic_exif_payload(bytes, exif);
+    if (exif.size() >= 6) tiff.assign(exif.begin() + 6, exif.end());
+    if (!photo_tags::rewrite(tiff, patch)) {
+        set_error(context, "Could not rewrite the photo EXIF directories.");
+        return LPB_RESULT_INVALID_ARGUMENT;
+    }
+    if (jpeg) {
+        jpeg_gainmap_mpf::jpeg_info before{};
+        if (!jpeg_gainmap_mpf::parse_jpeg(bytes, before) || before.mpf_status == jpeg_gainmap_mpf::status::malformed) {
+            set_error(context, "Edited JPEG has an invalid primary image or MPF index.");
+            return LPB_RESULT_INVALID_ARGUMENT;
+        }
+        const size_t source_size = bytes.size();
+        exif = {'E','x','i','f',0,0};
+        exif.insert(exif.end(), tiff.begin(), tiff.end());
+        if (!replace_or_insert_jpeg_exif(bytes, exif)) {
+            set_error(context, "Edited EXIF exceeds the JPEG metadata capacity.");
+            return LPB_RESULT_INVALID_ARGUMENT;
+        }
+        if (before.mpf_status == jpeg_gainmap_mpf::status::present) {
+            jpeg_gainmap_mpf::jpeg_info after{};
+            if (!jpeg_gainmap_mpf::parse_jpeg(bytes, after) || after.mpf.image_count != before.mpf.image_count ||
+                after.eoi_end > UINT32_MAX) return LPB_RESULT_INVALID_ARGUMENT;
+            jpeg_gainmap_mpf::write_u32(bytes, after.mpf.entries[0].size_field_offset,
+                static_cast<uint32_t>(after.eoi_end), after.mpf.little_endian);
+            for (size_t i = 1; i < before.mpf.image_count; ++i) {
+                const auto& old = before.mpf.entries[i];
+                if (old.absolute_offset < before.eoi_end || old.absolute_offset > source_size ||
+                    old.size > source_size - old.absolute_offset) return LPB_RESULT_INVALID_ARGUMENT;
+                const uint64_t offset = after.eoi_end + (old.absolute_offset - before.eoi_end);
+                if (offset < after.mpf.tiff_header_offset || offset - after.mpf.tiff_header_offset > UINT32_MAX ||
+                    offset > bytes.size() || old.size > bytes.size() - offset) return LPB_RESULT_INVALID_ARGUMENT;
+                jpeg_gainmap_mpf::write_u32(bytes, after.mpf.entries[i].offset_field_offset,
+                    static_cast<uint32_t>(offset - after.mpf.tiff_header_offset), after.mpf.little_endian);
+            }
+        }
+    } else {
+        std::vector<uint8_t> item(4, 0), rewritten;
+        item.insert(item.end(), tiff.begin(), tiff.end());
+        std::string error;
+        if (!lpb::containers::rewrite_primary_exif(bytes, item, rewritten, error)) {
+            set_error(context, error.c_str());
+            return LPB_RESULT_INVALID_ARGUMENT;
+        }
+        bytes = std::move(rewritten);
+    }
+    if (lpb_context_check_cancelled(context) != LPB_RESULT_OK) return LPB_RESULT_CANCELLED;
+    windows_owned_output output;
+    const auto dest = utf8_to_path(output_path);
+    if (!output.create(dest, L"lpb-edit-photo-tags") || !output.write_all(bytes) || !output.flush() ||
+        !output.ready_to_consume() ||
+        !output.publish_registered_no_replace(context, LPB_ARTIFACT_PRIMARY_IMAGE, dest)) {
+        static_cast<void>(abort_owned_output_and_report(context, output, "Failed to publish edited photo metadata."));
+        return LPB_RESULT_INTERNAL_ERROR;
+    }
+    return LPB_RESULT_OK;
+} catch (...) {
+    set_error(context, "Writing photo metadata failed.");
+    return LPB_RESULT_INTERNAL_ERROR;
+}
+
+static lpb_result read_editor_movie(
+    lpb_context* context, const char* path, uint64_t offset, uint64_t length,
+    char* data, uint32_t capacity, bool include_audio_tracks)
+try {
+    if (!context || !path || !data || capacity == 0) return LPB_RESULT_INVALID_ARGUMENT;
+    auto cancelled = lpb_context_check_cancelled(context);
+    if (cancelled != LPB_RESULT_OK) return cancelled;
+    windows_readonly_source source;
+    if (!source.open(utf8_to_path(path)) || offset > source.size()) return LPB_RESULT_INVALID_ARGUMENT;
+    if (length == 0) length = source.size() - offset;
+    if (length < 8 || length > kMaxVideoReadBytes || length > source.size() - offset)
+        return LPB_RESULT_INVALID_ARGUMENT;
+    std::vector<uint8_t> video(static_cast<size_t>(length));
+    if (!source.read_at(offset, video)) return LPB_RESULT_INVALID_ARGUMENT;
+    editor_video_metadata metadata{};
+    read_editor_video_metadata(video, metadata);
+    auto invalid_text = [](const std::string& value) {
+        return std::any_of(value.begin(), value.end(), [](uint8_t ch) { return ch < 32 || ch > 126; });
+    };
+    if (invalid_text(metadata.capture_time)) metadata.capture_time.clear();
+    if (invalid_text(metadata.location)) metadata.location.clear();
+    memory_random_access reader{video};
+    isobmff_video_profile profile{};
+    video_profile_failure failure{};
+    const bool color = inspect_isobmff_video_profile(reader.view(), profile, failure);
+    int written = std::snprintf(data, capacity, "%s\n%s\n%llu\n%u\n%u\n%u",
+        metadata.capture_time.c_str(), metadata.location.c_str(), static_cast<unsigned long long>(metadata.movie_creation),
+        color ? profile.color_primaries : 0, color ? profile.transfer_characteristics : 0,
+        color ? profile.bit_depth_luma : 0);
+    if (include_audio_tracks && written >= 0 && static_cast<uint32_t>(written) < capacity) {
+        const int added = std::snprintf(data + written, capacity - written, "\n%lld\n%s",
+            metadata.audio_tracks_known ? static_cast<long long>(metadata.audio_track_count) : -1LL,
+            metadata.audio_tracks_known ? metadata.audio_formats.c_str() : "");
+        if (added < 0) return LPB_RESULT_INTERNAL_ERROR;
+        if (static_cast<uint32_t>(added) >= capacity - written) return LPB_RESULT_BUFFER_TOO_SMALL;
+        written += added;
+    }
+    return written >= 0 && static_cast<uint32_t>(written) < capacity ? LPB_RESULT_OK : LPB_RESULT_BUFFER_TOO_SMALL;
+} catch (...) {
+    set_error(context, "Reading video metadata failed.");
+    return LPB_RESULT_INTERNAL_ERROR;
+}
+
+extern "C" LPB_API lpb_result LPB_CALL lpb_read_editor_movie_v1(
+    lpb_context* context, const char* path, uint64_t offset, uint64_t length, char* data, uint32_t capacity)
+{
+    return read_editor_movie(context, path, offset, length, data, capacity, false);
+}
+
+extern "C" LPB_API lpb_result LPB_CALL lpb_read_editor_movie_v2(
+    lpb_context* context, const char* path, uint64_t offset, uint64_t length, char* data, uint32_t capacity)
+{
+    return read_editor_movie(context, path, offset, length, data, capacity, true);
+}
+
+extern "C" LPB_API lpb_result LPB_CALL lpb_read_editor_movie_tags_v1(
+    lpb_context* context, const uint8_t* video, uint32_t length, char* output, uint32_t capacity)
+try {
+    if (!context || !video || !output || length < 8 || length > kMaxVideoReadBytes || !capacity)
+        return LPB_RESULT_INVALID_ARGUMENT;
+    const auto cancelled = lpb_context_check_cancelled(context);
+    if (cancelled != LPB_RESULT_OK) return cancelled;
+    editor_video_metadata metadata{};
+    if (!read_editor_video_metadata({video, length}, metadata))
+        return LPB_RESULT_INVALID_ARGUMENT;
+    const int written = std::snprintf(output, capacity, "%s\n%s", metadata.capture_time.c_str(), metadata.location.c_str());
+    return written >= 0 && static_cast<uint32_t>(written) < capacity ? LPB_RESULT_OK : LPB_RESULT_BUFFER_TOO_SMALL;
+} catch (...) { return LPB_RESULT_INTERNAL_ERROR; }
+
+extern "C" LPB_API lpb_result LPB_CALL lpb_write_editor_movie_v1(
+    lpb_context* context, const char* source_path, const char* output_path,
+    const char* time, const char* location)
+try {
+    if (!context || !source_path || !output_path || (!time && !location) ||
+        (time && std::strlen(time) > 64) || (location && std::strlen(location) > 128) ||
+        paths_alias(source_path, output_path)) return LPB_RESULT_INVALID_ARGUMENT;
+    auto cancelled = lpb_context_check_cancelled(context);
+    if (cancelled != LPB_RESULT_OK) return cancelled;
+    windows_readonly_source source;
+    std::vector<uint8_t> video, edited;
+    if (!source.open(utf8_to_path(source_path)) || !source.read_all_bounded(8, kMaxVideoReadBytes, video) ||
+        !write_editor_video_metadata(video, time, location, edited)) {
+        set_error(context, "The motion video metadata cannot be rewritten with its sample layout intact.");
+        return LPB_RESULT_UNSUPPORTED;
+    }
+    cancelled = lpb_context_check_cancelled(context);
+    if (cancelled != LPB_RESULT_OK) return cancelled;
+    windows_owned_output output;
+    const auto dest = utf8_to_path(output_path);
+    if (!output.create(dest, L"lpb-edit-movie-tags") || !output.write_all(edited) || !output.flush() ||
+        !output.ready_to_consume() ||
+        !output.publish_registered_no_replace(context, LPB_ARTIFACT_MOTION_VIDEO, dest)) {
+        static_cast<void>(abort_owned_output_and_report(context, output, "Failed to publish edited video metadata."));
+        return LPB_RESULT_INTERNAL_ERROR;
+    }
+    return LPB_RESULT_OK;
+} catch (...) {
+    set_error(context, "Writing video metadata failed.");
+    return LPB_RESULT_INTERNAL_ERROR;
 }
 
 } // namespace lpb::media

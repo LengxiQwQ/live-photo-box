@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -10,6 +12,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using LivePhotoBox.Avalonia.Controls;
 using LivePhotoBox.Avalonia.Controls.Editor;
 using LivePhotoBox.Avalonia.Media;
@@ -36,21 +39,28 @@ public partial class EditPage : UserControl
     private CancellationTokenSource? _warmupCts;
     private long _lastScrubTick;
     private long _lastScrubTargetUs;
-    private bool _isDraggingVolumeSlider;
     private bool _isSkippingDeletedSegment;
     private TimelineHoverLoupeInfo? _activeHoverLoupe;
     private TimelineFrameCacheService.FilmstripBitmapLease? _hoverLoupeLease;
     private readonly global::Avalonia.Media.TranslateTransform _hoverLoupeTranslate = new(12.0, 0.0);
     private readonly DualModeSplitterPersistence _splitterPersistence;
+    private readonly TextBox[] _captureTimeSegments;
 
     public EditPage()
     {
         ViewModel = new EditViewModel
         {
-            IsInspectorOpen = AppSettingsService.GetValue(WindowLayoutMemoryService.EditInspectorOpenKey, true)
+            IsInspectorOpen = WindowLayoutMemoryService.ReadSaved(WindowLayoutMemoryService.EditInspectorOpenKey, true)
         };
         DataContext = ViewModel;
         InitializeComponent();
+        _captureTimeSegments = [CaptureYearBox, CaptureMonthBox, CaptureDayBox,
+            CaptureHourBox, CaptureMinuteBox, CaptureSecondBox];
+        foreach (TextBox segment in _captureTimeSegments)
+        {
+            segment.AddHandler(InputElement.TextInputEvent, OnCaptureDigitsInput, RoutingStrategies.Tunnel);
+            segment.TextChanged += OnCaptureSegmentChanged;
+        }
         HoverLoupeCard.RenderTransform = _hoverLoupeTranslate;
 
         _splitterPersistence = new DualModeSplitterPersistence(
@@ -94,10 +104,6 @@ public partial class EditPage : UserControl
         UpdateStageTransportIcons();
         UpdateStageChromeLayout();
 
-        ExportVolumeSlider.AddHandler(InputElement.PointerPressedEvent, OnVolumePointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
-        ExportVolumeSlider.AddHandler(InputElement.PointerReleasedEvent, OnVolumePointerReleased, RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
-        ExportVolumeSlider.AddHandler(InputElement.PointerCaptureLostEvent, OnVolumePointerCaptureLost, RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
-        ExportVolumeSlider.ValueChanged += OnVolumeValueChanged;
 
         SizeChanged += OnEditPageSizeChanged;
         AttachedToVisualTree += OnEditPageAttached;
@@ -203,6 +209,158 @@ public partial class EditPage : UserControl
         return ViewModel.OpenFilesAsync([localPath]);
     }
 
+    private void OnEditCaptureTime(object? sender, RoutedEventArgs e)
+    {
+        if (CaptureTimeEditor.IsVisible)
+        {
+            CloseCaptureTimeEditor(restoreFocus: true);
+            return;
+        }
+
+        FillCaptureSegments(ViewModel.EffectiveCaptureDisplayTime);
+        CaptureTimeEditor.IsVisible = true;
+        FocusCaptureSegment(CaptureYearBox);
+    }
+
+    private void FillCaptureSegments(DateTime? value)
+    {
+        string[] formats = ["yyyy", "MM", "dd", "HH", "mm", "ss"];
+        for (int i = 0; i < _captureTimeSegments.Length; i++)
+            _captureTimeSegments[i].Text = value?.ToString(formats[i], CultureInfo.InvariantCulture) ?? string.Empty;
+    }
+
+    private void OnCaptureDigitsInput(object? sender, TextInputEventArgs e)
+    {
+        if (e.Text?.Any(c => !char.IsAsciiDigit(c)) == true)
+            e.Handled = true;
+    }
+
+    private void OnCaptureSegmentChanged(object? sender, TextChangedEventArgs e)
+    {
+        if (sender is not TextBox { IsFocused: true } box || !CaptureTimeEditor.IsVisible)
+            return;
+
+        CaptureTimeError.IsVisible = false;
+        int index = Array.IndexOf(_captureTimeSegments, box);
+        if (index < _captureTimeSegments.Length - 1 &&
+            box.Text is { } text && text.Length == box.MaxLength &&
+            box.CaretIndex == text.Length && text.All(char.IsAsciiDigit))
+        {
+            FocusCaptureSegment(_captureTimeSegments[index + 1]);
+        }
+    }
+
+    private static void FocusCaptureSegment(TextBox box)
+    {
+        box.Focus();
+        box.SelectAll();
+    }
+
+    private void OnCaptureTimeNow(object? sender, RoutedEventArgs e)
+    {
+        FillCaptureSegments(DateTime.Now);
+        CaptureTimeError.IsVisible = false;
+    }
+
+    private void OnCloseCaptureTimeEditor(object? sender, RoutedEventArgs e) =>
+        CloseCaptureTimeEditor(restoreFocus: true);
+
+    private void CloseCaptureTimeEditor(bool restoreFocus)
+    {
+        CaptureTimeEditor.IsVisible = false;
+        CaptureTimeError.IsVisible = false;
+        if (restoreFocus)
+            EditCaptureTimeButton.Focus();
+    }
+
+    private void OnCaptureEditorKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+            CloseCaptureTimeEditor(restoreFocus: true);
+        else if (e.Key == Key.Enter && e.Source is TextBox)
+            ApplyCaptureTime();
+        else
+            return;
+
+        e.Handled = true;
+    }
+
+    private void OnApplyCaptureTime(object? sender, RoutedEventArgs e) => ApplyCaptureTime();
+
+    private void ApplyCaptureTime()
+    {
+        if (!ViewModel.HasEffectiveCoverPhoto)
+            return;
+
+        Span<int> values = stackalloc int[6];
+        for (int i = 0; i < _captureTimeSegments.Length; i++)
+        {
+            string? text = _captureTimeSegments[i].Text;
+            if (string.IsNullOrEmpty(text) || (i == 0 && text.Length != 4) ||
+                !int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out values[i]))
+            {
+                ShowCaptureError(i, ResourceService.GetString(i == 0
+                    ? "EditPage_InfoYearDigits"
+                    : "EditPage_InfoRequiredDigits"));
+                return;
+            }
+        }
+
+        Span<int> minimum = [1, 1, 1, 0, 0, 0];
+        Span<int> maximum = [9999, 12, 31, 23, 59, 59];
+        for (int i = 0; i < values.Length; i++)
+        {
+            if (i == 2)
+                maximum[i] = DateTime.DaysInMonth(values[0], values[1]);
+            if (values[i] < minimum[i] || values[i] > maximum[i])
+            {
+                ShowCaptureError(i, ResourceService.Format("EditPage_InfoTimeRange", minimum[i], maximum[i]));
+                return;
+            }
+        }
+
+        var captureTime = new DateTime(values[0], values[1], values[2], values[3], values[4], values[5]);
+        if (!ViewModel.TryCommitCaptureDateTimeDraft(captureTime))
+        {
+            ShowCaptureError(3, ResourceService.GetString("EditPage_InfoTimeZoneRange"));
+            return;
+        }
+        CloseCaptureTimeEditor(restoreFocus: true);
+    }
+
+    private void ShowCaptureError(int index, string message)
+    {
+        CaptureTimeError.Text = message;
+        CaptureTimeError.IsVisible = true;
+        FocusCaptureSegment(_captureTimeSegments[index]);
+    }
+
+    private void OnPhotoInfoEditClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: EditPhotoInfoRow row } button ||
+            button.Parent is not Grid { Parent: StackPanel field }) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!row.IsEditing) return;
+            if (field.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(x => x.IsEffectivelyVisible) is { } input)
+                FocusCaptureSegment(input);
+            else
+                field.GetVisualDescendants().OfType<ComboBox>().FirstOrDefault(x => x.IsEffectivelyVisible)?.Focus();
+        });
+    }
+
+    private void OnPhotoInfoEditorKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (sender is not StackPanel { DataContext: EditPhotoInfoRow row }) return;
+        if (e.Key == Key.Escape)
+            row.Cancel();
+        else if (e.Key == Key.Enter && e.Source is TextBox { AcceptsReturn: false })
+            row.Apply();
+        else
+            return;
+        e.Handled = true;
+    }
+
     /// <summary>供 MainWindow 路由编辑页专属键盘快捷键。</summary>
     public void HandleWindowKeyDown(KeyEventArgs e)
     {
@@ -263,22 +421,38 @@ public partial class EditPage : UserControl
                     if (ViewModel.CanSaveCopy) { _ = ViewModel.SaveAsync(); e.Handled = true; }
                     return;
                 case Key.E:
-                    if (ViewModel.CanExportCurrentFrame) { _ = ViewModel.ExportCurrentFrameAsync(); e.Handled = true; }
+                    if ((ViewModel.IsFrameGridMode || !ViewModel.HasEffectiveMotionVideo) && ViewModel.CanExportCurrentFrame) { _ = ViewModel.ExportCurrentFrameAsync(); e.Handled = true; }
+                    return;
+                case Key.A:
+                    if (ViewModel.IsFrameGridMode)
+                    {
+                        ViewModel.SelectAllFrameSlices();
+                        e.Handled = true;
+                    }
                     return;
                 case Key.OemPlus:
                 case Key.Add:
-                    TimelineControl.AdjustZoom(0.5);
-                    e.Handled = true;
+                    if (!ViewModel.IsFrameGridMode)
+                    {
+                        TimelineControl.AdjustZoom(0.5);
+                        e.Handled = true;
+                    }
                     return;
                 case Key.OemMinus:
                 case Key.Subtract:
-                    TimelineControl.AdjustZoom(-0.5);
-                    e.Handled = true;
+                    if (!ViewModel.IsFrameGridMode)
+                    {
+                        TimelineControl.AdjustZoom(-0.5);
+                        e.Handled = true;
+                    }
                     return;
                 case Key.D0:
                 case Key.NumPad0:
-                    TimelineControl.AdjustZoom(1.0 - TimelineControl.CanvasControl.ZoomFactor);
-                    e.Handled = true;
+                    if (!ViewModel.IsFrameGridMode)
+                    {
+                        TimelineControl.AdjustZoom(1.0 - TimelineControl.CanvasControl.ZoomFactor);
+                        e.Handled = true;
+                    }
                     return;
             }
             return;
@@ -295,7 +469,7 @@ public partial class EditPage : UserControl
                     if (ViewModel.CanRedo) { ViewModel.Redo(); e.Handled = true; }
                     return;
                 case Key.E:
-                    if (ViewModel.CanExportMultiFrame) { _ = ViewModel.ExportAllFramesAsync(); e.Handled = true; }
+                    if (ViewModel.IsFrameGridMode && ViewModel.CanExportMultiFrame) { _ = ViewModel.ExportAllFramesAsync(); e.Handled = true; }
                     return;
             }
             return;
@@ -305,6 +479,22 @@ public partial class EditPage : UserControl
         {
             switch (e.Key)
             {
+                case Key.Left:
+                    if (ViewModel.IsFrameGridMode)
+                    {
+                        PauseIfPlaying();
+                        ViewModel.StepOrExtendFrameGridSlice(-1, extendRange: true);
+                        e.Handled = true;
+                    }
+                    return;
+                case Key.Right:
+                    if (ViewModel.IsFrameGridMode)
+                    {
+                        PauseIfPlaying();
+                        ViewModel.StepOrExtendFrameGridSlice(1, extendRange: true);
+                        e.Handled = true;
+                    }
+                    return;
                 case Key.O:
                     if (ViewModel.HasOriginalPhotoFrame)
                     {
@@ -349,24 +539,49 @@ public partial class EditPage : UserControl
                 break;
             case Key.Left:
                 PauseIfPlaying();
-                ViewModel.StepEffectiveFrame(-1);
+                if (ViewModel.IsFrameGridMode)
+                    ViewModel.StepOrExtendFrameGridSlice(-1, extendRange: false);
+                else
+                    ViewModel.StepEffectiveFrame(-1);
                 e.Handled = true;
                 break;
             case Key.Right:
                 PauseIfPlaying();
-                ViewModel.StepEffectiveFrame(1);
+                if (ViewModel.IsFrameGridMode)
+                    ViewModel.StepOrExtendFrameGridSlice(1, extendRange: false);
+                else
+                    ViewModel.StepEffectiveFrame(1);
                 e.Handled = true;
                 break;
             case Key.Home:
                 PauseIfPlaying();
-                ViewModel.MarkPlayheadMovedByUser();
-                ViewModel.SeekEffectiveTimelineUs(0L, emitPreview: true);
+                if (ViewModel.IsFrameGridMode)
+                {
+                    ViewModel.SelectFrameSlice(0);
+                    if (ViewModel.TimelineFrames.Count > 0)
+                        TimelineControl.ScrollFrameIntoView(ViewModel.TimelineFrames[0]);
+                }
+                else
+                {
+                    ViewModel.MarkPlayheadMovedByUser();
+                    ViewModel.SeekEffectiveTimelineUs(0L, emitPreview: true);
+                }
                 e.Handled = true;
                 break;
             case Key.End:
                 PauseIfPlaying();
-                ViewModel.MarkPlayheadMovedByUser();
-                ViewModel.SeekEffectiveTimelineUs(ViewModel.EffectiveTimelineDurationUs, emitPreview: true);
+                if (ViewModel.IsFrameGridMode)
+                {
+                    int lastIdx = Math.Max(0, ViewModel.TimelineFrames.Count - 1);
+                    ViewModel.SelectFrameSlice(int.MaxValue);
+                    if (lastIdx < ViewModel.TimelineFrames.Count)
+                        TimelineControl.ScrollFrameIntoView(ViewModel.TimelineFrames[lastIdx]);
+                }
+                else
+                {
+                    ViewModel.MarkPlayheadMovedByUser();
+                    ViewModel.SeekEffectiveTimelineUs(ViewModel.EffectiveTimelineDurationUs, emitPreview: true);
+                }
                 e.Handled = true;
                 break;
             case Key.S:
@@ -395,7 +610,7 @@ public partial class EditPage : UserControl
                 }
                 break;
             case Key.K:
-                if (ViewModel.CanMarkSelectedFrameAsCover)
+                if (ViewModel.IsFrameGridMode && ViewModel.CanMarkSelectedFrameAsCover)
                 {
                     PauseIfPlaying();
                     ViewModel.MarkSelectedFrameAsCover();
@@ -403,7 +618,7 @@ public partial class EditPage : UserControl
                 }
                 break;
             case Key.M:
-                if (ViewModel.HasSelectedAudioClip && ViewModel.CanToggleMuteSelectedAudioClip)
+                if (!ViewModel.IsFrameGridMode && ViewModel.HasSelectedAudioClip && ViewModel.CanToggleMuteSelectedAudioClip)
                 {
                     ViewModel.ToggleMuteSelectedAudioClip();
                     e.Handled = true;
@@ -421,7 +636,15 @@ public partial class EditPage : UserControl
                 break;
             case Key.Delete:
             case Key.Back:
-                if (ViewModel.CanDeleteSelectedClip)
+                if (ViewModel.IsFrameGridMode)
+                {
+                    if (ViewModel.CanDeleteSelectedFrameSlices)
+                    {
+                        ViewModel.DeleteSelectedFrameSlices();
+                        e.Handled = true;
+                    }
+                }
+                else if (ViewModel.CanDeleteSelectedClip)
                 {
                     ViewModel.DeleteSelectedClip();
                     e.Handled = true;
@@ -431,6 +654,11 @@ public partial class EditPage : UserControl
                 if (ViewModel.IsTimelinePlaying)
                 {
                     PauseIfPlaying();
+                    e.Handled = true;
+                }
+                else if (ViewModel.IsFrameGridMode && ViewModel.HasMultiFrameSliceSelection)
+                {
+                    ViewModel.ClearFrameSliceSelection();
                     e.Handled = true;
                 }
                 else if (ViewModel.HasAnySelectedClip)
@@ -493,6 +721,13 @@ public partial class EditPage : UserControl
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        if (CaptureTimeEditor.IsVisible &&
+            (e.PropertyName == nameof(EditViewModel.CurrentDocument) ||
+             (e.PropertyName == nameof(EditViewModel.HasEffectiveCoverPhoto) && !ViewModel.HasEffectiveCoverPhoto)))
+        {
+            CloseCaptureTimeEditor(restoreFocus: false);
+        }
+
         if (e.PropertyName == nameof(EditViewModel.IsInspectorOpen) &&
             WorkspaceContentGrid.ColumnDefinitions.Count >= 3)
         {
@@ -556,9 +791,6 @@ public partial class EditPage : UserControl
         StagePlayPauseIcon.Symbol = ViewModel.IsTimelinePlaying
             ? FluentIcons.Common.Symbol.Pause
             : FluentIcons.Common.Symbol.Play;
-        StageMuteIcon.Symbol = ViewModel.IsMuted
-            ? FluentIcons.Common.Symbol.SpeakerMute
-            : FluentIcons.Common.Symbol.Speaker2;
         StageLoopIcon.Symbol = ViewModel.IsLoopPlaybackEnabled
             ? FluentIcons.Common.Symbol.ArrowRepeatAll
             : FluentIcons.Common.Symbol.ArrowRepeatAllOff;
@@ -977,11 +1209,11 @@ public partial class EditPage : UserControl
                 _player.IsMuted = ViewModel.IsMuted || ViewModel.DraftRemoveAudio;
                 _player.Volume = Math.Clamp(ViewModel.DraftVolumePercent / 100.0, 0.0, 2.0);
 
-                // 若播放器已停在目标位置附近（±45ms）且未到达 EOF 且未从头重播，跳过冗余 exact Seek，0ms 瞬间起播！
+                // 允许时间基舍入，但不能从前一帧或后一帧起播。
                 long curPlayerUs = Math.Max(0L, _player.Position.Ticks / 10L);
                 bool needSeek = wrappedToStart ||
                                 _player.State == VideoPlaybackState.Ended ||
-                                Math.Abs(curPlayerUs - startEffUs) > 45_000L;
+                                Math.Abs(curPlayerUs - startEffUs) > 1_000L;
                 if (needSeek)
                 {
                     await _player.SeekAsync(TimeSpan.FromTicks(Math.Max(0L, startEffUs) * 10L), exact: true, ct);
@@ -1038,7 +1270,7 @@ public partial class EditPage : UserControl
         ViewModel.UpdateEffectivePlaybackPosition(clampedEffUs);
         TimelineControl.SyncPlaybackVisual(TimeSpan.FromTicks(clampedEffUs * 10L));
 
-        if (pc.Clip.IsStatic)
+        if (pc.Clip.IsStatic || pc.Clip.FrameImagePath is not null)
         {
             if (_player.State == VideoPlaybackState.Playing)
                 _player.Pause();
@@ -1062,7 +1294,7 @@ public partial class EditPage : UserControl
 
         long curPlayerUs = Math.Max(0L, _player.Position.Ticks / 10L);
         bool needSeek = _player.State == VideoPlaybackState.Ended ||
-                        Math.Abs(curPlayerUs - srcPosUs) > 45_000L;
+                        Math.Abs(curPlayerUs - srcPosUs) > (ViewModel.IsFrameGridMode ? 1_000L : 45_000L);
         if (needSeek)
         {
             await _player.SeekAsync(TimeSpan.FromTicks(Math.Max(0L, srcPosUs) * 10L), exact: true, ct);
@@ -1278,7 +1510,7 @@ public partial class EditPage : UserControl
                 return;
 
             var pc = proj.VideoClips[_activePlayingClipIndex];
-            if (pc.Clip.IsStatic)
+            if (pc.Clip.IsStatic || pc.Clip.FrameImagePath is not null)
                 return;
 
             long srcPosUs = Math.Max(0L, pos.Ticks / 10L);
@@ -1362,6 +1594,8 @@ public partial class EditPage : UserControl
             AvaloniaUiDispatcher.Instance.Post(RefreshHoverLoupeVisual);
     }
 
+    private readonly Dictionary<string, global::Avalonia.Media.Imaging.Bitmap?> _loupeExternalCache = new(StringComparer.OrdinalIgnoreCase);
+
     private void ClearHoverLoupeImage()
     {
         HoverLoupeCard.IsVisible = false;
@@ -1378,21 +1612,55 @@ public partial class EditPage : UserControl
             return;
         }
 
-        var lease = ViewModel.FrameCache.TryAcquireFilmstripBitmapOrNearest(info.FrameIndex, out bool isExactHit, maxFallbackDistance: 6);
-        if (lease == null)
+        global::Avalonia.Media.Imaging.Bitmap? overrideBmp = null;
+        if (!string.IsNullOrWhiteSpace(info.OverrideImagePath) && File.Exists(info.OverrideImagePath))
         {
-            ViewModel.FrameCache.RequestFilmstripIndices([info.FrameIndex]);
-            ClearHoverLoupeImage();
-            return;
+            string key = $"{info.OverrideImagePath}|{File.GetLastWriteTimeUtc(info.OverrideImagePath).Ticks}";
+            if (!_loupeExternalCache.TryGetValue(key, out overrideBmp))
+            {
+                try
+                {
+                    using var fs = File.OpenRead(info.OverrideImagePath);
+                    overrideBmp = global::Avalonia.Media.Imaging.Bitmap.DecodeToHeight(fs, 180);
+                    if (_loupeExternalCache.Count > 32)
+                    {
+                        foreach (var kv in _loupeExternalCache) kv.Value?.Dispose();
+                        _loupeExternalCache.Clear();
+                    }
+                    _loupeExternalCache[key] = overrideBmp;
+                }
+                catch
+                {
+                    _loupeExternalCache[key] = null;
+                }
+            }
         }
 
-        if (!isExactHit)
-            ViewModel.FrameCache.RequestFilmstripIndices([info.FrameIndex]);
+        if (overrideBmp != null)
+        {
+            var previous = _hoverLoupeLease;
+            _hoverLoupeLease = null;
+            HoverLoupeImage.Source = overrideBmp;
+            previous?.Dispose();
+        }
+        else
+        {
+            var lease = ViewModel.FrameCache.TryAcquireFilmstripBitmapOrNearest(info.FrameIndex, out bool isExactHit, maxFallbackDistance: 6);
+            if (lease == null)
+            {
+                ViewModel.FrameCache.RequestFilmstripIndices([info.FrameIndex]);
+                ClearHoverLoupeImage();
+                return;
+            }
 
-        var previous = _hoverLoupeLease;
-        _hoverLoupeLease = lease;
-        HoverLoupeImage.Source = lease.Bitmap;
-        previous?.Dispose();
+            if (!isExactHit)
+                ViewModel.FrameCache.RequestFilmstripIndices([info.FrameIndex]);
+
+            var previous = _hoverLoupeLease;
+            _hoverLoupeLease = lease;
+            HoverLoupeImage.Source = lease.Bitmap;
+            previous?.Dispose();
+        }
         HoverLoupeCaptionText.Text = info.Caption;
         if (!string.IsNullOrWhiteSpace(info.BadgeText))
         {
@@ -1439,12 +1707,6 @@ public partial class EditPage : UserControl
     }
 
     private void OnStagePlayPauseClicked(object? sender, RoutedEventArgs e) => OnTimelinePlayPauseRequested();
-
-    private void OnStageMuteToggled(object? sender, RoutedEventArgs e)
-    {
-        SyncPlayerLoopAndAudio();
-        UpdateStageTransportIcons();
-    }
 
     private void OnStageLoopToggled(object? sender, RoutedEventArgs e)
     {
@@ -1507,29 +1769,4 @@ public partial class EditPage : UserControl
     private void OnCanvasZoomOutClicked(object? sender, RoutedEventArgs e) => ZoomOutActiveStage();
     private void OnCanvasZoomResetClicked(object? sender, RoutedEventArgs e) => ResetActiveStageZoom();
     private void OnCanvasZoomInClicked(object? sender, RoutedEventArgs e) => ZoomInActiveStage();
-
-    private void OnVolumePointerPressed(object? sender, PointerPressedEventArgs e) => _isDraggingVolumeSlider = true;
-
-    private void OnVolumePointerReleased(object? sender, PointerReleasedEventArgs e)
-    {
-        if (!_isDraggingVolumeSlider) return;
-        _isDraggingVolumeSlider = false;
-        ViewModel.CommitExportVolumePercent((int)Math.Round(ExportVolumeSlider.Value));
-    }
-
-    private void OnVolumePointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
-    {
-        if (!_isDraggingVolumeSlider) return;
-        _isDraggingVolumeSlider = false;
-        ViewModel.CommitExportVolumePercent((int)Math.Round(ExportVolumeSlider.Value));
-    }
-
-    private void OnVolumeValueChanged(object? sender, RangeBaseValueChangedEventArgs e)
-    {
-        int pct = (int)Math.Round(e.NewValue);
-        if (_isDraggingVolumeSlider)
-            ViewModel.PreviewExportVolumePercent(pct);
-        else if (pct != ViewModel.DraftVolumePercent)
-            ViewModel.CommitExportVolumePercent(pct);
-    }
 }

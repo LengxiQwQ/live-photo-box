@@ -29,11 +29,22 @@ public sealed record TimelineVideoClip
     /// <summary>片段唯一标识</summary>
     public required Guid ClipId { get; init; }
 
+    internal Guid? EditGroupId { get; init; }
+
+    internal Guid LogicalClipId => EditGroupId ?? ClipId;
+
     /// <summary>片段类型</summary>
     public TimelineClipKind Kind { get; init; } = TimelineClipKind.VideoSource;
 
     /// <summary>外部素材路径（主源视频或定格帧为 null）</summary>
     public string? AssetPath { get; init; }
+
+    /// <summary>Replacement image for this occurrence of a frame, while retaining its source and duration.</summary>
+    public string? FrameImagePath { get; init; }
+
+    public string? DisplayImagePath => FrameImagePath ?? (Kind == TimelineClipKind.ExternalImage ? AssetPath : null);
+
+    internal ImmutableArray<long> ExternalFrameStartUs { get; init; }
 
     /// <summary>在源素材中的起始时间（微秒；静态片段固定为 0）</summary>
     public long SourceStartUs { get; init; }
@@ -121,8 +132,10 @@ public sealed record TimelineVideoClip
         if (ReferenceEquals(this, other)) return true;
         if (other is null) return false;
         return ClipId == other.ClipId &&
+               EditGroupId == other.EditGroupId &&
                Kind == other.Kind &&
                StringComparer.OrdinalIgnoreCase.Equals(AssetPath, other.AssetPath) &&
+               StringComparer.OrdinalIgnoreCase.Equals(FrameImagePath, other.FrameImagePath) &&
                SourceStartUs == other.SourceStartUs &&
                SourceEndUs == other.SourceEndUs &&
                SourceDurationUs == other.SourceDurationUs &&
@@ -132,9 +145,10 @@ public sealed record TimelineVideoClip
     public override int GetHashCode()
     {
         return HashCode.Combine(
-            ClipId,
+            HashCode.Combine(ClipId, EditGroupId),
             Kind,
             AssetPath is null ? 0 : StringComparer.OrdinalIgnoreCase.GetHashCode(AssetPath),
+            FrameImagePath is null ? 0 : StringComparer.OrdinalIgnoreCase.GetHashCode(FrameImagePath),
             SourceStartUs,
             SourceEndUs,
             SourceDurationUs,
@@ -151,6 +165,10 @@ public sealed record TimelineAudioClip
 
     /// <summary>联动绑定的视频片段 ID（独立音频段为 null）</summary>
     public Guid? LinkedVideoClipId { get; init; }
+
+    // Offsets are captured when an edit establishes placement. Older drafts keep their packed order.
+    internal long? FixedStartUs { get; init; }
+    internal long? LinkedOffsetUs { get; init; }
 
     /// <summary>外部音频素材路径（主源音轨为 null）</summary>
     public string? AssetPath { get; init; }
@@ -222,6 +240,8 @@ public sealed record TimelineAudioClip
         if (other is null) return false;
         return ClipId == other.ClipId &&
                LinkedVideoClipId == other.LinkedVideoClipId &&
+               FixedStartUs == other.FixedStartUs &&
+               LinkedOffsetUs == other.LinkedOffsetUs &&
                StringComparer.OrdinalIgnoreCase.Equals(AssetPath, other.AssetPath) &&
                SourceStartUs == other.SourceStartUs &&
                SourceEndUs == other.SourceEndUs &&
@@ -236,6 +256,8 @@ public sealed record TimelineAudioClip
         var hc = new HashCode();
         hc.Add(ClipId);
         hc.Add(LinkedVideoClipId);
+        hc.Add(FixedStartUs);
+        hc.Add(LinkedOffsetUs);
         hc.Add(AssetPath, StringComparer.OrdinalIgnoreCase);
         hc.Add(SourceStartUs);
         hc.Add(SourceEndUs);

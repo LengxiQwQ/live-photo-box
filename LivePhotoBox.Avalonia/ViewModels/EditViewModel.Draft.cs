@@ -374,23 +374,6 @@ public sealed partial class EditViewModel
     public bool IsDualFileDocument =>
         CurrentDocument?.LivePhotoType == LivePhotoType.DualFile && !string.IsNullOrEmpty(CurrentDocument.MotionPath);
 
-    public string PairingSpecLine
-    {
-        get
-        {
-            if (CurrentDocument == null || SessionState != EditSessionState.Ready) return string.Empty;
-            if (IsDualFileDocument)
-            {
-                return !string.IsNullOrEmpty(CurrentDocument.PairingIdentifier)
-                    ? ResourceService.Format("EditPage_PairingDualUuid", CurrentDocument.PairingIdentifier)
-                    : ResourceService.GetString("EditPage_PairingDualFile");
-            }
-            if (CurrentDocument.HasEmbeddedMotionVideo)
-                return ResourceService.GetString("EditPage_PairingSingleEmbedded");
-            return string.Empty;
-        }
-    }
-
     // ══════════════════════════════════════════════════════════════
     //  目标协议与格式选择
     // ══════════════════════════════════════════════════════════════
@@ -541,12 +524,7 @@ public sealed partial class EditViewModel
             StripGpsLocation = CurrentDraft.StripGpsLocation;
             StripCameraModel = CurrentDraft.StripCameraModel;
 
-            DateTime? displayDate = CurrentDraft.CaptureDateTimeOverride ?? CurrentDocument?.Metadata.DateTaken;
-            if (displayDate is DateTime dt)
-            {
-                EditCaptureDate = new DateTimeOffset(dt.Date);
-                EditCaptureTime = new TimeSpan(dt.Hour, dt.Minute, dt.Second);
-            }
+
         }
         finally { _isSyncingDraftSelectors = false; }
     }
@@ -604,74 +582,8 @@ public sealed partial class EditViewModel
     //  拍摄时间与隐私元数据编辑
     // ══════════════════════════════════════════════════════════════
 
-    [ObservableProperty] private DateTimeOffset _editCaptureDate = DateTimeOffset.Now;
-    [ObservableProperty] private TimeSpan _editCaptureTime = TimeSpan.Zero;
     [ObservableProperty] private bool _stripGpsLocation;
     [ObservableProperty] private bool _stripCameraModel;
-
-    public DateTime? EditCaptureCalendarDate
-    {
-        get => EditCaptureDate.Date;
-        set
-        {
-            if (value is DateTime dt && dt.Date != EditCaptureDate.Date)
-                EditCaptureDate = new DateTimeOffset(dt.Date);
-        }
-    }
-
-    public decimal? EditCaptureHour
-    {
-        get => EditCaptureTime.Hours;
-        set
-        {
-            if (!value.HasValue) return;
-            int h = Math.Clamp((int)Math.Round(value.Value), 0, 23);
-            if (h != EditCaptureTime.Hours)
-                EditCaptureTime = new TimeSpan(h, EditCaptureTime.Minutes, EditCaptureTime.Seconds);
-        }
-    }
-
-    public decimal? EditCaptureMinute
-    {
-        get => EditCaptureTime.Minutes;
-        set
-        {
-            if (!value.HasValue) return;
-            int m = Math.Clamp((int)Math.Round(value.Value), 0, 59);
-            if (m != EditCaptureTime.Minutes)
-                EditCaptureTime = new TimeSpan(EditCaptureTime.Hours, m, EditCaptureTime.Seconds);
-        }
-    }
-
-    public decimal? EditCaptureSecond
-    {
-        get => EditCaptureTime.Seconds;
-        set
-        {
-            if (!value.HasValue) return;
-            int s = Math.Clamp((int)Math.Round(value.Value), 0, 59);
-            if (s != EditCaptureTime.Seconds)
-                EditCaptureTime = new TimeSpan(EditCaptureTime.Hours, EditCaptureTime.Minutes, s);
-        }
-    }
-
-    partial void OnEditCaptureDateChanged(DateTimeOffset value)
-    {
-        OnPropertyChanged(nameof(EditCaptureDateTimeSummaryText));
-        OnPropertyChanged(nameof(EditCaptureCalendarDate));
-        if (!_isSyncingDraftSelectors && CurrentDocument != null)
-            CommitCaptureDateTimeDraft(value.Date + EditCaptureTime);
-    }
-
-    partial void OnEditCaptureTimeChanged(TimeSpan value)
-    {
-        OnPropertyChanged(nameof(EditCaptureDateTimeSummaryText));
-        OnPropertyChanged(nameof(EditCaptureHour));
-        OnPropertyChanged(nameof(EditCaptureMinute));
-        OnPropertyChanged(nameof(EditCaptureSecond));
-        if (!_isSyncingDraftSelectors && CurrentDocument != null)
-            CommitCaptureDateTimeDraft(EditCaptureDate.Date + value);
-    }
 
     partial void OnStripGpsLocationChanged(bool value)
     {
@@ -687,35 +599,54 @@ public sealed partial class EditViewModel
 
     public bool HasCaptureDateTimeDraft => CurrentDraft.CaptureDateTimeOverride.HasValue;
 
-    public string EditCaptureDateTimeSummaryText
+    public DateTime? EffectiveCaptureDateTime => CurrentDraft.CaptureDateTimeOverride ??
+        (_infoCoverPath == null ? CurrentDocument?.Metadata.DateTaken : EffectivePhotoMetadata?.CaptureTime);
+
+    public DateTime? EffectiveCaptureDisplayTime =>
+        TryGetCaptureInstant(out var instant) ? instant.LocalDateTime : EffectiveCaptureDateTime;
+
+    private bool TryGetCaptureInstant(out DateTimeOffset instant)
     {
-        get
-        {
-            DateTime? effective = CurrentDraft.CaptureDateTimeOverride ?? CurrentDocument?.Metadata.DateTaken;
-            return effective.HasValue
-                ? effective.Value.ToString("yyyy/MM/dd HH:mm:ss")
-                : GetLocalizedOrFallback("EditPage_DateTimeNotRecorded", "未记录");
-        }
+        instant = default;
+        if (EffectiveCaptureDateTime is not { } time ||
+            !EditPhotoMetadataService.TryCaptureOffset(EffectivePhotoMetadata, out var offset))
+            return false;
+        long utcTicks = time.Ticks - offset.Ticks;
+        if (utcTicks < 0 || utcTicks > DateTime.MaxValue.Ticks)
+            return false;
+        instant = new DateTimeOffset(DateTime.SpecifyKind(time, DateTimeKind.Unspecified), offset);
+        return true;
     }
 
-    private void CommitCaptureDateTimeDraft(DateTime candidate)
+    public string EditCaptureDateTimeSummaryText => EffectiveCaptureDisplayTime is { } time
+        ? time.ToString("yyyy-MM-dd\nHH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)
+        : GetLocalizedOrFallback("EditPage_DateTimeNotRecorded", "未记录");
+
+    internal bool TryCommitCaptureDateTimeDraft(DateTime candidate)
     {
-        if (CurrentDocument == null) return;
-        DateTime normalized = new(candidate.Year, candidate.Month, candidate.Day, candidate.Hour, candidate.Minute, candidate.Second, candidate.Kind);
+        if (CurrentDocument == null) return false;
+        if (candidate == EffectiveCaptureDisplayTime) return true;
+
+        DateTime normalized = DateTime.SpecifyKind(candidate, DateTimeKind.Unspecified);
+        if (EditPhotoMetadataService.TryCaptureOffset(EffectivePhotoMetadata, out var offset))
+        {
+            var localZone = TimeZoneInfo.Local;
+            if (localZone.IsInvalidTime(normalized) || localZone.IsAmbiguousTime(normalized)) return false;
+            long utcTicks = normalized.Ticks - localZone.GetUtcOffset(normalized).Ticks;
+            long fileTicks = utcTicks + offset.Ticks;
+            if (utcTicks < 0 || utcTicks > DateTime.MaxValue.Ticks ||
+                fileTicks < 0 || fileTicks > DateTime.MaxValue.Ticks) return false;
+            normalized = new DateTime(fileTicks);
+        }
         DateTime? overrideVal = normalized;
-        if (CurrentDocument.Metadata.DateTaken is DateTime src &&
+        if (EffectivePhotoMetadata?.CaptureTime is DateTime src &&
             new DateTime(src.Year, src.Month, src.Day, src.Hour, src.Minute, src.Second, src.Kind) == normalized)
         {
             overrideVal = null;
         }
-        if (overrideVal == CurrentDraft.CaptureDateTimeOverride) return;
-        _historyStack.Commit(CurrentDraft.WithMetadataChanges(overrideVal, CurrentDraft.StripGpsLocation, CurrentDraft.StripCameraModel));
-    }
-
-    [RelayCommand]
-    private void SetCaptureDateTimeNow()
-    {
-        if (CurrentDocument != null) CommitCaptureDateTimeDraft(DateTime.Now);
+        if (overrideVal != CurrentDraft.CaptureDateTimeOverride)
+            _historyStack.Commit(CurrentDraft.WithMetadataChanges(overrideVal, CurrentDraft.StripGpsLocation, CurrentDraft.StripCameraModel));
+        return true;
     }
 
     [RelayCommand]
@@ -745,6 +676,13 @@ public sealed partial class EditViewModel
 
     private void RefreshPreviewAfterHistoryOrDraftChange()
     {
+        if (IsFrameGridMode)
+        {
+            _playheadEffectiveFrameEndUs = -1;
+            SeekEffectiveTimelineUs(_playheadEffectiveUs, emitPreview: true);
+            return;
+        }
+
         var previewFrame = PlayheadTimelineFrame;
         if (!string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath) && File.Exists(CurrentDraft.ReplacedCoverPath) &&
             (previewFrame == null || previewFrame.IsStillPhoto))
@@ -768,13 +706,11 @@ public sealed partial class EditViewModel
 
         if (targetOverride == null && mapped.HasValue)
         {
-            if (mapped.Value.Clip.Kind == TimelineClipKind.ExternalImage &&
-                !string.IsNullOrWhiteSpace(mapped.Value.Clip.AssetPath) &&
-                File.Exists(mapped.Value.Clip.AssetPath))
+            if (mapped.Value.Clip.DisplayImagePath is { Length: > 0 } coverImage && File.Exists(coverImage))
             {
                 StopExternalCoverEdit();
-                _historyStack.Commit(CurrentDraft.WithReplacedCover(mapped.Value.Clip.AssetPath, externallyEdited: false));
-                RequestCanvasPreview(new CanvasPreviewRequest(CanvasPreviewKind.StaticImagePath, mapped.Value.Clip.AssetPath, ResetTransform: false));
+                _historyStack.Commit(CurrentDraft.WithReplacedCover(coverImage, externallyEdited: false));
+                RequestCanvasPreview(new CanvasPreviewRequest(CanvasPreviewKind.StaticImagePath, coverImage, ResetTransform: false));
                 return;
             }
 
@@ -981,6 +917,7 @@ public sealed partial class EditViewModel
         if (!_isSyncingDraftSelectors)
             _historyStack.Commit(CurrentDraft.WithAudio(CurrentDraft.VolumePercent, value));
         OnPropertyChanged(nameof(CanAdjustExportVolume));
+        NotifyTimelineAudioControls();
         NotifyTimelineVisualChanged();
     }
 
@@ -1315,7 +1252,7 @@ public sealed partial class EditViewModel
         _isTrimPreviewing = false;
         _selectedVideoClipId = null;
         _selectedAudioClipId = null;
-        _historyStack.Commit(CurrentDraft.WithResetTimelineClips().WithTrimRange(null, null));
+        _historyStack.Commit(CurrentDraft.WithTrimRange(null, null));
         var cover = TimelineFrames.FirstOrDefault(f => f.IsStillPhoto) ?? TimelineFrames.FirstOrDefault();
         if (cover != null)
             SelectTimelineFrameProgrammatically(cover);
@@ -1344,17 +1281,18 @@ public sealed partial class EditViewModel
         NotifyTimelineVisualChanged();
     }
 
-    public void CommitExportVolumePercent(int percent)
+    public void CommitExportVolumePercent(int percent, bool restoreAudio = false)
     {
         int clamped = Math.Clamp(percent, 0, 200);
         _previewVolumePercent = null;
-        if (clamped == CurrentDraft.VolumePercent && DraftRemoveAudio == CurrentDraft.RemoveAudioTrack)
+        bool removeAudio = !restoreAudio && DraftRemoveAudio;
+        if (clamped == CurrentDraft.VolumePercent && removeAudio == CurrentDraft.RemoveAudioTrack)
         {
             OnPropertyChanged(nameof(DraftVolumePercent));
             OnPropertyChanged(nameof(DraftVolumePercentText));
             return;
         }
-        _historyStack.Commit(CurrentDraft.WithAudio(clamped, DraftRemoveAudio));
+        _historyStack.Commit(CurrentDraft.WithAudio(clamped, removeAudio));
         NotifyTimelineVisualChanged();
     }
 
@@ -1467,6 +1405,8 @@ public sealed partial class EditViewModel
     // ══════════════════════════════════════════════════════════════
 
     private int? _activeExternalFrameIndex;
+    private Guid? _activeExternalFrameClipId;
+    private string? _activeExternalFrameSessionId;
 
     [ObservableProperty] private bool _isCoverExternalEditing;
     [ObservableProperty] private string _coverExternalEditStatusText = string.Empty;
@@ -1578,6 +1518,8 @@ public sealed partial class EditViewModel
     {
         _externalEditService.CloseAllSessions();
         _activeExternalFrameIndex = null;
+        _activeExternalFrameClipId = null;
+        _activeExternalFrameSessionId = null;
         IsCoverExternalEditing = false;
         CoverExternalEditStatusText = string.Empty;
         IsVideoExternalEditing = false;
@@ -1611,12 +1553,26 @@ public sealed partial class EditViewModel
         }
         else if (args.TargetKind == ExternalEditTargetKind.SingleFrame && args.FrameIndex is int frameIdx)
         {
-            _activeExternalFrameIndex = frameIdx;
-            _historyStack.Commit(CurrentDraft.WithExternallyEditedFrame(frameIdx, args.SnapshotPath));
+            if (!string.Equals(_activeExternalFrameSessionId, args.SessionId, StringComparison.Ordinal))
+                return;
+            if (_activeExternalFrameClipId is Guid clipId)
+            {
+                int index = EffectiveVideoClips.FindIndex(clip => clip.ClipId == clipId);
+                if (index < 0) return;
+                var videos = EffectiveVideoClips;
+                _historyStack.Commit(CurrentDraft.WithTimelineClips(
+                    videos.SetItem(index, videos[index] with { FrameImagePath = args.SnapshotPath }), EffectiveAudioClips));
+                _playheadEffectiveFrameEndUs = -1;
+                SeekEffectiveTimelineUs(_playheadEffectiveUs, emitPreview: true);
+            }
+            else
+            {
+                _historyStack.Commit(CurrentDraft.WithExternallyEditedFrame(frameIdx, args.SnapshotPath));
+                if (PlayheadTimelineFrame?.FrameIndex == frameIdx)
+                    EmitCanvasPreviewForFrame(PlayheadTimelineFrame);
+            }
             IsSingleFrameExternalEditing = true;
             SingleFrameExternalEditStatusText = ResourceService.Format("EditPage_ExternalEditFrameSyncedFmt", frameIdx + 1, args.RevisionNumber, timeText);
-            if (PlayheadTimelineFrame?.FrameIndex == frameIdx)
-                EmitCanvasPreviewForFrame(PlayheadTimelineFrame);
         }
     }
 
@@ -1904,6 +1860,23 @@ public sealed partial class EditViewModel
     [RelayCommand]
     private void ClearInsertedFramesAfterFrame(AvaloniaTimelineFrame? frame = null)
     {
+        if (IsFrameGridMode && frame is null)
+        {
+            var slices = GetCurrentEffectiveSlices();
+            int current = _primarySelectedSliceIndex;
+            if (current >= 0 && current < slices.Count)
+            {
+                var slice = slices[current];
+                var clip = CurrentTimelineProjection.VideoClips[slice.ClipIndex].Clip;
+                if (clip.FrameImagePath is not null)
+                {
+                    if (_activeExternalFrameClipId == clip.ClipId) StopExternalFrameEdit();
+                    CommitFrameEdit(new(EffectiveVideoClips.SetItem(slice.ClipIndex, clip with { FrameImagePath = null }),
+                        EffectiveAudioClips, clip.ClipId, null, slice.TimelineStartUs, Changed: true));
+                    return;
+                }
+            }
+        }
         var target = frame ?? SelectedTimelineFrame;
         if (target == null || !HasDocument) return;
         _historyStack.Commit(CurrentDraft.WithRemovedInsertedFramesAfter(target.FrameIndex));
@@ -1914,21 +1887,66 @@ public sealed partial class EditViewModel
     {
         var doc = CurrentDocument;
         var target = frame ?? SelectedTimelineFrame;
-        if (doc == null || target == null || !CanEditSelectedFrameExternal) return;
+        bool editOccurrence = IsFrameGridMode && frame is null;
+        if (doc == null || (editOccurrence ? !CanEditFrameGridExternal : target == null || !CanEditSelectedFrameExternal))
+            return;
 
+        StopExternalFrameEdit();
         try
         {
             IsSingleFrameExternalLaunching = true;
+            int frameIndex = target?.FrameIndex ?? -1;
+            int displayFrame = frameIndex + 1;
+            Guid? clipId = null;
+            string? imagePath = null;
+            string? videoPath = null;
+            long sourceTime = 0;
+            TimelineEditResult? isolation = null;
+            var baseline = CurrentDraft;
+            if (editOccurrence)
+            {
+                var slices = GetCurrentEffectiveSlices();
+                int selected = _primarySelectedSliceIndex;
+                if (selected < 0 || selected >= slices.Count) return;
+                var slice = slices[selected];
+                var clip = CurrentTimelineProjection.VideoClips[slice.ClipIndex];
+                isolation = TimelineProjection.IsolateFrame(EffectiveVideoClips, EffectiveAudioClips,
+                    slice.TimelineStartUs, slice.TimelineEndUs, IsAudioLinked);
+                clipId = isolation.Value.NextSelectedVideoClipId;
+                if (!clipId.HasValue) return;
+                frameIndex = slice.SourceFrameIndex;
+                displayFrame = selected + 1;
+                imagePath = clip.Clip.DisplayImagePath;
+                if (clip.Clip.Kind == TimelineClipKind.ExternalVideo)
+                {
+                    videoPath = clip.Clip.AssetPath;
+                    sourceTime = clip.Clip.SourceStartUs + slice.TimelineStartUs - clip.TimelineStartUs;
+                }
+            }
+
             var session = await _externalEditService.PrepareOrGetSessionAsync(new ExternalEditPrepareRequest
             {
                 Document = doc,
-                Draft = CurrentDraft,
+                Draft = baseline,
                 TargetKind = ExternalEditTargetKind.SingleFrame,
-                FrameIndex = target.FrameIndex
+                FrameIndex = frameIndex,
+                FrameImagePath = imagePath,
+                FrameVideoPath = videoPath,
+                FrameVideoTimeUs = sourceTime
             });
-            _activeExternalFrameIndex = target.FrameIndex;
+            if (!ReferenceEquals(doc, CurrentDocument) || (editOccurrence && !ReferenceEquals(baseline, CurrentDraft)))
+            {
+                _externalEditService.StopSessionWatching(ExternalEditTargetKind.SingleFrame, frameIndex);
+                return;
+            }
+
+            if (isolation is { Changed: true } change)
+                CommitFrameEdit(change);
+            _activeExternalFrameIndex = frameIndex;
+            _activeExternalFrameClipId = clipId;
+            _activeExternalFrameSessionId = session.SessionId;
             IsSingleFrameExternalEditing = true;
-            SingleFrameExternalEditStatusText = ResourceService.Format("EditPage_ExternalEditFrameWatchingFmt", target.FrameIndex + 1);
+            SingleFrameExternalEditStatusText = ResourceService.Format("EditPage_ExternalEditFrameWatchingFmt", displayFrame);
             await AvaloniaFilePickerService.Instance.OpenFileAsync(session.WorkingFilePath);
         }
         catch (Exception ex)
@@ -1964,6 +1982,8 @@ public sealed partial class EditViewModel
         if (_activeExternalFrameIndex is int idx)
             _externalEditService.StopSessionWatching(ExternalEditTargetKind.SingleFrame, idx);
         _activeExternalFrameIndex = null;
+        _activeExternalFrameClipId = null;
+        _activeExternalFrameSessionId = null;
         IsSingleFrameExternalEditing = false;
         SingleFrameExternalEditStatusText = string.Empty;
     }
@@ -2055,6 +2075,9 @@ public sealed partial class EditViewModel
         _videoTimelineReloadCts?.Cancel();
         _videoTimelineReloadCts?.Dispose();
         _videoTimelineReloadCts = new CancellationTokenSource();
+        _replacementVideoMetadata = null;
+        OnPropertyChanged(nameof(MotionAudioTrackDetail));
+        OnPropertyChanged(nameof(VideoAudioFormatDetail));
         _ = ReloadTimelineForDraftVideoAsync(doc, desired, _videoTimelineReloadCts.Token);
     }
 
@@ -2068,6 +2091,15 @@ public sealed partial class EditViewModel
                 try
                 {
                     var facts = await NativeMediaService.ProbeVideoAsync(overrideVideoPath, ct).ConfigureAwait(false);
+                    var metadata = await NativeMediaService.ReadEditorVideoAsync(overrideVideoPath, 0, 0, ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                    RunOnUi(() =>
+                    {
+                        if (ct.IsCancellationRequested || !ReferenceEquals(CurrentDocument, expectedDoc)) return;
+                        _replacementVideoMetadata = metadata;
+                        OnPropertyChanged(nameof(MotionAudioTrackDetail));
+                        OnPropertyChanged(nameof(VideoAudioFormatDetail));
+                    });
                     _replacedVideoFacts = facts;
                     _replacedVideoDurationUs = facts.DurationSeconds > 0
                         ? (long)Math.Round(facts.DurationSeconds * 1_000_000.0)
@@ -2075,6 +2107,7 @@ public sealed partial class EditViewModel
                 }
                 catch
                 {
+                    if (ct.IsCancellationRequested) return;
                     _replacedVideoFacts = null;
                     _replacedVideoDurationUs = null;
                 }
@@ -2188,7 +2221,6 @@ public sealed partial class EditViewModel
         OnPropertyChanged(nameof(HasSuggestedPhotoCompanion));
         OnPropertyChanged(nameof(SuggestedCompanionBannerText));
         OnPropertyChanged(nameof(IsDualFileDocument));
-        OnPropertyChanged(nameof(PairingSpecLine));
         OnPropertyChanged(nameof(DraftRotationDegrees));
         OnPropertyChanged(nameof(DraftFlipHorizontal));
         OnPropertyChanged(nameof(HasTransformDraft));
@@ -2227,6 +2259,7 @@ public sealed partial class EditViewModel
         EditDraftChangeKind.StripGps => ResourceService.GetString("EditPage_DraftPillStripGps"),
         EditDraftChangeKind.StripCameraModel => ResourceService.GetString("EditPage_DraftPillStripCamera"),
         EditDraftChangeKind.CaptureDateTime => ResourceService.GetString("EditPage_DraftPillDateTime"),
+        EditDraftChangeKind.PhotoMetadata => ResourceService.GetString("EditPage_InfoMetadataChanged"),
         EditDraftChangeKind.DeletedFrames => ResourceService.Format("EditPage_DraftPillDeletedFramesFmt", CurrentDraft.DeletedFrameIndices.Count),
         EditDraftChangeKind.InsertedFrames => ResourceService.Format("EditPage_DraftPillInsertedFramesFmt", CurrentDraft.InsertedFrames.Count),
         EditDraftChangeKind.ExternalFrameEdits => ResourceService.Format("EditPage_DraftPillExternalFramesFmt", CurrentDraft.ExternallyEditedFrames.Count),

@@ -271,6 +271,13 @@ typedef struct lpb_video_backend_diagnostics
     char fallback_reason[128];
 } lpb_video_backend_diagnostics;
 
+/* Optional extended output for lpb_transcode_video_v4. Use sizeof(v2) in
+ * base.struct_size. A zero adapter LUID means software or no adapter proof. */
+typedef struct lpb_video_backend_diagnostics_v2 {
+    lpb_video_backend_diagnostics base;
+    uint64_t selected_adapter_luid;
+} lpb_video_backend_diagnostics_v2;
+
 /* API v1 scoped metadata carriage. Policy 0/1/2 = Strict/BestEffort/AllowDiscard.
  * None authorizes implicit loss of non-live metadata. Status 1 means actual
  * source/staged-output scoped inventories were compared byte for byte before
@@ -388,6 +395,19 @@ LPB_API lpb_result LPB_CALL lpb_transform_jpeg_losslessly(
     const char* output_image_path,
     lpb_jpeg_transform transform);
 
+
+/* Ordered encoding adapters for one context. An empty list requests software
+ * if no preferred hardware can be attempted. Callers that never set a list
+ * retain the legacy hardware-preference behavior. Only a Windows LUID and
+ * PCI vendor ID cross this boundary. */
+typedef struct lpb_video_encoder_adapter_v1 {
+    uint64_t luid;
+    uint32_t vendor_id;
+    uint32_t reserved;
+} lpb_video_encoder_adapter_v1;
+
+LPB_API lpb_result LPB_CALL lpb_set_video_encoder_adapters_v1(
+    lpb_context* context, const lpb_video_encoder_adapter_v1* adapters, uint32_t count);
 
 LPB_API lpb_result LPB_CALL lpb_probe_video_hardware_encoders_v1(
     lpb_context* context,

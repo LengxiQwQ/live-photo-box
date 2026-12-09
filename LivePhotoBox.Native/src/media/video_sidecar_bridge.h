@@ -7,6 +7,8 @@
 #include "platform/windows_filesystem.h"
 
 #include <array>
+#include <memory>
+#include <vector>
 
 struct lpb_context;
 
@@ -31,6 +33,23 @@ bool is_sidecar_hardware_encoder_name(const char* name) noexcept;
 
 bool probe_video_sidecar_hardware(uint32_t& compiled_flags, uint32_t& available_flags) noexcept;
 
+class video_encoder_attempts {
+public:
+    video_encoder_attempts(lpb_context* context, bool prefer_hardware) noexcept;
+    size_t count() const noexcept { return hardware_count() + 1U; }
+    bool is_hardware(size_t index) const noexcept { return index < hardware_count(); }
+    bool uses_adapter_policy() const noexcept { return adapters_ != nullptr; }
+    const lpb_video_encoder_adapter_v1* adapter(size_t index) const noexcept;
+
+private:
+    size_t hardware_count() const noexcept { return adapters_ ? adapters_->size() : (prefer_hardware_ ? 1U : 0U); }
+    bool prefer_hardware_;
+    std::shared_ptr<const std::vector<lpb_video_encoder_adapter_v1>> adapters_;
+};
+
+void log_encoder_adapter(lpb_context* context, const lpb_video_encoder_adapter_v1* adapter,
+    const char* encoder, const char* failure) noexcept;
+
 video_sidecar_bridge_result run_video_sidecar_transcode(
     lpb_context* context,
     const lpb::random_access_reader& input,
@@ -42,7 +61,7 @@ video_sidecar_bridge_result run_video_sidecar_transcode(
     const isobmff_video_profile& source_profile,
     bool compatible_profile = false, bool all_intra = false, bool aac_audio = false, uint32_t reflection = 0,
     bool display_area_policy = false, bool keep_stabilization_edges = false,
-    bool prefer_hardware = false) noexcept;
+    bool prefer_hardware = false, const lpb_video_encoder_adapter_v1* adapter = nullptr) noexcept;
 
 struct video_sidecar_extract_frames_bridge_result
 {
@@ -69,7 +88,8 @@ video_sidecar_edit_bridge_result run_video_sidecar_edit(
     lpb_context* context,
     const lpb::random_access_reader& input,
     windows_owned_output& output,
-    const lpb_video_sidecar_edit_request_v1& request) noexcept;
+    const lpb_video_sidecar_edit_request_v1& request,
+    const lpb_video_encoder_adapter_v1* adapter = nullptr) noexcept;
 
 video_sidecar_edit_bridge_result run_video_sidecar_edit_frames(
     lpb_context* context,
@@ -77,6 +97,6 @@ video_sidecar_edit_bridge_result run_video_sidecar_edit_frames(
     windows_owned_output& output,
     const lpb_video_sidecar_edit_request_v1& request,
     const lpb_video_sidecar_frame_op_v1* ops,
-    uint32_t op_count) noexcept;
+    uint32_t op_count, const lpb_video_encoder_adapter_v1* adapter = nullptr) noexcept;
 
 } // namespace lpb::media

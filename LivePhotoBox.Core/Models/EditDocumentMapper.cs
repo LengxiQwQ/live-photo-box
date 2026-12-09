@@ -70,41 +70,33 @@ public static class EditDocumentMapper
         if (width == 0 && vf != null) width = vf.Width;
         if (height == 0 && vf != null) height = vf.Height;
 
-        // 封面状态（若存在独立原始时间戳且与当前封面时间戳不同，如 OPPO 换过封面，则分别记录原始与当前封面）
+        // OPPO can explicitly record an original cover, including at 0 µs.
         EditKeyPhotoInfo? originalKeyPhoto = null;
         EditKeyPhotoInfo? currentKeyPhoto = null;
-        if (facts.Timing != null && (facts.Timing.CoverFrameIndex >= 0 || facts.Timing.CoverTimestampUs > 0))
+        if (facts.Timing is { } timing)
         {
-            bool hasDistinctPrimary = facts.Timing.PrimaryTimestampUs > 0 &&
-                                      facts.Timing.PrimaryTimestampUs != facts.Timing.CoverTimestampUs;
-
-            if (hasDistinctPrimary)
+            bool isOppo = facts.Protocol == SourceProtocol.OppoLivePhoto;
+            bool hasOriginal = isOppo && (timing.HasPrimaryTimestamp || timing.PrimaryTimestampUs > 0);
+            if (hasOriginal)
             {
                 originalKeyPhoto = new EditKeyPhotoInfo
                 {
-                    FrameIndex = -1,
-                    TimestampUs = facts.Timing.PrimaryTimestampUs,
-                    TimestampSeconds = facts.Timing.PrimaryTimestampUs / 1_000_000.0,
+                    FrameIndex = timing.PrimaryTimestampUs == timing.CoverTimestampUs ? timing.CoverFrameIndex : -1,
+                    TimestampUs = timing.PrimaryTimestampUs,
+                    TimestampSeconds = timing.PrimaryTimestampUs / 1_000_000.0,
                     IsOriginal = true
-                };
-                currentKeyPhoto = new EditKeyPhotoInfo
-                {
-                    FrameIndex = facts.Timing.CoverFrameIndex,
-                    TimestampUs = facts.Timing.CoverTimestampUs,
-                    TimestampSeconds = facts.Timing.CoverTimestampUs > 0 ? facts.Timing.CoverTimestampUs / 1_000_000.0 : 0.0,
-                    IsOriginal = false
                 };
             }
-            else
+            if (timing.CoverFrameIndex >= 0 || timing.CoverTimestampUs > 0 || hasOriginal)
             {
-                originalKeyPhoto = new EditKeyPhotoInfo
+                currentKeyPhoto = new EditKeyPhotoInfo
                 {
-                    FrameIndex = facts.Timing.CoverFrameIndex,
-                    TimestampUs = facts.Timing.CoverTimestampUs,
-                    TimestampSeconds = facts.Timing.CoverTimestampUs > 0 ? facts.Timing.CoverTimestampUs / 1_000_000.0 : 0.0,
-                    IsOriginal = true
+                    FrameIndex = timing.CoverFrameIndex,
+                    TimestampUs = timing.CoverTimestampUs,
+                    TimestampSeconds = Math.Max(0, timing.CoverTimestampUs) / 1_000_000.0,
+                    IsOriginal = hasOriginal ? timing.PrimaryTimestampUs == timing.CoverTimestampUs : !isOppo
                 };
-                currentKeyPhoto = originalKeyPhoto;
+                if (!isOppo) originalKeyPhoto = currentKeyPhoto;
             }
         }
 

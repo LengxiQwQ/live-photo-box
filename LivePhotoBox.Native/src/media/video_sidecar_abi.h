@@ -10,7 +10,7 @@
 #endif
 
 #define LPB_VIDEO_SIDECAR_ABI_MAJOR 1U
-#define LPB_VIDEO_SIDECAR_ABI_MINOR 5U
+#define LPB_VIDEO_SIDECAR_ABI_MINOR 6U
 #define LPB_VIDEO_SIDECAR_VERSION_CAPACITY 32U
 #define LPB_VIDEO_SIDECAR_ENCODER_CAPACITY 32U
 
@@ -167,6 +167,17 @@ typedef struct lpb_video_sidecar_request_v1
     uint32_t source_pixel_depth;
 } lpb_video_sidecar_request_v1;
 
+typedef struct lpb_video_sidecar_adapter_v1 {
+    uint64_t luid;
+    uint32_t vendor_id;
+    uint32_t reserved;
+} lpb_video_sidecar_adapter_v1;
+
+typedef struct lpb_video_sidecar_request_v2 {
+    lpb_video_sidecar_request_v1 base;
+    lpb_video_sidecar_adapter_v1 adapter;
+} lpb_video_sidecar_request_v2;
+
 typedef struct lpb_video_sidecar_result_v1
 {
     uint32_t struct_size;
@@ -265,6 +276,11 @@ typedef struct lpb_video_sidecar_edit_request_v1
     int64_t trim_start_us;
     int64_t trim_end_us;
 } lpb_video_sidecar_edit_request_v1;
+
+typedef struct lpb_video_sidecar_edit_request_v2 {
+    lpb_video_sidecar_edit_request_v1 base;
+    lpb_video_sidecar_adapter_v1 adapter;
+} lpb_video_sidecar_edit_request_v2;
 
 typedef struct lpb_video_sidecar_edit_result_v1
 {

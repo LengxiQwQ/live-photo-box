@@ -11,6 +11,46 @@
              x:Class="LivePhotoBox.Avalonia.Views.EditPage"
              x:DataType="vm:EditViewModel">
 
+  <UserControl.Resources>
+    <DataTemplate x:Key="PhotoInfoFieldTemplate" x:DataType="vm:EditPhotoInfoRow">
+      <StackPanel Spacing="4" Margin="0,2">
+        <Grid ColumnDefinitions="76,*,Auto" ColumnSpacing="6">
+          <TextBlock Text="{Binding Label}" Classes="lpb-muted" TextWrapping="Wrap" VerticalAlignment="Center" />
+          <SelectableTextBlock Grid.Column="1" Text="{Binding Display}" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="13" />
+          <Button Grid.Column="2" Classes="lpb-btn-ghost" Width="28" Height="28" MinHeight="28" Padding="0"
+                  IsVisible="{Binding CanEdit}" Command="{Binding BeginCommand}" Click="OnPhotoInfoEditClicked"
+                  ToolTip.Tip="{Binding EditLabel}" AutomationProperties.Name="{Binding EditLabel}">
+            <ic:SymbolIcon Symbol="Edit" FontSize="14" />
+          </Button>
+        </Grid>
+        <StackPanel Spacing="6" IsVisible="{Binding IsEditing}" KeyDown="OnPhotoInfoEditorKeyDown">
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="6" IsVisible="{Binding IsCoordinate}">
+            <TextBox Text="{Binding Input, Mode=TwoWay}" PlaceholderText="{loc:Loc PhotoField_Latitude}"
+                     AutomationProperties.Name="{loc:Loc PhotoField_Latitude}" />
+            <TextBox Grid.Column="1" Text="{Binding SecondInput, Mode=TwoWay}" PlaceholderText="{loc:Loc PhotoField_Longitude}"
+                     AutomationProperties.Name="{loc:Loc PhotoField_Longitude}" />
+          </Grid>
+          <TextBox Text="{Binding Input, Mode=TwoWay}" IsVisible="{Binding IsTextInput}" AcceptsReturn="{Binding IsMultiline}"
+                   TextWrapping="Wrap" PlaceholderText="{Binding InputLabel}" AutomationProperties.Name="{Binding InputLabel}" />
+          <ComboBox IsVisible="{Binding IsChoice}" ItemsSource="{Binding Choices}" SelectedItem="{Binding SelectedChoice, Mode=TwoWay}"
+                    HorizontalAlignment="Stretch" AutomationProperties.Name="{Binding Label}">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:EditPhotoInfoRow+Choice">
+                <TextBlock Text="{Binding Text}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <TextBlock Text="{Binding Error}" IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                     Foreground="{DynamicResource LpbDangerBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Classes="lpb-btn-text" Content="{loc:Loc EditPage_InfoCancel}" Command="{Binding CancelCommand}" />
+            <Button Classes="lpb-btn-text accent" Content="{loc:Loc EditPage_InfoApply}" Command="{Binding ApplyCommand}" />
+          </StackPanel>
+        </StackPanel>
+      </StackPanel>
+    </DataTemplate>
+  </UserControl.Resources>
+
   <!-- 单张实况照片精修工作台（严格对齐 master 最新 Controls/Editor/：40px 3 列命令栏 + 暗房双层舞台 + 3 Tab 检查器 + 3 层解耦一体化时间轴） -->
   <Grid x:Name="EditPageRootGrid" RowDefinitions="Auto,*,Auto" Margin="8,2,8,8" RowSpacing="6">
 
@@ -30,7 +70,7 @@
                   Command="{Binding PickAndOpenFilesCommand}">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
               <ic:SymbolIcon Symbol="FolderOpen" FontSize="14" />
-              <TextBlock Text="{loc:Loc EditPage_OpenFilesLabel.Text}" FontSize="12" VerticalAlignment="Center" />
+              <TextBlock Text="{loc:Loc EditPage_OpenFilesLabel.Text}" FontSize="13" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
 
@@ -43,7 +83,7 @@
                        ToolTip.Tip="{loc:Loc EditPage_QuickSamples.ToolTip}">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
               <ic:SymbolIcon Symbol="FolderOpen" FontSize="14" />
-              <TextBlock Text="{loc:Loc EditPage_OpenFilesLabel.Text}" FontSize="12" VerticalAlignment="Center" />
+              <TextBlock Text="{loc:Loc EditPage_OpenFilesLabel.Text}" FontSize="13" VerticalAlignment="Center" />
             </StackPanel>
             <SplitButton.Flyout>
               <Flyout Placement="BottomEdgeAlignedLeft">
@@ -56,7 +96,7 @@
                            Background="Transparent">
                     <ListBox.ItemTemplate>
                       <DataTemplate x:DataType="svc:PocSampleItem">
-                        <TextBlock Text="{Binding DisplayName}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding DisplayName}" FontSize="13" TextTrimming="CharacterEllipsis" />
                       </DataTemplate>
                     </ListBox.ItemTemplate>
                   </ListBox>
@@ -98,7 +138,7 @@
               <Flyout Placement="BottomEdgeAlignedLeft">
                 <StackPanel MaxWidth="320" Spacing="10">
                   <StackPanel Spacing="2">
-                    <TextBlock Text="{Binding DiagnosticNoticeTitle}" FontSize="13" FontWeight="Normal" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding DiagnosticNoticeTitle}" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" />
                     <TextBlock Text="{loc:Loc EditPage_DiagnosticFlyoutSubtitle.Text}" Classes="lpb-muted" TextWrapping="Wrap" />
                   </StackPanel>
                   <TextBlock Text="{Binding DiagnosticNoticeMessage}" Classes="lpb-caption" TextWrapping="Wrap" />
@@ -122,10 +162,10 @@
           <!-- 内联导出/保存进度与结果簇 -->
           <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" IsVisible="{Binding IsExporting}">
             <ic:SymbolIcon Symbol="CheckmarkCircle" FontSize="14" Foreground="{DynamicResource LpbOkTextBrush}" IsVisible="{Binding IsShowingSaveComplete}" />
-            <ic:SymbolIcon Symbol="ErrorCircle" FontSize="14" Foreground="{DynamicResource LpbErrTextBrush}" IsVisible="{Binding IsShowingSaveError}" />
+            <ic:SymbolIcon Symbol="{x:Static ctrl:LpbIcons.Failed}" FontSize="14" Foreground="{DynamicResource LpbErrTextBrush}" IsVisible="{Binding IsShowingSaveError}" />
             <ic:SymbolIcon Symbol="Warning" FontSize="14" Foreground="{DynamicResource LpbWarnTextBrush}" IsVisible="{Binding IsShowingSaveWarning}" />
             <ui:FAProgressRing IsActive="{Binding IsSpinnerVisible}" IsIndeterminate="True" Width="16" Height="16" VerticalAlignment="Center" IsVisible="{Binding IsSpinnerVisible}" />
-            <TextBlock Text="{Binding ExportProgressText}" FontSize="12" TextTrimming="CharacterEllipsis" MaxWidth="140" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding ExportProgressText}" FontSize="13" TextTrimming="CharacterEllipsis" MaxWidth="140" VerticalAlignment="Center" />
             <Button Classes="lpb-btn-ghost" Width="24" Height="24" MinHeight="24" Padding="0"
                     Command="{Binding OpenExportOutputFolderCommand}"
                     IsVisible="{Binding IsCompletionWithOutputDir}"
@@ -138,7 +178,7 @@
               <ic:SymbolIcon Symbol="Info" FontSize="12" Foreground="{DynamicResource LpbErrTextBrush}" />
               <Button.Flyout>
                 <Flyout Placement="Bottom">
-                  <SelectableTextBlock Text="{Binding LastExportError}" MaxWidth="340" FontSize="12" TextWrapping="Wrap" />
+                  <SelectableTextBlock Text="{Binding LastExportError}" MaxWidth="340" FontSize="13" TextWrapping="Wrap" />
                 </Flyout>
               </Button.Flyout>
             </Button>
@@ -161,7 +201,7 @@
           <Button Classes="lpb-btn-ghost" Height="28" MinHeight="28" Padding="8,0" IsEnabled="{Binding IsExportMenuEnabled}">
             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
               <ic:SymbolIcon Symbol="ArrowExportUp" FontSize="13" />
-              <TextBlock Text="{loc:Loc EditPage_ExportMenu.Text}" FontSize="12" VerticalAlignment="Center" />
+              <TextBlock Text="{loc:Loc EditPage_ExportMenu.Text}" FontSize="13" VerticalAlignment="Center" />
               <ic:SymbolIcon Symbol="ChevronDown" FontSize="10" Opacity="0.7" />
             </StackPanel>
             <Button.Flyout>
@@ -183,7 +223,7 @@
                   Command="{Binding SaveCommand}" IsEnabled="{Binding CanSaveCopy}" ToolTip.Tip="{loc:Loc EditPage_SaveCopy.ToolTip}">
             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
               <ic:SymbolIcon Symbol="Save" FontSize="13" />
-              <TextBlock Text="{loc:Loc EditPage_SaveCopy.Text}" FontSize="12" FontWeight="Normal" VerticalAlignment="Center" />
+              <TextBlock Text="{loc:Loc EditPage_SaveCopy.Text}" FontSize="13" FontWeight="Normal" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
 
@@ -191,7 +231,7 @@
                   Command="{Binding CloseMediaCommand}" IsEnabled="{Binding HasDocument}">
             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
               <ic:SymbolIcon Symbol="DocumentDismiss" FontSize="13" />
-              <TextBlock Text="{loc:Loc EditPage_CloseMedia.Text}" FontSize="12" VerticalAlignment="Center" />
+              <TextBlock Text="{loc:Loc EditPage_CloseMedia.Text}" FontSize="13" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
 
@@ -266,7 +306,7 @@
                     <Ellipse Grid.Column="0" Width="6" Height="6" Fill="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
                     <TextBlock Grid.Column="1"
                                Text="{Binding CanvasPreviewBadgeText}"
-                               FontSize="12" Foreground="{DynamicResource LpbTextBrush}"
+                               FontSize="13" Foreground="{DynamicResource LpbTextBrush}"
                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                   </Grid>
                 </Border>
@@ -282,7 +322,7 @@
                             PointerCaptureLost="OnCompareCaptureLost">
                       <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                         <ic:SymbolIcon Symbol="Eye" FontSize="13" />
-                        <TextBlock Text="{loc:Loc EditPage_CompareOriginalLabel.Text}" FontSize="12" VerticalAlignment="Center" />
+                        <TextBlock Text="{loc:Loc EditPage_CompareOriginalLabel.Text}" FontSize="13" VerticalAlignment="Center" />
                       </StackPanel>
                     </Button>
 
@@ -292,7 +332,7 @@
                       <ic:SymbolIcon Symbol="Subtract" FontSize="12" />
                     </Button>
                     <Button Classes="lpb-btn-ghost" Width="44" Height="24" MinHeight="24" Padding="0" Click="OnCanvasZoomResetClicked">
-                      <TextBlock Classes="lpb-tabular" Text="{Binding CanvasZoomPercentText}" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                      <TextBlock Classes="lpb-tabular" Text="{Binding CanvasZoomPercentText}" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Button>
                     <Button Classes="lpb-btn-ghost" Width="24" Height="24" MinHeight="24" Padding="0" Click="OnCanvasZoomInClicked">
                       <ic:SymbolIcon Symbol="Add" FontSize="12" />
@@ -316,7 +356,7 @@
                       IsVisible="{Binding IsComparingOriginalCover}"
                       IsHitTestVisible="False">
                 <TextBlock Text="{loc:Loc EditPage_ComparingOriginalBanner.Text}"
-                           FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbAccentFgBrush}" />
+                           FontSize="13" FontWeight="Normal" Foreground="{DynamicResource LpbAccentFgBrush}" />
               </Border>
 
               <!-- 时间轴胶片悬停缩略图放大镜浮层（纯 GPU Skia 合成，零原生弹窗焦点抖动） -->
@@ -367,43 +407,52 @@
               <Grid ColumnDefinitions="*,Auto,*">
 
                 <!-- Left (*): 当前播放时间与全屏帧号 -->
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Left" VerticalAlignment="Center">
+                <Grid Grid.Column="0" ColumnDefinitions="Auto,*" VerticalAlignment="Center">
                   <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                    <TextBlock Classes="lpb-tabular"
+                    <TextBlock x:Name="StageCurrentTimecode" Classes="lpb-tabular"
                                Text="{Binding FormattedCurrentTimecode}"
-                               Width="48"
+                               MinWidth="48"
                                TextAlignment="Right"
-                               FontSize="12"
+                               FontSize="13"
                                FontWeight="Normal"
                                Foreground="{DynamicResource LpbTextBrush}"
                                VerticalAlignment="Center" />
                     <TextBlock Text="/"
-                               FontSize="12"
+                               FontSize="13"
                                Foreground="{DynamicResource LpbText3Brush}"
                                VerticalAlignment="Center" />
-                    <TextBlock Classes="lpb-tabular"
+                    <TextBlock x:Name="StageTotalTimecode" Classes="lpb-tabular"
                                Text="{Binding FormattedTotalDuration}"
-                               Width="48"
+                               MinWidth="48"
                                TextAlignment="Left"
-                               FontSize="12"
+                               FontSize="13"
                                Foreground="{DynamicResource LpbText2Brush}"
                                VerticalAlignment="Center" />
+                    <Border Padding="5,2"
+                            Margin="4,0,0,0"
+                            CornerRadius="4"
+                            Background="{DynamicResource LpbWarnBgBrush}"
+                            BorderBrush="{DynamicResource LpbWarnBorderBrush}"
+                            BorderThickness="1"
+                            VerticalAlignment="Center"
+                            IsVisible="{Binding HasLiveDurationAdvisory}"
+                            ToolTip.Tip="{Binding LiveDurationAdvisoryTooltip}">
+                      <ic:SymbolIcon Symbol="Info" FontSize="11" Foreground="{DynamicResource LpbWarnTextBrush}" VerticalAlignment="Center" />
+                    </Border>
                   </StackPanel>
 
-                  <StackPanel Orientation="Horizontal"
-                              Spacing="6"
-                              VerticalAlignment="Center"
-                              IsVisible="{Binding IsMaximizedFramePositionVisible}">
+                  <Grid Grid.Column="1" ColumnDefinitions="Auto,*" ColumnSpacing="6" Margin="8,0,0,0"
+                        VerticalAlignment="Center" IsVisible="{Binding IsMaximizedFramePositionVisible}">
                     <Border Classes="lpb-vdivider" Height="14" VerticalAlignment="Center" />
-                    <TextBlock Classes="lpb-tabular"
+                    <TextBlock Grid.Column="1" Classes="lpb-tabular"
                                Text="{Binding CurrentFramePositionText}"
                                MaxWidth="180"
                                TextTrimming="CharacterEllipsis"
-                               FontSize="12"
+                               FontSize="13"
                                Foreground="{DynamicResource LpbText2Brush}"
                                VerticalAlignment="Center" />
-                  </StackPanel>
-                </StackPanel>
+                  </Grid>
+                </Grid>
 
                 <!-- Center (Auto): 播放/暂停绝对居中 -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -434,17 +483,8 @@
 
                 <!-- Right (*): 静音与循环开关 -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Center">
-                  <ToggleButton x:Name="StageMuteToggle"
-                                Classes="lpb-toggle-btn"
-                                Width="28" Height="28" MinHeight="28" Padding="0"
-                                IsChecked="{Binding IsMuted, Mode=TwoWay}"
-                                IsEnabled="{Binding CanPlayLivePhoto}"
-                                Click="OnStageMuteToggled"
-                                ToolTip.Tip="{loc:Loc EditTimeline_Mute.ToolTip}">
-                    <ic:SymbolIcon x:Name="StageMuteIcon" Symbol="Speaker2" FontSize="14" />
-                  </ToggleButton>
                   <ToggleButton x:Name="StageLoopToggle"
-                                Classes="lpb-toggle-btn"
+                                Classes="lpb-toggle-ghost"
                                 Width="28" Height="28" MinHeight="28" Padding="0"
                                 IsChecked="{Binding IsLoopPlaybackEnabled, Mode=TwoWay}"
                                 IsEnabled="{Binding CanPlayLivePhoto}"
@@ -467,7 +507,7 @@
             </Border>
 
             <StackPanel Spacing="4" HorizontalAlignment="Center">
-              <TextBlock Text="{loc:Loc EditPage_PreviewEmptyHint_Title.Text}" FontSize="16" FontWeight="Normal" TextAlignment="Center" TextWrapping="Wrap" />
+              <TextBlock Text="{loc:Loc EditPage_PreviewEmptyHint_Title.Text}" FontSize="16" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" />
               <TextBlock Text="{loc:Loc EditPage_PreviewEmptyHint_Subtitle.Text}" Classes="lpb-caption" TextAlignment="Center" TextWrapping="Wrap" />
               <TextBlock Text="{loc:Loc EditPage_PreviewEmptyHint_Formats.Text}" Classes="lpb-muted" TextAlignment="Center" TextWrapping="Wrap" />
             </StackPanel>
@@ -520,13 +560,13 @@
 
               <!-- 分组 1：媒体素材 -->
               <StackPanel Spacing="10">
-                <TextBlock Text="{loc:Loc EditPage_InspectorMediaCardTitle.Text}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" />
+                <TextBlock Text="{loc:Loc EditPage_InspectorMediaCardTitle.Text}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" />
 
                 <!-- 封面照片槽位（已装入） -->
                 <StackPanel Spacing="8" IsVisible="{Binding HasEffectiveCoverPhoto}">
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                     <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
-                      <TextBlock Text="{loc:Loc EditPage_InspectorCurrentCoverLabel.Text}" FontSize="12" FontWeight="Normal" />
+                      <TextBlock Text="{loc:Loc EditPage_InspectorCurrentCoverLabel.Text}" FontSize="13" FontWeight="Normal" />
                       <TextBlock Text="{Binding CurrentCoverStatusText}" Classes="lpb-muted" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
                       <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2,0,0">
                         <Button Classes="lpb-btn-text accent" Height="22" MinHeight="22" Padding="2,0"
@@ -535,10 +575,10 @@
                                 IsVisible="{Binding HasExplicitCoverImage}">
                           <StackPanel Orientation="Horizontal" Spacing="4">
                             <ic:SymbolIcon Symbol="Open" FontSize="11" />
-                            <TextBlock Text="{loc:Loc EditPage_InspectorEditInAnotherAppText.Text}" FontSize="11" />
+                            <TextBlock Text="{loc:Loc EditPage_InspectorEditInAnotherAppText.Text}" FontSize="12" />
                           </StackPanel>
                         </Button>
-                        <Button Classes="lpb-btn-text" Height="22" MinHeight="22" Padding="2,0" FontSize="11"
+                        <Button Classes="lpb-btn-text" Height="22" MinHeight="22" Padding="2,0" FontSize="12"
                                 Content="{Binding CoverSlotResetLabel}"
                                 Command="{Binding ClearOrRestoreCoverSlotCommand}"
                                 IsVisible="{Binding ShowCoverSlotResetButton}" />
@@ -557,7 +597,7 @@
                   <!-- 封面外部编辑监听胶囊 -->
                   <Border Classes="lpb-badge-accent" Padding="8,5" IsVisible="{Binding IsCoverExternalEditing}">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                      <TextBlock Grid.Column="0" Text="{Binding CoverExternalEditStatusText}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="0" Text="{Binding CoverExternalEditStatusText}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
                         <Button Classes="lpb-btn-ghost" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding SyncExternalCoverNowCommand}" ToolTip.Tip="{loc:Loc EditPage_ExternalSyncNow.ToolTip}">
                           <ic:SymbolIcon Symbol="ArrowSync" FontSize="11" />
@@ -577,7 +617,7 @@
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
                       <ic:SymbolIcon Grid.Column="0" Symbol="ImageAdd" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
                       <StackPanel Grid.Column="1" Spacing="2">
-                        <TextBlock Text="{loc:Loc EditPage_SlotEmptyCoverTitle.Text}" FontSize="12" FontWeight="Normal" />
+                        <TextBlock Text="{loc:Loc EditPage_SlotEmptyCoverTitle.Text}" FontSize="13" FontWeight="SemiBold" />
                         <TextBlock Text="{loc:Loc EditPage_SlotEmptyCoverHint.Text}" Classes="lpb-muted" TextWrapping="Wrap" />
                       </StackPanel>
                       <ic:SymbolIcon Grid.Column="2" Symbol="Add" FontSize="12" VerticalAlignment="Center" />
@@ -587,12 +627,12 @@
                           Command="{Binding UseCurrentVideoFrameAsCoverCommand}" IsVisible="{Binding CanUseVideoFrameAsCover}">
                     <StackPanel Orientation="Horizontal" Spacing="5">
                       <ic:SymbolIcon Symbol="Star" FontSize="12" />
-                      <TextBlock Text="{loc:Loc EditPage_UseVideoFrameAsCoverLabel.Text}" FontSize="12" />
+                      <TextBlock Text="{loc:Loc EditPage_UseVideoFrameAsCoverLabel.Text}" FontSize="13" />
                     </StackPanel>
                   </Button>
                   <Border Classes="lpb-badge-accent" Padding="8,5" IsVisible="{Binding HasSuggestedPhotoCompanion}">
                     <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
-                      <TextBlock Grid.Column="0" Text="{Binding SuggestedCompanionBannerText}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="0" Text="{Binding SuggestedCompanionBannerText}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                       <Button Grid.Column="1" Classes="lpb-btn-text accent" Height="22" MinHeight="22" Padding="4,0" Content="{loc:Loc EditPage_SuggestedCompanionLinkLabel.Text}" Command="{Binding AttachSuggestedCompanionCommand}" />
                       <Button Grid.Column="2" Classes="lpb-btn-ghost" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding DismissSuggestedCompanionCommand}">
                         <ic:SymbolIcon Symbol="Dismiss" FontSize="10" />
@@ -607,7 +647,7 @@
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                     <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                       <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                        <TextBlock Text="{loc:Loc EditPage_InspectorOriginalCoverLabel.Text}" FontSize="12" FontWeight="Normal" />
+                        <TextBlock Text="{loc:Loc EditPage_InspectorOriginalCoverLabel.Text}" FontSize="13" FontWeight="Normal" />
                         <Border Classes="lpb-badge-accent" Padding="5,1">
                           <TextBlock Text="{loc:Loc EditPage_InspectorOriginalCoverTag.Text}" FontSize="10" Foreground="{DynamicResource LpbAccentBrush}" />
                         </Border>
@@ -634,7 +674,7 @@
                 <StackPanel Spacing="8" IsVisible="{Binding HasEffectiveMotionVideo}">
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                     <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
-                      <TextBlock Text="{loc:Loc EditPage_InspectorReplaceVideo.Text}" FontSize="12" FontWeight="Normal" />
+                      <TextBlock Text="{loc:Loc EditPage_InspectorReplaceVideo.Text}" FontSize="13" FontWeight="Normal" />
                       <TextBlock Text="{Binding CurrentVideoStatusText}" Classes="lpb-muted" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
                       <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2,0,0">
                         <Button Classes="lpb-btn-text accent" Height="22" MinHeight="22" Padding="2,0"
@@ -642,10 +682,10 @@
                                 IsEnabled="{Binding CanEditVideoExternal}">
                           <StackPanel Orientation="Horizontal" Spacing="4">
                             <ic:SymbolIcon Symbol="Open" FontSize="11" />
-                            <TextBlock Text="{loc:Loc EditPage_InspectorEditInAnotherAppText.Text}" FontSize="11" />
+                            <TextBlock Text="{loc:Loc EditPage_InspectorEditInAnotherAppText.Text}" FontSize="12" />
                           </StackPanel>
                         </Button>
-                        <Button Classes="lpb-btn-text" Height="22" MinHeight="22" Padding="2,0" FontSize="11"
+                        <Button Classes="lpb-btn-text" Height="22" MinHeight="22" Padding="2,0" FontSize="12"
                                 Content="{Binding VideoSlotResetLabel}"
                                 Command="{Binding ClearOrRestoreVideoSlotCommand}"
                                 IsVisible="{Binding ShowVideoSlotResetButton}" />
@@ -663,7 +703,7 @@
 
                   <Border Classes="lpb-badge-accent" Padding="8,5" IsVisible="{Binding IsVideoExternalEditing}">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                      <TextBlock Grid.Column="0" Text="{Binding VideoExternalEditStatusText}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="0" Text="{Binding VideoExternalEditStatusText}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
                         <Button Classes="lpb-btn-ghost" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding SyncExternalVideoNowCommand}" ToolTip.Tip="{loc:Loc EditPage_ExternalSyncNow.ToolTip}">
                           <ic:SymbolIcon Symbol="ArrowSync" FontSize="11" />
@@ -683,7 +723,7 @@
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
                       <ic:SymbolIcon Grid.Column="0" Symbol="VideoClip" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
                       <StackPanel Grid.Column="1" Spacing="2">
-                        <TextBlock Text="{loc:Loc EditPage_SlotEmptyVideoTitle.Text}" FontSize="12" FontWeight="Normal" />
+                        <TextBlock Text="{loc:Loc EditPage_SlotEmptyVideoTitle.Text}" FontSize="13" FontWeight="SemiBold" />
                         <TextBlock Text="{loc:Loc EditPage_SlotEmptyVideoHint.Text}" Classes="lpb-muted" TextWrapping="Wrap" />
                       </StackPanel>
                       <ic:SymbolIcon Grid.Column="2" Symbol="Add" FontSize="12" VerticalAlignment="Center" />
@@ -691,7 +731,7 @@
                   </Button>
                   <Border Classes="lpb-badge-accent" Padding="8,5" IsVisible="{Binding HasSuggestedVideoCompanion}">
                     <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
-                      <TextBlock Grid.Column="0" Text="{Binding SuggestedCompanionBannerText}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="0" Text="{Binding SuggestedCompanionBannerText}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                       <Button Grid.Column="1" Classes="lpb-btn-text accent" Height="22" MinHeight="22" Padding="4,0" Content="{loc:Loc EditPage_SuggestedCompanionLinkLabel.Text}" Command="{Binding AttachSuggestedCompanionCommand}" />
                       <Button Grid.Column="2" Classes="lpb-btn-ghost" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding DismissSuggestedCompanionCommand}">
                         <ic:SymbolIcon Symbol="Dismiss" FontSize="10" />
@@ -706,10 +746,10 @@
               <!-- 分组 2：画面方向 -->
               <StackPanel Spacing="8" IsEnabled="{Binding CanEditTransform}">
                 <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Text="{loc:Loc EditPage_InspectorTransformTitle.Text}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+                  <TextBlock Text="{loc:Loc EditPage_InspectorTransformTitle.Text}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasTransformDraft}">
-                    <TextBlock Text="{Binding DraftTransformSummaryText}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbAccentTextBrush}" VerticalAlignment="Center" />
-                    <Button Classes="lpb-btn-text" Padding="4,0" MinHeight="22" Height="22" Content="{loc:Loc EditPage_InspectorResetRange.Content}" FontSize="11" Command="{Binding ResetTransformCommand}" />
+                    <TextBlock Text="{Binding DraftTransformSummaryText}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbAccentTextBrush}" VerticalAlignment="Center" />
+                    <Button Classes="lpb-btn-text" Padding="4,0" MinHeight="22" Height="22" Content="{loc:Loc EditPage_InspectorResetRange.Content}" FontSize="12" Command="{Binding ResetTransformCommand}" />
                   </StackPanel>
                 </Grid>
 
@@ -726,58 +766,29 @@
                 </Grid>
               </StackPanel>
 
-              <Border Classes="lpb-divider" IsVisible="{Binding HasEffectiveMotionVideo}" />
+              <Border Classes="lpb-divider" IsVisible="{Binding ShowClipTrimInspector}" />
 
               <!-- 分组 3：片段裁剪区间 -->
-              <StackPanel Spacing="6" IsVisible="{Binding HasEffectiveMotionVideo}">
+              <StackPanel Spacing="6" IsVisible="{Binding ShowClipTrimInspector}">
                 <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Text="{loc:Loc EditPage_InspectorTrimSectionTitle.Text}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+                  <TextBlock Text="{loc:Loc EditPage_InspectorTrimSectionTitle.Text}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
                   <Button Grid.Column="1" Classes="lpb-btn-text" Padding="4,0" MinHeight="22" Height="22"
-                          Content="{loc:Loc EditPage_InspectorResetRange.Content}" FontSize="11"
-                          Command="{Binding ResetTrimRangeCommand}" IsVisible="{Binding HasTrimDraft}" />
+                          Content="{loc:Loc EditPage_InspectorResetRange.Content}" FontSize="12"
+                          Command="{Binding ResetTrimRangeCommand}" IsVisible="{Binding CanResetTrimRange}" />
                 </Grid>
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <TextBlock Grid.Column="0" Classes="lpb-tabular" Text="{Binding TrimSummaryText}" FontSize="12" Foreground="{DynamicResource LpbTextBrush}" VerticalAlignment="Center" />
-                  <TextBlock Grid.Column="1" Classes="lpb-tabular" Text="{Binding TrimDurationText}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="0" Classes="lpb-tabular" Text="{Binding TrimSummaryText}" FontSize="13" Foreground="{DynamicResource LpbTextBrush}" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="1" Classes="lpb-tabular" Text="{Binding TrimDurationText}" FontSize="13" FontWeight="Normal" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
                 </Grid>
               </StackPanel>
 
-              <Border Classes="lpb-divider" IsVisible="{Binding HasEffectiveMotionVideo}" />
-
-              <!-- 分组 4：导出音频 -->
-              <StackPanel Spacing="8" IsVisible="{Binding HasEffectiveMotionVideo}">
-                <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Text="{loc:Loc EditPage_InspectorAudio.Text}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" />
-                  <TextBlock Grid.Column="1" Classes="lpb-tabular" Text="{Binding DraftVolumePercentText}" FontSize="12" FontWeight="Normal" />
-                </Grid>
-                <StackPanel Spacing="6">
-                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                    <ic:SymbolIcon Symbol="Speaker2" FontSize="15" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-                    <Slider x:Name="ExportVolumeSlider"
-                            Grid.Column="1"
-                            Minimum="0" Maximum="200"
-                            Value="{Binding DraftVolumePercent, Mode=OneWay}"
-                            IsEnabled="{Binding CanAdjustExportVolume}"
-                            VerticalAlignment="Center" />
-                  </Grid>
-                  <CheckBox IsChecked="{Binding DraftRemoveAudio, Mode=TwoWay}"
-                            IsEnabled="{Binding CanEditExportAudio}"
-                            FontSize="12"
-                            Content="{loc:Loc EditPage_InspectorRemoveTrack.Content}" />
-                  <TextBlock Text="{loc:Loc EditPage_InspectorNoAudioTrackHint.Text}"
-                             Classes="lpb-muted"
-                             IsVisible="{Binding HasNoAudioNotice}" />
-                </StackPanel>
-              </StackPanel>
             </StackPanel>
           </ScrollViewer>
 
-          <!-- ── Tab 1：信息（概览 / 静图 / 视频 / EXIF / 属性与隐私 / 封装详情） ── -->
+          <!-- 信息面板 -->
           <ScrollViewer Grid.Row="2" Padding="14,12,16,20" IsVisible="{Binding IsInfoTabVisible}">
-            <StackPanel Spacing="14">
-
-              <!-- 文件与协议概览 -->
-              <StackPanel Spacing="8" IsVisible="{Binding HasDocument}">
+            <StackPanel Spacing="10" IsVisible="{Binding HasDocument}">
+              <StackPanel Spacing="8">
                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                   <Border Grid.Column="0" Width="34" Height="34" CornerRadius="7" Background="{DynamicResource LpbAccentSoftBrush}" VerticalAlignment="Center">
                     <ic:SymbolIcon Symbol="Live" FontSize="17" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -818,150 +829,160 @@
                     </StackPanel>
                   </Button>
                 </Grid>
-              </StackPanel>
-
-              <Border Classes="lpb-divider" IsVisible="{Binding IsPhotoRowVisible}" />
-
-              <!-- 静态照片 -->
-              <StackPanel Spacing="8" IsVisible="{Binding IsPhotoRowVisible}">
-                <TextBlock Text="{loc:Loc EditPage_InspectorPhotoSectionTitle.Text}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" />
-                <Grid ColumnDefinitions="56,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="6">
-                  <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Loc EditPage_InspectorPhotoResLabel.Text}" Classes="lpb-muted" />
-                  <SelectableTextBlock Grid.Row="0" Grid.Column="1" Text="{Binding PhotoResolutionDetail}" FontSize="12" TextWrapping="Wrap" />
-                  <TextBlock Grid.Row="1" Grid.Column="0" Text="{loc:Loc EditPage_InspectorPhotoFmtLabel.Text}" Classes="lpb-muted" />
-                  <SelectableTextBlock Grid.Row="1" Grid.Column="1" Text="{Binding PhotoFormatAndSizeDetail}" FontSize="12" TextWrapping="Wrap" />
-                  <TextBlock Grid.Row="2" Grid.Column="0" Text="{loc:Loc EditPage_InspectorPhotoRangeLabel.Text}" Classes="lpb-muted" />
-                  <SelectableTextBlock Grid.Row="2" Grid.Column="1" Text="{Binding PhotoDynamicRangeDetail}" FontSize="12" />
+                <Grid ColumnDefinitions="76,*" ColumnSpacing="6"
+                      IsVisible="{Binding ContainerStructureDetail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                  <TextBlock Text="{loc:Loc EditPage_InfoPairing}" Classes="lpb-muted" />
+                  <TextBlock Grid.Column="1" Text="{Binding ContainerStructureDetail}" TextWrapping="Wrap" FontSize="12" />
                 </Grid>
-              </StackPanel>
-
-              <Border Classes="lpb-divider" IsVisible="{Binding IsVideoRowVisible}" />
-
-              <!-- 动态视频 -->
-              <StackPanel Spacing="8" IsVisible="{Binding IsVideoRowVisible}">
-                <TextBlock Text="{loc:Loc EditPage_InspectorVideoSectionTitle.Text}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" />
-                <Grid ColumnDefinitions="56,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="6">
-                  <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Loc EditPage_InspectorVideoSpecLabel.Text}" Classes="lpb-muted" />
-                  <SelectableTextBlock Grid.Row="0" Grid.Column="1" Text="{Binding VideoResolutionAndCodecDetail}" FontSize="12" TextWrapping="Wrap" />
-                  <TextBlock Grid.Row="1" Grid.Column="0" Text="{loc:Loc EditPage_InspectorVideoTimingLabel.Text}" Classes="lpb-muted" />
-                  <SelectableTextBlock Grid.Row="1" Grid.Column="1" Text="{Binding VideoTimingAndRateDetail}" FontSize="12" TextWrapping="Wrap" />
-                  <TextBlock Grid.Row="2" Grid.Column="0" Text="{loc:Loc EditPage_InspectorVideoSizeLabel.Text}" Classes="lpb-muted" />
-                  <SelectableTextBlock Grid.Row="2" Grid.Column="1" Text="{Binding VideoSizeAndBitrateDetail}" FontSize="12" />
-                  <TextBlock Grid.Row="3" Grid.Column="0" Text="{loc:Loc EditPage_InspectorVideoAudioLabel.Text}" Classes="lpb-muted" />
-                  <SelectableTextBlock Grid.Row="3" Grid.Column="1" Text="{Binding VideoOrientationAndAudioDetail}" FontSize="12" />
-                </Grid>
-              </StackPanel>
-
-              <Border Classes="lpb-divider" IsVisible="{Binding HasExifInfo}" />
-
-              <!-- 拍摄信息 (EXIF) -->
-              <StackPanel Spacing="8" IsVisible="{Binding HasExifInfo}">
-                <TextBlock Text="{loc:Loc EditPage_InspectorExifCardTitle.Text}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" />
-                <StackPanel Spacing="6">
-                  <Grid ColumnDefinitions="56,*" ColumnSpacing="10" IsVisible="{Binding ExifCamera, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                    <TextBlock Grid.Column="0" Text="{loc:Loc EditPage_InspectorExifCameraLabel.Text}" Classes="lpb-muted" />
-                    <SelectableTextBlock Grid.Column="1" Text="{Binding ExifCamera}" FontSize="12" FontWeight="Normal" TextWrapping="Wrap" />
+                <StackPanel Spacing="6" IsVisible="{Binding HasEffectiveLivePhoto}">
+                  <Grid ColumnDefinitions="76,*" ColumnSpacing="6">
+                    <TextBlock Text="{loc:Loc EditPage_InfoMotion}" Classes="lpb-muted" TextWrapping="Wrap" />
+                    <SelectableTextBlock Grid.Column="1" Text="{Binding MotionDurationDetail}" TextWrapping="Wrap" FontSize="12" />
                   </Grid>
-                  <Grid ColumnDefinitions="56,*" ColumnSpacing="10" IsVisible="{Binding ExifLensParams, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                    <TextBlock Grid.Column="0" Text="{loc:Loc EditPage_InspectorExifLensLabel.Text}" Classes="lpb-muted" />
-                    <SelectableTextBlock Grid.Column="1" Text="{Binding ExifLensParams}" FontSize="12" TextWrapping="Wrap" />
+                  <Grid ColumnDefinitions="76,*" ColumnSpacing="6">
+                    <TextBlock Text="{loc:Loc EditPage_InfoMotionAudio}" Classes="lpb-muted" TextWrapping="Wrap" />
+                    <SelectableTextBlock Grid.Column="1" Text="{Binding MotionAudioTrackDetail}" TextWrapping="Wrap" FontSize="12" />
                   </Grid>
-                  <Grid ColumnDefinitions="56,*" ColumnSpacing="10" IsVisible="{Binding ExifShootingParams, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                    <TextBlock Grid.Column="0" Text="{loc:Loc EditPage_InspectorExifExposureLabel.Text}" Classes="lpb-muted" />
-                    <SelectableTextBlock Grid.Column="1" Text="{Binding ExifShootingParams}" FontSize="12" TextWrapping="Wrap" />
+                  <Grid ColumnDefinitions="76,*" ColumnSpacing="6">
+                    <TextBlock Text="{loc:Loc EditPage_InfoCurrentCover}" Classes="lpb-muted" TextWrapping="Wrap" />
+                    <SelectableTextBlock Grid.Column="1" Text="{Binding CoverTimingDetail}" TextWrapping="Wrap" FontSize="12" />
                   </Grid>
-                  <Grid ColumnDefinitions="56,*" ColumnSpacing="10" IsVisible="{Binding ExifCaptureDateDisplay, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                    <TextBlock Grid.Column="0" Text="{loc:Loc EditPage_InspectorExifTimeLabel.Text}" Classes="lpb-muted" />
-                    <SelectableTextBlock Grid.Column="1" Classes="lpb-tabular" Text="{Binding ExifCaptureDateDisplay}" FontSize="12" />
-                  </Grid>
-                  <Grid ColumnDefinitions="56,*" ColumnSpacing="10" IsVisible="{Binding ExifPlaceName, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                    <TextBlock Grid.Column="0" Text="{loc:Loc EditPage_InspectorExifPlaceLabel.Text}" Classes="lpb-muted" />
-                    <SelectableTextBlock Grid.Column="1" Text="{Binding ExifPlaceName}" FontSize="12" TextWrapping="Wrap" />
+                  <Grid ColumnDefinitions="76,*" ColumnSpacing="6"
+                        IsVisible="{Binding OriginalCoverDetail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                    <TextBlock Text="{loc:Loc EditPage_InfoOriginalCover}" Classes="lpb-muted" TextWrapping="Wrap" />
+                    <SelectableTextBlock Grid.Column="1" Text="{Binding OriginalCoverDetail}" TextWrapping="Wrap" FontSize="12" />
                   </Grid>
                 </StackPanel>
               </StackPanel>
 
               <Border Classes="lpb-divider" />
-
-              <!-- 更改属性与隐私 -->
-              <StackPanel Spacing="8">
-                <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Text="{loc:Loc EditPage_InspectorModifyCardTitle.Text}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-                  <Button Grid.Column="1" Classes="lpb-btn-text" Height="22" MinHeight="22" Padding="4,0" FontSize="11"
-                          Content="{loc:Loc EditPage_InspectorResetTimeBtn.Content}"
-                          Command="{Binding ResetCaptureDateTimeCommand}"
-                          IsVisible="{Binding HasCaptureDateTimeDraft}" />
-                </Grid>
-                <StackPanel Spacing="8">
-                  <StackPanel Spacing="4">
-                    <TextBlock Text="{loc:Loc EditPage_InspectorDateLabel.Text}" Classes="lpb-muted" />
-                    <Button Classes="lpb-btn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Height="28" MinHeight="28" Padding="8,0"
-                            IsEnabled="{Binding HasDocument}">
-                      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
-                        <ic:SymbolIcon Grid.Column="0" Symbol="CalendarClock" FontSize="13" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1" Classes="lpb-tabular" Text="{Binding EditCaptureDateTimeSummaryText}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                        <ic:SymbolIcon Grid.Column="2" Symbol="ChevronDown" FontSize="10" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-                      </Grid>
-                      <Button.Flyout>
-                        <Flyout Placement="BottomEdgeAlignedRight">
-                          <StackPanel Spacing="10" Width="256">
-                            <Grid ColumnDefinitions="*,Auto">
-                              <TextBlock Text="{loc:Loc EditPage_InspectorDateLabel.Text}" FontSize="12" FontWeight="Normal" VerticalAlignment="Center" />
-                              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                                <Button Classes="lpb-btn-text accent" Height="22" MinHeight="22" Padding="2,0" FontSize="11"
-                                        Content="{loc:Loc EditPage_InspectorTimeNowBtn.Content}" Command="{Binding SetCaptureDateTimeNowCommand}" />
-                                <Button Classes="lpb-btn-text" Height="22" MinHeight="22" Padding="2,0" FontSize="11"
-                                        Content="{loc:Loc EditPage_InspectorTimeResetBtn.Content}" Command="{Binding ResetCaptureDateTimeCommand}"
-                                        IsEnabled="{Binding HasCaptureDateTimeDraft}" />
-                              </StackPanel>
-                            </Grid>
-                            <CalendarDatePicker SelectedDate="{Binding EditCaptureCalendarDate, Mode=TwoWay}" HorizontalAlignment="Stretch" />
-                            <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
-                              <NumericUpDown Grid.Column="0" Value="{Binding EditCaptureHour, Mode=TwoWay}" Minimum="0" Maximum="23" Increment="1" FormatString="00" FontSize="12" />
-                              <NumericUpDown Grid.Column="1" Value="{Binding EditCaptureMinute, Mode=TwoWay}" Minimum="0" Maximum="59" Increment="1" FormatString="00" FontSize="12" />
-                              <NumericUpDown Grid.Column="2" Value="{Binding EditCaptureSecond, Mode=TwoWay}" Minimum="0" Maximum="59" Increment="1" FormatString="00" FontSize="12" />
-                            </Grid>
-                          </StackPanel>
-                        </Flyout>
-                      </Button.Flyout>
+              <StackPanel Spacing="6">
+                <TextBlock Text="{loc:Loc EditPage_InfoMediaSpecs}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" />
+                <!-- 静态照片 -->
+                <StackPanel Spacing="8" IsVisible="{Binding IsPhotoRowVisible}">
+                  <TextBlock Text="{loc:Loc EditPage_InspectorPhotoSectionTitle.Text}" Classes="lpb-muted" FontWeight="SemiBold" />
+                  <Grid ColumnDefinitions="76,*" ColumnSpacing="6">
+                    <TextBlock Text="{loc:Loc EditPage_InspectorPhotoResLabel.Text}" Classes="lpb-muted" />
+                    <SelectableTextBlock Grid.Column="1" Text="{Binding PhotoResolutionDetail}" FontSize="13" TextWrapping="Wrap" />
+                  </Grid>
+                  <Grid ColumnDefinitions="76,*" ColumnSpacing="6"
+                        IsVisible="{Binding PhotoPixelCountDetail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                    <TextBlock Text="{loc:Loc EditPage_InfoPhotoPixelLabel}" Classes="lpb-muted" />
+                    <SelectableTextBlock Grid.Column="1" Text="{Binding PhotoPixelCountDetail}" FontSize="13" TextWrapping="Wrap" />
+                  </Grid>
+                  <Grid ColumnDefinitions="76,*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="6">
+                    <TextBlock Grid.Row="0" Text="{loc:Loc EditPage_InspectorPhotoFmtLabel.Text}" Classes="lpb-muted" />
+                    <SelectableTextBlock Grid.Row="0" Grid.Column="1" Text="{Binding PhotoFormatAndSizeDetail}" FontSize="13" TextWrapping="Wrap" />
+                    <TextBlock Grid.Row="1" Text="{loc:Loc EditPage_InfoColor}" Classes="lpb-muted" />
+                    <SelectableTextBlock Grid.Row="1" Grid.Column="1" Text="{Binding PhotoColorDetail}" FontSize="13" TextWrapping="Wrap" />
+                  </Grid>
+                  <Grid ColumnDefinitions="76,*,Auto" ColumnSpacing="6">
+                    <TextBlock Text="{loc:Loc EditPage_InspectorExifTimeLabel.Text}" Classes="lpb-muted" VerticalAlignment="Center" />
+                    <SelectableTextBlock Grid.Column="1" Text="{Binding EditCaptureDateTimeSummaryText}" Classes="lpb-tabular" FontSize="13" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    <Button Grid.Column="2" x:Name="EditCaptureTimeButton" Classes="lpb-btn-ghost" Width="28" Height="28" MinHeight="28" Padding="0"
+                            Click="OnEditCaptureTime" IsVisible="{Binding HasEffectiveCoverPhoto}"
+                            ToolTip.Tip="{loc:Loc EditPage_InfoEditTime}" AutomationProperties.Name="{loc:Loc EditPage_InfoEditTime}">
+                      <ic:SymbolIcon Symbol="Edit" FontSize="14" />
                     </Button>
+                  </Grid>
+                  <TextBlock Text="{Binding InfoTimeDifference}" Classes="lpb-muted" TextWrapping="Wrap"
+                             IsVisible="{Binding InfoTimeDifference, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                  <StackPanel x:Name="CaptureTimeEditor" IsVisible="False" Spacing="6" KeyDown="OnCaptureEditorKeyDown">
+                    <Grid ColumnDefinitions="1.35*,Auto,*,Auto,*" ColumnSpacing="4">
+                      <TextBox Grid.Column="0" x:Name="CaptureYearBox" MaxLength="4" MinWidth="0" Padding="4,3"
+                               HorizontalContentAlignment="Center" Classes="lpb-tabular"
+                               PlaceholderText="{loc:Loc EditPage_InfoYear}"
+                               AutomationProperties.Name="{loc:Loc EditPage_InfoYear}" />
+                      <TextBlock Grid.Column="1" Text="−" Classes="lpb-muted" VerticalAlignment="Center" />
+                      <TextBox Grid.Column="2" x:Name="CaptureMonthBox" MaxLength="2" MinWidth="0" Padding="4,3"
+                               HorizontalContentAlignment="Center" Classes="lpb-tabular"
+                               PlaceholderText="{loc:Loc EditPage_InfoMonth}"
+                               AutomationProperties.Name="{loc:Loc EditPage_InfoMonth}" />
+                      <TextBlock Grid.Column="3" Text="−" Classes="lpb-muted" VerticalAlignment="Center" />
+                      <TextBox Grid.Column="4" x:Name="CaptureDayBox" MaxLength="2" MinWidth="0" Padding="4,3"
+                               HorizontalContentAlignment="Center" Classes="lpb-tabular"
+                               PlaceholderText="{loc:Loc EditPage_InfoDay}"
+                               AutomationProperties.Name="{loc:Loc EditPage_InfoDay}" />
+                    </Grid>
+                    <Grid ColumnDefinitions="1.35*,Auto,*,Auto,*" ColumnSpacing="4">
+                      <TextBox Grid.Column="0" x:Name="CaptureHourBox" MaxLength="2" MinWidth="0" Padding="4,3"
+                               HorizontalContentAlignment="Center" Classes="lpb-tabular"
+                               PlaceholderText="{loc:Loc EditPage_InfoHour}"
+                               AutomationProperties.Name="{loc:Loc EditPage_InfoHour}" />
+                      <TextBlock Grid.Column="1" Text=":" Classes="lpb-muted" VerticalAlignment="Center" />
+                      <TextBox Grid.Column="2" x:Name="CaptureMinuteBox" MaxLength="2" MinWidth="0" Padding="4,3"
+                               HorizontalContentAlignment="Center" Classes="lpb-tabular"
+                               PlaceholderText="{loc:Loc EditPage_InfoMinute}"
+                               AutomationProperties.Name="{loc:Loc EditPage_InfoMinute}" />
+                      <TextBlock Grid.Column="3" Text=":" Classes="lpb-muted" VerticalAlignment="Center" />
+                      <TextBox Grid.Column="4" x:Name="CaptureSecondBox" MaxLength="2" MinWidth="0" Padding="4,3"
+                               HorizontalContentAlignment="Center" Classes="lpb-tabular"
+                               PlaceholderText="{loc:Loc EditPage_InfoSecond}"
+                               AutomationProperties.Name="{loc:Loc EditPage_InfoSecond}" />
+                    </Grid>
+                    <TextBlock x:Name="CaptureTimeError" IsVisible="False" Foreground="{DynamicResource LpbDangerBrush}" TextWrapping="Wrap"
+                               AutomationProperties.LiveSetting="Polite" />
+                    <WrapPanel Orientation="Horizontal">
+                      <Button Classes="lpb-btn-text" Content="{loc:Loc EditPage_InspectorTimeNowBtn.Content}" Click="OnCaptureTimeNow" />
+                      <Button Classes="lpb-btn-text" Content="{loc:Loc EditPage_InspectorTimeResetBtn.Content}" Command="{Binding ResetCaptureDateTimeCommand}"
+                              Click="OnCloseCaptureTimeEditor" IsVisible="{Binding HasCaptureDateTimeDraft}" />
+                      <Button Classes="lpb-btn-text" Content="{loc:Loc EditPage_InfoCancel}" Click="OnCloseCaptureTimeEditor" />
+                      <Button Classes="lpb-btn-text accent" Content="{loc:Loc EditPage_InfoApply}" Click="OnApplyCaptureTime" />
+                    </WrapPanel>
                   </StackPanel>
-
-                  <StackPanel Spacing="4">
-                    <CheckBox IsChecked="{Binding StripGpsLocation, Mode=TwoWay}" IsEnabled="{Binding HasDocument}" FontSize="12" Content="{loc:Loc EditPage_InspectorStripGps.Content}" />
-                    <CheckBox IsChecked="{Binding StripCameraModel, Mode=TwoWay}" IsEnabled="{Binding HasDocument}" FontSize="12" Content="{loc:Loc EditPage_InspectorStripCamera.Content}" />
-                  </StackPanel>
+                  <ContentControl Content="{Binding BasicPhotoFields[2]}" ContentTemplate="{StaticResource PhotoInfoFieldTemplate}" />
+                  <ContentControl Content="{Binding BasicPhotoFields[3]}" ContentTemplate="{StaticResource PhotoInfoFieldTemplate}" />
+                  <ContentControl Content="{Binding BasicPhotoFields[0]}" ContentTemplate="{StaticResource PhotoInfoFieldTemplate}" />
+                  <Grid ColumnDefinitions="76,*" ColumnSpacing="6">
+                    <TextBlock Text="{loc:Loc EditPage_InfoPlace}" Classes="lpb-muted" TextWrapping="Wrap" />
+                    <SelectableTextBlock Grid.Column="1" Text="{Binding PhotoAddress}" TextWrapping="Wrap" FontSize="13" />
+                  </Grid>
+                  <ContentControl Content="{Binding BasicPhotoFields[1]}" ContentTemplate="{StaticResource PhotoInfoFieldTemplate}" />
+                  <TextBlock Text="{Binding InfoLocationDifference}" Classes="lpb-muted" TextWrapping="Wrap"
+                             IsVisible="{Binding InfoLocationDifference, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 </StackPanel>
+
+                <!-- 动态视频 -->
+                <StackPanel Spacing="8" IsVisible="{Binding IsVideoRowVisible}">
+                  <TextBlock Text="{loc:Loc EditPage_InspectorVideoSectionTitle.Text}" Classes="lpb-muted" FontWeight="SemiBold" />
+                  <Grid ColumnDefinitions="76,*" ColumnSpacing="6" IsVisible="{Binding !HasEffectiveLivePhoto}">
+                    <TextBlock Text="{loc:Loc EditPage_InspectorVideoTimingLabel.Text}" Classes="lpb-muted" />
+                    <SelectableTextBlock Grid.Column="1" Text="{Binding MotionDurationDetail}" FontSize="13" />
+                  </Grid>
+                  <Grid ColumnDefinitions="76,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="6" RowSpacing="6">
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Loc EditPage_InspectorVideoSpecLabel.Text}" Classes="lpb-muted" />
+                    <SelectableTextBlock Grid.Row="0" Grid.Column="1" Text="{Binding VideoResolutionAndCodecDetail}" FontSize="13" TextWrapping="Wrap" />
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="{loc:Loc EditPage_InfoVideoFrameRate}" Classes="lpb-muted" />
+                    <SelectableTextBlock Grid.Row="1" Grid.Column="1" Text="{Binding VideoTimingAndRateDetail}" FontSize="13" TextWrapping="Wrap" />
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="{loc:Loc EditPage_InspectorVideoSizeLabel.Text}" Classes="lpb-muted" />
+                    <SelectableTextBlock Grid.Row="2" Grid.Column="1" Text="{Binding VideoSizeAndBitrateDetail}" FontSize="13" />
+                    <TextBlock Grid.Row="3" Grid.Column="0" Text="{loc:Loc EditPage_InfoColor}" Classes="lpb-muted" />
+                    <SelectableTextBlock Grid.Row="3" Grid.Column="1" Text="{Binding VideoColorDetail}" FontSize="13" TextWrapping="Wrap" />
+                  </Grid>
+                  <Grid ColumnDefinitions="76,*" ColumnSpacing="6"
+                        IsVisible="{Binding VideoAudioFormatDetail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                    <TextBlock Text="{loc:Loc EditPage_InspectorVideoAudioLabel.Text}" Classes="lpb-muted" />
+                    <SelectableTextBlock Grid.Column="1" Text="{Binding VideoAudioFormatDetail}" FontSize="13" TextWrapping="Wrap" />
+                  </Grid>
+                  <TextBlock Text="{Binding InfoDirectionDifference}" Classes="lpb-muted" TextWrapping="Wrap"
+                             IsVisible="{Binding InfoDirectionDifference, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                </StackPanel>
+
               </StackPanel>
 
-              <Border Classes="lpb-divider" IsVisible="{Binding HasContainerTechnicalDetails}" />
+              <Border Classes="lpb-divider" IsVisible="{Binding HasEffectiveCoverPhoto}" />
+              <StackPanel Spacing="6" IsVisible="{Binding HasEffectiveCoverPhoto}">
+                <TextBlock Text="{loc:Loc EditPage_InfoShooting}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" />
+                <ItemsControl ItemsSource="{Binding ShootingPhotoFields}" ItemTemplate="{StaticResource PhotoInfoFieldTemplate}" />
+              </StackPanel>
 
-              <!-- 封装详情（扁平无框折叠区） -->
-              <Expander Header="{loc:Loc EditPage_InspectorContainerDetailsHeader.Text}"
-                        HorizontalAlignment="Stretch"
-                        Background="Transparent"
-                        BorderThickness="0"
-                        Padding="0,4,0,0"
-                        IsVisible="{Binding HasContainerTechnicalDetails}">
-                <Expander.Resources>
-                  <SolidColorBrush x:Key="ExpanderHeaderBackground" Color="Transparent" />
-                  <SolidColorBrush x:Key="ExpanderHeaderBackgroundPointerOver" Color="Transparent" />
-                  <SolidColorBrush x:Key="ExpanderHeaderBackgroundPressed" Color="Transparent" />
-                  <SolidColorBrush x:Key="ExpanderHeaderBorderBrush" Color="Transparent" />
-                  <SolidColorBrush x:Key="ExpanderContentBackground" Color="Transparent" />
-                  <SolidColorBrush x:Key="ExpanderContentBorderBrush" Color="Transparent" />
-                  <Thickness x:Key="ExpanderHeaderPadding">0,2</Thickness>
-                  <Thickness x:Key="ExpanderContentPadding">0,6,0,0</Thickness>
-                </Expander.Resources>
-                <StackPanel Spacing="6">
-                  <SelectableTextBlock Text="{Binding ContainerStructureDetail}" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" TextWrapping="Wrap"
-                                       IsVisible="{Binding ContainerStructureDetail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                  <SelectableTextBlock Text="{Binding PairingSpecLine}" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" TextWrapping="Wrap"
-                                       IsVisible="{Binding PairingSpecLine, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                  <SelectableTextBlock Text="{Binding SourceDirectoryDisplay}" FontSize="11" Foreground="{DynamicResource LpbText3Brush}" TextWrapping="Wrap"
-                                       IsVisible="{Binding SourceDirectoryDisplay, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                </StackPanel>
-              </Expander>
+              <Border Classes="lpb-divider" IsVisible="{Binding HasEffectiveCoverPhoto}" />
+              <StackPanel Spacing="6" IsVisible="{Binding HasEffectiveCoverPhoto}">
+                <TextBlock Text="{loc:Loc EditPage_InfoDescription}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" />
+                <ItemsControl ItemsSource="{Binding DescriptionPhotoFields}" ItemTemplate="{StaticResource PhotoInfoFieldTemplate}" />
+                <TextBlock Text="{Binding InfoPhotoEditScope}" IsVisible="{Binding DraftEvaluation.HasMetadataChange}"
+                           TextWrapping="Wrap" Classes="lpb-muted" />
+              </StackPanel>
             </StackPanel>
           </ScrollViewer>
 
@@ -970,24 +991,24 @@
             <StackPanel Spacing="14">
               <!-- 目标格式 -->
               <StackPanel Spacing="8">
-                <TextBlock Text="{loc:Loc EditPage_InspectorTargetFormatSectionTitle.Text}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" />
+                <TextBlock Text="{loc:Loc EditPage_InspectorTargetFormatSectionTitle.Text}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" />
                 <StackPanel Spacing="8">
                   <StackPanel Spacing="4">
                     <TextBlock Text="{loc:Loc EditPage_InspectorTargetProtocolLabel.Text}" Classes="lpb-muted" />
                     <ComboBox ItemsSource="{Binding TargetProtocolOptions}"
                               SelectedIndex="{Binding SelectedTargetProtocolIndex, Mode=TwoWay}"
                               IsEnabled="{Binding HasDocument}"
-                              HorizontalAlignment="Stretch" FontSize="12">
+                              HorizontalAlignment="Stretch" FontSize="13">
                       <ComboBox.SelectionBoxItemTemplate>
                         <DataTemplate x:DataType="models:BatchSelectOption">
-                          <TextBlock Text="{Binding DisplayName}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                          <TextBlock Text="{Binding DisplayName}" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                         </DataTemplate>
                       </ComboBox.SelectionBoxItemTemplate>
                       <ComboBox.ItemTemplate>
                         <DataTemplate x:DataType="models:BatchSelectOption">
                           <StackPanel Spacing="2" Margin="0,2" MaxWidth="250">
-                            <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbTextBrush}" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Text="{Binding Hint}" FontSize="11" LineHeight="15" Foreground="{DynamicResource LpbText2Brush}" TextWrapping="Wrap" IsVisible="{Binding HasHint}" />
+                            <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="Normal" Foreground="{DynamicResource LpbTextBrush}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding Hint}" FontSize="12" LineHeight="17" Foreground="{DynamicResource LpbText2Brush}" TextWrapping="Wrap" IsVisible="{Binding HasHint}" />
                           </StackPanel>
                         </DataTemplate>
                       </ComboBox.ItemTemplate>
@@ -998,7 +1019,7 @@
                     <ComboBox ItemsSource="{Binding TargetFormatDisplayNames}"
                               SelectedIndex="{Binding SelectedTargetFormatIndex, Mode=TwoWay}"
                               IsEnabled="{Binding HasDocument}"
-                              HorizontalAlignment="Stretch" FontSize="12" />
+                              HorizontalAlignment="Stretch" FontSize="13" />
                   </StackPanel>
                 </StackPanel>
               </StackPanel>
@@ -1007,23 +1028,23 @@
 
               <!-- 导出方案 -->
               <StackPanel Spacing="8" IsVisible="{Binding HasDocument}">
-                <TextBlock Text="{loc:Loc EditPage_InspectorOutputPlanTitle.Text}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" />
+                <TextBlock Text="{loc:Loc EditPage_InspectorOutputPlanTitle.Text}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" />
                 <StackPanel Spacing="8">
                   <Grid ColumnDefinitions="64,*" ColumnSpacing="8">
                     <TextBlock Text="{loc:Loc EditPage_InspectorOutputFormLabel.Text}" Classes="lpb-muted" />
-                    <TextBlock Grid.Column="1" Text="{Binding OutputFormSummaryText}" FontSize="12" FontWeight="Normal" TextWrapping="Wrap" />
+                    <TextBlock Grid.Column="1" Text="{Binding OutputFormSummaryText}" FontSize="13" FontWeight="Normal" TextWrapping="Wrap" />
                   </Grid>
                   <Grid ColumnDefinitions="64,*" ColumnSpacing="8" IsVisible="{Binding IsVideoRowVisible}">
                     <TextBlock Text="{loc:Loc EditPage_InspectorOutputVideoProcessLabel.Text}" Classes="lpb-muted" />
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                       <Ellipse Width="6" Height="6" Fill="{DynamicResource LpbOkTextBrush}" IsVisible="{Binding !IsVideoReencodeRequired}" VerticalAlignment="Center" />
                       <Ellipse Width="6" Height="6" Fill="{DynamicResource LpbAccentBrush}" IsVisible="{Binding IsVideoReencodeRequired}" VerticalAlignment="Center" />
-                      <TextBlock Text="{Binding EncodingStrategyText}" FontSize="12" TextWrapping="Wrap" />
+                      <TextBlock Text="{Binding EncodingStrategyText}" FontSize="13" TextWrapping="Wrap" />
                     </StackPanel>
                   </Grid>
                   <StackPanel Spacing="3" Margin="0,2,0,0">
                     <TextBlock Text="{loc:Loc EditPage_InspectorOutputFileNameLabel.Text}" Classes="lpb-muted" />
-                    <SelectableTextBlock Text="{Binding OutputFileNamePreviewText}" FontSize="12" FontFamily="Consolas, Segoe UI" TextWrapping="Wrap" />
+                    <SelectableTextBlock Text="{Binding OutputFileNamePreviewText}" FontSize="13" FontFamily="{DynamicResource LpbMonospaceFontFamily}" TextWrapping="Wrap" />
                   </StackPanel>
                 </StackPanel>
 
@@ -1033,7 +1054,7 @@
                     <ic:SymbolIcon Grid.Column="0" Symbol="Warning" FontSize="13" Foreground="{DynamicResource LpbWarnTextBrush}" VerticalAlignment="Top" Margin="0,2,0,0" />
                     <TextBlock Grid.Column="1"
                                Text="{loc:Loc EditPage_InspectorHdrSdrNotice.Text}"
-                               FontSize="12" LineHeight="17" TextWrapping="Wrap"
+                               FontSize="13" LineHeight="17" TextWrapping="Wrap"
                                Foreground="{DynamicResource LpbWarnTextBrush}" />
                   </Grid>
                 </Border>
@@ -1044,9 +1065,9 @@
               <!-- 待保存更改 -->
               <StackPanel Spacing="8">
                 <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Text="{loc:Loc EditPage_InspectorDraftSummaryTitle.Text}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+                  <TextBlock Text="{loc:Loc EditPage_InspectorDraftSummaryTitle.Text}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
                   <Button Grid.Column="1" Classes="lpb-btn-text" Padding="4,0" MinHeight="22" Height="22"
-                          Content="{loc:Loc EditPage_InspectorResetDraft.Content}" FontSize="11"
+                          Content="{loc:Loc EditPage_InspectorResetDraft.Content}" FontSize="12"
                           IsVisible="{Binding IsDraftDirty}"
                           Command="{Binding ResetAllDraftChangesCommand}" />
                 </Grid>
@@ -1061,7 +1082,7 @@
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="x:String">
                         <Border Classes="lpb-badge-accent" Margin="0,0,6,6" Padding="8,3">
-                          <TextBlock Text="{Binding}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbAccentTextBrush}" />
+                          <TextBlock Text="{Binding}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbAccentTextBrush}" />
                         </Border>
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
@@ -1071,6 +1092,8 @@
                              Classes="lpb-muted" TextWrapping="Wrap"
                              IsVisible="{Binding IsDraftClean}" />
                 </Grid>
+                <TextBlock Text="{Binding InfoPhotoEditScope}" IsVisible="{Binding DraftEvaluation.HasMetadataChange}"
+                           TextWrapping="Wrap" Classes="lpb-muted" />
               </StackPanel>
             </StackPanel>
           </ScrollViewer>

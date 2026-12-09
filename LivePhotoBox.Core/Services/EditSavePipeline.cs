@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -24,6 +23,7 @@ public sealed class EditSaveRequest
     public required EditDraftState Draft { get; init; }
     public required string OutputImagePath { get; init; }
     public bool OverwriteExisting { get; init; }
+    public bool? KeepVideoStabilizationEdges { get; init; }
 }
 
 /// <summary>
@@ -431,6 +431,16 @@ public static class EditSavePipeline
 
         using var workspace = workspaceAttempt.Workspace!;
 
+        bool keepEdges = request.KeepVideoStabilizationEdges
+                         ?? AppSettingsService.GetValue("KeepVideoStabilizationEdges", false);
+        bool metadataOnly = sourceIsLive && evaluation.HasMetadataChange && !evaluation.HasCoverChange &&
+            !evaluation.HasVideoAssetChange && !evaluation.HasTransformChange && !evaluation.HasTrimChange &&
+            !evaluation.HasAudioChange && !evaluation.HasFrameEdits && !evaluation.HasProtocolOrFormatChange;
+        structuredOptions = structuredOptions with
+        {
+            KeepVideoStabilizationEdges = structuredOptions.KeepVideoStabilizationEdges || keepEdges || metadataOnly
+        };
+
         var prepRequirement = profile.MediaRequirement with
         {
             KeepVideoStabilizationEdges = structuredOptions.KeepVideoStabilizationEdges,
@@ -650,41 +660,11 @@ public static class EditSavePipeline
             }
         }
 
-        if (evaluation.HasTransformChange || evaluation.HasMetadataChange)
-        {
-            string inputExt = Path.GetExtension(primaryImageInputPath);
-            bool isHeicInput = inputExt.Equals(".heic", StringComparison.OrdinalIgnoreCase) ||
-                               inputExt.Equals(".heif", StringComparison.OrdinalIgnoreCase);
-            string editedImageExt = isHeicInput ? ".heic" : ".jpg";
-            string editedImagePath = Path.Combine(workspace.RootDirectory, "draft_edited_image" + editedImageExt);
-
-            string? captureDateTimeExif = request.Draft.CaptureDateTimeOverride is DateTime dt &&
-                                          dt != request.Document.Metadata.DateTaken
-                ? dt.ToString("yyyy:MM:dd HH:mm:ss", CultureInfo.InvariantCulture)
-                : null;
-
-            var imageEditAttempt = await NativeMediaService.TryEditImageAsync(
-                primaryImageInputPath,
-                editedImagePath,
-                new NativeMediaService.EditImageOptions
-                {
-                    RotationDegrees = request.Draft.RotationDegrees,
-                    FlipHorizontal = request.Draft.FlipHorizontal,
-                    StripGps = request.Draft.StripGpsLocation,
-                    StripCameraModel = request.Draft.StripCameraModel,
-                    Quality = 95,
-                    CaptureDateTimeExif = captureDateTimeExif
-                },
-                token).ConfigureAwait(false);
-
-            if (!imageEditAttempt.Succeeded)
-            {
-                throw imageEditAttempt.Failure ?? new InvalidOperationException(
-                    imageEditAttempt.Diagnostic ?? "Native image edit failed.");
-            }
-
-            primaryImageInputPath = editedImagePath;
-        }
+        primaryImageInputPath = await EditPhotoMetadataService.ApplyAsync(
+            primaryImageInputPath, request.Document, request.Draft, workspace, token).ConfigureAwait(false);
+        var motionMetadata = await EditPhotoMetadataService.ApplyMotionAsync(
+            cleanVideoPath, primaryImageInputPath, request.Document, request.Draft, workspace, token).ConfigureAwait(false);
+        cleanVideoPath = motionMetadata.Path;
 
         string outputDirectory = Path.GetDirectoryName(fullOutputImage)!;
         string baseName = Path.GetFileNameWithoutExtension(fullOutputImage);
@@ -696,6 +676,8 @@ public static class EditSavePipeline
             OutputProfile = profile,
             StructuredOptions = structuredOptions with { PreservationPolicy = PreservationPolicy.BestEffort },
             OverwriteExisting = request.OverwriteExisting,
+            ValidateEditedPhoto = EditPhotoMetadataService.CreateValidator(request.Document, request.Draft),
+            ValidateEditedMotion = motionMetadata.GetValidator(),
             KeyPhotoTimestampUs = keyPhotoTimestampUs
         };
 
@@ -749,7 +731,15 @@ public static class EditSavePipeline
             foreach (var vc in draft.VideoClips)
             {
                 if (vc.DurationUs <= 0L) continue;
-                if (vc.Kind == TimelineClipKind.VideoSource)
+                if (vc.DisplayImagePath is { Length: > 0 } imagePath)
+                {
+                    ops.Add(new NativeMediaService.EditVideoFrameOp(
+                        NativeMediaService.EditVideoFrameOpKind.TimelineImageClip,
+                        FrameIndex: 0,
+                        DurationUs: vc.DurationUs,
+                        ImagePath: imagePath));
+                }
+                else if (vc.Kind == TimelineClipKind.VideoSource)
                 {
                     ops.Add(new NativeMediaService.EditVideoFrameOp(
                         NativeMediaService.EditVideoFrameOpKind.TimelineVideoSegment,
@@ -764,14 +754,6 @@ public static class EditSavePipeline
                         FrameIndex: vc.FreezeSourceFrameIndex,
                         DurationUs: vc.DurationUs));
                 }
-                else if (vc.Kind == TimelineClipKind.ExternalImage && !string.IsNullOrWhiteSpace(vc.AssetPath))
-                {
-                    ops.Add(new NativeMediaService.EditVideoFrameOp(
-                        NativeMediaService.EditVideoFrameOpKind.TimelineImageClip,
-                        FrameIndex: 0,
-                        DurationUs: vc.DurationUs,
-                        ImagePath: vc.AssetPath));
-                }
                 else if (vc.Kind == TimelineClipKind.ExternalVideo && !string.IsNullOrWhiteSpace(vc.AssetPath))
                 {
                     ops.Add(new NativeMediaService.EditVideoFrameOp(
@@ -783,21 +765,56 @@ public static class EditSavePipeline
                 }
             }
 
-            if (!draft.RemoveAudioTrack && draft.AudioClips.Count > 0)
+            if (!draft.RemoveAudioTrack)
             {
-                foreach (var ac in draft.AudioClips)
+                NativeMediaService.EditVideoFrameOp? pendingAudio = null;
+                long cursor = 0;
+                var audioProjection = TimelineProjection.Build(draft.VideoClips, draft.AudioClips);
+                if (audioProjection.HasConflictingAudioPlacement())
+                    throw new InvalidOperationException("Timeline audio overlaps. Resolve the audio placement before exporting.");
+                foreach (var audio in audioProjection.AudioClips.OrderBy(clip => clip.TimelineStartUs))
                 {
-                    if (ac.DurationUs <= 0L) continue;
+                    var ac = audio.Clip;
+                    if (ac.DurationUs <= 0L || ac.IsSilenceSpacer) continue;
+                    if (audio.TimelineStartUs > cursor)
+                    {
+                        if (pendingAudio is { } beforeGap)
+                            ops.Add(beforeGap);
+                        ops.Add(new NativeMediaService.EditVideoFrameOp(
+                            NativeMediaService.EditVideoFrameOpKind.TimelineAudioSegment, FrameIndex: 0,
+                            DurationUs: audio.TimelineStartUs - cursor, IsSilenceOrMuted: true));
+                        pendingAudio = null;
+                    }
+                    cursor = audio.TimelineEndUs;
                     bool isSilent = ac.IsMuted || ac.IsSilenceSpacer;
-                    ops.Add(new NativeMediaService.EditVideoFrameOp(
+                    string? assetPath = !isSilent && !string.IsNullOrWhiteSpace(ac.AssetPath) ? ac.AssetPath : null;
+                    if (pendingAudio is { } previous && previous.IsSilenceOrMuted == isSilent &&
+                        (isSilent || (previous.VolumePercent == ac.VolumePercent &&
+                          string.Equals(previous.ImagePath, assetPath, StringComparison.OrdinalIgnoreCase) &&
+                          previous.StartUs + previous.DurationUs == ac.SourceStartUs)))
+                    {
+                        // Video-only frame edits may change the audio links without changing the sound.
+                        // A single native span avoids micro-fades at each incidental boundary.
+                        pendingAudio = previous with { DurationUs = previous.DurationUs + ac.DurationUs };
+                        continue;
+                    }
+                    if (pendingAudio is { } completed)
+                        ops.Add(completed);
+                    pendingAudio = new NativeMediaService.EditVideoFrameOp(
                         NativeMediaService.EditVideoFrameOpKind.TimelineAudioSegment,
                         FrameIndex: 0,
                         DurationUs: ac.DurationUs,
-                        ImagePath: !isSilent && !string.IsNullOrWhiteSpace(ac.AssetPath) ? ac.AssetPath : null,
+                        ImagePath: assetPath,
                         StartUs: ac.SourceStartUs,
                         VolumePercent: ac.VolumePercent,
-                        IsSilenceOrMuted: isSilent));
+                        IsSilenceOrMuted: isSilent);
                 }
+                if (pendingAudio is { } trailing)
+                    ops.Add(trailing);
+                if (audioProjection.EffectiveDurationUs > cursor)
+                    ops.Add(new NativeMediaService.EditVideoFrameOp(
+                        NativeMediaService.EditVideoFrameOpKind.TimelineAudioSegment, FrameIndex: 0,
+                        DurationUs: audioProjection.EffectiveDurationUs - cursor, IsSilenceOrMuted: true));
             }
 
             foreach (var kv in draft.ExternallyEditedFrames)

@@ -2,6 +2,12 @@
 #include "video_sidecar_abi.h"
 #include "media/video_sei_preservation.h"
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
 #ifndef LPB_VIDEO_SIDECAR_BUILD_VERSION
 #error LPB_VIDEO_SIDECAR_BUILD_VERSION must come from the pinned build profile.
 #endif
@@ -32,6 +38,7 @@ extern "C" {
 #include <libavutil/audio_fifo.h>
 #include <libavutil/samplefmt.h>
 #include <libavutil/error.h>
+#include <libavutil/opt.h>
 #include <libavutil/pixdesc.h>
 #include <libavutil/mastering_display_metadata.h>
 #include <libswscale/swscale.h>
@@ -539,6 +546,70 @@ struct EncoderCandidate
     AVPixelFormat pix_fmt;
 };
 
+template <typename Extended, typename Base>
+const lpb_video_sidecar_adapter_v1* get_encoder_adapter(const Base* request) noexcept
+{
+    return request != nullptr && request->struct_size >= sizeof(Extended)
+        ? &reinterpret_cast<const Extended*>(request)->adapter : nullptr;
+}
+
+int find_cuda_device(uint64_t luid) noexcept
+{
+    HMODULE cuda = LoadLibraryExW(L"nvcuda.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (cuda == nullptr)
+        return -1;
+
+    using Init = int (WINAPI*)(unsigned);
+    using DeviceCount = int (WINAPI*)(int*);
+    using DeviceAt = int (WINAPI*)(int*, int);
+    using DeviceLuid = int (WINAPI*)(char*, unsigned*, int);
+    auto init = reinterpret_cast<Init>(GetProcAddress(cuda, "cuInit"));
+    auto count_devices = reinterpret_cast<DeviceCount>(GetProcAddress(cuda, "cuDeviceGetCount"));
+    auto get_device = reinterpret_cast<DeviceAt>(GetProcAddress(cuda, "cuDeviceGet"));
+    auto get_luid = reinterpret_cast<DeviceLuid>(GetProcAddress(cuda, "cuDeviceGetLuid"));
+
+    int match = -1;
+    int count = 0;
+    if (init && count_devices && get_device && get_luid && !init(0U) && !count_devices(&count)) {
+        for (int i = 0; i < count; ++i) {
+            int device = 0;
+            unsigned node_mask = 0U;
+            uint64_t actual = 0U;
+            if (!get_device(&device, i) && !get_luid(reinterpret_cast<char*>(&actual), &node_mask, device) &&
+                actual == luid) {
+                match = i;
+                break;
+            }
+        }
+    }
+    FreeLibrary(cuda);
+    return match;
+}
+
+int bind_encoder_device(AVCodecContext* codec, EncoderBackendKind kind,
+    const lpb_video_sidecar_adapter_v1* adapter, AVDictionary** options) noexcept
+{
+    if (adapter == nullptr)
+        return 0;
+    if (adapter->luid == 0U || adapter->reserved != 0U)
+        return AVERROR(EINVAL);
+
+    if (kind == EncoderBackendKind::MediaFoundationHw) {
+        if (av_opt_find(codec->priv_data, "adapter_luid", nullptr, 0, 0) == nullptr)
+            return AVERROR(ENOSYS);
+        int64_t luid{};
+        std::memcpy(&luid, &adapter->luid, sizeof(luid));
+        return av_dict_set_int(options, "adapter_luid", luid, 0);
+    }
+    if (kind != EncoderBackendKind::Nvenc)
+        return AVERROR(EINVAL);
+
+    // NVENC receives CPU-backed frames. Bind its CUDA session to the matching
+    // adapter instead of using a Direct3D session for those frames.
+    const int index = find_cuda_device(adapter->luid);
+    return index < 0 ? AVERROR(ENODEV) : av_dict_set_int(options, "gpu", index, 0);
+}
+
 struct HardwareProbeCache
 {
     std::mutex mutex;
@@ -1042,6 +1113,7 @@ int transcode_impl(
     const lpb_video_sidecar_io_v1* callbacks,
     lpb_video_sidecar_result_v1* result_info)
 {
+    const auto* adapter = get_encoder_adapter<lpb_video_sidecar_request_v2>(request);
     const char* selected_encoder_name = encoder_name_for(request->target_codec);
     if (selected_encoder_name == nullptr ||
         (request->target_container != LPB_VIDEO_SIDECAR_CONTAINER_MOV &&
@@ -1390,8 +1462,9 @@ int transcode_impl(
         {
             if (request->target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC)
             {
-                candidates.push_back({"hevc_nvenc", EncoderBackendKind::Nvenc,
-                    working_depth == 10U ? AV_PIX_FMT_P010LE : AV_PIX_FMT_YUV420P});
+                if (adapter == nullptr || adapter->vendor_id == 0x10deU)
+                    candidates.push_back({"hevc_nvenc", EncoderBackendKind::Nvenc,
+                        working_depth == 10U ? AV_PIX_FMT_P010LE : AV_PIX_FMT_YUV420P});
                 if (working_depth == 8U && !all_intra && compatible_profile)
                 {
                     candidates.push_back({"hevc_mf", EncoderBackendKind::MediaFoundationHw, AV_PIX_FMT_NV12});
@@ -1401,7 +1474,8 @@ int transcode_impl(
             {
                 if (working_depth == 8U)
                 {
-                    candidates.push_back({"h264_nvenc", EncoderBackendKind::Nvenc, AV_PIX_FMT_YUV420P});
+                    if (adapter == nullptr || adapter->vendor_id == 0x10deU)
+                        candidates.push_back({"h264_nvenc", EncoderBackendKind::Nvenc, AV_PIX_FMT_YUV420P});
                     if (!all_intra && compatible_profile)
                     {
                         candidates.push_back({"h264_mf", EncoderBackendKind::MediaFoundationHw, AV_PIX_FMT_NV12});
@@ -1409,7 +1483,8 @@ int transcode_impl(
                 }
             }
         }
-        candidates.push_back({selected_encoder_name, EncoderBackendKind::Software, working_format});
+        if (adapter == nullptr)
+            candidates.push_back({selected_encoder_name, EncoderBackendKind::Software, working_format});
 
         const auto encoder_workers = std::clamp(std::thread::hardware_concurrency(), 1U, 4U);
         const bool hevc_reencode = input_video->codecpar->codec_id == AV_CODEC_ID_HEVC ||
@@ -1553,7 +1628,9 @@ int transcode_impl(
                 std::memcpy(copy->data, side->data, side->size);
             }
 
-            operation_result = avcodec_open2(candidate_ctx.get(), candidate_codec, &encoder_options_raw);
+            operation_result = bind_encoder_device(candidate_ctx.get(), candidate.kind, adapter, &encoder_options_raw);
+            if (operation_result >= 0)
+                operation_result = avcodec_open2(candidate_ctx.get(), candidate_codec, &encoder_options_raw);
             av_dict_free(&encoder_options_raw);
             if (operation_result < 0)
             {
@@ -3924,6 +4001,7 @@ int32_t edit_video_common_impl(
     const lpb_video_sidecar_io_v1* io,
     lpb_video_sidecar_edit_result_v1* result_info)
 {
+    const auto* adapter = get_encoder_adapter<lpb_video_sidecar_edit_request_v2>(request);
     if (request == nullptr || request->struct_size < sizeof(lpb_video_sidecar_edit_request_v1) ||
         io == nullptr || io->struct_size < sizeof(lpb_video_sidecar_io_v1) ||
         io->input_read == nullptr || io->input_seek == nullptr || io->input_size == nullptr ||
@@ -4087,19 +4165,22 @@ int32_t edit_video_common_impl(
     {
         if (target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC)
         {
-            candidates.push_back({"hevc_nvenc", EncoderBackendKind::Nvenc,
-                working_depth == 10U ? AV_PIX_FMT_P010LE : AV_PIX_FMT_YUV420P});
+            if (adapter == nullptr || adapter->vendor_id == 0x10deU)
+                candidates.push_back({"hevc_nvenc", EncoderBackendKind::Nvenc,
+                    working_depth == 10U ? AV_PIX_FMT_P010LE : AV_PIX_FMT_YUV420P});
             if (working_depth == 8U)
                 candidates.push_back({"hevc_mf", EncoderBackendKind::MediaFoundationHw, AV_PIX_FMT_NV12});
         }
         else
         {
-            candidates.push_back({"h264_nvenc", EncoderBackendKind::Nvenc, AV_PIX_FMT_YUV420P});
+            if (adapter == nullptr || adapter->vendor_id == 0x10deU)
+                candidates.push_back({"h264_nvenc", EncoderBackendKind::Nvenc, AV_PIX_FMT_YUV420P});
             candidates.push_back({"h264_mf", EncoderBackendKind::MediaFoundationHw, AV_PIX_FMT_NV12});
         }
     }
-    candidates.push_back({target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC ? "libx265" : "libx264",
-        EncoderBackendKind::Software, working_fmt});
+    if (adapter == nullptr)
+        candidates.push_back({target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC ? "libx265" : "libx264",
+            EncoderBackendKind::Software, working_fmt});
 
     const int crf = (request->crf >= 1 && request->crf <= 51) ? request->crf : 20;
     const auto workers = std::clamp(std::thread::hardware_concurrency(), 1U, 4U);
@@ -4196,7 +4277,9 @@ int32_t edit_video_common_impl(
                 params.c_str(), 0);
         }
 
-        op = avcodec_open2(ctx.get(), enc, &opts);
+        op = bind_encoder_device(ctx.get(), candidate.kind, adapter, &opts);
+        if (op >= 0)
+            op = avcodec_open2(ctx.get(), enc, &opts);
         av_dict_free(&opts);
         if (op < 0)
         {

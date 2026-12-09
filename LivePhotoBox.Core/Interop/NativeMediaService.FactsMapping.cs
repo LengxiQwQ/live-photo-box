@@ -120,6 +120,7 @@ public static partial class NativeMediaService
             {
                 CoverTimestampUs = native.Timing.CoverTimestampUs,
                 PrimaryTimestampUs = native.Timing.PrimaryTimestampUs,
+                HasPrimaryTimestamp = native.Timing.PrimaryTimestampPresent == 1 || native.Timing.PrimaryTimestampUs > 0,
                 CoverFrameIndex = native.Timing.CoverFrameIndex,
                 TotalFrames = native.Timing.TotalFrames
             },
@@ -578,6 +579,7 @@ public static partial class NativeMediaService
             StructSize = checked((uint)sizeof(NativeTimingFacts)),
             CoverTimestampUs = facts.Timing.CoverTimestampUs,
             PrimaryTimestampUs = facts.Timing.PrimaryTimestampUs,
+            PrimaryTimestampPresent = facts.Timing.HasPrimaryTimestamp ? 1u : 0u,
             CoverFrameIndex = facts.Timing.CoverFrameIndex,
             TotalFrames = facts.Timing.TotalFrames
         };

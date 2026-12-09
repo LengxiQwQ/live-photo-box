@@ -31,7 +31,8 @@ public enum EditDraftChangeKind
     StripCameraModel = 17,
     AutoFixDiagnostics = 18,
     MutedAudioRanges = 19,
-    TimelineClips = 20
+    TimelineClips = 20,
+    PhotoMetadata = 21
 }
 
 /// <summary>
@@ -140,6 +141,7 @@ public sealed record EditDraftState
     public OutputMediaFormat? TargetMediaFormat { get; init; }
 
     public DateTime? CaptureDateTimeOverride { get; init; }
+    internal string PhotoMetadataChanges { get; init; } = string.Empty;
     public bool StripGpsLocation { get; init; }
     public bool StripCameraModel { get; init; }
 
@@ -422,6 +424,11 @@ public sealed record EditDraftState
         if (VideoClips.Count == 0 && AudioClips.Count == 0)
             return false;
 
+        // An explicit timeline with no audio must stay silent even if the original document
+        // had no audio metadata until the editor probed the video.
+        if (VideoClips.Count > 0 && AudioClips.Count == 0)
+            return true;
+
         long sourceDur = document?.DurationUs ?? (VideoClips.Count > 0 ? VideoClips[0].SourceDurationUs : 0L);
         bool sourceHasAudio = document?.HasAudio ?? AudioClips.Count > 0;
         return !TimelineProjection.IsUnmodifiedSingleSource(VideoClips, AudioClips, sourceDur, sourceHasAudio);
@@ -485,8 +492,10 @@ public sealed record EditDraftState
         if (hasFormatChange) changes.Add(EditDraftChangeKind.TargetFormat);
 
         bool hasDateOverride = CaptureDateTimeOverride.HasValue &&
-                               CaptureDateTimeOverride.Value != document?.Metadata.DateTaken;
-        bool hasMetadataChange = hasDateOverride || StripGpsLocation || StripCameraModel;
+                               (CaptureDateTimeOverride.Value != document?.Metadata.DateTaken || !string.IsNullOrWhiteSpace(ReplacedCoverPath));
+        bool hasPhotoMetadata = !string.IsNullOrEmpty(PhotoMetadataChanges);
+        bool hasMetadataChange = hasDateOverride || StripGpsLocation || StripCameraModel || hasPhotoMetadata;
+        if (hasPhotoMetadata) changes.Add(EditDraftChangeKind.PhotoMetadata);
         if (hasDateOverride) changes.Add(EditDraftChangeKind.CaptureDateTime);
         if (StripGpsLocation) changes.Add(EditDraftChangeKind.StripGps);
         if (StripCameraModel) changes.Add(EditDraftChangeKind.StripCameraModel);
@@ -559,6 +568,7 @@ public sealed record EditDraftState
                TargetProtocol == other.TargetProtocol &&
                TargetMediaFormat == other.TargetMediaFormat &&
                CaptureDateTimeOverride == other.CaptureDateTimeOverride &&
+               PhotoMetadataChanges == other.PhotoMetadataChanges &&
                StripGpsLocation == other.StripGpsLocation &&
                StripCameraModel == other.StripCameraModel &&
                AutoFixDiagnostics == other.AutoFixDiagnostics;
@@ -605,6 +615,7 @@ public sealed record EditDraftState
         hc.Add(TargetProtocol);
         hc.Add(TargetMediaFormat);
         hc.Add(CaptureDateTimeOverride);
+        hc.Add(PhotoMetadataChanges);
         hc.Add(StripGpsLocation);
         hc.Add(StripCameraModel);
         hc.Add(AutoFixDiagnostics);

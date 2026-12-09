@@ -33,6 +33,9 @@ public sealed class ExternalEditPrepareRequest
     public required EditDraftState Draft { get; init; }
     public required ExternalEditTargetKind TargetKind { get; init; }
     public int? FrameIndex { get; init; }
+    internal string? FrameImagePath { get; init; }
+    internal string? FrameVideoPath { get; init; }
+    internal long FrameVideoTimeUs { get; init; }
     public int DebounceMs { get; init; } = 350;
     public string? SessionRootOverride { get; init; }
 }
@@ -528,7 +531,7 @@ public sealed class ExternalEditSessionService : IDisposable
         {
             ExternalEditTargetKind.CoverImage => await MaterializeCoverWorkingFileAsync(doc, draft, sessionDir, token).ConfigureAwait(false),
             ExternalEditTargetKind.MotionVideo => await MaterializeVideoWorkingFileAsync(doc, draft, sessionDir, token).ConfigureAwait(false),
-            ExternalEditTargetKind.SingleFrame => await MaterializeSingleFrameWorkingFileAsync(doc, draft, request.FrameIndex!.Value, sessionDir, token).ConfigureAwait(false),
+            ExternalEditTargetKind.SingleFrame => await MaterializeSingleFrameWorkingFileAsync(request, sessionDir, token).ConfigureAwait(false),
             _ => throw new ArgumentOutOfRangeException(nameof(request))
         };
     }
@@ -668,18 +671,17 @@ public sealed class ExternalEditSessionService : IDisposable
     }
 
     private static async Task<string> MaterializeSingleFrameWorkingFileAsync(
-        EditDocument doc,
-        EditDraftState draft,
-        int frameIndex,
+        ExternalEditPrepareRequest request,
         string sessionDir,
         CancellationToken token)
     {
-        if (frameIndex < 0)
-            throw new ArgumentOutOfRangeException(nameof(frameIndex));
-
-        if (draft.ExternallyEditedFrames.TryGetValue(frameIndex, out string? existingFrame) &&
-            !string.IsNullOrWhiteSpace(existingFrame) &&
-            File.Exists(existingFrame))
+        var doc = request.Document;
+        var draft = request.Draft;
+        int frameIndex = request.FrameIndex!.Value;
+        string? existingFrame = request.FrameImagePath;
+        if (string.IsNullOrWhiteSpace(existingFrame) && string.IsNullOrWhiteSpace(request.FrameVideoPath))
+            draft.ExternallyEditedFrames.TryGetValue(frameIndex, out existingFrame);
+        if (!string.IsNullOrWhiteSpace(existingFrame) && File.Exists(existingFrame))
         {
             string ext = NormalizeImageExt(Path.GetExtension(existingFrame));
             string existingDest = Path.Combine(sessionDir, $"work_frame_{frameIndex:D6}{ext}");
@@ -691,7 +693,11 @@ public sealed class ExternalEditSessionService : IDisposable
         try
         {
             string videoPath;
-            if (!string.IsNullOrWhiteSpace(draft.ReplacedVideoPath) && File.Exists(draft.ReplacedVideoPath))
+            if (!string.IsNullOrWhiteSpace(request.FrameVideoPath))
+            {
+                videoPath = request.FrameVideoPath;
+            }
+            else if (!string.IsNullOrWhiteSpace(draft.ReplacedVideoPath) && File.Exists(draft.ReplacedVideoPath))
             {
                 videoPath = draft.ReplacedVideoPath;
             }
@@ -716,8 +722,8 @@ public sealed class ExternalEditSessionService : IDisposable
                 videoPath,
                 dest,
                 ImageContainer.Jpeg,
-                targetPtsUs: 0L,
-                targetFrameIndex: frameIndex,
+                targetPtsUs: request.FrameVideoTimeUs,
+                targetFrameIndex: request.FrameVideoPath is null ? frameIndex : -1,
                 metadataSourceImagePath: metadataImage,
                 maxDimension: 0,
                 quality: 96,

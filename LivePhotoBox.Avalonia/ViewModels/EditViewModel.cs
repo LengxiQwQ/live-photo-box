@@ -145,6 +145,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 
         AvaloniaLocalizationService.Instance.LanguageChanged += OnLanguageChanged;
         SettingsViewModel.Instance.PropertyChanged += OnGlobalSettingsPropertyChanged;
+        InitializePhotoInfoRows();
         InitializeDraftSupport();
     }
 
@@ -153,6 +154,10 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         if (e.PropertyName == nameof(SettingsViewModel.IsTestToolsVisible))
         {
             RunOnUi(() => OnPropertyChanged(nameof(IsDebugSamplesVisible)));
+        }
+        else if (e.PropertyName is nameof(SettingsViewModel.IsGeoLocationEnabled) or nameof(SettingsViewModel.GeoLocationRegionIndex))
+        {
+            RunOnUi(() => RefreshPhotoAddress(force: true));
         }
     }
 
@@ -163,6 +168,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         RunOnUi(() =>
         {
             RebuildLocalizedTargetSelectors();
+            _infoDraft = null;
             RefreshAllDraftBindings();
             RefreshTimelineAndCanvasBindings();
             OnPropertyChanged(nameof(ShortProtocolBadgeText));
@@ -298,29 +304,6 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             ResetTimelineCollections();
         }
 
-        if (value?.Metadata.DateTaken is DateTime dt)
-        {
-            _isSyncingDraftSelectors = true;
-            try
-            {
-                EditCaptureDate = new DateTimeOffset(dt.Date);
-                EditCaptureTime = new TimeSpan(dt.Hour, dt.Minute, dt.Second);
-            }
-            finally { _isSyncingDraftSelectors = false; }
-        }
-        else if (!string.IsNullOrEmpty(value?.PrimaryPath) && File.Exists(value.PrimaryPath))
-        {
-            _isSyncingDraftSelectors = true;
-            try
-            {
-                var ct = File.GetCreationTime(value.PrimaryPath);
-                EditCaptureDate = new DateTimeOffset(ct.Date);
-                EditCaptureTime = new TimeSpan(ct.Hour, ct.Minute, ct.Second);
-            }
-            catch { }
-            finally { _isSyncingDraftSelectors = false; }
-        }
-
         NotifyAllDocumentPropertiesChanged();
         StartDocumentDiagnostic(value);
         RefreshSlotThumbnails();
@@ -346,6 +329,9 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 
     private void NotifyAllDocumentPropertiesChanged()
     {
+        RefreshPhotoInfo();
+        OnPropertyChanged(nameof(CoverTimingDetail));
+        OnPropertyChanged(nameof(OriginalCoverDetail));
         OnPropertyChanged(nameof(HasDocument));
         OnPropertyChanged(nameof(ShowEmptyState));
         OnPropertyChanged(nameof(IsOriginalCoverAvailable));
@@ -371,19 +357,17 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         OnPropertyChanged(nameof(ProtocolMorphologyBadgeText));
         OnPropertyChanged(nameof(TotalFileSizeDisplay));
         OnPropertyChanged(nameof(PhotoResolutionDetail));
+        OnPropertyChanged(nameof(PhotoPixelCountDetail));
         OnPropertyChanged(nameof(PhotoFormatAndSizeDetail));
-        OnPropertyChanged(nameof(PhotoDynamicRangeDetail));
         OnPropertyChanged(nameof(VideoResolutionAndCodecDetail));
         OnPropertyChanged(nameof(VideoTimingAndRateDetail));
         OnPropertyChanged(nameof(VideoSizeAndBitrateDetail));
-        OnPropertyChanged(nameof(VideoOrientationAndAudioDetail));
+        OnPropertyChanged(nameof(VideoAudioFormatDetail));
+        OnPropertyChanged(nameof(MotionAudioTrackDetail));
+        OnPropertyChanged(nameof(MotionDurationDetail));
         OnPropertyChanged(nameof(HasAudioTrack));
         OnPropertyChanged(nameof(HasNoAudioNotice));
         OnPropertyChanged(nameof(ContainerStructureDetail));
-        OnPropertyChanged(nameof(HasContainerTechnicalDetails));
-        OnPropertyChanged(nameof(ExifCaptureDateDisplay));
-        OnPropertyChanged(nameof(HasExifInfo));
-        OnPropertyChanged(nameof(SourceDirectoryDisplay));
         OnPropertyChanged(nameof(PhotoInfoLine));
         OnPropertyChanged(nameof(VideoInfoLine));
         OnPropertyChanged(nameof(ProtocolLine));
@@ -391,10 +375,6 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         OnPropertyChanged(nameof(FpsDisplayText));
         OnPropertyChanged(nameof(FormattedCurrentTimecode));
         OnPropertyChanged(nameof(FormattedTotalDuration));
-        OnPropertyChanged(nameof(ExifCamera));
-        OnPropertyChanged(nameof(ExifLensParams));
-        OnPropertyChanged(nameof(ExifShootingParams));
-        OnPropertyChanged(nameof(ExifPlaceName));
         OnPropertyChanged(nameof(EditCaptureDateTimeSummaryText));
         OnPropertyChanged(nameof(HasCaptureDateTimeDraft));
     }
@@ -542,6 +522,11 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         }
     }
 
+    private (uint Width, uint Height) EffectivePhotoDimensions =>
+        !string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath) ? _infoReplacementSize :
+            (CurrentDocument?.Width is > 0 and uint width ? width : _probedCoverWidth,
+             CurrentDocument?.Height is > 0 and uint height ? height : _probedCoverHeight);
+
     public string PhotoResolutionDetail
     {
         get
@@ -550,13 +535,22 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
                 return string.Empty;
             if (IsSelectedFileVideo && !HasExplicitCoverImage)
                 return GetLocalizedOrFallback("EditPage_VideoFrameCoverSpec", "来自视频抽帧");
-            uint w = CurrentDocument.Width > 0 ? CurrentDocument.Width : _probedCoverWidth;
-            uint h = CurrentDocument.Height > 0 ? CurrentDocument.Height : _probedCoverHeight;
-            if (IsSelectedFileVideo || w == 0 || h == 0)
-                return "—";
-            double mp = (w * (double)h) / 1_000_000.0;
+            var (w, h) = EffectivePhotoDimensions;
+            if (w == 0 || h == 0)
+                return ResourceService.GetString("EditPage_InfoUnknown");
             string ratio = FormatAspectRatio(w, h);
-            return $"{w} × {h} · {mp:F1} MP · {ratio}";
+            return $"{w} × {h} · {ratio}";
+        }
+    }
+
+    public string PhotoPixelCountDetail
+    {
+        get
+        {
+            var (width, height) = EffectivePhotoDimensions;
+            double pixels = (double)width * height;
+            return pixels > 0 ? AvaloniaLocalizationService.Instance.Format("EditPage_InfoPhotoPixels",
+                pixels / 1_000_000d, pixels / 10_000d) : "";
         }
     }
 
@@ -577,20 +571,6 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
                 return GetLocalizedOrFallback("EditPage_VideoFrameCoverHint", "保存副本时从当前视频帧生成");
             string ext = Path.GetExtension(CurrentDocument.PrimaryPath).TrimStart('.').ToUpperInvariant();
             return $"{ext} · {GetPhotoSizeDisplay(CurrentDocument)}";
-        }
-    }
-
-    public string PhotoDynamicRangeDetail
-    {
-        get
-        {
-            if (CurrentDocument == null || SessionState != EditSessionState.Ready || !HasEffectiveCoverPhoto)
-                return string.Empty;
-            if (IsSelectedFileVideo || !string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath))
-                return "SDR";
-            return CurrentDocument.HasGainMap
-                ? GetLocalizedOrFallback("EditPage_BadgeHdrGainMap", "HDR GainMap")
-                : "SDR";
         }
     }
 
@@ -629,9 +609,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             if (CurrentDocument == null || SessionState != EditSessionState.Ready || !IsVideoRowVisible)
                 return string.Empty;
             var parts = new List<string>();
-            double dur = EffectiveVideoDurationSeconds;
             double fps = EffectiveVideoFps;
-            if (dur > 0) parts.Add($"{dur:F2}s");
             if (fps > 0) parts.Add($"{fps:0.##} fps");
             int frameCount = TimelineFrames.Count > 0 ? TimelineFrames.Count : CurrentDocument.TotalFrames;
             if (frameCount > 0)
@@ -659,21 +637,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         }
     }
 
-    public string VideoOrientationAndAudioDetail
-    {
-        get
-        {
-            if (CurrentDocument == null || SessionState != EditSessionState.Ready || !IsVideoRowVisible)
-                return string.Empty;
-            string audio = HasAudioTrack
-                ? GetLocalizedOrFallback("EditPage_BadgeHasAudio", "含音轨")
-                : GetLocalizedOrFallback("EditPage_BadgeNoAudio", "无音轨");
-            int rot = _replacedVideoFacts != null
-                ? _replacedVideoFacts.RotationDegrees
-                : (CurrentDocument.RotationDegrees != 0 ? CurrentDocument.RotationDegrees : _probedVideoRotation);
-            return $"{audio} · {rot}°";
-        }
-    }
+    public string VideoAudioFormatDetail => EffectiveEditorVideoMetadata?.AudioFormats ?? "";
 
     public bool HasAudioTrack =>
         !string.IsNullOrWhiteSpace(CurrentDraft.ReplacedVideoPath)
@@ -688,44 +652,17 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         {
             if (CurrentDocument == null || SessionState != EditSessionState.Ready)
                 return string.Empty;
-            if (CurrentDocument.HasEmbeddedMotionVideo && CurrentDocument.MotionVideoByteOffset > 0)
-                return string.Format(GetLocalizedOrFallback("EditPage_ContainerOffsetFmt", "视频偏移 0x{0:X}"), CurrentDocument.MotionVideoByteOffset);
             if (CurrentDocument.LivePhotoType == LivePhotoType.DualFile)
             {
                 return CurrentDocument.IsPairComplete
                     ? GetLocalizedOrFallback("EditPage_ContainerDualComplete", "双文件配对完整")
                     : GetLocalizedOrFallback("EditPage_ContainerDualMissing", "缺失配对视频");
             }
-            return string.Empty;
+            return CurrentDocument.HasEmbeddedMotionVideo
+                ? ResourceService.GetString("EditPage_PairingSingleEmbedded")
+                : string.Empty;
         }
     }
-
-    public bool HasContainerTechnicalDetails =>
-        !string.IsNullOrEmpty(ContainerStructureDetail) || !string.IsNullOrEmpty(PairingSpecLine) || !string.IsNullOrEmpty(SourceDirectoryDisplay);
-
-    public string SourceDirectoryDisplay =>
-        CurrentDocument != null && SessionState == EditSessionState.Ready && !string.IsNullOrEmpty(CurrentDocument.PrimaryPath)
-            ? (Path.GetDirectoryName(CurrentDocument.PrimaryPath) ?? string.Empty)
-            : string.Empty;
-
-    public string ExifCaptureDateDisplay
-    {
-        get
-        {
-            if (CurrentDocument == null || SessionState != EditSessionState.Ready)
-                return string.Empty;
-            DateTime? effectiveDate = CurrentDraft.CaptureDateTimeOverride ?? CurrentDocument.Metadata.DateTaken;
-            return effectiveDate.HasValue ? effectiveDate.Value.ToString("yyyy/MM/dd HH:mm:ss") : string.Empty;
-        }
-    }
-
-    public bool HasExifInfo =>
-        CurrentDocument != null && SessionState == EditSessionState.Ready && (
-            !string.IsNullOrEmpty(ExifCamera) ||
-            !string.IsNullOrEmpty(ExifLensParams) ||
-            !string.IsNullOrEmpty(ExifShootingParams) ||
-            !string.IsNullOrEmpty(ExifCaptureDateDisplay) ||
-            !string.IsNullOrEmpty(ExifPlaceName));
 
     public string PhotoInfoLine
     {
@@ -778,26 +715,6 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
                 : (IsSelectedFileVideo
                     ? GetLocalizedOrFallback("EditPage_ProtocolStandaloneVideo", "独立视频（补充封面或选帧可制作实况）")
                     : GetRebuiltProtocolName(CurrentDocument.SourceProtocol)))
-            : string.Empty;
-
-    public string ExifCamera =>
-        CurrentDocument != null && SessionState == EditSessionState.Ready && !CurrentDraft.StripCameraModel
-            ? (CurrentDocument.Metadata.CameraModel ?? string.Empty)
-            : string.Empty;
-
-    public string ExifLensParams =>
-        CurrentDocument != null && SessionState == EditSessionState.Ready
-            ? (CurrentDocument.Metadata.LensModel ?? string.Empty)
-            : string.Empty;
-
-    public string ExifShootingParams =>
-        CurrentDocument != null && SessionState == EditSessionState.Ready
-            ? (CurrentDocument.Metadata.ShootingParams ?? string.Empty)
-            : string.Empty;
-
-    public string ExifPlaceName =>
-        CurrentDocument != null && SessionState == EditSessionState.Ready && !CurrentDraft.StripGpsLocation
-            ? (CurrentDocument.Metadata.PlaceName ?? string.Empty)
             : string.Empty;
 
     private double EffectiveVideoDurationSeconds =>
@@ -2101,7 +2018,8 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
                 Document = doc,
                 Draft = CurrentDraft,
                 OutputImagePath = outputPath,
-                OverwriteExisting = overwriteExisting
+                OverwriteExisting = overwriteExisting,
+                KeepVideoStabilizationEdges = AppSettingsService.GetValue("KeepVideoStabilizationEdges", false)
             }, ct).ConfigureAwait(false);
 
             NotifyShellFileCreated(result.OutputImagePath);
@@ -2445,6 +2363,9 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         _disposed = true;
         AvaloniaLocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
         SettingsViewModel.Instance.PropertyChanged -= OnGlobalSettingsPropertyChanged;
+        CancelPhotoAddress();
+        _infoCoverCancellation?.Cancel();
+        _infoCoverCancellation?.Dispose();
         _openPipeline.Close();
         _previewProxyService.Dispose();
         _timelineCts?.Cancel();

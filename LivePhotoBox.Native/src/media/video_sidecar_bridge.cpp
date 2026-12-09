@@ -153,6 +153,45 @@ lpb_result map_status(int32_t status) noexcept
 
 } // namespace
 
+video_encoder_attempts::video_encoder_attempts(lpb_context* context, bool prefer_hardware) noexcept
+    : prefer_hardware_(prefer_hardware)
+{
+    if (context != nullptr && prefer_hardware_) {
+        std::lock_guard guard(context->video_encoder_adapters_mutex);
+        adapters_ = context->video_encoder_adapters;
+    }
+}
+
+const lpb_video_encoder_adapter_v1* video_encoder_attempts::adapter(size_t index) const noexcept
+{
+    return adapters_ && index < adapters_->size() ? &(*adapters_)[index] : nullptr;
+}
+
+void log_encoder_adapter(lpb_context* context, const lpb_video_encoder_adapter_v1* adapter,
+    const char* encoder, const char* failure) noexcept
+{
+    char message[384]{};
+    if (adapter != nullptr && failure != nullptr) {
+        std::snprintf(message, sizeof(message), "Video encoder adapter %04X/%016llX failed: %s",
+            static_cast<unsigned>(adapter->vendor_id), static_cast<unsigned long long>(adapter->luid), failure);
+    } else if (adapter != nullptr) {
+        std::snprintf(message, sizeof(message), "Video encoder %s used adapter %04X/%016llX.",
+            encoder, static_cast<unsigned>(adapter->vendor_id), static_cast<unsigned long long>(adapter->luid));
+    } else {
+        std::snprintf(message, sizeof(message), "Retrying video encode in software after hardware fallback: %s",
+            failure != nullptr ? failure : "no preferred adapter was available");
+    }
+    log_message(context, adapter != nullptr && failure == nullptr ? LPB_LOG_INFO : LPB_LOG_WARNING, message);
+}
+
+template <typename Extended>
+static void bind_encoder_adapter(Extended& request, const lpb_video_encoder_adapter_v1* adapter) noexcept
+{
+    request.base.struct_size = static_cast<uint32_t>(adapter != nullptr ? sizeof(Extended) : sizeof(request.base));
+    if (adapter != nullptr)
+        request.adapter = {adapter->luid, adapter->vendor_id, 0U};
+}
+
 bool is_sidecar_hardware_encoder_name(const char* name) noexcept
 {
     if (name == nullptr || name[0] == '\0') return false;
@@ -193,7 +232,7 @@ video_sidecar_bridge_result run_video_sidecar_transcode(
     const isobmff_video_profile& source_profile,
     bool compatible_profile, bool all_intra, bool aac_audio, uint32_t reflection,
     bool display_area_policy, bool keep_stabilization_edges,
-    bool prefer_hardware) noexcept
+    bool prefer_hardware, const lpb_video_encoder_adapter_v1* adapter) noexcept
 {
     video_sidecar_bridge_result outcome{};
     const uint32_t expected_pixel_depth = source_profile.bit_depth_luma;
@@ -231,8 +270,9 @@ video_sidecar_bridge_result run_video_sidecar_transcode(
     io.is_cancelled = is_cancelled;
     io.cancellation_context = &state;
 
-    lpb_video_sidecar_request_v1 request{};
-    request.struct_size = sizeof(request);
+    lpb_video_sidecar_request_v2 extended{};
+    bind_encoder_adapter(extended, adapter);
+    auto& request = extended.base;
     request.target_codec = target_codec == LPB_VIDEO_CODEC_HEVC
         ? LPB_VIDEO_SIDECAR_CODEC_HEVC
         : (target_codec == LPB_VIDEO_CODEC_COPY ? LPB_VIDEO_SIDECAR_CODEC_COPY : LPB_VIDEO_SIDECAR_CODEC_H264);
@@ -270,7 +310,10 @@ video_sidecar_bridge_result run_video_sidecar_transcode(
         outcome.sidecar_result.struct_size != static_cast<uint32_t>(sizeof(outcome.sidecar_result)))
     {
         outcome.native_result = map_status(status);
-        if (status == LPB_VIDEO_SIDECAR_UNSUPPORTED) {
+        if (adapter != nullptr) {
+            set_reason(outcome, "Selected GPU could not encode this video (status=%d, library_error=%d).",
+                status, outcome.sidecar_result.library_error);
+        } else if (status == LPB_VIDEO_SIDECAR_UNSUPPORTED) {
             set_reason(outcome, "Unsupported: minimal-libav cannot preserve the selected video request (status=%d, library_error=%d); no Media Foundation retry.",
                 status, outcome.sidecar_result.library_error);
         } else {
@@ -433,7 +476,8 @@ video_sidecar_edit_bridge_result run_video_sidecar_edit(
     lpb_context* context,
     const lpb::random_access_reader& input,
     windows_owned_output& output,
-    const lpb_video_sidecar_edit_request_v1& request) noexcept
+    const lpb_video_sidecar_edit_request_v1& request,
+    const lpb_video_encoder_adapter_v1* adapter) noexcept
 {
     video_sidecar_edit_bridge_result outcome{};
     if (context == nullptr || input.length == 0U || input.read_at == nullptr ||
@@ -469,7 +513,9 @@ video_sidecar_edit_bridge_result run_video_sidecar_edit(
     io.cancellation_context = &state;
 
     outcome.sidecar_result.struct_size = sizeof(outcome.sidecar_result);
-    const int32_t status = sidecar.edit()(&request, &io, &outcome.sidecar_result);
+    lpb_video_sidecar_edit_request_v2 extended{request, {}};
+    bind_encoder_adapter(extended, adapter);
+    const int32_t status = sidecar.edit()(&extended.base, &io, &outcome.sidecar_result);
     if (lpb_context_check_cancelled(context) == LPB_RESULT_CANCELLED ||
         status == LPB_VIDEO_SIDECAR_CANCELLED)
     {
@@ -510,7 +556,7 @@ video_sidecar_edit_bridge_result run_video_sidecar_edit_frames(
     windows_owned_output& output,
     const lpb_video_sidecar_edit_request_v1& request,
     const lpb_video_sidecar_frame_op_v1* ops,
-    uint32_t op_count) noexcept
+    uint32_t op_count, const lpb_video_encoder_adapter_v1* adapter) noexcept
 {
     video_sidecar_edit_bridge_result outcome{};
     if (context == nullptr || input.length == 0U || input.read_at == nullptr ||
@@ -547,7 +593,9 @@ video_sidecar_edit_bridge_result run_video_sidecar_edit_frames(
     io.cancellation_context = &state;
 
     outcome.sidecar_result.struct_size = sizeof(outcome.sidecar_result);
-    const int32_t status = sidecar.edit_frames()(&request, ops, op_count, &io, &outcome.sidecar_result);
+    lpb_video_sidecar_edit_request_v2 extended{request, {}};
+    bind_encoder_adapter(extended, adapter);
+    const int32_t status = sidecar.edit_frames()(&extended.base, ops, op_count, &io, &outcome.sidecar_result);
     if (lpb_context_check_cancelled(context) == LPB_RESULT_CANCELLED ||
         status == LPB_VIDEO_SIDECAR_CANCELLED)
     {

@@ -72,6 +72,8 @@ public static partial class NativeMediaService
             Marshal.SizeOf<NativeVideoPreservationResultV1>() != 96 ||
             (int)Marshal.OffsetOf<NativeVideoPreservationResultV1>(nameof(NativeVideoPreservationResultV1.SourceSha256)) != 32 ||
             Marshal.SizeOf<NativeVideoBackendDiagnostics>() != 208 ||
+            Marshal.SizeOf<NativeVideoBackendDiagnosticsV2>() != 216 ||
+            (int)Marshal.OffsetOf<NativeVideoBackendDiagnosticsV2>(nameof(NativeVideoBackendDiagnosticsV2.SelectedAdapterLuid)) != 208 ||
             (int)Marshal.OffsetOf<NativeVideoBackendDiagnostics>(nameof(NativeVideoBackendDiagnostics.SelectedEncoder)) != 16 ||
             (int)Marshal.OffsetOf<NativeVideoBackendDiagnostics>(nameof(NativeVideoBackendDiagnostics.FallbackReason)) != 80 ||
             Marshal.SizeOf<NativePreservationObservation>() != 844 ||

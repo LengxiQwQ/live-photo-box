@@ -1,12 +1,32 @@
 using System;
 using System.Collections.Immutable;
+using System.Linq;
+using LivePhotoBox.Interop;
 using LivePhotoBox.Models;
+using LivePhotoBox.Services;
 using Xunit;
 
 namespace LivePhotoBox.Core.Tests.Editor;
 
 public sealed class TimelineProjectionTests
 {
+    [Fact]
+    public void CoverOrdinal_UsesProjectedClipOrderAndSelectedDuplicate()
+    {
+        var pts = new long[] { 0, 10_000, 20_000, 30_000, 40_000 };
+        var trimmed = TimelineVideoClip.CreateSource(10_000, 40_000, 50_000);
+        var repeated = TimelineVideoClip.CreateSource(20_000, 40_000, 50_000);
+        var projection = TimelineProjection.Build([trimmed, repeated], []);
+        var cover = projection.MapSourceFrameToTimeline(2, pts, 50_000, repeated.ClipId);
+        Assert.True(cover.HasValue);
+        Assert.Equal(4, projection.GetCoverFrameOrdinal(cover.Value, pts, 50_000, 100));
+
+        var reordered = TimelineProjection.Build([repeated, trimmed], []);
+        var moved = reordered.MapSourceFrameToTimeline(2, pts, 50_000, repeated.ClipId);
+        Assert.True(moved.HasValue);
+        Assert.Equal(1, reordered.GetCoverFrameOrdinal(moved.Value, pts, 50_000, 100));
+    }
+
     private static long[] BuildUniformFrames(int count, long stepUs = 33_333L)
     {
         var arr = new long[count];
@@ -121,6 +141,175 @@ public sealed class TimelineProjectionTests
     }
 
     [Fact]
+    public void MoveFrame_CarriesItsBoundAudioToTheNewPosition()
+    {
+        long[] frames = [0, 12_000, 30_000, 45_000];
+        var (video, audio) = TimelineProjection.CreateDefaultClips(60_000, hasAudio: true);
+
+        var edit = TimelineProjection.MoveFrame(video, audio, 30_000, 45_000, 0, isAudioLinked: true);
+        var projection = TimelineProjection.Build(edit.VideoClips, edit.AudioClips);
+
+        Assert.True(edit.Changed);
+        Assert.Equal(0L, edit.NextPlayheadTimelineUs);
+        Assert.Equal(new[] { 2, 0, 1, 3 },
+            projection.ComputeEffectiveFrameSlices(frames, 60_000, 60).Select(frame => frame.SourceFrameIndex));
+        Assert.Equal(60_000, projection.EffectiveAudioDurationUs);
+        Assert.Equal(new long[] { 30_000, 0, 45_000 },
+            projection.AudioClips.Select(piece => piece.Clip.SourceStartUs));
+        Assert.All(projection.AudioClips, piece =>
+            Assert.Equal(piece.TimelineStartUs, projection.FindVideoClip(piece.Clip.LinkedVideoClipId!.Value)!.Value.TimelineStartUs));
+
+        var draft = EditDraftState.CreateInitial(EditDocument.FromVideo("source.mp4"))
+            .WithTimelineClips(edit.VideoClips, edit.AudioClips);
+        var audioOps = EditSavePipeline.BuildFrameEditOps(draft)
+            .Where(op => op.Kind == NativeMediaService.EditVideoFrameOpKind.TimelineAudioSegment);
+        Assert.Equal(new long[] { 30_000, 0, 45_000 }, audioOps.Select(op => op.StartUs));
+        Assert.Equal(60_000, audioOps.Sum(op => op.DurationUs));
+    }
+
+    [Fact]
+    public void InternalFrameCuts_KeepLogicalClipAndDeleteAllItsSoundAfterMovingAnotherFrame()
+    {
+        var (video, audio) = TimelineProjection.CreateDefaultClips(1_200_000, true);
+        var isolated = TimelineProjection.IsolateFrame(video, audio, 400_000, 420_000, true);
+        Assert.Single(isolated.VideoClips.Select(clip => clip.LogicalClipId).Distinct());
+        Assert.True(TimelineProjection.CanSplitAt(isolated.VideoClips, isolated.AudioClips, 410_000, true));
+        var explicitCut = TimelineProjection.SplitAt(isolated.VideoClips, isolated.AudioClips, 410_000, true);
+        Assert.Equal(2, explicitCut.VideoClips.Select(clip => clip.LogicalClipId).Distinct().Count());
+
+        var moved = TimelineProjection.MoveFrame(isolated.VideoClips, isolated.AudioClips, 400_000, 420_000, 0, true);
+        var remaining = moved.VideoClips[1].ClipId;
+        var deleted = TimelineProjection.RippleDeleteVideoClip(moved.VideoClips, moved.AudioClips, remaining, true);
+        var timeline = TimelineProjection.Build(deleted.VideoClips, deleted.AudioClips);
+
+        Assert.True(deleted.Changed);
+        Assert.Equal(20_000, timeline.EffectiveVideoDurationUs);
+        Assert.Equal(20_000, timeline.EffectiveAudioDurationUs);
+        Assert.All(timeline.AudioClips, span => Assert.NotNull(timeline.FindVideoClip(span.Clip.LinkedVideoClipId!.Value)));
+    }
+
+    [Fact]
+    public void DetachedSound_KeepsItsPositionAndReportsConflictWhenVideoMovesOverIt()
+    {
+        var (video, audio) = TimelineProjection.CreateDefaultClips(1_200_000, true);
+        var first = TimelineProjection.SplitAt(video, audio, 400_000, true);
+        var second = TimelineProjection.SplitAt(first.VideoClips, first.AudioClips, 800_000, true);
+        Guid detachedId = second.AudioClips[1].ClipId;
+        var detached = TimelineProjection.UnlinkClip(second.VideoClips, second.AudioClips, null, detachedId);
+
+        var reordered = TimelineProjection.ReorderVideoClip(detached.VideoClips, detached.AudioClips,
+            detached.VideoClips[2].ClipId, 1, true);
+        var timeline = TimelineProjection.Build(reordered.VideoClips, reordered.AudioClips);
+
+        Assert.Equal(400_000, timeline.FindAudioClip(detachedId)!.Value.TimelineStartUs);
+        Assert.True(timeline.HasConflictingAudioPlacement());
+        Assert.False(TimelineProjection.LinkVideoAndAudioClip(detached.VideoClips, detached.AudioClips,
+            detached.VideoClips[2].ClipId, detachedId).Changed);
+    }
+
+    [Fact]
+    public void UnlinkAndRelink_AppliesToTheWholeLogicalClipAtItsCurrentPosition()
+    {
+        var (video, audio) = TimelineProjection.CreateDefaultClips(1_200_000, true);
+        var split = TimelineProjection.SplitAt(video, audio, 300_000, true);
+        var isolated = TimelineProjection.IsolateFrame(split.VideoClips, split.AudioClips, 400_000, 420_000, true);
+        Guid groupId = isolated.VideoClips[1].ClipId;
+        var detached = TimelineProjection.UnlinkClip(isolated.VideoClips, isolated.AudioClips, groupId, null);
+        var sound = Assert.Single(TimelineProjection.Build(detached.VideoClips, detached.AudioClips).AudioClips,
+            clip => clip.Clip.LinkedVideoClipId is null);
+        Assert.Equal(300_000, sound.TimelineStartUs);
+        Assert.Equal(1_200_000, sound.TimelineEndUs);
+
+        var linked = TimelineProjection.LinkVideoAndAudioClip(detached.VideoClips, detached.AudioClips, groupId, sound.Clip.ClipId);
+        Assert.True(linked.Changed);
+        var projected = TimelineProjection.Build(linked.VideoClips, linked.AudioClips);
+        Assert.Equal(projected.VideoClips.Count, projected.AudioClips.Count);
+        Assert.All(projected.AudioClips, clip =>
+        {
+            var owner = projected.FindVideoClip(clip.Clip.LinkedVideoClipId!.Value)!.Value;
+            Assert.Equal(owner.TimelineStartUs, clip.TimelineStartUs);
+            Assert.Equal(owner.TimelineEndUs, clip.TimelineEndUs);
+        });
+
+        var moved = TimelineProjection.ReorderVideoClip(linked.VideoClips, linked.AudioClips, groupId, 0, true);
+        Assert.Equal(300_000, TimelineProjection.Build(moved.VideoClips, moved.AudioClips).AudioClips[0].Clip.SourceStartUs);
+    }
+
+    [Fact]
+    public void DeletingAllAudio_EmitsSilenceInsteadOfRestoringTheSourceTrack()
+    {
+        var (video, _) = TimelineProjection.CreateDefaultClips(1_200_000, true);
+        var document = EditDocument.FromVideo("source.mp4");
+        var draft = EditDraftState.CreateInitial(document).WithTimelineClips(video, []);
+        Assert.True(draft.Evaluate(document).RequiresVideoReencode);
+        var audio = Assert.Single(EditSavePipeline.BuildFrameEditOps(draft),
+            op => op.Kind == NativeMediaService.EditVideoFrameOpKind.TimelineAudioSegment);
+        Assert.True(audio.IsSilenceOrMuted);
+        Assert.Equal(1_200_000, audio.DurationUs);
+    }
+
+    [Fact]
+    public void TrimmingAShortFrameClipInward_DoesNotExtendIt()
+    {
+        var (video, audio) = TimelineProjection.CreateDefaultClips(1_200_000, true);
+        var edit = TimelineProjection.MoveFrame(video, audio, 400_000, 420_000, 0, true);
+        var clip = edit.VideoClips[0];
+        Assert.Equal(20_000, clip.DurationUs);
+        Assert.False(TimelineProjection.TrimVideoClipEdge(edit.VideoClips, edit.AudioClips, clip.ClipId,
+            isStartEdge: true, deltaUs: 5_000, isAudioLinked: true).Changed);
+        Assert.False(TimelineProjection.TrimVideoClipEdge(edit.VideoClips, edit.AudioClips, clip.ClipId,
+            isStartEdge: false, deltaUs: -5_000, isAudioLinked: true).Changed);
+    }
+
+    [Fact]
+    public void SetAudioClipVolume_RestoresPreviouslyMutedClipAtItsStoredVolume()
+    {
+        var (_, audio) = TimelineProjection.CreateDefaultClips(60_000, hasAudio: true);
+        Guid id = audio[0].ClipId;
+        var muted = TimelineProjection.ToggleMuteAudioClip(audio, id);
+        Assert.True(muted[0].IsMuted);
+        Assert.Equal(100, muted[0].VolumePercent);
+
+        var restored = TimelineProjection.SetAudioClipVolume(muted, id, 100);
+        Assert.False(restored[0].IsMuted);
+        Assert.Equal(100, restored[0].VolumePercent);
+    }
+
+    [Fact]
+    public void SwapFrames_MovesTheSelectedOccurrencesAndKeepsEditedImageLocal()
+    {
+        var (video, audio) = TimelineProjection.CreateDefaultClips(40_000, hasAudio: false);
+        var duplicate = TimelineVideoClip.CreateSource(0, 10_000, 40_000);
+        var appended = TimelineProjection.InsertFrameClip(video, audio, 40_000, duplicate, isAudioLinked: false);
+        var edited = appended.VideoClips.SetItem(1, duplicate with { FrameImagePath = "replacement.png" });
+
+        var swapped = TimelineProjection.MoveFrame(edited, audio, 40_000, 50_000, 0, isAudioLinked: false, swapEndUs: 10_000);
+
+        Assert.True(swapped.Changed);
+        Assert.Equal(duplicate.ClipId, swapped.VideoClips[0].ClipId);
+        Assert.Equal("replacement.png", swapped.VideoClips[0].DisplayImagePath);
+        Assert.Null(swapped.VideoClips[^1].DisplayImagePath);
+        Assert.Equal(0, swapped.VideoClips[^1].SourceStartUs);
+    }
+
+    [Fact]
+    public void InsertAndDeleteSingleImageAtHighFrameRate_PreservesExactDurationAndAudioAlignment()
+    {
+        var (video, audio) = TimelineProjection.CreateDefaultClips(50_000, hasAudio: true);
+        var image = TimelineVideoClip.CreateExternalImage("picture.png") with { SourceEndUs = 8_333 };
+        var inserted = TimelineProjection.InsertFrameClip(video, audio, 8_333, image, isAudioLinked: true);
+        var projection = TimelineProjection.Build(inserted.VideoClips, inserted.AudioClips);
+
+        Assert.Equal(8_333, projection.FindVideoClip(image.ClipId)!.Value.TimelineStartUs);
+        var silence = Assert.Single(inserted.AudioClips, piece => piece.IsSilenceSpacer);
+        Assert.Equal(8_333, silence.DurationUs);
+        var deleted = TimelineProjection.RippleDeleteFrameSpans(inserted.VideoClips, inserted.AudioClips,
+            [(8_333, 16_666)], isAudioLinked: true);
+        Assert.Equal(50_000, TimelineProjection.Build(deleted.VideoClips, deleted.AudioClips).EffectiveVideoDurationUs);
+        Assert.Equal(50_000, TimelineProjection.Build(deleted.VideoClips, deleted.AudioClips).EffectiveAudioDurationUs);
+    }
+
+    [Fact]
     public void InsertFreezeFrameClip_SplitsAndInsertsSilenceSpacerForLinkedAudio()
     {
         var (v, a) = TimelineProjection.CreateDefaultClips(2_000_000L, hasAudio: true);
@@ -204,9 +393,13 @@ public sealed class TimelineProjectionTests
         Assert.Equal(3, splitVOnly.VideoClips.Count);
         Assert.Equal(2, splitVOnly.AudioClips.Count);
 
-        // Re-link audio clip 0 to the new first video clip
+        // Re-link after explicitly aligning both ends.
         Guid newV0 = splitVOnly.VideoClips[0].ClipId;
-        var relinked = TimelineProjection.LinkVideoAndAudioClip(splitVOnly.VideoClips, splitVOnly.AudioClips, newV0, a0);
+        Assert.False(TimelineProjection.LinkVideoAndAudioClip(splitVOnly.VideoClips, splitVOnly.AudioClips, newV0, a0).Changed);
+        var splitAudio = TimelineProjection.SplitAt(splitVOnly.VideoClips, splitVOnly.AudioClips,
+            750_000L, isAudioLinked: true, selectedAudioClipId: a0);
+        var relinked = TimelineProjection.LinkVideoAndAudioClip(splitAudio.VideoClips, splitAudio.AudioClips,
+            newV0, splitAudio.AudioClips[0].ClipId);
         Assert.True(relinked.Changed);
         Assert.Equal(newV0, relinked.AudioClips[0].LinkedVideoClipId);
     }

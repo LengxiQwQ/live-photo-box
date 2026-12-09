@@ -8,6 +8,14 @@ using LivePhotoBox.Protocols.Cleaning;
 
 namespace LivePhotoBox.Interop;
 
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeVideoEncoderAdapter
+{
+    public ulong Luid;
+    public uint VendorId;
+    public uint Reserved;
+}
+
 internal static partial class NativeMethods
 {
     [LibraryImport(LibraryName, EntryPoint = "lpb_repair_huawei_v1", StringMarshalling = StringMarshalling.Utf8)]
@@ -370,6 +378,11 @@ internal static partial class NativeMethods
         int crf,
         ref NativeVideoBackendDiagnostics outDiagnostics);
 
+    [LibraryImport(LibraryName, EntryPoint = "lpb_set_video_encoder_adapters_v1")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static unsafe partial NativeResult SetVideoEncoderAdapters(nint context, NativeVideoEncoderAdapter* adapters, uint count);
+
     [LibraryImport(LibraryName, EntryPoint = "lpb_probe_video_hardware_encoders_v1")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -385,6 +398,16 @@ internal static partial class NativeMethods
         int targetContainer, int targetCodec, int crf,
         in NativeVideoPreservationRequestV1 request,
         ref NativeVideoBackendDiagnostics outDiagnostics,
+        ref NativeVideoPreservationResultV2 outPreservation);
+
+    [LibraryImport(LibraryName, EntryPoint = "lpb_transcode_video_v4", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeResult TranscodeVideoV4WithAdapter(
+        nint context, string inputVideoPath, string outputVideoPath,
+        int targetContainer, int targetCodec, int crf,
+        in NativeVideoPreservationRequestV1 request,
+        ref NativeVideoBackendDiagnosticsV2 outDiagnostics,
         ref NativeVideoPreservationResultV2 outPreservation);
 
     [LibraryImport(LibraryName, EntryPoint = "lpb_reassemble_jpeg_gainmap", StringMarshalling = StringMarshalling.Utf8)]

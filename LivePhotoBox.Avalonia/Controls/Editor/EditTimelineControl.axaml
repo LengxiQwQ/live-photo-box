@@ -10,12 +10,16 @@
 
   <UserControl.Styles>
     <Style Selector="Button.lpb-tl-tool.is-cover-current">
-      <Setter Property="Foreground" Value="{DynamicResource LpbAccentTextBrush}" />
-      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource LpbWarnTextBrush}" />
+      <Setter Property="Background" Value="{DynamicResource LpbWarnBgBrush}" />
+    </Style>
+    <Style Selector="Button.lpb-tl-tool.is-cover-current:pointerover /template/ Border#PART_Surface">
+      <Setter Property="Background" Value="{DynamicResource LpbWarnHoverBrush}" />
     </Style>
     <Style Selector="Button.lpb-tl-tool.is-cover-current:disabled">
-      <Setter Property="Opacity" Value="0.92" />
-      <Setter Property="Foreground" Value="{DynamicResource LpbAccentTextBrush}" />
+      <Setter Property="Opacity" Value="0.94" />
+      <Setter Property="Foreground" Value="{DynamicResource LpbWarnTextBrush}" />
+      <Setter Property="Background" Value="{DynamicResource LpbWarnBgBrush}" />
     </Style>
     <Style Selector="Button.lpb-tl-tool.is-active">
       <Setter Property="Foreground" Value="{DynamicResource LpbAccentTextBrush}" />
@@ -65,385 +69,203 @@
         </Grid>
       </Border>
 
-      <!-- Row 1: 38px NLE 标准三段式时间轴顶栏（左：高频剪辑工具 · 中：常驻帧/总长仪表 + 选区胶囊 · 右：连续/逐帧模式 + 对数缩放） -->
+      <!-- Row 1: 38px NLE 标准三段式时间轴顶栏（左：统一纯图标剪辑工具 · 中：帧索引与选区胶囊 · 右：连续/逐帧模式 + 紧凑缩放） -->
       <Grid Grid.Row="1" Height="38" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="10,0">
 
         <!-- ══════════════════════════════════════════════════════════════════ -->
-        <!-- Left (Column 0): 核心剪辑工具区（按剪辑动线分组：切割修剪 | 实况帧与插入 | 音轨局部控制） -->
+        <!-- Left (Column 0): 双模式彻底解耦工具区（连续：片段剪辑 | 逐帧：单帧精修） -->
         <!-- ══════════════════════════════════════════════════════════════════ -->
-        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+        <Grid Grid.Column="1" VerticalAlignment="Center">
 
-          <!-- 分割 (Ctrl+B / S) —— 定制 NLE 竖向切割线 + 左右轨道块图标 -->
-          <Button x:Name="SplitClipButton"
-                  Classes="lpb-btn-ghost"
-                  Height="28" MinHeight="28" Padding="7,0"
-                  Command="{Binding SplitAtPlayheadCommand}"
-                  IsEnabled="{Binding CanSplitAtPlayhead}"
-                  ToolTip.Tip="{loc:Loc EditTimeline_Split.ToolTip}">
-            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-              <Viewbox Width="14" Height="14" VerticalAlignment="Center">
-                <Canvas Width="16" Height="16">
-                  <Path Data="M 5.4,4 L 2.8,4 C 2.1,4 1.6,4.5 1.6,5.2 L 1.6,10.8 C 1.6,11.5 2.1,12 2.8,12 L 5.4,12 M 10.6,4 L 13.2,4 C 13.9,4 14.4,4.5 14.4,5.2 L 14.4,10.8 C 14.4,11.5 13.9,12 13.2,12 L 10.6,12"
-                        Stroke="{Binding $parent[Button].Foreground}"
-                        StrokeThickness="1.4"
-                        StrokeLineCap="Round"
-                        StrokeJoin="Round" />
-                  <Path Data="M 8,1.8 L 8,14.2"
-                        Stroke="{Binding $parent[Button].Foreground}"
-                        StrokeThickness="1.55"
-                        StrokeLineCap="Round" />
-                </Canvas>
-              </Viewbox>
-              <TextBlock x:Name="SplitClipLabel"
-                         Text="{loc:Loc EditTimeline_Split.Text}"
-                         FontSize="12"
-                         VerticalAlignment="Center" />
-            </StackPanel>
-          </Button>
-
-          <!-- 裁去左侧至播放头 ([ / I) —— 左虚线舍弃 + 中切线 + 右实线保留 -->
-          <Button x:Name="TrimStartButton"
-                  Classes="lpb-btn-ghost"
-                  Width="28" Height="28" MinHeight="28" Padding="0"
-                  Command="{Binding TrimClipStartToPlayheadCommand}"
-                  IsEnabled="{Binding CanTrimClipStartToPlayhead}"
-                  ToolTip.Tip="{loc:Loc EditTimeline_TrimStart.ToolTip}">
-            <Viewbox Width="14" Height="14" VerticalAlignment="Center">
-              <Canvas Width="16" Height="16">
-                <Path Data="M 4.6,4.2 L 2.5,4.2 M 1.6,6.4 L 1.6,9.6 M 2.5,11.8 L 4.6,11.8"
-                      Stroke="{Binding $parent[Button].Foreground}"
-                      StrokeThickness="1.35"
-                      StrokeLineCap="Round"
-                      Opacity="0.45" />
-                <Path Data="M 7.0,2.0 L 7.0,14.0"
-                      Stroke="{Binding $parent[Button].Foreground}"
-                      StrokeThickness="1.55"
-                      StrokeLineCap="Round" />
-                <Path Data="M 7.0,4.2 L 13.2,4.2 C 13.9,4.2 14.4,4.7 14.4,5.4 L 14.4,10.6 C 14.4,11.3 13.9,11.8 13.2,11.8 L 7.0,11.8"
-                      Stroke="{Binding $parent[Button].Foreground}"
-                      StrokeThickness="1.4"
-                      StrokeLineCap="Round"
-                      StrokeJoin="Round" />
-              </Canvas>
-            </Viewbox>
-          </Button>
-
-          <!-- 裁去右侧至播放头 (] / O) —— 左实线保留 + 中切线 + 右虚线舍弃 -->
-          <Button x:Name="TrimEndButton"
-                  Classes="lpb-btn-ghost"
-                  Width="28" Height="28" MinHeight="28" Padding="0"
-                  Command="{Binding TrimClipEndToPlayheadCommand}"
-                  IsEnabled="{Binding CanTrimClipEndToPlayhead}"
-                  ToolTip.Tip="{loc:Loc EditTimeline_TrimEnd.ToolTip}">
-            <Viewbox Width="14" Height="14" VerticalAlignment="Center">
-              <Canvas Width="16" Height="16">
-                <Path Data="M 9.0,4.2 L 2.8,4.2 C 2.1,4.2 1.6,4.7 1.6,5.4 L 1.6,10.6 C 1.6,11.3 2.1,11.8 2.8,11.8 L 9.0,11.8"
-                      Stroke="{Binding $parent[Button].Foreground}"
-                      StrokeThickness="1.4"
-                      StrokeLineCap="Round"
-                      StrokeJoin="Round" />
-                <Path Data="M 9.0,2.0 L 9.0,14.0"
-                      Stroke="{Binding $parent[Button].Foreground}"
-                      StrokeThickness="1.55"
-                      StrokeLineCap="Round" />
-                <Path Data="M 11.4,4.2 L 13.5,4.2 M 14.4,6.4 L 14.4,9.6 M 13.5,11.8 L 11.4,11.8"
-                      Stroke="{Binding $parent[Button].Foreground}"
-                      StrokeThickness="1.35"
-                      StrokeLineCap="Round"
-                      Opacity="0.45" />
-              </Canvas>
-            </Viewbox>
-          </Button>
-
-          <!-- 波纹删除 (Delete) -->
-          <Button x:Name="DeleteClipButton"
-                  Classes="lpb-btn-ghost"
-                  Width="28" Height="28" MinHeight="28" Padding="0"
-                  Command="{Binding DeleteSelectedClipCommand}"
-                  IsEnabled="{Binding CanDeleteSelectedClip}"
-                  ToolTip.Tip="{Binding DeleteSelectedClipButtonLabel}">
-            <ic:SymbolIcon Symbol="Delete" FontSize="14" VerticalAlignment="Center" />
-          </Button>
-
-          <Border Classes="lpb-vdivider" Height="14" Margin="3,0" VerticalAlignment="Center" />
-
-          <!-- 设为封面 / 当前封面 (K) —— 实况主图相框光圈徽章图标 -->
-          <Button x:Name="SetCoverButton"
-                  Classes="lpb-btn-ghost lpb-tl-tool"
-                  Classes.is-cover-current="{Binding IsPlayheadOnEffectiveCover}"
-                  Height="28" MinHeight="28" Padding="7,0"
-                  Command="{Binding MarkSelectedFrameAsCoverCommand}"
-                  IsEnabled="{Binding CanMarkSelectedFrameAsCover}"
-                  ToolTip.Tip="{Binding SetCoverButtonTooltip}">
-            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-              <Viewbox Width="14" Height="14" VerticalAlignment="Center">
-                <Canvas Width="16" Height="16">
-                  <Path Data="M 3.0,2.5 L 13.0,2.5 C 13.8,2.5 14.4,3.1 14.4,3.9 L 14.4,12.1 C 14.4,12.9 13.8,13.5 13.0,13.5 L 3.0,13.5 C 2.2,13.5 1.6,12.9 1.6,12.1 L 1.6,3.9 C 1.6,3.1 2.2,2.5 3.0,2.5 Z"
-                        Stroke="{Binding $parent[Button].Foreground}"
-                        StrokeThickness="1.35"
-                        StrokeJoin="Round" />
-                  <Ellipse Canvas.Left="5.1" Canvas.Top="5.1" Width="5.8" Height="5.8"
-                           Stroke="{Binding $parent[Button].Foreground}"
-                           StrokeThickness="1.3" />
-                  <Ellipse Canvas.Left="6.9" Canvas.Top="6.9" Width="2.2" Height="2.2"
-                           Fill="{Binding $parent[Button].Foreground}" />
-                </Canvas>
-              </Viewbox>
-              <TextBlock x:Name="SetAsCoverLabel"
-                         Text="{Binding SetCoverButtonLabel}"
-                         FontSize="12"
-                         VerticalAlignment="Center" />
-            </StackPanel>
-          </Button>
-
-          <!-- 在播放头插入素材（定格 / 外部图片 / 拼接视频） -->
-          <Button x:Name="InsertClipButton"
-                  Classes="lpb-btn-ghost"
-                  Height="28" MinHeight="28" Padding="6,0"
-                  IsEnabled="{Binding HasTimelineFrames}"
-                  ToolTip.Tip="{loc:Loc EditTimeline_Insert.ToolTip}">
-            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-              <Viewbox Width="14" Height="14" VerticalAlignment="Center">
-                <Canvas Width="16" Height="16">
-                  <Path Data="M 8.6,3.2 L 3.0,3.2 C 2.2,3.2 1.6,3.8 1.6,4.6 L 1.6,11.8 C 1.6,12.6 2.2,13.2 3.0,13.2 L 10.8,13.2 C 11.6,13.2 12.2,12.6 12.2,11.8 L 12.2,8.8"
-                        Stroke="{Binding $parent[Button].Foreground}"
-                        StrokeThickness="1.4"
-                        StrokeLineCap="Round"
-                        StrokeJoin="Round" />
-                  <Path Data="M 12.4,2.0 L 12.4,6.4 M 10.2,4.2 L 14.6,4.2"
-                        Stroke="{Binding $parent[Button].Foreground}"
-                        StrokeThickness="1.5"
-                        StrokeLineCap="Round" />
-                </Canvas>
-              </Viewbox>
-              <TextBlock x:Name="InsertClipLabel"
-                         Text="{loc:Loc EditTimeline_Insert.Text}"
-                         FontSize="12"
-                         VerticalAlignment="Center" />
-              <ic:SymbolIcon Symbol="ChevronDown" FontSize="9" Opacity="0.7" VerticalAlignment="Center" />
-            </StackPanel>
-            <Button.Flyout>
-              <MenuFlyout Placement="TopEdgeAlignedLeft">
-                <MenuItem Header="{loc:Loc EditTimeline_InsertFreeze.Header}"
-                          Command="{Binding InsertFreezeFrameClipAtPlayheadCommand}"
-                          IsEnabled="{Binding HasTimelineFrames}" />
-                <MenuItem Header="{loc:Loc EditTimeline_InsertImage.Header}"
-                          Command="{Binding InsertExternalImageClipAtPlayheadCommand}"
-                          IsEnabled="{Binding HasTimelineFrames}" />
-                <MenuItem Header="{loc:Loc EditTimeline_InsertVideo.Header}"
-                          Command="{Binding InsertExternalVideoClipAtPlayheadCommand}"
-                          IsEnabled="{Binding HasTimelineFrames}" />
-              </MenuFlyout>
-            </Button.Flyout>
-          </Button>
-
-          <Border Classes="lpb-vdivider" Height="14" Margin="3,0" VerticalAlignment="Center" />
-
-          <!-- 片段级音画联动 / 解绑 (Ctrl+L) —— 固定 28px 零抖动双态图标按钮 -->
-          <Button x:Name="AudioLinkButton"
-                  Classes="lpb-btn-ghost lpb-tl-tool"
-                  Classes.is-active="{Binding IsAudioLinkActiveHighlight}"
-                  Width="28" Height="28" MinHeight="28" Padding="0"
-                  Command="{Binding LinkOrUnlinkSelectedClipsCommand}"
-                  IsEnabled="{Binding CanToggleLinkOrUnlinkSelectedClips}"
-                  ToolTip.Tip="{Binding AudioLinkButtonTooltip}">
-            <ic:SymbolIcon x:Name="AudioLinkIcon" Symbol="Link" FontSize="14" VerticalAlignment="Center" />
-          </Button>
-
-          <!-- 片段音频禁音 (M) —— 专属声波斜杠图标，彻底区分于上方播放器的试听喇叭 -->
-          <Button x:Name="MuteAudioClipButton"
-                  Classes="lpb-btn-ghost lpb-tl-tool"
-                  Classes.is-warn-active="{Binding IsTargetAudioClipMuted}"
-                  Width="28" Height="28" MinHeight="28" Padding="0"
-                  Command="{Binding ToggleMuteSelectedAudioClipCommand}"
-                  IsEnabled="{Binding CanToggleMuteSelectedAudioClip}"
-                  ToolTip.Tip="{loc:Loc EditTimeline_MuteClip.ToolTip}">
-            <Viewbox Width="14" Height="14" VerticalAlignment="Center">
-              <Canvas Width="16" Height="16">
-                <Path Data="M 2.6,6.2 L 2.6,9.8 M 5.3,4.0 L 5.3,12.0 M 8.0,2.3 L 8.0,13.7 M 10.7,4.6 L 10.7,11.4 M 13.4,6.4 L 13.4,9.6"
-                      Stroke="{Binding $parent[Button].Foreground}"
-                      StrokeThickness="1.45"
-                      StrokeLineCap="Round"
-                      IsVisible="{Binding !IsTargetAudioClipMuted}" />
-                <Path Data="M 2.6,6.2 L 2.6,9.8 M 5.3,4.0 L 5.3,12.0 M 8.0,2.3 L 8.0,13.7 M 10.7,4.6 L 10.7,11.4 M 13.4,6.4 L 13.4,9.6"
-                      Stroke="{Binding $parent[Button].Foreground}"
-                      StrokeThickness="1.4"
-                      StrokeLineCap="Round"
-                      Opacity="0.42"
-                      IsVisible="{Binding IsTargetAudioClipMuted}" />
-                <Path Data="M 2.2,2.4 L 13.8,13.6"
-                      Stroke="{Binding $parent[Button].Foreground}"
-                      StrokeThickness="1.6"
-                      StrokeLineCap="Round"
-                      IsVisible="{Binding IsTargetAudioClipMuted}" />
-              </Canvas>
-            </Viewbox>
-          </Button>
-
-          <!-- 更多操作（外部修帧 / 单帧波纹删 / 还原裁剪） -->
-          <Button x:Name="MoreActionsButton"
-                  Classes="lpb-btn-ghost"
-                  Width="28" Height="28" MinHeight="28" Padding="0"
-                  IsEnabled="{Binding HasEffectiveMotionVideo}"
-                  ToolTip.Tip="{loc:Loc EditTimeline_MoreActions.ToolTip}">
-            <ic:SymbolIcon Symbol="MoreHorizontal" FontSize="14" VerticalAlignment="Center" />
-            <Button.Flyout>
-              <MenuFlyout Placement="TopEdgeAlignedLeft">
-                <MenuItem Header="{loc:Loc EditPage_TimelineEditFrameExternal.Text}"
-                          Command="{Binding EditFrameInExternalAppCommand}"
-                          IsEnabled="{Binding CanEditSelectedFrameExternal}" />
-                <MenuItem Header="{loc:Loc EditPage_TimelineRevertFrameExternal.Text}"
-                          Command="{Binding RevertExternalFrameEditCommand}"
-                          IsEnabled="{Binding IsSelectedFrameExternallyEdited}" />
-                <Separator />
-                <MenuItem Header="{loc:Loc EditTimeline_RippleDeleteFrame.Header}"
-                          Command="{Binding RippleDeleteCurrentFrameCommand}"
-                          IsEnabled="{Binding HasTimelineFrames}" />
-                <MenuItem Header="{loc:Loc EditTimeline_ResetAllClips.Header}"
-                          Command="{Binding ResetAllTimelineClipsCommand}"
-                          IsEnabled="{Binding HasModifiedTimelineClips}" />
-              </MenuFlyout>
-            </Button.Flyout>
-          </Button>
-        </StackPanel>
-
-        <!-- ══════════════════════════════════════════════════════════════════ -->
-        <!-- Center (Column 1): 常驻帧数/总时长仪表盘 + 上下文选区胶囊（零跳动锚定） -->
-        <!-- ══════════════════════════════════════════════════════════════════ -->
-        <Border x:Name="TimelineTelemetryHost"
-                Grid.Column="1"
-                VerticalAlignment="Center"
-                HorizontalAlignment="Stretch"
-                ClipToBounds="True">
-          <Grid ColumnDefinitions="Auto,Auto,*"
-                ColumnSpacing="8"
-                VerticalAlignment="Center"
-                IsVisible="{Binding HasTimelineFrames}">
-
-            <Border Grid.Column="0" Classes="lpb-vdivider" Height="14" VerticalAlignment="Center" />
-
-            <!-- 1. 永远常驻的全局基准读数（帧 18 / 86 · 总长 2.45s） -->
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                <TextBlock Text="{Binding TimelineFrameReadoutLabelText}"
-                           FontSize="11"
-                           Foreground="{DynamicResource LpbText3Brush}"
-                           VerticalAlignment="Center" />
-                <TextBlock Classes="lpb-tabular"
-                           Text="{Binding TimelineFrameReadoutCurrentText}"
-                           MinWidth="16"
-                           TextAlignment="Right"
-                           FontSize="12"
-                           FontWeight="Normal"
-                           Foreground="{DynamicResource LpbTextBrush}"
-                           VerticalAlignment="Center" />
-                <TextBlock Classes="lpb-tabular"
-                           Text="{Binding TimelineFrameReadoutTotalText}"
-                           FontSize="12"
-                           Foreground="{DynamicResource LpbText2Brush}"
-                           VerticalAlignment="Center" />
-              </StackPanel>
-
-              <TextBlock Text="·"
-                         FontSize="12"
-                         Foreground="{DynamicResource LpbText3Brush}"
-                         VerticalAlignment="Center" />
-
-              <!-- 常规时长态（在实况推荐区间内） -->
-              <StackPanel Orientation="Horizontal"
-                          Spacing="4"
-                          VerticalAlignment="Center"
-                          IsVisible="{Binding !HasLiveDurationAdvisory}">
-                <TextBlock x:Name="NormalDurationLabel"
-                           Text="{Binding TimelineTotalDurationLabelText}"
-                           FontSize="11"
-                           Foreground="{DynamicResource LpbText3Brush}"
-                           VerticalAlignment="Center" />
-                <TextBlock Classes="lpb-tabular"
-                           Text="{Binding TimelineTotalDurationValueText}"
-                           FontSize="12"
-                           FontWeight="Normal"
-                           Foreground="{DynamicResource LpbTextBrush}"
-                           VerticalAlignment="Center" />
-              </StackPanel>
-
-              <!-- 超出/低于手机相册最佳动效时长区间时的温和语义胶囊 -->
-              <Border Padding="6,1"
-                      CornerRadius="4"
-                      Background="{DynamicResource LpbWarnBgBrush}"
-                      BorderBrush="{DynamicResource LpbWarnBorderBrush}"
-                      BorderThickness="1"
+          <!-- A. 连续模式专属：片段剪辑工具组 -->
+          <StackPanel x:Name="ContinuousToolsPanel"
+                      Orientation="Horizontal"
+                      Spacing="2"
                       VerticalAlignment="Center"
-                      IsVisible="{Binding HasLiveDurationAdvisory}"
-                      ToolTip.Tip="{Binding LiveDurationAdvisoryTooltip}">
-                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                  <TextBlock x:Name="AdvisoryDurationLabel"
-                             Text="{Binding TimelineTotalDurationLabelText}"
-                             FontSize="11"
-                             Foreground="{DynamicResource LpbWarnTextBrush}"
-                             Opacity="0.88"
-                             VerticalAlignment="Center" />
-                  <TextBlock Classes="lpb-tabular"
-                             Text="{Binding TimelineTotalDurationValueText}"
-                             FontSize="12"
-                             FontWeight="Normal"
-                             Foreground="{DynamicResource LpbWarnTextBrush}"
-                             VerticalAlignment="Center" />
-                </StackPanel>
-              </Border>
-            </StackPanel>
+                      IsVisible="{Binding !IsFrameGridMode}">
 
-            <!-- 2. 上下文选区胶囊（仅选中片段/帧/音轨时在右侧浮现，同时显示帧数与秒数，内置 × 关闭按钮） -->
-            <Border x:Name="TimelineSelectionPillBorder"
-                    Grid.Column="2"
-                    HorizontalAlignment="Left"
-                    Height="24"
-                    Padding="7,0,3,0"
-                    CornerRadius="5"
-                    Background="{DynamicResource LpbAccentSoftBrush}"
-                    BorderBrush="{DynamicResource LpbAccentBorderSoftBrush}"
-                    BorderThickness="1"
-                    VerticalAlignment="Center"
-                    IsVisible="{Binding HasTimelineSelectionPill}">
-              <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="4" VerticalAlignment="Center">
-                <TextBlock x:Name="TimelineSelectionPillPrefix"
-                           Grid.Column="0"
-                           Text="{Binding TimelineSelectionPillPrefixText}"
-                           FontSize="11"
-                           Foreground="{DynamicResource LpbAccentTextBrush}"
-                           VerticalAlignment="Center" />
-                <TextBlock x:Name="TimelineSelectionPillDot"
-                           Grid.Column="1"
-                           Text="·"
-                           FontSize="11"
-                           Opacity="0.65"
-                           Foreground="{DynamicResource LpbAccentTextBrush}"
-                           VerticalAlignment="Center" />
-                <TextBlock Grid.Column="2"
-                           Classes="lpb-tabular"
-                           Text="{Binding TimelineSelectionPillMetricsText}"
-                           FontSize="11"
-                           FontWeight="Normal"
-                           Foreground="{DynamicResource LpbAccentTextBrush}"
-                           TextTrimming="CharacterEllipsis"
-                           VerticalAlignment="Center" />
-                <Button x:Name="ClearSelectionButton"
-                        Grid.Column="3"
-                        Classes="lpb-btn-ghost"
-                        Width="18" Height="18" MinHeight="18" Padding="0"
-                        CornerRadius="3"
-                        Click="OnClearClipSelectionClicked"
-                        ToolTip.Tip="{loc:Loc EditTimeline_ClearSelection.ToolTip}">
-                  <ic:SymbolIcon Symbol="Dismiss" FontSize="9" Foreground="{DynamicResource LpbAccentTextBrush}" VerticalAlignment="Center" />
-                </Button>
-              </Grid>
-            </Border>
-          </Grid>
-        </Border>
+            <!-- 分割 (Ctrl+B / S) -->
+            <Button x:Name="SplitClipButton"
+                    Classes="lpb-btn-ghost"
+                    Width="28" Height="28" MinHeight="28" Padding="0"
+                    Command="{Binding SplitAtPlayheadCommand}"
+                    IsEnabled="{Binding CanSplitAtPlayhead}"
+                    ToolTip.Tip="{loc:Loc EditTimeline_Split.ToolTip}">
+              <ic:SymbolIcon Symbol="FilmstripSplit" FontSize="14" VerticalAlignment="Center" />
+            </Button>
 
-        <!-- ══════════════════════════════════════════════════════════════════ -->
-        <!-- Right (Column 2): 轨道视图模式分段切换 [连续 | 逐帧] + 适配全轨 + 对数缩放 -->
-        <!-- ══════════════════════════════════════════════════════════════════ -->
+            <!-- 裁去左侧至播放头 ([ / I) -->
+            <Button x:Name="TrimStartButton"
+                    Classes="lpb-btn-ghost"
+                    Width="28" Height="28" MinHeight="28" Padding="0"
+                    Command="{Binding TrimClipStartToPlayheadCommand}"
+                    IsEnabled="{Binding CanTrimClipStartToPlayhead}"
+                    ToolTip.Tip="{loc:Loc EditTimeline_TrimStart.ToolTip}">
+              <ic:SymbolIcon Symbol="AlignStartHorizontal" FontSize="14" VerticalAlignment="Center" />
+            </Button>
+
+            <!-- 裁去右侧至播放头 (] / O) -->
+            <Button x:Name="TrimEndButton"
+                    Classes="lpb-btn-ghost"
+                    Width="28" Height="28" MinHeight="28" Padding="0"
+                    Command="{Binding TrimClipEndToPlayheadCommand}"
+                    IsEnabled="{Binding CanTrimClipEndToPlayhead}"
+                    ToolTip.Tip="{loc:Loc EditTimeline_TrimEnd.ToolTip}">
+              <ic:SymbolIcon Symbol="AlignEndHorizontal" FontSize="14" VerticalAlignment="Center" />
+            </Button>
+
+            <!-- 波纹删除 (Delete) -->
+            <Button x:Name="DeleteClipButton"
+                    Classes="lpb-btn-ghost"
+                    Width="28" Height="28" MinHeight="28" Padding="0"
+                    Command="{Binding DeleteSelectedClipCommand}"
+                    IsEnabled="{Binding CanDeleteSelectedClip}"
+                    ToolTip.Tip="{Binding DeleteSelectedClipButtonLabel}">
+              <ic:SymbolIcon Symbol="Delete" FontSize="14" VerticalAlignment="Center" />
+            </Button>
+
+            <Border Classes="lpb-vdivider" Height="14" Margin="4,0" VerticalAlignment="Center" />
+
+            <!-- 设为封面 / 前往封面 紧邻成组 -->
+            <Button x:Name="ContinuousJumpCoverButton"
+                    Classes="lpb-btn-ghost"
+                    Width="28" Height="28" MinHeight="28" Padding="0"
+                    Command="{Binding FrameGridJumpToCoverCommand}"
+                    IsEnabled="{Binding HasEffectiveCoverPhoto}"
+                    ToolTip.Tip="{Binding FrameGridJumpToCoverTooltip}">
+              <ic:SymbolIcon Symbol="StarArrowRightStart" FontSize="14" VerticalAlignment="Center" />
+            </Button>
+
+            <!-- 在播放头插入素材（定格 / 外部图片 / 拼接视频） -->
+            <Button x:Name="InsertClipButton"
+                    Classes="lpb-btn-ghost"
+                    Height="28" MinHeight="28" Padding="6,0"
+                    IsEnabled="{Binding HasTimelineFrames}"
+                    ToolTip.Tip="{loc:Loc EditTimeline_Insert.ToolTip}">
+              <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                <ic:SymbolIcon Symbol="Add" FontSize="14" VerticalAlignment="Center" />
+                <ic:SymbolIcon Symbol="ChevronDown" FontSize="9" Opacity="0.7" VerticalAlignment="Center" />
+              </StackPanel>
+              <Button.Flyout>
+                <MenuFlyout Placement="TopEdgeAlignedLeft">
+                  <MenuItem Header="{loc:Loc EditTimeline_InsertFreeze.Header}"
+                            Command="{Binding InsertFreezeFrameClipAtPlayheadCommand}"
+                            IsEnabled="{Binding HasTimelineFrames}" />
+                  <MenuItem Header="{loc:Loc EditTimeline_InsertImage.Header}"
+                            Command="{Binding InsertExternalImageClipAtPlayheadCommand}"
+                            IsEnabled="{Binding HasTimelineFrames}" />
+                  <MenuItem Header="{loc:Loc EditTimeline_InsertVideo.Header}"
+                            Command="{Binding InsertExternalVideoClipAtPlayheadCommand}"
+                            IsEnabled="{Binding HasTimelineFrames}" />
+                </MenuFlyout>
+              </Button.Flyout>
+            </Button>
+
+            <Border Classes="lpb-vdivider" Height="14" Margin="4,0" VerticalAlignment="Center" />
+
+            <!-- 片段级音画联动 / 解绑 (Ctrl+L) -->
+            <Button x:Name="AudioLinkButton"
+                    Classes="lpb-btn-ghost lpb-tl-tool"
+                    Classes.is-active="{Binding IsAudioLinkActiveHighlight}"
+                    Width="28" Height="28" MinHeight="28" Padding="0"
+                    Command="{Binding LinkOrUnlinkSelectedClipsCommand}"
+                    IsEnabled="{Binding CanToggleLinkOrUnlinkSelectedClips}"
+                    ToolTip.Tip="{Binding AudioLinkButtonTooltip}">
+              <ic:SymbolIcon x:Name="AudioLinkIcon" Symbol="Link" FontSize="14" VerticalAlignment="Center" />
+            </Button>
+
+
+            <!-- 更多操作（外部修帧 / 单帧波纹删 / 还原裁剪） -->
+            <Button x:Name="MoreActionsButton"
+                    Classes="lpb-btn-ghost"
+                    Width="28" Height="28" MinHeight="28" Padding="0"
+                    IsEnabled="{Binding HasEffectiveMotionVideo}"
+                    ToolTip.Tip="{loc:Loc EditTimeline_MoreActions.ToolTip}">
+              <ic:SymbolIcon Symbol="MoreHorizontal" FontSize="14" VerticalAlignment="Center" />
+              <Button.Flyout>
+                <MenuFlyout Placement="TopEdgeAlignedLeft">
+                  <MenuItem Header="{Binding ResetTimelineLabel}"
+                            Command="{Binding ResetAllTimelineClipsCommand}"
+                            IsEnabled="{Binding HasModifiedTimelineClips}" />
+                </MenuFlyout>
+              </Button.Flyout>
+            </Button>
+          </StackPanel>
+
+          <StackPanel x:Name="FrameGridToolsPanel" Orientation="Horizontal" Spacing="2"
+                      VerticalAlignment="Center" IsVisible="{Binding IsFrameGridMode}">
+            <SplitButton x:Name="FrameInsertButton"
+                         Height="28" MinHeight="28" Padding="6,0"
+                         Command="{Binding InsertExternalImageAfterSelectedFrameCommand}"
+                         IsEnabled="{Binding HasTimelineFrames}"
+                         ToolTip.Tip="{loc:Loc EditTimeline_FrameInsertImage.Header}">
+              <ic:SymbolIcon Symbol="Add" FontSize="14" VerticalAlignment="Center" />
+              <SplitButton.Flyout>
+                <MenuFlyout Placement="TopEdgeAlignedLeft">
+                  <MenuItem Header="{Binding OrderedFrameInsertLabel}"
+                            Command="{Binding InsertOrderedImagesAfterSelectedFrameCommand}" />
+                  <MenuItem Header="{Binding AppendFrameInsertLabel}" Command="{Binding AppendImageFramesCommand}" />
+                </MenuFlyout>
+              </SplitButton.Flyout>
+            </SplitButton>
+            <Button x:Name="FrameReplaceButton"
+                    Classes="lpb-btn-ghost"
+                    Width="28" Height="28" MinHeight="28" Padding="0"
+                    Command="{Binding ReplaceSelectedFrameWithImageCommand}"
+                    IsEnabled="{Binding CanReplaceSelectedFrame}"
+                    ToolTip.Tip="{Binding FrameGridReplaceTooltip}">
+              <ic:SymbolIcon Symbol="ImageEdit" FontSize="14" VerticalAlignment="Center" />
+            </Button>
+            <Button x:Name="FrameExternalEditButton"
+                    Classes="lpb-btn-ghost"
+                    Width="28" Height="28" MinHeight="28" Padding="0"
+                    Command="{Binding EditFrameInExternalAppCommand}"
+                    IsEnabled="{Binding CanEditFrameGridExternal}"
+                    ToolTip.Tip="{loc:Loc EditPage_TimelineEditFrameExternal.Text}">
+              <ic:SymbolIcon Symbol="Open" FontSize="14" VerticalAlignment="Center" />
+            </Button>
+            <Button x:Name="FrameDeleteButton"
+                    Classes="lpb-btn-ghost"
+                    Width="28" Height="28" MinHeight="28" Padding="0"
+                    Command="{Binding DeleteSelectedFrameSlicesCommand}"
+                    IsEnabled="{Binding CanDeleteSelectedFrameSlices}"
+                    ToolTip.Tip="{Binding FrameGridDeleteTooltip}">
+              <ic:SymbolIcon Symbol="Delete" FontSize="14" VerticalAlignment="Center" />
+            </Button>
+            <Button x:Name="FrameSetCoverButton"
+                    Classes="lpb-btn-ghost lpb-tl-tool"
+                    Classes.is-cover-current="{Binding IsPlayheadOnEffectiveCover}"
+                    Width="28" Height="28" MinHeight="28" Padding="0"
+                    Command="{Binding MarkSelectedFrameAsCoverCommand}"
+                    IsEnabled="{Binding CanMarkSelectedFrameAsCover}"
+                    ToolTip.Tip="{Binding SetCoverButtonTooltip}">
+              <ic:SymbolIcon x:Name="FrameSetCoverIcon" Symbol="Star" FontSize="14" VerticalAlignment="Center" />
+            </Button>
+            <Button Classes="lpb-btn-ghost" Width="28" Height="28" MinHeight="28" Padding="0"
+                    ToolTip.Tip="{loc:Loc EditTimeline_MoreActions.ToolTip}">
+              <ic:SymbolIcon Symbol="MoreHorizontal" FontSize="14" VerticalAlignment="Center" />
+              <Button.Flyout>
+                <MenuFlyout Placement="TopEdgeAlignedLeft">
+                  <MenuItem Header="{Binding DuplicateFrameLabel}" Command="{Binding DuplicateSelectedFrameCommand}"
+                            IsEnabled="{Binding !HasMultiFrameSliceSelection}" />
+                  <MenuItem Header="{loc:Loc EditTimeline_FrameExport.ToolTip}" Command="{Binding ExportCurrentFrameCommand}"
+                            IsEnabled="{Binding CanExportCurrentFrame}" />
+                  <MenuItem Header="{Binding FrameGridRevertTooltip}" Command="{Binding RevertExternalFrameEditCommand}"
+                            IsEnabled="{Binding CanRevertCurrentFrameReplacement}" />
+                  <MenuItem Header="{Binding FrameGridJumpToCoverTooltip}" Command="{Binding FrameGridJumpToCoverCommand}"
+                            IsEnabled="{Binding HasEffectiveCoverPhoto}" />
+                </MenuFlyout>
+              </Button.Flyout>
+            </Button>
+          </StackPanel>
+
+        </Grid>
+
+        <TextBlock Grid.Column="0" Width="88" VerticalAlignment="Center"
+                   Classes="lpb-tabular" FontSize="12" TextTrimming="CharacterEllipsis"
+                   IsVisible="{Binding HasTimelineFrames}" Text="{Binding TimelineToolbarSelectionText}"
+                   ToolTip.Tip="{Binding TimelineToolbarSelectionText}" />
+
         <StackPanel Grid.Column="2"
                     Orientation="Horizontal"
                     Spacing="4"
@@ -451,9 +273,111 @@
                     VerticalAlignment="Center"
                     IsVisible="{Binding HasTimelineFrames}">
 
-          <StackPanel x:Name="TimelineZoomHost" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+          <StackPanel x:Name="TimelineZoomHost" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
 
-            <!-- 双态紧凑分段切换器：[ 连续 | 逐帧 ]（彻底取代易混淆的“顶格/方格”单按钮） -->
+            <!-- A. 连续模式专属：缩放控件（滑块 + 适合宽度/100% 二合一切换） -->
+            <StackPanel x:Name="ContinuousZoomControlsHost"
+                        Orientation="Horizontal"
+                        Spacing="2"
+                        VerticalAlignment="Center"
+                        IsVisible="{Binding !IsFrameGridMode}">
+              <Border Classes="lpb-vdivider" Height="14" Margin="4,0" VerticalAlignment="Center" />
+
+              <Button x:Name="ZoomOutButton"
+                      Classes="lpb-btn-ghost"
+                      Width="24" Height="26" MinHeight="26" Padding="0"
+                      Click="OnZoomOutClicked"
+                      ToolTip.Tip="{loc:Loc EditTimeline_ZoomOut.ToolTip}">
+                <ic:SymbolIcon Symbol="Subtract" FontSize="12" VerticalAlignment="Center" />
+              </Button>
+
+              <Slider x:Name="ZoomSlider"
+                      Classes="lpb-slider-compact"
+                      Width="72"
+                      Margin="2,0"
+                      Minimum="0.0"
+                      Maximum="1.0"
+                      Value="0.5"
+                      SmallChange="0.04"
+                      LargeChange="0.12"
+                      VerticalAlignment="Center"
+                      ValueChanged="OnZoomSliderValueChanged"
+                      DoubleTapped="OnZoomSliderDoubleTapped" />
+
+              <Button x:Name="ZoomInButton"
+                      Classes="lpb-btn-ghost"
+                      Width="24" Height="26" MinHeight="26" Padding="0"
+                      Click="OnZoomInClicked"
+                      ToolTip.Tip="{loc:Loc EditTimeline_ZoomIn.ToolTip}">
+                <ic:SymbolIcon Symbol="Add" FontSize="12" VerticalAlignment="Center" />
+              </Button>
+
+              <Button x:Name="ZoomFitToggleButton"
+                      Classes="lpb-btn-ghost lpb-tl-tool"
+                      Height="26" MinHeight="26" Padding="6,0"
+                      Margin="2,0,0,0"
+                      Click="OnZoomFitToggleClicked">
+                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                  <ic:SymbolIcon x:Name="ZoomFitToggleIcon" Symbol="ArrowAutofitWidth" FontSize="12" VerticalAlignment="Center" />
+                  <TextBlock x:Name="ZoomPercentText"
+                             Classes="lpb-tabular"
+                             Text="100%"
+                             FontSize="11"
+                             VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+            </StackPanel>
+          </StackPanel>
+
+          <!-- 超窄宽度回退紧凑弹出面板 -->
+          <StackPanel x:Name="CompactZoomHost" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" IsVisible="False">
+            <Button x:Name="CompactZoomButton"
+                    Classes="lpb-btn-ghost"
+                    Width="28" Height="28" MinHeight="28" Padding="0"
+                    ToolTip.Tip="{loc:Loc EditTimeline_ZoomIn.ToolTip}">
+              <ic:SymbolIcon Symbol="ZoomIn" FontSize="13" VerticalAlignment="Center" />
+              <Button.Flyout>
+                <Flyout Placement="TopEdgeAlignedRight">
+                  <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button x:Name="CompactZoomOutButton" Classes="lpb-btn-ghost" Width="26" Height="26" MinHeight="26" Padding="0" Click="OnZoomOutClicked">
+                      <ic:SymbolIcon Symbol="Subtract" FontSize="12" />
+                    </Button>
+                    <Button x:Name="CompactZoomFitToggleButton" Classes="lpb-btn-ghost lpb-tl-tool" Height="26" MinHeight="26" Padding="7,0" Click="OnZoomFitToggleClicked">
+                      <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <ic:SymbolIcon Symbol="ArrowAutofitWidth" FontSize="12" VerticalAlignment="Center" />
+                        <TextBlock x:Name="CompactZoomResetText" Classes="lpb-tabular" Text="100%" FontSize="11" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Button>
+                    <Button x:Name="CompactZoomInButton" Classes="lpb-btn-ghost" Width="26" Height="26" MinHeight="26" Padding="0" Click="OnZoomInClicked">
+                      <ic:SymbolIcon Symbol="Add" FontSize="12" />
+                    </Button>
+                  </StackPanel>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
+          </StackPanel>
+          <Button x:Name="TimelineVolumeButton" Classes="lpb-btn-ghost"
+                  Width="24" Height="26" MinHeight="26" Padding="0" VerticalAlignment="Center"
+                  IsEnabled="{Binding CanAdjustTimelineVolume}"
+                  AutomationProperties.Name="{Binding TimelineVolumeLabel}"
+                  ToolTip.Tip="{Binding TimelineVolumeLabel}">
+            <ic:SymbolIcon Symbol="Speaker2" FontSize="12" VerticalAlignment="Center" />
+            <Button.Flyout>
+              <Flyout Placement="TopEdgeAlignedLeft">
+                <Grid Width="148" RowDefinitions="Auto,Auto" RowSpacing="2">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="{Binding TimelineVolumeLabel}" FontSize="12" />
+                    <TextBlock Grid.Column="1" x:Name="TimelineVolumeText" Text="100%" Classes="lpb-tabular" FontSize="12" />
+                  </Grid>
+                  <Slider Grid.Row="1" x:Name="TimelineVolumeSlider" Classes="lpb-slider-compact"
+                          Minimum="0" Maximum="200" Value="100" SmallChange="1" LargeChange="10"
+                          AutomationProperties.Name="{Binding TimelineVolumeLabel}" />
+                </Grid>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+          <Border Classes="lpb-vdivider" Height="14" VerticalAlignment="Center" />
+            <!-- 双态紧凑分段切换器：[ 连续 | 逐帧 ] -->
             <Border Classes="lpb-segmented" Padding="2" CornerRadius="5" VerticalAlignment="Center">
               <Grid ColumnDefinitions="Auto,Auto" ColumnSpacing="2">
                 <RadioButton x:Name="ModeTimeRadio"
@@ -467,21 +391,10 @@
                              Click="OnModeTimeClicked"
                              ToolTip.Tip="{loc:Loc EditTimeline_ModeTime.ToolTip}">
                   <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                    <Viewbox Width="13" Height="13" VerticalAlignment="Center">
-                      <Canvas Width="16" Height="16">
-                        <Path Data="M 1.6,4.0 L 14.4,4.0 L 14.4,12.2 L 1.6,12.2 Z"
-                              Stroke="{Binding $parent[RadioButton].Foreground}"
-                              StrokeThickness="1.35"
-                              StrokeJoin="Round" />
-                        <Path Data="M 4.8,4.0 L 4.8,6.3 M 8.0,4.0 L 8.0,7.0 M 11.2,4.0 L 11.2,6.3"
-                              Stroke="{Binding $parent[RadioButton].Foreground}"
-                              StrokeThickness="1.3"
-                              StrokeLineCap="Round" />
-                      </Canvas>
-                    </Viewbox>
+                    <ic:SymbolIcon Symbol="FilmstripSplit" FontSize="13" VerticalAlignment="Center" />
                     <TextBlock x:Name="ModeTimeLabel"
                                Text="{loc:Loc EditTimeline_ModeTime.Text}"
-                               FontSize="11"
+                               FontSize="12"
                                VerticalAlignment="Center" />
                   </StackPanel>
                 </RadioButton>
@@ -496,113 +409,16 @@
                              Click="OnModeFramesClicked"
                              ToolTip.Tip="{loc:Loc EditTimeline_ModeFrames.ToolTip}">
                   <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                    <Viewbox Width="13" Height="13" VerticalAlignment="Center">
-                      <Canvas Width="16" Height="16">
-                        <Path Data="M 1.6,3.8 L 14.4,3.8 L 14.4,12.2 L 1.6,12.2 Z M 5.9,3.8 L 5.9,12.2 M 10.1,3.8 L 10.1,12.2"
-                              Stroke="{Binding $parent[RadioButton].Foreground}"
-                              StrokeThickness="1.35"
-                              StrokeJoin="Round" />
-                      </Canvas>
-                    </Viewbox>
+                    <ic:SymbolIcon Symbol="ImageEdit" FontSize="13" VerticalAlignment="Center" />
                     <TextBlock x:Name="ModeFramesLabel"
                                Text="{loc:Loc EditTimeline_ModeFrames.Text}"
-                               FontSize="11"
+                               FontSize="12"
                                VerticalAlignment="Center" />
                   </StackPanel>
                 </RadioButton>
               </Grid>
             </Border>
 
-            <Border Classes="lpb-vdivider" Height="14" Margin="3,0" VerticalAlignment="Center" />
-
-            <!-- 适配全轨 (\) —— 定制 |← →| 视口撑满图标，当前已铺满时自动柔和高亮 -->
-            <Button x:Name="FitToViewportButton"
-                    Classes="lpb-btn-ghost lpb-tl-tool"
-                    Width="28" Height="28" MinHeight="28" Padding="0"
-                    Click="OnFitToViewportClicked"
-                    ToolTip.Tip="{loc:Loc EditTimeline_FitViewport.ToolTip}">
-              <Viewbox Width="14" Height="14" VerticalAlignment="Center">
-                <Canvas Width="16" Height="16">
-                  <Path Data="M 2.0,3.0 L 2.0,13.0 M 14.0,3.0 L 14.0,13.0"
-                        Stroke="{Binding $parent[Button].Foreground}"
-                        StrokeThickness="1.45"
-                        StrokeLineCap="Round" />
-                  <Path Data="M 4.4,8.0 L 11.6,8.0 M 6.4,5.8 L 4.2,8.0 L 6.4,10.2 M 9.6,5.8 L 11.8,8.0 L 9.6,10.2"
-                        Stroke="{Binding $parent[Button].Foreground}"
-                        StrokeThickness="1.4"
-                        StrokeLineCap="Round"
-                        StrokeJoin="Round" />
-                </Canvas>
-              </Viewbox>
-            </Button>
-
-            <!-- 缩小 / 分段对数缩放滑块 / 放大（双击滑块可回 1.0x 标准比例） -->
-            <Button x:Name="ZoomOutButton"
-                    Classes="lpb-btn-ghost"
-                    Width="24" Height="26" MinHeight="26" Padding="0"
-                    Click="OnZoomOutClicked"
-                    ToolTip.Tip="{loc:Loc EditTimeline_ZoomOut.ToolTip}">
-              <ic:SymbolIcon Symbol="Subtract" FontSize="11" VerticalAlignment="Center" />
-            </Button>
-
-            <Slider x:Name="ZoomSlider"
-                    Width="72"
-                    Minimum="0.0"
-                    Maximum="1.0"
-                    Value="0.5"
-                    SmallChange="0.04"
-                    LargeChange="0.12"
-                    VerticalAlignment="Center"
-                    ValueChanged="OnZoomSliderValueChanged"
-                    DoubleTapped="OnZoomSliderDoubleTapped" />
-
-            <Button x:Name="ZoomInButton"
-                    Classes="lpb-btn-ghost"
-                    Width="24" Height="26" MinHeight="26" Padding="0"
-                    Click="OnZoomInClicked"
-                    ToolTip.Tip="{loc:Loc EditTimeline_ZoomIn.ToolTip}">
-              <ic:SymbolIcon Symbol="Add" FontSize="11" VerticalAlignment="Center" />
-            </Button>
-          </StackPanel>
-
-          <!-- 超窄宽度回退紧凑弹出面板 -->
-          <StackPanel x:Name="CompactZoomHost" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" IsVisible="False">
-            <Button x:Name="CompactZoomButton"
-                    Classes="lpb-btn-ghost"
-                    Width="28" Height="28" MinHeight="28" Padding="0"
-                    ToolTip.Tip="{loc:Loc EditTimeline_ZoomIn.ToolTip}">
-              <ic:SymbolIcon Symbol="ZoomIn" FontSize="13" VerticalAlignment="Center" />
-              <Button.Flyout>
-                <Flyout Placement="TopEdgeAlignedRight">
-                  <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                    <Button x:Name="CompactDisplayModeButton"
-                            Classes="lpb-btn-ghost"
-                            Height="26" MinHeight="26" Padding="7,0"
-                            Click="OnToggleDisplayModeClicked"
-                            ToolTip.Tip="{loc:Loc EditTimeline_ToggleDisplayMode.ToolTip}">
-                      <TextBlock x:Name="CompactDisplayModeLabel" Text="{loc:Loc EditTimeline_ModeTime.Text}" FontSize="12" VerticalAlignment="Center" />
-                    </Button>
-                    <Border Classes="lpb-vdivider" Height="14" Margin="2,0" VerticalAlignment="Center" />
-                    <Button Classes="lpb-btn-ghost"
-                            Width="26" Height="26" MinHeight="26" Padding="0"
-                            Click="OnFitToViewportClicked"
-                            ToolTip.Tip="{loc:Loc EditTimeline_FitViewport.ToolTip}">
-                      <ic:SymbolIcon Symbol="ArrowAutofitWidth" FontSize="12" />
-                    </Button>
-                    <Button x:Name="CompactZoomOutButton" Classes="lpb-btn-ghost" Width="26" Height="26" MinHeight="26" Padding="0" Click="OnZoomOutClicked">
-                      <ic:SymbolIcon Symbol="Subtract" FontSize="12" />
-                    </Button>
-                    <Button x:Name="CompactZoomResetButton" Classes="lpb-btn-ghost" Width="48" Height="26" MinHeight="26" Padding="0" Click="OnZoomResetClicked">
-                      <TextBlock x:Name="CompactZoomResetText" Classes="lpb-tabular" Text="100%" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Button>
-                    <Button x:Name="CompactZoomInButton" Classes="lpb-btn-ghost" Width="26" Height="26" MinHeight="26" Padding="0" Click="OnZoomInClicked">
-                      <ic:SymbolIcon Symbol="Add" FontSize="12" />
-                    </Button>
-                  </StackPanel>
-                </Flyout>
-              </Button.Flyout>
-            </Button>
-          </StackPanel>
         </StackPanel>
       </Grid>
 

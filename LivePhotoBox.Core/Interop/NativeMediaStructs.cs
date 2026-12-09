@@ -90,6 +90,13 @@ internal unsafe struct NativeVideoBackendDiagnostics
 }
 
 [StructLayout(LayoutKind.Sequential)]
+internal struct NativeVideoBackendDiagnosticsV2
+{
+    public NativeVideoBackendDiagnostics Base;
+    public ulong SelectedAdapterLuid;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal struct NativeVideoPreservationRequestV1
 {
     public uint StructSize, ApiVersion, Policy, Reserved;
@@ -153,6 +160,7 @@ internal unsafe struct NativePreservationCarrierFacts
 internal struct NativeTimingFacts
 {
     public uint StructSize;
+    public uint PrimaryTimestampPresent;
     public long CoverTimestampUs;
     public long PrimaryTimestampUs;
     public int CoverFrameIndex;

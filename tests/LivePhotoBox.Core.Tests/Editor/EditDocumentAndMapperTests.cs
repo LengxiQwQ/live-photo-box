@@ -507,6 +507,32 @@ public sealed class EditDocumentTests
 public sealed class EditDocumentMapperTests
 {
     [Theory]
+    [InlineData(false, 0L, null)]
+    [InlineData(true, 0L, 0L)]
+    [InlineData(true, 1_500_000L, 1_500_000L)]
+    [InlineData(true, 900_000L, 900_000L)]
+    public void OppoOnlyUsesARecordedOriginalCover(bool present, long originalTime, long? expected)
+    {
+        var facts = new SourceMediaFacts
+        {
+            Protocol = SourceProtocol.OppoLivePhoto,
+            PrimaryImage = new ImageFacts { IsPresent = true, Container = ImageContainer.Jpeg },
+            Timing = new TimingFacts
+            {
+                CoverFrameIndex = 45,
+                CoverTimestampUs = 1_500_000,
+                HasPrimaryTimestamp = present,
+                PrimaryTimestampUs = originalTime
+            }
+        };
+        var document = EditDocumentMapper.FromInspectedFacts("photo.jpg", null, LivePhotoType.SingleFileJpeg,
+            EditPairState.NotApplicable, facts);
+
+        Assert.Equal(expected, document.OriginalKeyPhoto?.TimestampUs);
+        Assert.Equal(1_500_000L, document.CurrentKeyPhoto?.TimestampUs);
+    }
+
+    [Theory]
     [InlineData(SourceProtocol.AppleLivePhoto, LivePhotoProtocolType.Apple)]
     [InlineData(SourceProtocol.GoogleMicroVideoV1, LivePhotoProtocolType.GoogleV1)]
     [InlineData(SourceProtocol.GoogleMotionPhotoV2, LivePhotoProtocolType.GoogleV2)]

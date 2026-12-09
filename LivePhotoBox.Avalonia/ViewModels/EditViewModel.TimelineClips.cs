@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -42,6 +43,8 @@ public sealed partial class EditViewModel
     private long _playheadEffectiveFrameEndUs;
     private bool _hasUserMovedPlayheadSinceOpen;
     private TimelineProjection _cachedProjection = TimelineProjection.Empty;
+    private ImmutableList<TimelineVideoClip>? _projectedVideoClips;
+    private ImmutableList<TimelineAudioClip>? _projectedAudioClips;
     private readonly TimelinePreviewProxyService _previewProxyService = new();
     private bool _previewProxyHooked;
     private bool _isPreviewProxyRendering;
@@ -51,6 +54,256 @@ public sealed partial class EditViewModel
     private ImmutableList<TimelineAudioClip> _defaultAudioClipsCache = ImmutableList<TimelineAudioClip>.Empty;
     private long _defaultClipsDurationUs;
     private bool _defaultClipsHasAudio;
+
+    // 逐帧精修模式（与连续模式彻底解耦：固定正方形帧卡、禁用缩放、支持单帧直接替换与多帧批量删帧）
+    private bool _isFrameGridMode;
+    private readonly HashSet<int> _selectedFrameSliceIndices = new();
+    private int _primarySelectedSliceIndex = -1;
+    private int _anchorSelectedSliceIndex = -1;
+
+    public bool IsFrameGridMode
+    {
+        get => _isFrameGridMode;
+        set
+        {
+            if (!SetProperty(ref _isFrameGridMode, value))
+                return;
+
+            if (value)
+            {
+                ClearClipSelection();
+                if (HasExplicitFrameSelection)
+                    ClearExplicitFrameSelection();
+                EnsurePlayheadSliceSelected();
+            }
+            else
+            {
+                _selectedFrameSliceIndices.Clear();
+                _primarySelectedSliceIndex = -1;
+                _anchorSelectedSliceIndex = -1;
+                var atPlayhead = CurrentTimelineProjection.VideoClips.FirstOrDefault(clip =>
+                    clip.TimelineStartUs <= _playheadEffectiveUs && _playheadEffectiveUs < clip.TimelineEndUs);
+                if (atPlayhead.Clip is not null)
+                    SelectVideoClip(atPlayhead.Clip.ClipId);
+            }
+
+            NotifyClipBindingsChanged();
+            NotifyTimelineVisualChanged();
+        }
+    }
+
+    public IReadOnlySet<int> SelectedFrameSliceIndices => _selectedFrameSliceIndices;
+    public int PrimarySelectedSliceIndex => _primarySelectedSliceIndex;
+    public bool HasMultiFrameSliceSelection => IsFrameGridMode && _selectedFrameSliceIndices.Count > 1;
+
+    public event Action? RequestScrollToPlayhead;
+
+    private IReadOnlyList<(long TimelineStartUs, long TimelineEndUs, int SourceFrameIndex, int ClipIndex)> GetCurrentEffectiveSlices()
+    {
+        return CurrentTimelineProjection.ComputeEffectiveFrameSlices(
+            GetCachedTimelineFrameStartUs(), TotalDurationUs, EffectiveTimelineFps);
+    }
+
+    private void EnsurePlayheadSliceSelected()
+    {
+        var slices = GetCurrentEffectiveSlices();
+        if (slices.Count == 0)
+        {
+            _selectedFrameSliceIndices.Clear();
+            _primarySelectedSliceIndex = -1;
+            _anchorSelectedSliceIndex = -1;
+            return;
+        }
+
+        int cur = FindCurrentEffectiveSliceIndex(slices);
+        if (cur < 0 || cur >= slices.Count) cur = 0;
+        _selectedFrameSliceIndices.Clear();
+        _selectedFrameSliceIndices.Add(cur);
+        _primarySelectedSliceIndex = cur;
+        _anchorSelectedSliceIndex = cur;
+    }
+
+    public void SelectFrameSlice(int sliceIndex, bool additive = false, bool range = false)
+    {
+        var slices = GetCurrentEffectiveSlices();
+        if (slices.Count == 0)
+            return;
+
+        int target = Math.Clamp(sliceIndex, 0, slices.Count - 1);
+        int previewIdx = target;
+
+        if (range)
+        {
+            int anchor = _anchorSelectedSliceIndex >= 0 && _anchorSelectedSliceIndex < slices.Count
+                ? _anchorSelectedSliceIndex
+                : (_primarySelectedSliceIndex >= 0 && _primarySelectedSliceIndex < slices.Count
+                    ? _primarySelectedSliceIndex
+                    : Math.Max(0, FindCurrentEffectiveSliceIndex(slices)));
+            int lo = Math.Min(anchor, target);
+            int hi = Math.Max(anchor, target);
+            _selectedFrameSliceIndices.Clear();
+            for (int i = lo; i <= hi; i++)
+                _selectedFrameSliceIndices.Add(i);
+            _anchorSelectedSliceIndex = anchor;
+            _primarySelectedSliceIndex = target;
+        }
+        else if (additive)
+        {
+            if (!_selectedFrameSliceIndices.Remove(target))
+            {
+                _selectedFrameSliceIndices.Add(target);
+                _primarySelectedSliceIndex = target;
+                _anchorSelectedSliceIndex = target;
+            }
+            else if (_selectedFrameSliceIndices.Count > 0)
+            {
+                if (_primarySelectedSliceIndex == target)
+                    _primarySelectedSliceIndex = _selectedFrameSliceIndices.Max();
+                previewIdx = Math.Clamp(_primarySelectedSliceIndex, 0, slices.Count - 1);
+            }
+            else
+            {
+                _selectedFrameSliceIndices.Add(target);
+                _primarySelectedSliceIndex = target;
+                _anchorSelectedSliceIndex = target;
+            }
+        }
+        else
+        {
+            _selectedFrameSliceIndices.Clear();
+            _selectedFrameSliceIndices.Add(target);
+            _primarySelectedSliceIndex = target;
+            _anchorSelectedSliceIndex = target;
+        }
+
+        StopPlaybackRequested?.Invoke();
+        MarkPlayheadMovedByUser();
+        SeekEffectiveTimelineUs(slices[previewIdx].TimelineStartUs, emitPreview: true, snapToFrameBoundary: true);
+    }
+
+    public void ClearFrameSliceSelection()
+    {
+        if (!IsFrameGridMode)
+            return;
+        EnsurePlayheadSliceSelected();
+        NotifyClipBindingsChanged();
+        NotifyTimelineVisualChanged();
+    }
+
+    public void SelectAllFrameSlices()
+    {
+        var slices = GetCurrentEffectiveSlices();
+        if (slices.Count == 0)
+            return;
+        _selectedFrameSliceIndices.Clear();
+        for (int i = 0; i < slices.Count; i++)
+            _selectedFrameSliceIndices.Add(i);
+        _anchorSelectedSliceIndex = 0;
+        _primarySelectedSliceIndex = slices.Count - 1;
+        NotifyClipBindingsChanged();
+        NotifyTimelineVisualChanged();
+    }
+
+    public void StepOrExtendFrameGridSlice(int delta, bool extendRange)
+    {
+        var slices = GetCurrentEffectiveSlices();
+        if (slices.Count == 0 || delta == 0)
+            return;
+
+        if (extendRange)
+        {
+            int cur = _primarySelectedSliceIndex >= 0 && _primarySelectedSliceIndex < slices.Count
+                ? _primarySelectedSliceIndex
+                : Math.Max(0, FindCurrentEffectiveSliceIndex(slices));
+            int next = Math.Clamp(cur + delta, 0, slices.Count - 1);
+            SelectFrameSlice(next, additive: false, range: true);
+            RequestScrollToPlayhead?.Invoke();
+            return;
+        }
+
+        int curSingle = _primarySelectedSliceIndex >= 0 && _primarySelectedSliceIndex < slices.Count
+            ? _primarySelectedSliceIndex
+            : Math.Max(0, FindCurrentEffectiveSliceIndex(slices));
+        int nextSingle = Math.Clamp(curSingle + delta, 0, slices.Count - 1);
+        SelectFrameSlice(nextSingle, additive: false, range: false);
+        RequestScrollToPlayhead?.Invoke();
+    }
+
+    public bool IsCurrentFrameReplacedOrEdited
+    {
+        get
+        {
+            var slices = GetCurrentEffectiveSlices();
+            if (slices.Count == 0)
+                return IsSelectedFrameExternallyEdited;
+
+            int cur = _primarySelectedSliceIndex >= 0 && _primarySelectedSliceIndex < slices.Count
+                ? _primarySelectedSliceIndex
+                : FindCurrentEffectiveSliceIndex(slices);
+            if (cur >= 0 && cur < slices.Count)
+            {
+                var slice = slices[cur];
+                if (CurrentTimelineProjection.VideoClips[slice.ClipIndex].Clip.FrameImagePath is not null)
+                    return true;
+                int srcIdx = slice.SourceFrameIndex;
+                if (srcIdx >= 0 && CurrentDraft.ExternallyEditedFrames.ContainsKey(srcIdx))
+                    return true;
+            }
+            return IsSelectedFrameExternallyEdited;
+        }
+    }
+
+    public bool CanReplaceSelectedFrame =>
+        HasDocument && HasEffectiveMotionVideo && !IsExportInProgress &&
+        TimelineFrames.Count > 0 && GetCurrentEffectiveSlices().Count > 0;
+
+    public bool CanEditFrameGridExternal =>
+        CanReplaceSelectedFrame && !IsSingleFrameExternalLaunching &&
+        _primarySelectedSliceIndex >= 0 && !HasMultiFrameSliceSelection;
+
+    public bool CanRevertCurrentFrameReplacement =>
+        HasDocument && !IsExportInProgress && IsCurrentFrameReplacedOrEdited;
+
+    public bool CanDeleteSelectedFrameSlices
+    {
+        get
+        {
+            if (!HasDocument || !HasEffectiveMotionVideo || IsExportInProgress || TimelineFrames.Count == 0)
+                return false;
+            int total = GetCurrentEffectiveSlices().Count;
+            if (total <= 1)
+                return false;
+            int delCount = _selectedFrameSliceIndices.Count > 0 ? _selectedFrameSliceIndices.Count : 1;
+            return total - delCount >= 1;
+        }
+    }
+
+    public string FrameGridDeleteTooltip
+    {
+        get
+        {
+            bool isZh = AvaloniaLocalizationService.Instance.IsChineseUi;
+            int count = _selectedFrameSliceIndices.Count;
+            if (IsFrameGridMode && count > 1)
+                return isZh ? $"波纹删除所选 {count} 帧 (Delete)" : $"Ripple Delete {count} Selected Frames (Delete)";
+            return isZh ? "波纹删除当前帧 (Delete)" : "Ripple Delete Current Frame (Delete)";
+        }
+    }
+
+    public string FrameGridReplaceTooltip =>
+        AvaloniaLocalizationService.Instance.IsChineseUi
+            ? "选择本地图片直接替换当前帧画面（可拖入图片到帧卡）"
+            : "Replace current frame with an image file (or drop an image onto a card)";
+
+    public string FrameGridRevertTooltip =>
+        AvaloniaLocalizationService.Instance.IsChineseUi
+            ? "还原当前帧的画面替换 / 外部修改"
+            : "Revert current frame replacement / external edit";
+
+    public string FrameGridJumpToCoverTooltip =>
+        AvaloniaLocalizationService.Instance.IsChineseUi
+            ? "定位到当前实况封面帧"
+            : "Jump to Live Photo cover frame";
 
     // 拖拽片段边缘时的延迟波纹实时预览态（拖拽中保持原位留空不波纹，松手后一次性提交并波纹替补）
     private ImmutableList<TimelineVideoClip>? _liveTrimPreviewVideos;
@@ -63,7 +316,9 @@ public sealed partial class EditViewModel
     public Guid? SelectedAudioClipId => _selectedAudioClipId;
     public IReadOnlySet<Guid> SelectedVideoClipIds => _selectedVideoClipIds;
     public IReadOnlySet<Guid> SelectedAudioClipIds => _selectedAudioClipIds;
-    public bool IsVideoClipSelected(Guid clipId) => _selectedVideoClipIds.Contains(clipId);
+    public bool IsVideoClipSelected(Guid clipId) => _selectedVideoClipIds.Contains(clipId) ||
+        TimelineProjection.GetLogicalClipMembers(EffectiveVideoClips, clipId)
+            .Any(clip => _selectedVideoClipIds.Contains(clip.ClipId));
     public bool IsAudioClipSelected(Guid clipId) => _selectedAudioClipIds.Contains(clipId);
     public bool HasSelectedVideoClip => _selectedVideoClipIds.Count > 0;
     public bool HasSelectedAudioClip => _selectedAudioClipIds.Count > 0;
@@ -71,6 +326,11 @@ public sealed partial class EditViewModel
     public LiveEdgeTrimState? LiveEdgeTrimVisual => _liveEdgeTrimState;
 
     public bool IsAudioLinked => CurrentDraft.IsAudioLinked;
+
+    public bool ShowClipTrimInspector => !IsFrameGridMode && HasEffectiveMotionVideo;
+    public bool CanResetTrimRange => CurrentDraft.TrimStartUs.HasValue || CurrentDraft.TrimEndUs.HasValue;
+    public string ResetTimelineLabel => AvaloniaLocalizationService.Instance.IsChineseUi
+        ? "重置时间轴上的全部编辑…" : "Reset all timeline edits…";
 
     public long PlayheadEffectiveUs => _playheadEffectiveUs;
     public long PlayheadEffectiveFrameEndUs => _playheadEffectiveFrameEndUs;
@@ -87,15 +347,19 @@ public sealed partial class EditViewModel
             if (_selectedAudioClipId.HasValue)
             {
                 var a = audios.FirstOrDefault(x => x.ClipId == _selectedAudioClipId.Value);
-                if (a != null && a.LinkedVideoClipId.HasValue &&
-                    (!_selectedVideoClipId.HasValue || a.LinkedVideoClipId == _selectedVideoClipId))
+                if (a is { IsSilenceSpacer: false, LinkedVideoClipId: Guid owner } &&
+                    (!_selectedVideoClipId.HasValue || TimelineProjection.GetLogicalClipMembers(EffectiveVideoClips,
+                        _selectedVideoClipId.Value).Any(clip => clip.ClipId == owner)))
                 {
                     return (a.LinkedVideoClipId, a.ClipId, true);
                 }
             }
             if (_selectedVideoClipId.HasValue)
             {
-                var linkedA = audios.FirstOrDefault(x => x.LinkedVideoClipId == _selectedVideoClipId.Value);
+                var groupIds = TimelineProjection.GetLogicalClipMembers(EffectiveVideoClips, _selectedVideoClipId.Value)
+                    .Select(clip => clip.ClipId).ToHashSet();
+                var linkedA = audios.FirstOrDefault(x => !x.IsSilenceSpacer &&
+                    x.LinkedVideoClipId is Guid id && groupIds.Contains(id));
                 if (linkedA != null && (!_selectedAudioClipId.HasValue || linkedA.ClipId == _selectedAudioClipId.Value))
                     return (_selectedVideoClipId, linkedA.ClipId, true);
             }
@@ -119,7 +383,9 @@ public sealed partial class EditViewModel
 
         if (hitV.HasValue)
         {
-            var linkedA = audios.FirstOrDefault(x => x.LinkedVideoClipId == hitV.Value.Clip.ClipId);
+            var groupIds = TimelineProjection.GetLogicalClipMembers(EffectiveVideoClips, hitV.Value.Clip.ClipId)
+                .Select(clip => clip.ClipId).ToHashSet();
+            var linkedA = audios.FirstOrDefault(x => !x.IsSilenceSpacer && x.LinkedVideoClipId is Guid id && groupIds.Contains(id));
             if (linkedA != null)
                 return (hitV.Value.Clip.ClipId, linkedA.ClipId, true);
         }
@@ -132,12 +398,16 @@ public sealed partial class EditViewModel
 
     public bool CanLinkSelectedClips =>
         HasDocument && HasEffectiveMotionVideo && !IsExportInProgress &&
-        _selectedVideoClipIds.Count == 1 && _selectedAudioClipIds.Count == 1 && !IsSelectedPairLinked;
+        _selectedVideoClipIds.Count == 1 && _selectedAudioClipIds.Count > 0 &&
+        EffectiveAudioClips.Where(clip => _selectedAudioClipIds.Contains(clip.ClipId))
+            .All(clip => !clip.IsSilenceSpacer && !clip.LinkedVideoClipId.HasValue) && !IsSelectedPairLinked;
 
     public bool CanUnlinkSelectedClips =>
-        HasDocument && HasEffectiveMotionVideo && !IsExportInProgress && IsSelectedPairLinked;
+        HasDocument && HasEffectiveMotionVideo && !IsExportInProgress &&
+        (IsSelectedPairLinked || (_selectedVideoClipIds.Count > 1 && EffectiveAudioClips.Any(clip =>
+            !clip.IsSilenceSpacer && clip.LinkedVideoClipId is Guid owner && IsVideoClipSelected(owner))));
 
-    public bool CanToggleLinkOrUnlinkSelectedClips => CanLinkSelectedClips || CanUnlinkSelectedClips;
+    public bool CanToggleLinkOrUnlinkSelectedClips => !IsFrameGridMode && (CanLinkSelectedClips || CanUnlinkSelectedClips);
 
     public string LinkUnlinkButtonLabel
     {
@@ -230,7 +500,7 @@ public sealed partial class EditViewModel
     public bool HasModifiedTimelineClips => CurrentDraft.HasModifiedTimelineClips(CurrentDocument);
 
     public bool CanSplitAtPlayhead =>
-        HasDocument && HasEffectiveMotionVideo && !IsExportInProgress &&
+        !IsFrameGridMode && HasDocument && HasEffectiveMotionVideo && !IsExportInProgress &&
         TimelineProjection.CanSplitAt(
             EffectiveVideoClips,
             EffectiveAudioClips,
@@ -239,7 +509,7 @@ public sealed partial class EditViewModel
             _selectedAudioClipId);
 
     public bool CanTrimClipStartToPlayhead =>
-        HasDocument && HasEffectiveMotionVideo && !IsExportInProgress &&
+        !IsFrameGridMode && HasDocument && HasEffectiveMotionVideo && !IsExportInProgress &&
         TimelineProjection.CanTrimClipToPlayhead(
             EffectiveVideoClips,
             EffectiveAudioClips,
@@ -249,7 +519,7 @@ public sealed partial class EditViewModel
             _selectedAudioClipId);
 
     public bool CanTrimClipEndToPlayhead =>
-        HasDocument && HasEffectiveMotionVideo && !IsExportInProgress &&
+        !IsFrameGridMode && HasDocument && HasEffectiveMotionVideo && !IsExportInProgress &&
         TimelineProjection.CanTrimClipToPlayhead(
             EffectiveVideoClips,
             EffectiveAudioClips,
@@ -266,7 +536,9 @@ public sealed partial class EditViewModel
                 return false;
             if (_selectedVideoClipIds.Count > 0)
             {
-                int removeCount = EffectiveVideoClips.Count(c => _selectedVideoClipIds.Contains(c.ClipId));
+                var selected = _selectedVideoClipIds.SelectMany(id => TimelineProjection.GetLogicalClipMembers(EffectiveVideoClips, id))
+                    .Select(clip => clip.ClipId).ToHashSet();
+                int removeCount = selected.Count;
                 return removeCount > 0 && EffectiveVideoClips.Count - removeCount >= 1;
             }
             if (_selectedAudioClipIds.Count > 0)
@@ -281,7 +553,7 @@ public sealed partial class EditViewModel
                     return EffectiveVideoClips.Count(v => !linkedV.Contains(v.ClipId)) >= 1;
                 return true;
             }
-            return EffectiveVideoClips.Count > 1;
+            return EffectiveVideoClips.Select(clip => clip.LogicalClipId).Distinct().Skip(1).Any();
         }
     }
 
@@ -298,6 +570,61 @@ public sealed partial class EditViewModel
 
     public bool IsTargetAudioClipMuted => ResolveTargetAudioClip()?.IsMuted == true;
 
+    public bool HasEditableTimelineAudio =>
+        CanEditExportAudio && !IsExportInProgress && EffectiveAudioClips.Any(clip => !clip.IsSilenceSpacer);
+
+    public bool CanAdjustTimelineVolume => HasEditableTimelineAudio &&
+        (IsFrameGridMode || DraftRemoveAudio || _selectedAudioClipIds.Count == 0 || TimelineVolumeClipId.HasValue);
+
+    public Guid? TimelineVolumeClipId => !IsFrameGridMode && !DraftRemoveAudio && _selectedAudioClipIds.Count == 1 &&
+        ResolveTargetAudioClip() is { IsSilenceSpacer: false } target ? target.ClipId : null;
+
+    public int TimelineVolumePercent => TimelineVolumeClipId.HasValue
+        ? ResolveTargetAudioClip() is { IsMuted: false } clip ? clip.VolumePercent : 0
+        : DraftRemoveAudio ? 0 : DraftVolumePercent;
+
+    public string TimelineVolumeLabel => AvaloniaLocalizationService.Instance.IsChineseUi
+        ? (TimelineVolumeClipId.HasValue ? "片段音量" : "整段音量")
+        : (TimelineVolumeClipId.HasValue ? "Clip volume" : "Overall volume");
+
+    public void CommitTimelineVolume(int percent, Guid? audioClipId)
+    {
+        if (!audioClipId.HasValue)
+        {
+            CommitExportVolumePercent(percent, restoreAudio: percent > 0);
+            return;
+        }
+
+        var audioClips = EffectiveAudioClips;
+        var chosen = audioClips.FirstOrDefault(clip => clip.ClipId == audioClipId.Value);
+        var next = audioClips;
+        if (chosen?.LinkedVideoClipId is Guid owner)
+        {
+            var owners = TimelineProjection.GetLogicalClipMembers(EffectiveVideoClips, owner)
+                .Select(clip => clip.ClipId).ToHashSet();
+            foreach (var clip in audioClips)
+            {
+                if (clip.LinkedVideoClipId is Guid id && owners.Contains(id))
+                    next = TimelineProjection.SetAudioClipVolume(next, clip.ClipId, percent);
+            }
+        }
+        else
+            next = TimelineProjection.SetAudioClipVolume(next, audioClipId.Value, percent);
+        if (!ReferenceEquals(audioClips, next))
+        {
+            StopPlaybackRequested?.Invoke();
+            _historyStack.Commit(CurrentDraft.WithTimelineClips(EffectiveVideoClips, next));
+        }
+    }
+
+    private void NotifyTimelineAudioControls()
+    {
+        OnPropertyChanged(nameof(HasEditableTimelineAudio));
+        OnPropertyChanged(nameof(CanAdjustTimelineVolume));
+        OnPropertyChanged(nameof(TimelineVolumeLabel));
+        OnPropertyChanged(nameof(TimelineVolumePercent));
+    }
+
     public string DeleteSelectedClipButtonLabel
     {
         get
@@ -305,7 +632,7 @@ public sealed partial class EditViewModel
             bool isZh = AvaloniaLocalizationService.Instance.IsChineseUi;
             if (_selectedAudioClipId.HasValue && !_selectedVideoClipId.HasValue)
                 return isZh ? "删除选中音频段 (Delete)" : "Delete Selected Audio Clip (Delete)";
-            if (EffectiveVideoClips.Count <= 1)
+            if (!EffectiveVideoClips.Select(clip => clip.LogicalClipId).Distinct().Skip(1).Any())
                 return isZh ? "请先分割后再删除片段" : "Split first before deleting a clip";
             return isZh ? "波纹删除选中片段 (Delete)" : "Ripple Delete Clip (Delete)";
         }
@@ -449,7 +776,9 @@ public sealed partial class EditViewModel
 
     public bool HasTimelineSelectionPill =>
         HasEffectiveMotionVideo && TimelineFrames.Count > 0 &&
-        (HasAnySelectedClip || HasAnyExplicitTimelineSelection);
+        (IsFrameGridMode
+            ? _selectedFrameSliceIndices.Count > 1
+            : (HasAnySelectedClip || HasAnyExplicitTimelineSelection));
 
     public string TimelineSelectionPillPrefixText
     {
@@ -459,6 +788,9 @@ public sealed partial class EditViewModel
                 return string.Empty;
 
             bool isZh = AvaloniaLocalizationService.Instance.IsChineseUi;
+            if (IsFrameGridMode && _selectedFrameSliceIndices.Count > 1)
+                return isZh ? "已选" : "Selected";
+
             var proj = GetTelemetryTimelineProjection();
 
             if (_selectedVideoClipIds.Count > 1)
@@ -521,6 +853,23 @@ public sealed partial class EditViewModel
             var proj = GetTelemetryTimelineProjection();
             var slices = proj.ComputeEffectiveFrameSlices(
                 GetCachedTimelineFrameStartUs(), TotalDurationUs, EffectiveTimelineFps);
+
+            if (IsFrameGridMode && _selectedFrameSliceIndices.Count > 1)
+            {
+                long sumUs = 0L;
+                int validCount = 0;
+                foreach (int idx in _selectedFrameSliceIndices)
+                {
+                    if (idx >= 0 && idx < slices.Count)
+                    {
+                        sumUs += Math.Max(0L, slices[idx].TimelineEndUs - slices[idx].TimelineStartUs);
+                        validCount++;
+                    }
+                }
+                return isZh
+                    ? $"{validCount}帧 · {sumUs / 1_000_000.0:F2}s"
+                    : $"{validCount}f · {sumUs / 1_000_000.0:F2}s";
+            }
 
             if (_selectedVideoClipIds.Count > 1)
             {
@@ -593,6 +942,11 @@ public sealed partial class EditViewModel
 
     public void ClearAllTimelineSelections()
     {
+        if (IsFrameGridMode)
+        {
+            ClearFrameSliceSelection();
+            return;
+        }
         if (HasAnySelectedClip)
             ClearClipSelection();
         if (HasAnyExplicitTimelineSelection)
@@ -605,6 +959,9 @@ public sealed partial class EditViewModel
         OnPropertyChanged(nameof(CanMarkSelectedFrameAsCover));
         OnPropertyChanged(nameof(SetCoverButtonLabel));
         OnPropertyChanged(nameof(SetCoverButtonTooltip));
+        OnPropertyChanged(nameof(TimelineToolbarSelectionText));
+        OnPropertyChanged(nameof(ShowClipTrimInspector));
+        OnPropertyChanged(nameof(CanResetTrimRange));
         OnPropertyChanged(nameof(TimelineFrameReadoutLabelText));
         OnPropertyChanged(nameof(TimelineFrameReadoutCurrentText));
         OnPropertyChanged(nameof(TimelineFrameReadoutTotalText));
@@ -614,6 +971,17 @@ public sealed partial class EditViewModel
         OnPropertyChanged(nameof(TimelineSelectionPillPrefixText));
         OnPropertyChanged(nameof(TimelineSelectionPillMetricsText));
         OnPropertyChanged(nameof(TimelineClipSummaryText));
+        OnPropertyChanged(nameof(IsFrameGridMode));
+        OnPropertyChanged(nameof(HasMultiFrameSliceSelection));
+        OnPropertyChanged(nameof(CanSwapSelectedFrames));
+        OnPropertyChanged(nameof(IsCurrentFrameReplacedOrEdited));
+        OnPropertyChanged(nameof(CanReplaceSelectedFrame));
+        OnPropertyChanged(nameof(CanEditFrameGridExternal));
+        OnPropertyChanged(nameof(CanRevertCurrentFrameReplacement));
+        OnPropertyChanged(nameof(CanDeleteSelectedFrameSlices));
+        OnPropertyChanged(nameof(FrameGridDeleteTooltip));
+        OnPropertyChanged(nameof(FrameGridReplaceTooltip));
+        OnPropertyChanged(nameof(FrameGridRevertTooltip));
     }
 
     private void EnsureDefaultClipsCache()
@@ -645,7 +1013,12 @@ public sealed partial class EditViewModel
     {
         var v = EffectiveVideoClips;
         var a = EffectiveAudioClips;
+        if (ReferenceEquals(v, _projectedVideoClips) && ReferenceEquals(a, _projectedAudioClips))
+            return;
+
         _cachedProjection = TimelineProjection.Build(v, a);
+        _projectedVideoClips = v;
+        _projectedAudioClips = a;
     }
 
     public event Action<string>? CompositeProxyReady;
@@ -703,6 +1076,10 @@ public sealed partial class EditViewModel
             return;
         }
 
+        var members = TimelineProjection.GetLogicalClipMembers(EffectiveVideoClips, clipId.Value);
+        if (members.Count == 0) return;
+        var owners = members.Select(clip => clip.ClipId).ToHashSet();
+        clipId = members[0].ClipId;
         var proj = CurrentTimelineProjection;
         var audios = EffectiveAudioClips;
 
@@ -724,12 +1101,15 @@ public sealed partial class EditViewModel
                 for (int i = lo; i <= hi; i++)
                 {
                     var vid = proj.VideoClips[i].Clip.ClipId;
-                    _selectedVideoClipIds.Add(vid);
-                    var linkedA = audios.FirstOrDefault(a => a.LinkedVideoClipId == vid);
+                    var group = TimelineProjection.GetLogicalClipMembers(EffectiveVideoClips, vid);
+                    if (!_selectedVideoClipIds.Add(group[0].ClipId)) continue;
+                    var groupIds = group.Select(clip => clip.ClipId).ToHashSet();
+                    var linkedA = audios.FirstOrDefault(a => !a.IsSilenceSpacer &&
+                        a.LinkedVideoClipId is Guid id && groupIds.Contains(id));
                     if (linkedA != null) _selectedAudioClipIds.Add(linkedA.ClipId);
                 }
                 _selectedVideoClipId = clipId.Value;
-                _selectedAudioClipId = audios.FirstOrDefault(a => a.LinkedVideoClipId == clipId.Value)?.ClipId
+                _selectedAudioClipId = audios.FirstOrDefault(a => a.LinkedVideoClipId is Guid id && owners.Contains(id) && !a.IsSilenceSpacer)?.ClipId
                     ?? (_selectedAudioClipIds.Count > 0 ? _selectedAudioClipIds.First() : null);
             }
         }
@@ -738,7 +1118,7 @@ public sealed partial class EditViewModel
             if (_selectedVideoClipIds.Contains(clipId.Value))
             {
                 _selectedVideoClipIds.Remove(clipId.Value);
-                var linkedA = audios.FirstOrDefault(a => a.LinkedVideoClipId == clipId.Value);
+                var linkedA = audios.FirstOrDefault(a => a.LinkedVideoClipId is Guid id && owners.Contains(id) && !a.IsSilenceSpacer);
                 if (linkedA != null) _selectedAudioClipIds.Remove(linkedA.ClipId);
                 _selectedVideoClipId = _selectedVideoClipIds.Count > 0 ? _selectedVideoClipIds.First() : null;
                 _selectedAudioClipId = _selectedAudioClipIds.Count > 0 ? _selectedAudioClipIds.First() : null;
@@ -746,7 +1126,7 @@ public sealed partial class EditViewModel
             else
             {
                 _selectedVideoClipIds.Add(clipId.Value);
-                var linkedA = audios.FirstOrDefault(a => a.LinkedVideoClipId == clipId.Value);
+                var linkedA = audios.FirstOrDefault(a => a.LinkedVideoClipId is Guid id && owners.Contains(id) && !a.IsSilenceSpacer);
                 if (linkedA != null) _selectedAudioClipIds.Add(linkedA.ClipId);
                 _selectedVideoClipId = clipId.Value;
                 _videoSelectionAnchorClipId = clipId.Value;
@@ -760,7 +1140,7 @@ public sealed partial class EditViewModel
             _selectedVideoClipIds.Add(clipId.Value);
             _selectedVideoClipId = clipId.Value;
             _videoSelectionAnchorClipId = clipId.Value;
-            var linkedA = audios.FirstOrDefault(a => a.LinkedVideoClipId == clipId.Value);
+            var linkedA = audios.FirstOrDefault(a => a.LinkedVideoClipId is Guid id && owners.Contains(id) && !a.IsSilenceSpacer);
             if (linkedA != null)
             {
                 _selectedAudioClipIds.Add(linkedA.ClipId);
@@ -809,10 +1189,10 @@ public sealed partial class EditViewModel
                     var ac = proj.AudioClips[i].Clip;
                     _selectedAudioClipIds.Add(ac.ClipId);
                     if (ac.LinkedVideoClipId.HasValue)
-                        _selectedVideoClipIds.Add(ac.LinkedVideoClipId.Value);
+                        _selectedVideoClipIds.Add(GetGroupAnchor(ac.LinkedVideoClipId.Value));
                 }
                 _selectedAudioClipId = audioClipId.Value;
-                _selectedVideoClipId = clicked.Value.Clip.LinkedVideoClipId
+                _selectedVideoClipId = (clicked.Value.Clip.LinkedVideoClipId is Guid owner ? (Guid?)GetGroupAnchor(owner) : null)
                     ?? (_selectedVideoClipIds.Count > 0 ? _selectedVideoClipIds.First() : null);
             }
         }
@@ -823,7 +1203,7 @@ public sealed partial class EditViewModel
             {
                 _selectedAudioClipIds.Remove(audioClipId.Value);
                 if (clickedA?.LinkedVideoClipId is Guid lv)
-                    _selectedVideoClipIds.Remove(lv);
+                    _selectedVideoClipIds.Remove(GetGroupAnchor(lv));
                 _selectedAudioClipId = _selectedAudioClipIds.Count > 0 ? _selectedAudioClipIds.First() : null;
                 _selectedVideoClipId = _selectedVideoClipIds.Count > 0 ? _selectedVideoClipIds.First() : null;
             }
@@ -832,8 +1212,8 @@ public sealed partial class EditViewModel
                 _selectedAudioClipIds.Add(audioClipId.Value);
                 if (clickedA?.LinkedVideoClipId is Guid lv)
                 {
-                    _selectedVideoClipIds.Add(lv);
-                    _selectedVideoClipId = lv;
+                    _selectedVideoClipId = GetGroupAnchor(lv);
+                    _selectedVideoClipIds.Add(_selectedVideoClipId.Value);
                 }
                 _selectedAudioClipId = audioClipId.Value;
                 _audioSelectionAnchorClipId = audioClipId.Value;
@@ -849,8 +1229,8 @@ public sealed partial class EditViewModel
             var a = audios.FirstOrDefault(x => x.ClipId == audioClipId.Value);
             if (a?.LinkedVideoClipId is Guid lv)
             {
-                _selectedVideoClipIds.Add(lv);
-                _selectedVideoClipId = lv;
+                _selectedVideoClipId = GetGroupAnchor(lv);
+                _selectedVideoClipIds.Add(_selectedVideoClipId.Value);
             }
             else
             {
@@ -877,6 +1257,9 @@ public sealed partial class EditViewModel
         _audioSelectionAnchorClipId = null;
         NotifyClipBindingsChanged();
     }
+
+    private Guid GetGroupAnchor(Guid clipId) => TimelineProjection.GetLogicalClipMembers(EffectiveVideoClips, clipId)
+        .FirstOrDefault()?.ClipId ?? clipId;
 
     /// <summary>
     /// 在有效波纹时间轴上定位播放头（默认按 PR 风格严格吸附到离散帧左边界），带同帧去重避免高频拖拽卡顿。
@@ -920,13 +1303,12 @@ public sealed partial class EditViewModel
         var mapped = proj.MapTimelineToSource(_playheadEffectiveUs, pts, TotalDurationUs);
         if (mapped.HasValue)
         {
-            if (mapped.Value.Clip.Kind == TimelineClipKind.ExternalImage &&
-                !string.IsNullOrWhiteSpace(mapped.Value.Clip.AssetPath) &&
-                File.Exists(mapped.Value.Clip.AssetPath))
+            if (mapped.Value.Clip.DisplayImagePath is { Length: > 0 } imagePath)
             {
+                _playheadFrameIndex = mapped.Value.SourceFrameIndex;
                 _playheadTimestampUs = mapped.Value.SourceUs;
                 if (emitPreview)
-                    RequestCanvasPreview(new CanvasPreviewRequest(CanvasPreviewKind.StaticImagePath, mapped.Value.Clip.AssetPath, ResetTransform: false));
+                    RequestCanvasPreview(new CanvasPreviewRequest(CanvasPreviewKind.StaticImagePath, imagePath, ResetTransform: false));
             }
             else if (mapped.Value.Clip.Kind == TimelineClipKind.ExternalVideo &&
                      !string.IsNullOrWhiteSpace(mapped.Value.Clip.AssetPath) &&
@@ -957,6 +1339,9 @@ public sealed partial class EditViewModel
                 SelectedTimelineFrame = nextTarget;
         }
 
+        if (_isFrameGridMode && _selectedFrameSliceIndices.Count <= 1)
+            EnsurePlayheadSliceSelected();
+
         UpdateFramePositionSummaryText();
         OnPropertyChanged(nameof(PlayheadEffectiveUs));
         OnPropertyChanged(nameof(PlayheadEffectiveFrameEndUs));
@@ -976,6 +1361,7 @@ public sealed partial class EditViewModel
         OnPropertyChanged(nameof(AudioLinkButtonTooltip));
         OnPropertyChanged(nameof(CanToggleMuteSelectedAudioClip));
         OnPropertyChanged(nameof(IsTargetAudioClipMuted));
+        NotifyTimelineAudioControls();
         NotifyTimelineTelemetryChanged();
         NotifyTimelineVisualChanged();
     }
@@ -1035,6 +1421,9 @@ public sealed partial class EditViewModel
             if (!ReferenceEquals(SelectedTimelineFrame, nextTarget))
                 SelectedTimelineFrame = nextTarget;
         }
+
+        if (_isFrameGridMode && _selectedFrameSliceIndices.Count <= 1)
+            EnsurePlayheadSliceSelected();
 
         OnPropertyChanged(nameof(PlayheadEffectiveUs));
         OnPropertyChanged(nameof(PlayheadFrameIndex));
@@ -1164,45 +1553,34 @@ public sealed partial class EditViewModel
     [RelayCommand]
     public void LinkOrUnlinkSelectedClips()
     {
-        if (!HasDocument || !HasEffectiveMotionVideo)
+        if (IsFrameGridMode || !HasDocument || !HasEffectiveMotionVideo)
             return;
 
         if (CanUnlinkSelectedClips)
         {
-            if (_selectedVideoClipIds.Count > 1 || _selectedAudioClipIds.Count > 1)
-            {
-                var nextAudios = EffectiveAudioClips;
-                bool changed = false;
-                for (int i = 0; i < nextAudios.Count; i++)
-                {
-                    var a = nextAudios[i];
-                    if (a.LinkedVideoClipId.HasValue &&
-                        (_selectedVideoClipIds.Contains(a.LinkedVideoClipId.Value) || _selectedAudioClipIds.Contains(a.ClipId)))
-                    {
-                        nextAudios = nextAudios.SetItem(i, a with { LinkedVideoClipId = null });
-                        changed = true;
-                    }
-                }
-                if (changed)
-                {
-                    CommitTimelineClipEdit(new TimelineEditResult(
-                        EffectiveVideoClips, nextAudios, _selectedVideoClipId, _selectedAudioClipId, _playheadEffectiveUs, Changed: true));
-                }
-                return;
-            }
-
             var pair = ResolveTargetLinkPair();
-            var res = TimelineProjection.UnlinkClip(
-                EffectiveVideoClips, EffectiveAudioClips, pair.VideoClipId, pair.AudioClipId);
+            var res = HasAnySelectedClip
+                ? TimelineProjection.UnlinkClips(EffectiveVideoClips, EffectiveAudioClips,
+                    _selectedVideoClipIds, _selectedAudioClipIds, _selectedVideoClipId, _selectedAudioClipId)
+                : TimelineProjection.UnlinkClip(EffectiveVideoClips, EffectiveAudioClips, pair.VideoClipId, pair.AudioClipId);
             if (res.Changed)
                 CommitTimelineClipEdit(res with { NextPlayheadTimelineUs = _playheadEffectiveUs });
         }
-        else if (CanLinkSelectedClips && _selectedVideoClipId.HasValue && _selectedAudioClipId.HasValue)
+        else if (CanLinkSelectedClips && _selectedVideoClipId.HasValue)
         {
-            var res = TimelineProjection.LinkVideoAndAudioClip(
-                EffectiveVideoClips, EffectiveAudioClips, _selectedVideoClipId.Value, _selectedAudioClipId.Value);
+            var res = TimelineProjection.LinkVideoAndAudioClips(
+                EffectiveVideoClips, EffectiveAudioClips, _selectedVideoClipId.Value, _selectedAudioClipIds);
             if (res.Changed)
                 CommitTimelineClipEdit(res with { NextPlayheadTimelineUs = _playheadEffectiveUs });
+            else
+            {
+                bool isZh = AvaloniaLocalizationService.Instance.IsChineseUi;
+                AvaloniaNotificationService.Instance.ShowInAppBanner(
+                    isZh ? "音画尚未对齐" : "Audio and video are not aligned",
+                    isZh ? "先对齐选中音频和视频的起止位置，再绑定。"
+                        : "Align the start and end of the selected audio and video before linking them.",
+                    InAppBannerSeverity.Warning);
+            }
         }
     }
 
@@ -1217,41 +1595,23 @@ public sealed partial class EditViewModel
     [RelayCommand]
     public void ToggleMuteSelectedAudioClip()
     {
-        if (_selectedAudioClipIds.Count > 1)
-        {
-            var audios = EffectiveAudioClips;
-            var targets = audios.Where(a => _selectedAudioClipIds.Contains(a.ClipId) && !a.IsSilenceSpacer).ToList();
-            if (targets.Count == 0) return;
-            bool muteAll = targets.Any(a => !a.IsMuted);
-            var nextAudios = audios;
-            for (int i = 0; i < nextAudios.Count; i++)
-            {
-                if (_selectedAudioClipIds.Contains(nextAudios[i].ClipId) && !nextAudios[i].IsSilenceSpacer)
-                    nextAudios = nextAudios.SetItem(i, nextAudios[i] with { IsMuted = muteAll });
-            }
-            if (!ReferenceEquals(nextAudios, audios))
-            {
-                CommitTimelineClipEdit(new TimelineEditResult(
-                    EffectiveVideoClips, nextAudios, _selectedVideoClipId, _selectedAudioClipId, _playheadEffectiveUs, Changed: true));
-            }
-            return;
-        }
-
+        if (IsFrameGridMode || !CanToggleMuteSelectedAudioClip) return;
         var target = ResolveTargetAudioClip();
-        if (target == null || target.IsSilenceSpacer)
-            return;
+        var audios = EffectiveAudioClips;
+        var selectedOwners = new HashSet<Guid>(_selectedVideoClipIds);
+        if (target?.LinkedVideoClipId is Guid owner) selectedOwners.Add(owner);
+        var owners = selectedOwners.SelectMany(id => TimelineProjection.GetLogicalClipMembers(EffectiveVideoClips, id))
+            .Select(clip => clip.ClipId).ToHashSet();
+        var targets = audios.Where(clip => !clip.IsSilenceSpacer &&
+            (_selectedAudioClipIds.Contains(clip.ClipId) || clip.ClipId == target?.ClipId ||
+             (clip.LinkedVideoClipId is Guid id && owners.Contains(id)))).ToHashSet();
+        if (targets.Count == 0) return;
+        bool mute = targets.Any(clip => !clip.IsMuted);
+        var next = audios.Select(clip => targets.Contains(clip) ? clip with { IsMuted = mute } : clip).ToImmutableList();
 
-        var nextAudiosSingle = TimelineProjection.ToggleMuteAudioClip(EffectiveAudioClips, target.ClipId);
-        if (ReferenceEquals(nextAudiosSingle, EffectiveAudioClips))
-            return;
-
+        StopPlaybackRequested?.Invoke();
         CommitTimelineClipEdit(new TimelineEditResult(
-            EffectiveVideoClips,
-            nextAudiosSingle,
-            _selectedVideoClipId,
-            target.ClipId,
-            _playheadEffectiveUs,
-            Changed: true));
+            EffectiveVideoClips, next, _selectedVideoClipId, target?.ClipId, _playheadEffectiveUs, Changed: true));
     }
 
     [RelayCommand]
@@ -1312,18 +1672,29 @@ public sealed partial class EditViewModel
         if (string.IsNullOrWhiteSpace(picked) || !File.Exists(picked))
             return;
 
-        long durUs = 2_000_000L;
-        bool extHasAudio = false;
-        try
+        var document = CurrentDocument;
+        var index = await Task.Run(() => NativeVideoFrameExtractor.TryProbeFrameTimestamps(picked));
+        long durUs = index is { DurationUs: > 0 } ? index.DurationUs : 2_000_000L;
+        bool extHasAudio = index?.HasAudio == true;
+        if (index is not { DurationUs: > 0 })
         {
-            var facts = await NativeMediaService.ProbeVideoAsync(picked);
-            if (facts.DurationSeconds > 0.05)
-                durUs = (long)Math.Round(facts.DurationSeconds * 1_000_000.0);
-            extHasAudio = facts.HasAudio;
+            try
+            {
+                var facts = await NativeMediaService.ProbeVideoAsync(picked);
+                if (facts.DurationSeconds > 0.05)
+                    durUs = (long)Math.Round(facts.DurationSeconds * 1_000_000.0);
+                extHasAudio = facts.HasAudio;
+            }
+            catch { }
         }
-        catch { }
 
-        var extClip = TimelineVideoClip.CreateExternalVideo(picked, durUs);
+        if (!ReferenceEquals(document, CurrentDocument)) return;
+        var extClip = TimelineVideoClip.CreateExternalVideo(picked, durUs) with
+        {
+            ExternalFrameStartUs = index is { } probe && probe.FramePtsUs.Length >= probe.TotalFrames
+                ? probe.FramePtsUs.ToImmutableArray()
+                : ImmutableArray<long>.Empty
+        };
         var res = TimelineProjection.InsertExternalVideoClipAt(
             EffectiveVideoClips,
             EffectiveAudioClips,
@@ -1399,15 +1770,398 @@ public sealed partial class EditViewModel
     }
 
     [RelayCommand]
-    public void ResetAllTimelineClips()
+    public Task ReplaceSelectedFrameWithImageAsync() => ReplaceFrameSliceWithImageAsync(sliceIndex: null, imagePath: null);
+
+    public async Task ReplaceFrameSliceWithImageAsync(int? sliceIndex, string? imagePath)
+    {
+        if (!HasDocument || !HasEffectiveMotionVideo || TimelineFrames.Count == 0 || IsExportInProgress)
+            return;
+
+        var slices = GetCurrentEffectiveSlices();
+        if (slices.Count == 0)
+            return;
+
+        int resolvedSlice = sliceIndex ?? (_primarySelectedSliceIndex >= 0 && _primarySelectedSliceIndex < slices.Count
+            ? _primarySelectedSliceIndex
+            : FindCurrentEffectiveSliceIndex(slices));
+        if (resolvedSlice < 0 || resolvedSlice >= slices.Count)
+            resolvedSlice = 0;
+
+        var document = CurrentDocument;
+        var originalVideos = EffectiveVideoClips;
+        var sourceTimestamps = GetCachedTimelineFrameStartUs();
+        bool inFrameMode = IsFrameGridMode;
+        var selected = inFrameMode && !sliceIndex.HasValue && HasMultiFrameSliceSelection
+            ? _selectedFrameSliceIndices.Order().ToArray()
+            : [resolvedSlice];
+
+        string? picked = imagePath;
+        if (string.IsNullOrWhiteSpace(picked))
+        {
+            StopPlaybackRequested?.Invoke();
+            picked = await AvaloniaFilePickerService.Instance.PickFileAsync(
+                AvaloniaLocalizationService.Instance.IsChineseUi ? "选择图片替换当前帧画面" : "Select Image to Replace Frame",
+                [new FilePickerFileType("Images") { Patterns = ["*.jpg", "*.jpeg", "*.png", "*.bmp", "*.webp", "*.heic", "*.heif"] }]);
+        }
+
+        if (string.IsNullOrWhiteSpace(picked))
+            return;
+        if (!IsFrameArtTargetCurrent(document, originalVideos, sourceTimestamps, inFrameMode))
+            return;
+        if (!File.Exists(picked))
+        {
+            ShowFrameImageUnavailable(picked);
+            return;
+        }
+
+        if (inFrameMode)
+        {
+            var video = EffectiveVideoClips;
+            var audio = EffectiveAudioClips;
+            Guid? selectedClipId = null;
+            foreach (int index in selected)
+            {
+                var slice = slices[index];
+                var result = TimelineProjection.IsolateFrame(video, audio, slice.TimelineStartUs, slice.TimelineEndUs, IsAudioLinked);
+                int clipIndex = result.VideoClips.FindIndex(clip => clip.ClipId == result.NextSelectedVideoClipId);
+                if (clipIndex < 0) continue;
+                var clip = result.VideoClips[clipIndex];
+                video = result.VideoClips.SetItem(clipIndex, clip with { FrameImagePath = picked });
+                audio = result.AudioClips;
+                selectedClipId ??= clip.ClipId;
+            }
+            if (selectedClipId.HasValue)
+                CommitFrameEdit(new(video, audio, selectedClipId, null, slices[resolvedSlice].TimelineStartUs, Changed: true));
+            return;
+        }
+
+        int frameIndex = slices[resolvedSlice].SourceFrameIndex;
+        if (frameIndex >= 0 && frameIndex < TimelineFrames.Count)
+        {
+            _historyStack.Commit(CurrentDraft.WithExternallyEditedFrame(frameIndex, picked));
+            if (PlayheadTimelineFrame?.FrameIndex == frameIndex)
+                EmitCanvasPreviewForFrame(TimelineFrames[frameIndex]);
+            NotifyTimelineVisualChanged();
+        }
+    }
+
+    public void MoveFrameSlice(int from, int boundary)
+    {
+        var slices = GetCurrentEffectiveSlices();
+        if (!IsFrameGridMode || IsExportInProgress || from < 0 || from >= slices.Count || boundary < 0 || boundary > slices.Count)
+            return;
+        var frame = slices[from];
+        long destination = boundary == slices.Count ? slices[^1].TimelineEndUs : slices[boundary].TimelineStartUs;
+        CommitFrameEdit(TimelineProjection.MoveFrame(EffectiveVideoClips, EffectiveAudioClips,
+            frame.TimelineStartUs, frame.TimelineEndUs, destination, IsAudioLinked));
+    }
+
+    public bool CanSwapSelectedFrames => IsFrameGridMode && !IsExportInProgress && _selectedFrameSliceIndices.Count == 2;
+
+    [RelayCommand]
+    public void SwapSelectedFrames()
+    {
+        if (!CanSwapSelectedFrames) return;
+        var slices = GetCurrentEffectiveSlices();
+        int[] selected = _selectedFrameSliceIndices.Order().ToArray();
+        if (selected[^1] >= slices.Count) return;
+        var first = slices[selected[0]];
+        var second = slices[selected[1]];
+        CommitFrameEdit(TimelineProjection.MoveFrame(EffectiveVideoClips, EffectiveAudioClips,
+            first.TimelineStartUs, first.TimelineEndUs, second.TimelineStartUs, IsAudioLinked, second.TimelineEndUs));
+    }
+
+    private bool CommitFrameEdit(TimelineEditResult result)
+    {
+        if (!result.Changed) return false;
+        StopPlaybackRequested?.Invoke();
+        if (!CommitTimelineClipEdit(result)) return false;
+        ClearClipSelection();
+        EnsurePlayheadSliceSelected();
+        NotifyClipBindingsChanged();
+        NotifyTimelineVisualChanged();
+        RequestScrollToPlayhead?.Invoke();
+        return true;
+    }
+
+    [RelayCommand]
+    public void DeleteSelectedFrameSlices()
+    {
+        if (!CanDeleteSelectedFrameSlices)
+            return;
+
+        var slices = GetCurrentEffectiveSlices();
+        if (slices.Count == 0)
+            return;
+
+        StopPlaybackRequested?.Invoke();
+        var spans = new List<(long StartUs, long EndUs)>();
+        if (_selectedFrameSliceIndices.Count > 0)
+        {
+            foreach (int idx in _selectedFrameSliceIndices)
+            {
+                if (idx >= 0 && idx < slices.Count)
+                    spans.Add((slices[idx].TimelineStartUs, slices[idx].TimelineEndUs));
+            }
+        }
+
+        if (spans.Count == 0)
+        {
+            int cur = Math.Clamp(FindCurrentEffectiveSliceIndex(slices), 0, slices.Count - 1);
+            spans.Add((slices[cur].TimelineStartUs, slices[cur].TimelineEndUs));
+        }
+
+        var res = TimelineProjection.RippleDeleteFrameSpans(
+            EffectiveVideoClips,
+            EffectiveAudioClips,
+            spans,
+            IsAudioLinked);
+
+        if (res.Changed)
+        {
+            CommitTimelineClipEdit(res);
+            if (IsFrameGridMode)
+            {
+                EnsurePlayheadSliceSelected();
+                NotifyClipBindingsChanged();
+                NotifyTimelineVisualChanged();
+            }
+        }
+    }
+
+    public string TimelineToolbarSelectionText
+    {
+        get
+        {
+            bool isZh = AvaloniaLocalizationService.Instance.IsChineseUi;
+            if (HasMultiFrameSliceSelection)
+                return isZh ? $"已选 {_selectedFrameSliceIndices.Count} 帧" : $"{_selectedFrameSliceIndices.Count} selected";
+            if (!IsFrameGridMode && HasTimelineSelectionPill)
+                return TimelineSelectionPillPrefixText + " " + TimelineSelectionPillMetricsText;
+            var slices = GetCurrentEffectiveSlices();
+            string current = IsFrameGridMode && _primarySelectedSliceIndex >= 0 && _primarySelectedSliceIndex < slices.Count
+                ? (_primarySelectedSliceIndex + 1).ToString(CultureInfo.InvariantCulture)
+                : TimelineFrameReadoutCurrentText;
+            return isZh ? $"第 {current} {TimelineFrameReadoutTotalText} 帧" : $"Frame {current} {TimelineFrameReadoutTotalText}";
+        }
+    }
+
+    public string OrderedFrameInsertLabel => AvaloniaLocalizationService.Instance.IsChineseUi
+        ? "批量插入并排序…" : "Insert and reorder images…";
+
+    public string AppendFrameInsertLabel => AvaloniaLocalizationService.Instance.IsChineseUi
+        ? "追加图片到末尾…" : "Append images…";
+
+    public string DuplicateFrameLabel => AvaloniaLocalizationService.Instance.IsChineseUi ? "复制此帧" : "Duplicate frame";
+
+    private static readonly StringComparer FrameNameComparer = StringComparer.Create(
+        CultureInfo.InvariantCulture, CompareOptions.NumericOrdering | CompareOptions.IgnoreCase);
+
+    [RelayCommand]
+    private Task InsertExternalImageAfterSelectedFrameAsync() => PickImagesForInsertionAsync();
+
+    [RelayCommand]
+    private Task InsertOrderedImagesAfterSelectedFrameAsync() => PickImagesForInsertionAsync(editOrder: true);
+
+    [RelayCommand]
+    private Task AppendImageFramesAsync() => PickImagesForInsertionAsync(append: true);
+
+    private Task PickImagesForInsertionAsync(bool append = false, bool editOrder = false) =>
+        InsertPickedImagesAsync(
+            () => AvaloniaFilePickerService.Instance.PickFilesAsync(
+                AvaloniaLocalizationService.Instance.IsChineseUi ? "选择要插入的图片" : "Choose images to insert",
+                [new FilePickerFileType("Images") { Patterns = ["*.jpg", "*.jpeg", "*.png", "*.bmp", "*.webp", "*.heic", "*.heif"] }]),
+            append, editOrder ? FrameInsertionOrderDialog.ShowAsync : null);
+
+    internal async Task InsertPickedImagesAsync(Func<Task<IReadOnlyList<string>>> pickFiles, bool append,
+        Func<string[], Task<string[]?>>? editOrder = null)
+    {
+        var slices = GetCurrentEffectiveSlices();
+        if (!IsFrameGridMode || slices.Count == 0 || IsExportInProgress) return;
+        var document = CurrentDocument;
+        var originalVideos = EffectiveVideoClips;
+        var sourceTimestamps = GetCachedTimelineFrameStartUs();
+        int current = _primarySelectedSliceIndex >= 0 && _primarySelectedSliceIndex < slices.Count
+            ? _primarySelectedSliceIndex : FindCurrentEffectiveSliceIndex(slices);
+        var paths = await pickFiles();
+        if (paths.Count == 0 || !IsFrameArtTargetCurrent(document, originalVideos, sourceTimestamps, inFrameMode: true))
+            return;
+
+        var ordered = SortFrameImagePaths(paths);
+        if (editOrder != null && ordered.Length > 1)
+        {
+            string[]? confirmed = await editOrder(ordered);
+            if (confirmed == null) return;
+            ordered = confirmed;
+        }
+        if (IsFrameArtTargetCurrent(document, originalVideos, sourceTimestamps, inFrameMode: true))
+            InsertImagesAtFrameBoundary(ordered, append ? slices.Count : current + 1, preserveOrder: true);
+    }
+
+    private bool IsFrameArtTargetCurrent(EditDocument? document, ImmutableList<TimelineVideoClip> videos,
+        long[] sourceTimestamps, bool inFrameMode)
+    {
+        if (!IsExportInProgress && IsFrameGridMode == inFrameMode &&
+            ReferenceEquals(document, CurrentDocument) && ReferenceEquals(videos, EffectiveVideoClips) &&
+            ReferenceEquals(sourceTimestamps, GetCachedTimelineFrameStartUs()))
+            return true;
+
+        bool isZh = AvaloniaLocalizationService.Instance.IsChineseUi;
+        AvaloniaNotificationService.Instance.ShowInAppBanner(
+            isZh ? "时间轴已变化" : "Timeline changed",
+            isZh ? "请重新选择插入位置或要替换的帧。" : "Select the insertion point or frame again.",
+            InAppBannerSeverity.Warning);
+        return false;
+    }
+
+    private static void ShowFrameImageUnavailable(string path)
+    {
+        bool isZh = AvaloniaLocalizationService.Instance.IsChineseUi;
+        AvaloniaNotificationService.Instance.ShowInAppBanner(
+            isZh ? "无法读取图片" : "Image unavailable",
+            isZh ? $"找不到 {Path.GetFileName(path)}。" : $"Could not find {Path.GetFileName(path)}.",
+            InAppBannerSeverity.Warning);
+    }
+
+    private static string[] SortFrameImagePaths(IEnumerable<string> paths) =>
+        paths.OrderBy(path => Path.GetFileName(path), FrameNameComparer)
+            .ThenBy(path => path, StringComparer.OrdinalIgnoreCase).ToArray();
+
+    internal void InsertImagesAtFrameBoundary(IReadOnlyList<string> paths, int boundary, bool preserveOrder = false)
+    {
+        var slices = GetCurrentEffectiveSlices();
+        if (!IsFrameGridMode || IsExportInProgress || slices.Count == 0 || paths.Count == 0 ||
+            boundary < 0 || boundary > slices.Count) return;
+
+        string? missing = paths.FirstOrDefault(path => !File.Exists(path));
+        if (missing != null)
+        {
+            ShowFrameImageUnavailable(missing);
+            return;
+        }
+
+        long time = boundary == slices.Count ? slices[^1].TimelineEndUs : slices[boundary].TimelineStartUs;
+        long duration = Math.Max(1L, (long)Math.Round(1_000_000.0 / EffectiveTimelineFps));
+        var ordered = preserveOrder ? paths : SortFrameImagePaths(paths);
+        var images = ordered.Select(path => TimelineVideoClip.CreateExternalImage(path) with { SourceEndUs = duration }).ToArray();
+        var result = TimelineProjection.InsertFrameClips(EffectiveVideoClips, EffectiveAudioClips, time, images, IsAudioLinked);
+        if (!CommitFrameEdit(result)) return;
+        if (images.Length > 1)
+        {
+            var updated = GetCurrentEffectiveSlices();
+            var ids = images.Select(image => image.ClipId).ToHashSet();
+            var projection = CurrentTimelineProjection;
+            _selectedFrameSliceIndices.Clear();
+            for (int i = boundary; i < updated.Count && _selectedFrameSliceIndices.Count < images.Length; i++)
+            {
+                if (ids.Contains(projection.VideoClips[updated[i].ClipIndex].Clip.ClipId))
+                    _selectedFrameSliceIndices.Add(i);
+            }
+            if (_selectedFrameSliceIndices.Count > 0)
+            {
+                _primarySelectedSliceIndex = _selectedFrameSliceIndices.Min();
+                _anchorSelectedSliceIndex = _primarySelectedSliceIndex;
+            }
+            NotifyClipBindingsChanged();
+            NotifyTimelineVisualChanged();
+        }
+    }
+
+    [RelayCommand]
+    public void DuplicateSelectedFrame()
+    {
+        var slices = GetCurrentEffectiveSlices();
+        int selected = _primarySelectedSliceIndex;
+        if (!IsFrameGridMode || IsExportInProgress || selected < 0 || selected >= slices.Count)
+            return;
+        var slice = slices[selected];
+        var projected = CurrentTimelineProjection.VideoClips[slice.ClipIndex];
+        var clip = projected.Clip;
+        long duration = slice.TimelineEndUs - slice.TimelineStartUs;
+        long sourceStart = clip.IsStatic ? 0 : clip.SourceStartUs + slice.TimelineStartUs - projected.TimelineStartUs;
+        var duplicate = clip with
+        {
+            ClipId = Guid.NewGuid(),
+            SourceStartUs = sourceStart,
+            SourceEndUs = sourceStart + duration
+        };
+        CommitFrameEdit(TimelineProjection.InsertFrameClip(EffectiveVideoClips, EffectiveAudioClips,
+            slice.TimelineEndUs, duplicate, IsAudioLinked));
+    }
+
+    [RelayCommand]
+    public void InsertFreezeFrameAfterSelectedFrame()
+    {
+        if (!HasDocument || !HasEffectiveMotionVideo || TimelineFrames.Count == 0)
+            return;
+
+        StopPlaybackRequested?.Invoke();
+        var slices = GetCurrentEffectiveSlices();
+        long insertAtUs = _playheadEffectiveUs;
+        int freezeSourceIdx = Math.Clamp(_playheadFrameIndex >= 0 ? _playheadFrameIndex : 0, 0, TimelineFrames.Count - 1);
+
+        if (slices.Count > 0)
+        {
+            int cur = _primarySelectedSliceIndex >= 0 && _primarySelectedSliceIndex < slices.Count
+                ? _primarySelectedSliceIndex
+                : Math.Clamp(FindCurrentEffectiveSliceIndex(slices), 0, slices.Count - 1);
+            insertAtUs = slices[cur].TimelineEndUs;
+            if (slices[cur].SourceFrameIndex >= 0 && slices[cur].SourceFrameIndex < TimelineFrames.Count)
+                freezeSourceIdx = slices[cur].SourceFrameIndex;
+        }
+
+        var freezeClip = TimelineVideoClip.CreateFreezeFrame(freezeSourceIdx, durationUs: 500_000L);
+        var res = TimelineProjection.InsertStaticClipAt(
+            EffectiveVideoClips,
+            EffectiveAudioClips,
+            insertAtUs,
+            freezeClip,
+            IsAudioLinked);
+
+        if (res.Changed)
+        {
+            CommitTimelineClipEdit(res);
+            if (IsFrameGridMode)
+                EnsurePlayheadSliceSelected();
+        }
+    }
+
+    [RelayCommand]
+    public void FrameGridJumpToCover()
+    {
+        if (!HasDocument || !HasEffectiveMotionVideo || TimelineFrames.Count == 0)
+            return;
+
+        StopPlaybackRequested?.Invoke();
+        GoToKeyPhoto();
+        if (IsFrameGridMode)
+        {
+            EnsurePlayheadSliceSelected();
+            NotifyClipBindingsChanged();
+            NotifyTimelineVisualChanged();
+        }
+        RequestScrollToPlayhead?.Invoke();
+    }
+
+    [RelayCommand]
+    public async Task ResetAllTimelineClipsAsync()
     {
         if (!HasDocument || !HasEffectiveMotionVideo)
             return;
 
+        var draft = CurrentDraft;
+        bool isZh = AvaloniaLocalizationService.Instance.IsChineseUi;
+        bool confirmed = await AvaloniaDialogService.Instance.ShowConfirmAsync(
+            isZh ? "重置时间轴上的全部编辑？" : "Reset all timeline edits?",
+            isZh ? "这会还原片段剪辑、逐帧修改和音频编辑。重置后可以撤销。"
+                : "This restores the original clips, frames, and audio. You can undo the reset.");
+        if (!confirmed || !ReferenceEquals(draft, CurrentDraft)) return;
+
         StopPlaybackRequested?.Invoke();
         _selectedVideoClipId = null;
         _selectedAudioClipId = null;
-        _historyStack.Commit(CurrentDraft.WithResetTimelineClips());
+        _historyStack.Commit(CurrentDraft.WithResetTimelineClips()
+            .WithTrimRange(null, null).WithClearAllFrameEdits().WithClearMutedAudioRanges().WithAudio(100, false));
         SeekEffectiveTimelineUs(0L, emitPreview: true);
     }
 
@@ -1438,28 +2192,26 @@ public sealed partial class EditViewModel
         _liveTrimPreviewAudios = res.AudioClips;
         EnsureProjectionUpToDate();
 
-        var origClip = _trimBaselineVideos.FirstOrDefault(c => c.ClipId == clipId);
-        var nextClip = res.VideoClips.FirstOrDefault(c => c.ClipId == clipId);
+        var group = TimelineProjection.GetLogicalClipMembers(_trimBaselineVideos, clipId);
         var basePc = CurrentTimelineProjection.FindVideoClip(clipId);
-        if (origClip != null && nextClip != null && basePc.HasValue)
+        if (group.Count > 0 && basePc.HasValue)
         {
-            long appliedDeltaUs = origClip.IsStatic
-                ? (isStartEdge ? (origClip.DurationUs - nextClip.DurationUs) : (nextClip.DurationUs - origClip.DurationUs))
-                : (isStartEdge ? (nextClip.SourceStartUs - origClip.SourceStartUs) : (nextClip.SourceEndUs - origClip.SourceEndUs));
-            long previewEdgeTimelineUs = isStartEdge
-                ? basePc.Value.TimelineStartUs + appliedDeltaUs
-                : basePc.Value.TimelineEndUs + appliedDeltaUs;
-            long previewSourceUs = isStartEdge
-                ? nextClip.SourceStartUs
-                : Math.Max(nextClip.SourceStartUs, nextClip.SourceEndUs - 1L);
-            Guid? linkedAudioId = IsAudioLinked
-                ? _trimBaselineAudios.FirstOrDefault(a => a.LinkedVideoClipId == clipId)?.ClipId
-                : null;
-
-            _liveEdgeTrimState = new LiveEdgeTrimState(
-                clipId, linkedAudioId, IsAudioPrimary: false, isStartEdge,
-                appliedDeltaUs, basePc.Value.TimelineEndUs, previewEdgeTimelineUs, previewSourceUs);
-            EmitEdgeTrimMonitorPreview(nextClip, previewSourceUs);
+            var revisedGroup = res.VideoClips.Where(item => item.LogicalClipId == group[0].LogicalClipId).ToArray();
+            var nextClip = isStartEdge ? revisedGroup.FirstOrDefault() : revisedGroup.LastOrDefault();
+            if (nextClip is not null)
+            {
+                long lengthChange = revisedGroup.Sum(item => item.DurationUs) - group.Sum(item => item.DurationUs);
+                long appliedDeltaUs = isStartEdge ? -lengthChange : lengthChange;
+                long previewEdgeTimelineUs = isStartEdge
+                    ? basePc.Value.TimelineStartUs + appliedDeltaUs
+                    : basePc.Value.TimelineEndUs + appliedDeltaUs;
+                long previewSourceUs = isStartEdge ? nextClip.SourceStartUs : Math.Max(nextClip.SourceStartUs, nextClip.SourceEndUs - 1);
+                var linkedAudioId = _trimBaselineAudios.FirstOrDefault(a => a.LinkedVideoClipId == clipId)?.ClipId;
+                _liveEdgeTrimState = new LiveEdgeTrimState(
+                    clipId, linkedAudioId, IsAudioPrimary: false, isStartEdge,
+                    appliedDeltaUs, basePc.Value.TimelineEndUs, previewEdgeTimelineUs, previewSourceUs);
+                EmitEdgeTrimMonitorPreview(nextClip, previewSourceUs);
+            }
         }
 
         NotifyTimelineTelemetryChanged();
@@ -1522,10 +2274,9 @@ public sealed partial class EditViewModel
 
     private void EmitEdgeTrimMonitorPreview(TimelineVideoClip clip, long sourceUs)
     {
-        if (clip.Kind == TimelineClipKind.ExternalImage &&
-            !string.IsNullOrWhiteSpace(clip.AssetPath) && File.Exists(clip.AssetPath))
+        if (clip.DisplayImagePath is { Length: > 0 } imagePath)
         {
-            RequestCanvasPreview(new CanvasPreviewRequest(CanvasPreviewKind.StaticImagePath, clip.AssetPath, ResetTransform: false));
+            RequestCanvasPreview(new CanvasPreviewRequest(CanvasPreviewKind.StaticImagePath, imagePath, ResetTransform: false));
             return;
         }
         if (clip.Kind == TimelineClipKind.ExternalVideo &&
@@ -1610,10 +2361,21 @@ public sealed partial class EditViewModel
             CommitTimelineClipEdit(res);
     }
 
-    private void CommitTimelineClipEdit(TimelineEditResult res)
+    private bool CommitTimelineClipEdit(TimelineEditResult res)
     {
         long[] pts = GetCachedTimelineFrameStartUs();
         var nextProj = TimelineProjection.Build(res.VideoClips, res.AudioClips);
+        if (nextProj.HasConflictingAudioPlacement())
+        {
+            bool isZh = AvaloniaLocalizationService.Instance.IsChineseUi;
+            AvaloniaNotificationService.Instance.ShowInAppBanner(
+                isZh ? "音频位置冲突" : "Audio position conflict",
+                isZh ? "这次剪辑会让绑定音频和另一段音频重叠。请先移动或重新绑定冲突的音频段。"
+                    : "This edit would overlap two audio clips. Move or re-link the conflicting clip and try again.",
+                InAppBannerSeverity.Warning);
+            return false;
+        }
+
         EditDraftState nextDraft = CurrentDraft.WithTimelineClips(res.VideoClips, res.AudioClips);
 
         // 智能封面保护：若当前封面所在帧被裁掉/删掉，自动迁移至最近存活帧
@@ -1648,20 +2410,23 @@ public sealed partial class EditViewModel
         _selectedAudioClipIds.Clear();
         if (_selectedVideoClipId.HasValue)
         {
-            _selectedVideoClipIds.Add(_selectedVideoClipId.Value);
-            var linkedA = res.AudioClips.FirstOrDefault(a => a.LinkedVideoClipId == _selectedVideoClipId.Value);
-            if (linkedA != null)
-            {
-                _selectedAudioClipIds.Add(linkedA.ClipId);
-                _selectedAudioClipId ??= linkedA.ClipId;
-            }
+            var members = TimelineProjection.GetLogicalClipMembers(res.VideoClips, _selectedVideoClipId.Value);
+            _selectedVideoClipId = members.FirstOrDefault()?.ClipId;
+            if (_selectedVideoClipId is Guid anchor) _selectedVideoClipIds.Add(anchor);
+            var owners = members.Select(clip => clip.ClipId).ToHashSet();
+            var linkedA = res.AudioClips.FirstOrDefault(a => !a.IsSilenceSpacer &&
+                a.LinkedVideoClipId is Guid id && owners.Contains(id));
+            if (_selectedAudioClipId is not Guid selectedAudio || !res.AudioClips.Any(clip => clip.ClipId == selectedAudio))
+                _selectedAudioClipId = linkedA?.ClipId;
         }
         if (_selectedAudioClipId.HasValue)
             _selectedAudioClipIds.Add(_selectedAudioClipId.Value);
         MarkPlayheadMovedByUser();
         _historyStack.Commit(nextDraft);
         EnsureProjectionUpToDate();
+        _playheadEffectiveFrameEndUs = -1;
         SeekEffectiveTimelineUs(res.NextPlayheadTimelineUs, emitPreview: true);
+        return true;
     }
 
     private TimelineAudioClip? ResolveTargetAudioClip()
@@ -1705,6 +2470,14 @@ public sealed partial class EditViewModel
         if (_playheadEffectiveUs > maxUs)
             _playheadEffectiveUs = maxUs;
 
+        if (_isFrameGridMode)
+        {
+            int sliceCount = GetCurrentEffectiveSlices().Count;
+            _selectedFrameSliceIndices.RemoveWhere(idx => idx < 0 || idx >= sliceCount);
+            if (_selectedFrameSliceIndices.Count == 0 && sliceCount > 0)
+                EnsurePlayheadSliceSelected();
+        }
+
         EnsurePreviewProxyHooked();
         if (!string.IsNullOrWhiteSpace(ActivePlayableVideoPath) && File.Exists(ActivePlayableVideoPath))
             _previewProxyService.ScheduleBackgroundRender(ActivePlayableVideoPath, CurrentDraft, CurrentDocument);
@@ -1729,6 +2502,7 @@ public sealed partial class EditViewModel
         OnPropertyChanged(nameof(PlayheadEffectiveUs));
         OnPropertyChanged(nameof(PlayheadEffectiveFrameEndUs));
         OnPropertyChanged(nameof(EffectiveTimelineDurationUs));
+        OnPropertyChanged(nameof(MotionDurationDetail));
         OnPropertyChanged(nameof(EffectiveCanvasDurationUs));
         OnPropertyChanged(nameof(HasLiveDurationAdvisory));
         OnPropertyChanged(nameof(LiveDurationAdvisoryTooltip));
@@ -1748,6 +2522,8 @@ public sealed partial class EditViewModel
         OnPropertyChanged(nameof(AudioLinkButtonTooltip));
         OnPropertyChanged(nameof(FormattedCurrentTimecode));
         OnPropertyChanged(nameof(FormattedTotalDuration));
+        OnPropertyChanged(nameof(CoverTimingDetail));
+        OnPropertyChanged(nameof(OriginalCoverDetail));
         NotifyTimelineTelemetryChanged();
     }
 }
