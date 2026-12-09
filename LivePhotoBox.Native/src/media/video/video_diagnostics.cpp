@@ -13,8 +13,10 @@ void set_backend_diagnostics(
     const char* fallback_reason) noexcept
 {
     if (!diagnostics) return;
+    const uint32_t declared_size = diagnostics->struct_size == sizeof(lpb_video_backend_diagnostics_v2)
+        ? sizeof(lpb_video_backend_diagnostics_v2) : sizeof(lpb_video_backend_diagnostics);
     std::memset(diagnostics, 0, sizeof(*diagnostics));
-    diagnostics->struct_size = sizeof(*diagnostics);
+    diagnostics->struct_size = declared_size;
     diagnostics->backend = backend;
     diagnostics->hardware_mode = hardware_mode;
     diagnostics->hardware_fallback_occurred = fallback_occurred ? 1 : 0;

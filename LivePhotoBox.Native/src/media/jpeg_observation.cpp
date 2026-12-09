@@ -41,7 +41,7 @@ bool observe_exif(std::span<const uint8_t> bytes,uint32_t& orientation,exif_obse
     // is a pairing shadow and is rejected below as well as by the CID reader.
     if(!tags.insert(entry.tag).second&&!(allow_opaque&&entry.tag==0x927c))return false;
     if(entry.tag==0x014a||entry.tag==0xb000||(!allow_opaque&&(entry.tag==0x927c||entry.tag==0x9286))){failure=jpeg_observation_failure::unsupported;return false;}
-    uint64_t width=0;switch(entry.type){case 1:case 2:case 6:case 7:width=1;break;case 3:case 8:width=2;break;case 4:case 9:case 11:width=4;break;case 5:case 10:case 12:width=8;break;default:failure=jpeg_observation_failure::unsupported;return false;}
+    uint64_t width=0;switch(entry.type){case 1:case 2:case 6:case 7:case 129:width=1;break;case 3:case 8:width=2;break;case 4:case 9:case 11:width=4;break;case 5:case 10:case 12:width=8;break;default:failure=jpeg_observation_failure::unsupported;return false;}
     const uint64_t n=width*entry.count;if(!n||(n>4&&!claim(entry.value_offset,n)))return false;
     if(entry.tag==0x927c||entry.tag==0x9286){
      // These tags are owned by the unique ExifIFD, never IFD0/GPS/Interop/thumbnail.

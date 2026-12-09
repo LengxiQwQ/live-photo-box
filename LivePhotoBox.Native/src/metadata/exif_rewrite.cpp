@@ -37,7 +37,7 @@ static void write_u32(uint8_t* p, uint32_t val, bool big_endian) {
 static size_t type_to_data_length(uint16_t type, uint32_t count) {
     size_t unit = 0;
     switch (type) {
-        case 1: case 2: case 7: unit = 1; break;
+        case 1: case 2: case 7: case 129: unit = 1; break;
         case 3: case 8: unit = 2; break;
         case 4: case 9: unit = 4; break;
         case 5: case 10: unit = 8; break;

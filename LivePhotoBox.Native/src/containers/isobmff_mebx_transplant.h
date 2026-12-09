@@ -10,6 +10,19 @@ namespace lpb::media {
 
 bool inspect_isobmff_asset_inventory(const lpb::random_access_reader& reader, std::string& json) noexcept;
 
+struct editor_video_metadata {
+    std::string capture_time;
+    std::string location;
+    uint64_t movie_creation{};
+    uint32_t audio_track_count{};
+    bool audio_tracks_known{};
+    std::string audio_formats;
+};
+bool read_editor_video_metadata(std::span<const uint8_t> video, editor_video_metadata& result) noexcept;
+// Null means leave the field unchanged. Empty means remove it.
+bool write_editor_video_metadata(std::span<const uint8_t> video, const char* time, const char* location,
+    std::vector<uint8_t>& result) noexcept;
+
 struct isobmff_mebx_track_facts {
     uint32_t track_id{};
     uint32_t referenced_video_track_id{};

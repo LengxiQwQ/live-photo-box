@@ -348,7 +348,7 @@ lpb_result inspect_vivo_x300(
             LPB_ARTIFACT_MOTION_VIDEO,LPB_RESIDUE_QUICKTIME_METADATA_TRACK,"soun:no-sample-table","EmptyAudioPlaceholder",fingerprint.c_str(),
             LPB_COORD_STRUCTURED_SELECTOR,LPB_REMOVAL_REBUILD_CONTAINER);
     }
-    if(modern.found&&modern.binding) {
+    if(modern.binding||modern.compatibility) {
         const auto owned=modern_movie.subspan(modern.box_begin,modern.box_end-modern.box_begin);
         const std::string fingerprint=lpb::crypto::compute_isobmff_box_fingerprint("uuid",owned.size(),owned.data(),owned.size());
         add_residue(out_residues,"vivo-modern-vid-binding",LPB_SOURCE_PROTOCOL_VIVO_X300,
@@ -665,7 +665,8 @@ lpb_result inspect_oppo_live_photo(
         "MotionPhotoPresentationTimestampUs", cover_time) > 0;
     int64_t primary_time = 0;
     if (get_global_attribute_i64(nodes, oppo_camera_namespace,
-            "MotionPhotoPrimaryPresentationTimestampUs", primary_time) > 0) {
+            "MotionPhotoPrimaryPresentationTimestampUs", primary_time) > 0 && primary_time >= 0) {
+        out_facts->timing.primary_timestamp_present = 1;
         out_facts->timing.primary_timestamp_us = primary_time;
         if (!has_current_cover) cover_time = primary_time;
     }

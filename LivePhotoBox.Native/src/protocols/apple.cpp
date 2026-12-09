@@ -260,7 +260,7 @@ static bool try_relocate_exif_to_mdat_end(
 static int type_to_data_length(uint16_t type, uint32_t count) {
     int unit = 0;
     switch (type) {
-        case 1: case 2: case 7: unit = 1; break;
+        case 1: case 2: case 7: case 129: unit = 1; break;
         case 3: case 8: unit = 2; break;
         case 4: case 9: unit = 4; break;
         case 5: case 10: unit = 8; break;
@@ -1410,7 +1410,7 @@ static bool find_unique_tiff_tag(const uint8_t* data, size_t tiff_start, size_t 
 static uint64_t tiff_type_size(uint16_t type) noexcept
 {
     switch (type) {
-    case 1: case 2: case 6: case 7: return 1;
+    case 1: case 2: case 6: case 7: case 129: return 1;
     case 3: case 8: return 2;
     case 4: case 9: case 11: case 13: case 14: return 4;
     case 5: case 10: case 12: case 16: return 8;
@@ -1533,7 +1533,7 @@ bool apple_makernote_get_tag_fingerprint(
                 uint32_t offset = read_be32u(data + entry + 8);
                 int unit = 0;
                 switch (type) {
-                    case 1: case 2: case 7: unit = 1; break;
+                    case 1: case 2: case 7: case 129: unit = 1; break;
                     case 3: case 8: unit = 2; break;
                     case 4: case 9: unit = 4; break;
                     case 5: case 10: unit = 8; break;

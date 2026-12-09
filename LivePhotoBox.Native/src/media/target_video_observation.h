@@ -28,9 +28,11 @@ struct target_covertime_observation { std::vector<target_covertime_property> pro
 // Read-only eligibility, not mutation authority or target conformance. Unknown
 // metadata stays opaque under N9 and never grants placement/timing authority.
 bool observe_target_video_metadata(const lpb::random_access_reader&,
-    target_video_diagnostic&, target_covertime_observation* = nullptr) noexcept;
+    target_video_diagnostic&, target_covertime_observation* = nullptr,
+    bool require_vivo_compatibility = false) noexcept;
 // Generic reader/profile remain independent validators. No full-file snapshot.
 // Does not reject preservation_critical: callers decide the supported HDR policy.
 bool observe_target_video(const lpb::random_access_reader&, bool require_ftyp,
-    target_video_observation&, target_video_diagnostic&, target_covertime_observation* = nullptr) noexcept;
+    target_video_observation&, target_video_diagnostic&, target_covertime_observation* = nullptr,
+    bool require_vivo_compatibility = false) noexcept;
 }

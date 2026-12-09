@@ -1257,6 +1257,32 @@ LPB_API lpb_result LPB_CALL lpb_transcode_video_v2(
         nullptr, 0, out_diagnostics);
 }
 
+LPB_API lpb_result LPB_CALL lpb_set_video_encoder_adapters_v1(
+    lpb_context* context, const lpb_video_encoder_adapter_v1* adapters, uint32_t count)
+{
+    lpb_context_operation lease(context);
+    if (!lease.acquired() || count > 32U || (count != 0U && adapters == nullptr))
+        return LPB_RESULT_INVALID_ARGUMENT;
+
+    for (uint32_t i = 0; i < count; ++i) {
+        const auto& adapter = adapters[i];
+        if (adapter.luid == 0U || adapter.reserved != 0U ||
+            (adapter.vendor_id != 0x10deU && adapter.vendor_id != 0x1002U && adapter.vendor_id != 0x8086U))
+            return LPB_RESULT_INVALID_ARGUMENT;
+    }
+
+    try {
+        auto selection = count == 0U
+            ? std::make_shared<std::vector<lpb_video_encoder_adapter_v1>>()
+            : std::make_shared<std::vector<lpb_video_encoder_adapter_v1>>(adapters, adapters + count);
+        std::lock_guard guard(context->video_encoder_adapters_mutex);
+        context->video_encoder_adapters = std::move(selection);
+        return LPB_RESULT_OK;
+    } catch (...) {
+        return LPB_RESULT_INTERNAL_ERROR;
+    }
+}
+
 LPB_API lpb_result LPB_CALL lpb_probe_video_hardware_encoders_v1(
     lpb_context* context,
     lpb_video_hardware_encoders_v1* out_info)
@@ -1294,10 +1320,14 @@ LPB_API lpb_result LPB_CALL lpb_transcode_video_v4(
         (request->api_version == 3 ? ((request->reserved & ~7u) == 0) :
          request->api_version == 2 ? ((request->reserved & ~4u) == 0) :
          (request->reserved == 0));
-    if(!context || !valid || !request_valid || !diagnostics || diagnostics->struct_size != sizeof(*diagnostics)) {
+    const bool extended_diagnostics = diagnostics && diagnostics->struct_size == sizeof(lpb_video_backend_diagnostics_v2);
+    if(!context || !valid || !request_valid || !diagnostics ||
+        (!extended_diagnostics && diagnostics->struct_size != sizeof(*diagnostics))) {
         if(context) set_error(context,"Complete video proof request/result has an incompatible size, version, policy or reserved field.");
         return LPB_RESULT_INVALID_ARGUMENT;
     }
+    if (extended_diagnostics)
+        reinterpret_cast<lpb_video_backend_diagnostics_v2*>(diagnostics)->selected_adapter_luid = 0U;
     proof->metadata.struct_size=sizeof(proof->metadata);proof->metadata.api_version=1;proof->metadata.policy=request->policy;
     const bool display_area_policy = request->api_version == 3 && request->policy != 0 &&
         (codec != LPB_VIDEO_CODEC_COPY || (request->reserved & 1u) != 0);

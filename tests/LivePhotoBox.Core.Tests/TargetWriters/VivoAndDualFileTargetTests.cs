@@ -34,7 +34,14 @@ namespace LivePhotoBox.Core.Tests.Media
             var expected = new TargetValidationExpectations(4, 0, 2, cover) { UseV2 = true };
             using (var reader = File.OpenRead(final))
                 NativeTargetValidator.RequirePass(NativeTargetValidator.Observe(reader, expected, CancellationToken.None), expected);
-            string bytes = Encoding.UTF8.GetString(File.ReadAllBytes(final));
+            byte[] original = File.ReadAllBytes(final);
+            byte[] issueBox = Convert.FromHexString(
+                "0000005C757569647669766F4D65646961457874496E666F" +
+                "7669766F7B7D0000000263616D6572616C62756D210000002F" +
+                "6D6F74696F6E70686F746F3030303130303030303030303030303030" +
+                "FFFFFFFF1B2A39485766758493A2B3");
+            Assert.Equal(issueBox, original[^issueBox.Length..]);
+            string bytes = Encoding.UTF8.GetString(original);
             Assert.Contains("VMotionPhotoVersion", bytes);
             Assert.Contains("multi-frame: 1;\nispap:1;\nmodule: photo;\0", bytes);
             Assert.DoesNotContain("VMotionPhotoSource", bytes);
@@ -47,7 +54,7 @@ namespace LivePhotoBox.Core.Tests.Media
             File.Copy(final, Path.Combine(evidence, "synthetic-sdr-" + (cover?.ToString() ?? "unknown") + ".jpg"), true);
 
             if(cover==0) {
-                byte[] original=File.ReadAllBytes(final);var comment=CommentRange(original);
+                var comment=CommentRange(original);
                 int line=Array.IndexOf(original,(byte)'\n',comment.At,comment.Length);
                 var cases=new (string Name,Action<byte[]> Change,uint Rule)[] {
                     ("comment-ascii-prefix",b=>"ASCII\0\0\0"u8.CopyTo(b.AsSpan(comment.At)),162),
@@ -66,6 +73,20 @@ namespace LivePhotoBox.Core.Tests.Media
                     results.Add(new{item.Name,rejected.InvocationResult,rejected.Observed.RuleId,rejected.Observed.FailureStage});
                 }
                 File.WriteAllText(Path.Combine(evidence,"comment-negatives.json"),JsonSerializer.Serialize(results,new JsonSerializerOptions{WriteIndented=true}));
+
+                XNamespace itemNamespace = "http://ns.google.com/photos/1.0/container/item/";
+                byte[] withoutBox = RewritePacket(original[..^issueBox.Length], document =>
+                {
+                    var motion = document.Descendants().Single(node => node.Attribute(itemNamespace + "Semantic")?.Value == "MotionPhoto");
+                    var length = motion.Attribute(itemNamespace + "Length")!;
+                    length.SetValue((long)length - issueBox.Length);
+                });
+                string missingPath = Path.Combine(evidence, "missing-vivo-compatibility.jpg");
+                File.WriteAllBytes(missingPath, withoutBox);
+                using var missing = File.OpenRead(missingPath);
+                var rejectedMissing = NativeTargetValidator.Observe(missing, expected, CancellationToken.None);
+                Assert.False(rejectedMissing.CanPublish);
+                Assert.Equal(126u, rejectedMissing.Observed.RuleId);
             }
 
             // A generic V2 claim cannot silently approve a private vivo owner.

@@ -95,6 +95,7 @@ public sealed record TimingFacts
 {
     public long CoverTimestampUs { get; init; }
     public long PrimaryTimestampUs { get; init; }
+    public bool HasPrimaryTimestamp { get; init; }
     public int CoverFrameIndex { get; init; }
     public int TotalFrames { get; init; }
 }

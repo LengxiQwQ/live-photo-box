@@ -154,6 +154,7 @@ typedef struct lpb_preservation_carrier_facts
 typedef struct lpb_timing_facts
 {
     uint32_t struct_size;
+    uint32_t primary_timestamp_present; /* Uses the alignment padding in earlier versions. */
     int64_t cover_timestamp_us;
     int64_t primary_timestamp_us;
     int32_t cover_frame_index;

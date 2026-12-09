@@ -198,14 +198,17 @@ lpb_result transcode_video_file(
     bool remux_fallback = false;
     bool hw_fallback_occurred = false;
     bool active_hardware_used = false;
+    std::array<char, 128> last_hardware_failure{};
+    const video_encoder_attempts encoder_attempts(context, prefer_hardware);
     mf_deployment_probe deployment{};
     isobmff_video_presentation_timeline fallback_source_timeline{};
     if (prefer_hardware && owner == video_conversion_owner::media_foundation_software &&
         target_codec == LPB_VIDEO_CODEC_H264) {
         uint32_t compiled_hw = 0U;
         uint32_t available_hw = 0U;
-        if (probe_video_sidecar_hardware(compiled_hw, available_hw) &&
-            (available_hw & (LPB_VIDEO_HW_ENCODER_H264_NVENC | LPB_VIDEO_HW_ENCODER_H264_MF)) != 0U) {
+        if (encoder_attempts.uses_adapter_policy() ||
+            (probe_video_sidecar_hardware(compiled_hw, available_hw) &&
+            (available_hw & (LPB_VIDEO_HW_ENCODER_H264_NVENC | LPB_VIDEO_HW_ENCODER_H264_MF)) != 0U)) {
             owner = video_conversion_owner::minimal_libav_sidecar;
         }
     }
@@ -231,7 +234,8 @@ lpb_result transcode_video_file(
     }
     const auto set_sidecar_diagnostics = [&](const char* identity, const char* detail) noexcept {
         char reason[128]{};
-        const bool fallback_flag = mf_fallback || hw_fallback_occurred;
+        const bool adapter_fallback = active_hardware_used && last_hardware_failure[0] != '\0';
+        const bool fallback_flag = mf_fallback || hw_fallback_occurred || adapter_fallback;
         const bool has_reason_prefix = fallback_flag || remux_fallback;
         const lpb_video_hardware_mode hw_mode = active_hardware_used
             ? LPB_VIDEO_HARDWARE_ACCELERATED
@@ -241,11 +245,12 @@ lpb_result transcode_video_file(
                 deployment.state == mf_deployment_state::component_missing ? "MFComponentMissing:" : "MFH264EncoderAbsent:",
                 detail != nullptr ? detail : "");
         } else if (hw_fallback_occurred) {
-            std::snprintf(reason, sizeof(reason),
-                remux_fallback
-                    ? "RemuxFallback+HardwareFallback: CPU software fallback succeeded; %s"
-                    : "HardwareFallback: CPU software fallback succeeded; %s",
-                detail != nullptr ? detail : "");
+            std::snprintf(reason, sizeof(reason), "%sHardwareFallback: CPU encoding; %s",
+                remux_fallback ? "RemuxFallback+" : "",
+                last_hardware_failure[0] != '\0' ? last_hardware_failure.data() : (detail != nullptr ? detail : ""));
+        } else if (adapter_fallback) {
+            std::snprintf(reason, sizeof(reason), "%sAdapterFallback: used next GPU; %s",
+                remux_fallback ? "RemuxFallback+" : "", last_hardware_failure.data());
         } else if (remux_fallback) {
             std::snprintf(reason, sizeof(reason), "RemuxFallback: transcoded after remux failed; %s",
                 detail != nullptr ? detail : "");
@@ -472,22 +477,26 @@ lpb_result transcode_video_file(
         std::vector<uint8_t> stage_a_bytes;
         lpb::random_access_reader stage_a_reader{};
         char candidate_identity[64]{};
+        uint64_t successful_adapter_luid = 0U;
 
-        bool attempt_hardware = prefer_hardware && (target_codec != LPB_VIDEO_CODEC_COPY);
-        for (int attempt = 0; attempt < 2; ++attempt) {
-            const auto retry_on_cpu_if_hardware = [&](const char* failure_detail) noexcept -> bool {
-                if (attempt != 0 || !attempt_hardware) return false;
+        const size_t attempt_count = target_codec == LPB_VIDEO_CODEC_COPY ? 1U : encoder_attempts.count();
+        if (target_codec != LPB_VIDEO_CODEC_COPY && encoder_attempts.uses_adapter_policy() && attempt_count == 1U)
+            strncpy_s(last_hardware_failure.data(), last_hardware_failure.size(), "Preferred GPU unavailable.", _TRUNCATE);
+
+        for (size_t attempt = 0; attempt < attempt_count; ++attempt) {
+            const bool attempt_hardware = target_codec != LPB_VIDEO_CODEC_COPY && encoder_attempts.is_hardware(attempt);
+            const auto* adapter = attempt_hardware ? encoder_attempts.adapter(attempt) : nullptr;
+            const auto retry_if_hardware = [&](const char* failure_detail) noexcept -> bool {
+                if (!attempt_hardware || attempt + 1U >= attempt_count) return false;
                 if (!stage_a.abort_and_confirm()) return false;
-                attempt_hardware = false;
-                hw_fallback_occurred = true;
                 active_hardware_used = false;
-                char msg[384]{};
-                std::snprintf(msg, sizeof(msg),
-                    "Hardware-preferred sidecar transcode failed (%s); retrying with CPU software encoder.",
-                    (failure_detail != nullptr && failure_detail[0] != '\0') ? failure_detail : "stage failure");
-                log_message(context, LPB_LOG_WARNING, msg);
+                strncpy_s(last_hardware_failure.data(), last_hardware_failure.size(), failure_detail, _TRUNCATE);
+                log_encoder_adapter(context, adapter, nullptr, failure_detail);
                 return true;
             };
+
+            if (!attempt_hardware && last_hardware_failure[0] != '\0')
+                log_encoder_adapter(context, nullptr, nullptr, last_hardware_failure.data());
 
             if (!stage_a.create(p_out, L"lpb-video-sidecar-stage-a", L".tmp", true)) {
                 return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
@@ -499,11 +508,10 @@ lpb_result transcode_video_file(
                 has_mebx,
                 semantic_profile,
                 compatible_profile, all_intra, all_intra, reflection, display_area_policy, keep_stabilization_edges,
-                attempt_hardware);
+                attempt_hardware, adapter);
             active_hardware_used = bridge.used_hardware;
-            if (bridge.hardware_fallback) {
-                hw_fallback_occurred = true;
-            }
+            hw_fallback_occurred = bridge.hardware_fallback ||
+                (!attempt_hardware && last_hardware_failure[0] != '\0');
             if (lpb_context_check_cancelled(context) == LPB_RESULT_CANCELLED || bridge.native_result == LPB_RESULT_CANCELLED) {
                 return fail_sidecar(LPB_RESULT_CANCELLED,
                     bridge.native_result == LPB_RESULT_CANCELLED
@@ -514,7 +522,7 @@ lpb_result transcode_video_file(
                 const auto& failed_sidecar = bridge.sidecar_result;
                 const bool sidecar_missing = std::strncmp(bridge.reason.data(), "BackendUnavailable:",
                     sizeof("BackendUnavailable:") - 1U) == 0;
-                if (!sidecar_missing && retry_on_cpu_if_hardware(bridge.reason.data())) {
+                if (!sidecar_missing && retry_if_hardware(bridge.reason.data())) {
                     continue;
                 }
                 char failure_identity[64]{};
@@ -554,12 +562,12 @@ lpb_result transcode_video_file(
                 inspect_isobmff_video_profile(stage_a_reader, stage_a_profile, stage_a_profile_failure,
                     &stage_a_profile_diagnostic);
             if (!stage_a_ready || stage_a_probe_result != LPB_RESULT_OK) {
-                if (bridge.used_hardware && retry_on_cpu_if_hardware("Stage A container/probe validation failed")) continue;
+                if (bridge.used_hardware && retry_if_hardware("Stage A container/probe validation failed")) continue;
                 return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
                     "Minimal-libav Stage A failed Native pre-publication container/profile validation.");
             }
             if (!stage_a_profile_inspected) {
-                if (bridge.used_hardware && retry_on_cpu_if_hardware("Stage A profile inspection failed")) continue;
+                if (bridge.used_hardware && retry_if_hardware("Stage A profile inspection failed")) continue;
                 if (target_codec == LPB_VIDEO_CODEC_H264 &&
                     semantic_profile.classification == video_profile_class::preservation_critical) {
                     return fail_sidecar(LPB_RESULT_INVALID_ARGUMENT,
@@ -593,7 +601,7 @@ lpb_result transcode_video_file(
                 uint32_t failed_frame = 0U;
                 if (!inspect_isobmff_video_presentation_timeline(stage_a_bytes, timeline) ||
                     !presentation_timing_within_source_frame_intervals(fallback_source_timeline, timeline, failed_frame)) {
-                    if (bridge.used_hardware && retry_on_cpu_if_hardware("Stage A presentation timing mismatch")) continue;
+                    if (bridge.used_hardware && retry_if_hardware("Stage A presentation timing mismatch")) continue;
                     return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
                         "OutputValidation: controlled H264 Stage A failed exact source-frame interval timing; no retry.");
                 }
@@ -628,7 +636,7 @@ lpb_result transcode_video_file(
                 sidecar_facts_try.output_bytes == stage_a_size && sidecar_facts_try.video_frames > 0U &&
                 (src_facts.has_audio == 0 || sidecar_facts_try.audio_packets > 0U || compatible_profile);
             if (!stage_a_profile_valid) {
-                if (bridge.used_hardware && retry_on_cpu_if_hardware("Stage A output profile validation failed")) continue;
+                if (bridge.used_hardware && retry_if_hardware("Stage A output profile validation failed")) continue;
                 if (target_codec == LPB_VIDEO_CODEC_H264) {
                     return fail_sidecar(LPB_RESULT_INVALID_ARGUMENT,
                         "Unsupported: minimal-libav H.264 output did not preserve the required HDR codec, depth, CICP/range, audio, or orientation facts; no Media Foundation retry.");
@@ -641,7 +649,7 @@ lpb_result transcode_video_file(
                 isobmff_reader_diagnostic stage_a_sync_diag{};
                 if (!inspect_isobmff_reader(stage_a_reader, true, stage_a_sync_obs, stage_a_sync_diag) ||
                     !lpb::media::all_video_samples_sync(stage_a_sync_obs.moov_bytes)) {
-                    if (retry_on_cpu_if_hardware("Stage A all-intra sync sample validation failed")) continue;
+                    if (retry_if_hardware("Stage A all-intra sync sample validation failed")) continue;
                 }
             }
             if (bridge.used_hardware && compatible_profile && !bridge.stream_copied) {
@@ -650,8 +658,12 @@ lpb_result transcode_video_file(
                 if (!inspect_isobmff_video_presentation_timeline(source_bytes, src_tl) ||
                     !inspect_isobmff_video_presentation_timeline(stage_a_bytes, out_tl) ||
                     !presentation_timing_within_source_frame_intervals(src_tl, out_tl, bad_frame)) {
-                    if (retry_on_cpu_if_hardware("Stage A compatible-mode presentation timing mismatch")) continue;
+                    if (retry_if_hardware("Stage A compatible-mode presentation timing mismatch")) continue;
                 }
+            }
+            if (bridge.used_hardware && adapter != nullptr) {
+                successful_adapter_luid = adapter->luid;
+                log_encoder_adapter(context, adapter, bridge.sidecar_result.encoder_name, nullptr);
             }
             break;
         }
@@ -1060,13 +1072,15 @@ lpb_result transcode_video_file(
                 std::memcpy(detail.data(), out_diagnostics->fallback_reason, detail.size());
                 const char* fallback_tag = mf_fallback
                     ? "controlled fallback"
-                    : (hw_fallback_occurred
+                    : (out_diagnostics->hardware_fallback_occurred != 0
                         ? (remux_fallback ? "remux+hardware fallback" : "hardware fallback")
                         : (remux_fallback ? "remux fallback" : "no fallback"));
                 std::snprintf(out_diagnostics->fallback_reason, sizeof(out_diagnostics->fallback_reason),
                     "%s;%s;%s", compat_diag, fallback_tag, detail.data());
             }
         }
+        if (out_diagnostics != nullptr && out_diagnostics->struct_size == sizeof(lpb_video_backend_diagnostics_v2))
+            reinterpret_cast<lpb_video_backend_diagnostics_v2*>(out_diagnostics)->selected_adapter_luid = successful_adapter_luid;
         return LPB_RESULT_OK;
     }
     if (owner != video_conversion_owner::media_foundation_software) {

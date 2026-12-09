@@ -148,9 +148,13 @@ internal static partial class WindowsSplitOutputPublisher
 
     internal static Task<PublicationAttempt> TryPublishPairTargetAsync(string imagePath, string videoPath, bool overwrite,
         Func<Stream, CancellationToken, Task<Exception?>> writeImage, Func<Stream, CancellationToken, Task<Exception?>> writeVideo,
-        NativeTargetPairProof expected, Func<Exception?> completeTransport, CancellationToken token)
+        NativeTargetPairProof expected, Func<Exception?> completeTransport, CancellationToken token,
+        Func<Stream, CancellationToken, Exception?>? validateEditedPhoto = null,
+        Func<Stream, ulong, ulong, CancellationToken, Exception?>? validateEditedMotion = null)
         => TryPublishPairCoreAsync(imagePath, videoPath, overwrite, writeImage, writeVideo,
-            (image, video, ct) => DualFileTargetValidator.ValidationFailure(image, video, expected, ct),
+            (image, video, ct) => DualFileTargetValidator.ValidationFailure(image, video, expected, ct)
+                ?? ValidateEditedPhoto(image, validateEditedPhoto, ct)
+                ?? ValidateEditedMotion(video, 0, 0, validateEditedMotion, ct),
             completeTransport, token);
 
     private static async Task<PublicationAttempt> TryPublishPairCoreAsync(string imagePath, string videoPath, bool overwrite,
@@ -204,10 +208,39 @@ internal static partial class WindowsSplitOutputPublisher
     }
 
     internal static Task<PublicationAttempt> TryPublishTargetAsync(string finalPath, bool overwriteExisting,
-        Func<Stream,CancellationToken,Task<Exception?>> writeStageAsync, TargetValidationExpectations expectations, CancellationToken token)
+        Func<Stream,CancellationToken,Task<Exception?>> writeStageAsync, TargetValidationExpectations expectations,
+        CancellationToken token, Func<Stream, CancellationToken, Exception?>? validateEditedPhoto = null,
+        Func<Stream, ulong, ulong, CancellationToken, Exception?>? validateEditedMotion = null)
         => TryPublishSingleCoreAsync(finalPath,overwriteExisting,writeStageAsync,
-            (stage,cancellation)=>Task.FromResult(NativeTargetValidator.TryValidateStage(stage,expectations,cancellation).Failure),
+            (stage, cancellation) =>
+            {
+                var validation = NativeTargetValidator.TryValidateStage(stage, expectations, cancellation);
+                return Task.FromResult(validation.Failure ??
+                    ValidateEditedPhoto(stage, validateEditedPhoto, cancellation) ??
+                    ValidateEditedMotion(stage, validation.Report!.Observed.VideoOffset,
+                        validation.Report.Observed.VideoLength, validateEditedMotion, cancellation));
+            },
             TestHook.Value,token);
+
+    private static Exception? ValidateEditedPhoto(TargetPublicationStage stage,
+        Func<Stream, CancellationToken, Exception?>? validate, CancellationToken token)
+    {
+        if (validate is null) return null;
+        var read = stage.TryOpenRead();
+        if (read.Failure != null) return read.Failure;
+        using var image = read.Reader!;
+        return validate(image, token);
+    }
+
+    private static Exception? ValidateEditedMotion(TargetPublicationStage stage, ulong offset, ulong length,
+        Func<Stream, ulong, ulong, CancellationToken, Exception?>? validate, CancellationToken token)
+    {
+        if (validate is null) return null;
+        var read = stage.TryOpenRead();
+        if (read.Failure != null) return read.Failure;
+        using var video = read.Reader!;
+        return validate(video, offset, length, token);
+    }
 
     private static async Task<PublishedOwnedFile> PublishSingleCoreAsync(
         string finalPath,

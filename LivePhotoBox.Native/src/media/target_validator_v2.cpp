@@ -304,7 +304,8 @@ static lpb_result validate_target_extended(lpb_context* context,const lpb_target
   output->auxiliary_count=static_cast<uint32_t>(written_aux_count);result.observed_auxiliary_count=output->auxiliary_count;
   slice video{full,video_offset,video_length};lpb::media::target_video_observation media;lpb::media::target_video_diagnostic diagnostic;
   lpb::media::target_covertime_observation cover_properties;
-  if(!lpb::media::observe_target_video(video.view(),expected.media_format==0||huawei||samsung,media,diagnostic,huawei?&cover_properties:nullptr)) {
+  if(!lpb::media::observe_target_video(video.view(),expected.media_format==0||huawei||samsung,
+      media,diagnostic,huawei?&cover_properties:nullptr,vivo)) {
    if(io())return source.error;const bool unsupported=diagnostic.failure==lpb::media::target_video_failure::unsupported;
    result.generic_media_status=unsupported?3:2;result.failure_byte_offset=diagnostic.offset==UINT64_MAX?UINT64_MAX:video_offset+diagnostic.offset;
    return reject(unsupported?4:2,5,126,diagnostic.reason.c_str(),unsupported);

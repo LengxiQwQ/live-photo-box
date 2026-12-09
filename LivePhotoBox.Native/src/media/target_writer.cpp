@@ -24,6 +24,7 @@
 #include "media/video_sync_samples.h"
 #include "media/neutral_timing.h"
 #include "media/video_sidecar_bridge.h"
+#include "media/vivo_modern_inventory.h"
 #include <array>
 #include <string_view>
 
@@ -485,7 +486,63 @@ bool expand_owned_mpf(std::vector<uint8_t>& primary,const std::vector<lpb::media
     primary.insert(primary.begin()+static_cast<ptrdiff_t>(marker_start),segment.begin(),segment.end());
     return true;
 }
-lpb_result serialize_extended_primary(lpb_context* context,lpb_target_writer_session& session,std::vector<uint8_t>& serialized) {
+struct vivo_movie_plan {
+    struct patch {
+        uint64_t offset{};
+        std::vector<uint8_t> bytes;
+    };
+    uint64_t copy_length{};
+    std::vector<patch> patches;
+    std::vector<uint8_t> suffix;
+};
+
+bool prepare_vivo_movie(const lpb::random_access_reader& source,vivo_movie_plan& plan) {
+    using namespace lpb::media;
+    const auto boxes=scan_top_level_boxes(source);
+    if(boxes.empty()||boxes.back().offset+boxes.back().size!=source.length)return false;
+    plan.copy_length=source.length;
+    constexpr std::array<uint8_t,2> empty_json{'{','}'};
+    std::span<const uint8_t> json=empty_json;
+    std::vector<uint8_t> ext_info;
+    for(const auto& box:boxes) {
+        if(std::memcmp(box.type,"uuid",4)||box.size<box.header_size+16)continue;
+        std::array<uint8_t,16> user{};
+        if(!source.read_exact(box.offset+box.header_size,user))return false;
+        if(std::memcmp(user.data(),"vivoMediaExtInfo",16))continue;
+        if(!ext_info.empty()||box.size>vivo_json_detail::max_box_size)return false;
+        ext_info.resize(static_cast<size_t>(box.size));
+        vivo_modern_inventory inventory;
+        if(!source.read_exact(box.offset,ext_info)||!observe_vivo_modern(ext_info,inventory)||
+           !inventory.found||inventory.binding)return false;
+        json=std::span<const uint8_t>(ext_info).subspan(inventory.json_begin,inventory.json_end-inventory.json_begin);
+        if(box.offset+box.size==source.length) {
+            plan.copy_length=box.offset;
+        } else {
+            // Reserve the old extent as padding so later media offsets stay valid.
+            std::vector<uint8_t> padding;
+            vivo_json_detail::put_be32(padding,static_cast<uint32_t>(box.size));
+            padding.insert(padding.end(),{'f','r','e','e'});
+            padding.resize(ext_info.size());
+            plan.patches.push_back({box.offset,std::move(padding)});
+        }
+    }
+    const auto& last=boxes.back();
+    if(plan.copy_length==source.length) {
+        std::array<uint8_t,4> size{};
+        if(!source.read_exact(last.offset,size))return false;
+        if(vivo_json_detail::be32(size.data())==0) {
+            // A zero-sized box would absorb the new UUID. Give it its existing extent.
+            if(last.size>UINT32_MAX)return false;
+            std::vector<uint8_t> explicit_size;
+            vivo_json_detail::put_be32(explicit_size,static_cast<uint32_t>(last.size));
+            plan.patches.push_back({last.offset,std::move(explicit_size)});
+        }
+    }
+    return build_vivo_compatibility_box(json,plan.suffix)&&plan.copy_length<=UINT64_MAX-plan.suffix.size();
+}
+
+lpb_result serialize_extended_primary(lpb_context* context,lpb_target_writer_session& session,
+    uint64_t video_length,std::vector<uint8_t>& serialized) {
     // Observe the pinned input through paged read-only storage. Allocate only
     // rewritten output bytes when a metadata/asset transformation needs them.
     windows_readonly_mapping source_mapping;
@@ -554,7 +611,7 @@ lpb_result serialize_extended_primary(lpb_context* context,lpb_target_writer_ses
     }
     lpb::target::google_xmp_request request;
     request.target=session.request.target_profile;request.format=session.request.media_format;
-    request.video_length=session.inputs[1].size();request.cover_present=session.request.cover_timestamp_present!=0;
+    request.video_length=video_length;request.cover_present=session.request.cover_timestamp_present!=0;
     request.cover_us=session.request.cover_timestamp_us;
     request.primary_cover_present=session.primary_timestamp_present;request.primary_cover_us=session.primary_timestamp_us;
     request.primary_mime=session.primary_facts.container==LPB_IMAGE_CONTAINER_HEIC?"image/heic":"image/jpeg";
@@ -1070,6 +1127,14 @@ lpb_result LPB_CALL lpb_target_writer_stage_v1(lpb_context* context,lpb_target_w
                 std::vector<uint8_t> primary,serialized;
                 const bool huawei=session->request.target_profile==LPB_TARGET_HUAWEI;
                 const bool samsung=session->request.target_profile==LPB_TARGET_SAMSUNG;
+                const bool vivo=session->request.target_profile==LPB_TARGET_VIVO_MODERN;
+                vivo_movie_plan vivo_movie;
+                if(vivo&&!prepare_vivo_movie(session->inputs[1].reader(),vivo_movie)) {
+                    set_error(context,"[Stage] Cannot prepare the vivo single-file compatibility UUID.");
+                    return finish(context,session,LPB_RESULT_UNSUPPORTED);
+                }
+                const uint64_t movie_length=huawei?session->huawei_movie.output_length:
+                    vivo?vivo_movie.copy_length+vivo_movie.suffix.size():session->inputs[1].size();
                 const bool huawei_stream_jpeg=huawei && session->primary_facts.container == LPB_IMAGE_CONTAINER_JPEG;
                 bool patch_streamed_mpf=false;
                 size_t streamed_mpf_size_offset=0;
@@ -1086,7 +1151,7 @@ lpb_result LPB_CALL lpb_target_writer_stage_v1(lpb_context* context,lpb_target_w
                     if(!huawei_stream_jpeg &&
                         !session->inputs[0].read_all_bounded(4,32ULL*1024*1024,serialized))result=LPB_RESULT_INTERNAL_ERROR;
                 }
-                else if(session->extended)result=serialize_extended_primary(context,*session,serialized);
+                else if(session->extended)result=serialize_extended_primary(context,*session,movie_length,serialized);
                 else if(!session->inputs[0].read_all_bounded(4,32ULL*1024*1024,primary))result=LPB_RESULT_INTERNAL_ERROR;
                 else result=lpb::target::build_google_v2_primary(context,primary,session->inputs[1].size(),
                     session->request.media_format,session->request.cover_timestamp_present!=0,session->request.cover_timestamp_us,serialized,session->request.target_profile);
@@ -1132,7 +1197,6 @@ lpb_result LPB_CALL lpb_target_writer_stage_v1(lpb_context* context,lpb_target_w
                     }
                 }
                 if(result==LPB_RESULT_OK) {
-                    const uint64_t movie_length=huawei?session->huawei_movie.output_length:session->inputs[1].size();
                     if(huawei&&(session->request.media_format==2||session->request.media_format==4)) {
                         // Keep the complete HEIF a legal image container. Its
                         // final explicit free box owns the independent MP4 and
@@ -1173,15 +1237,23 @@ lpb_result LPB_CALL lpb_target_writer_stage_v1(lpb_context* context,lpb_target_w
                             at+=count;
                         }
                     }
-                    for(uint64_t at=0;result==LPB_RESULT_OK&&at<movie_length;) {
+                    const uint64_t copy_length=vivo?vivo_movie.copy_length:movie_length;
+                    for(uint64_t at=0;result==LPB_RESULT_OK&&at<copy_length;) {
                         result=check_cancel(context);if(result!=LPB_RESULT_OK)break;
-                        const size_t n=static_cast<size_t>(std::min<uint64_t>(buffer.size(),movie_length-at));
+                        const size_t n=static_cast<size_t>(std::min<uint64_t>(buffer.size(),copy_length-at));
                         const bool read=huawei?session->huawei_movie.read(session->inputs[1].reader(),at,std::span<uint8_t>(buffer.data(),n)):
                             session->inputs[1].read_at(at,std::span<uint8_t>(buffer.data(),n));
-                        if(!read||
-                            !session->stage->write_all(std::span<const uint8_t>(buffer.data(),n)))result=LPB_RESULT_INTERNAL_ERROR;
+                        if(!read){result=LPB_RESULT_INTERNAL_ERROR;break;}
+                        for(const auto& patch:vivo_movie.patches) {
+                            const uint64_t begin=std::max(at,patch.offset);
+                            const uint64_t end=std::min(at+n,patch.offset+patch.bytes.size());
+                            if(begin<end)std::memcpy(buffer.data()+(begin-at),patch.bytes.data()+(begin-patch.offset),
+                                static_cast<size_t>(end-begin));
+                        }
+                        if(!session->stage->write_all(std::span<const uint8_t>(buffer.data(),n)))result=LPB_RESULT_INTERNAL_ERROR;
                         at+=n;
                     }
+                    if(vivo&&result==LPB_RESULT_OK&&!session->stage->write_all(vivo_movie.suffix))result=LPB_RESULT_INTERNAL_ERROR;
                     if(samsung&&result==LPB_RESULT_OK&&!session->stage->write_all(session->samsung_suffix))result=LPB_RESULT_INTERNAL_ERROR;
                     if(huawei&&result==LPB_RESULT_OK) {
                         std::array<uint8_t,60> tail{};std::string error;

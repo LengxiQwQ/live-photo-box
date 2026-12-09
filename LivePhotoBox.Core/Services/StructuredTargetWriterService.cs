@@ -68,7 +68,9 @@ internal static class StructuredTargetWriterService
         SamsungTargetVariant samsungVariant = SamsungTargetVariant.Mpv3,
         OppoInitialCoverPolicy oppoInitialCoverPolicy = OppoInitialCoverPolicy.RequireKnownOriginal,
         PreservationPolicy preservationPolicy = PreservationPolicy.BestEffort,
-        Func<IReadOnlyList<NotCarriedItem>,string,string>? publicationPathResolver = null)
+        Func<IReadOnlyList<NotCarriedItem>,string,string>? publicationPathResolver = null,
+        Func<Stream, CancellationToken, Exception?>? validateEditedPhoto = null,
+        Func<Stream, ulong, ulong, CancellationToken, Exception?>? validateEditedMotion = null)
     {
         ArgumentNullException.ThrowIfNull(bundle);
         ArgumentNullException.ThrowIfNull(profile);
@@ -188,7 +190,7 @@ internal static class StructuredTargetWriterService
             var pairPublication = await WindowsSplitOutputPublisher.TryPublishPairTargetAsync(finalPath, videoPath, overwriteExisting,
                 (stream, ct) => session.CopyMemberToAttemptAsync(0, stream, ct),
                 (stream, ct) => session.CopyMemberToAttemptAsync(1, stream, ct),
-                pairProof, session.CompleteTransportAttempt, token).ConfigureAwait(false);
+                pairProof, session.CompleteTransportAttempt, token, validateEditedPhoto, validateEditedMotion).ConfigureAwait(false);
 
             if (pairPublication.Failure is { } pairFailure)
             {
@@ -205,7 +207,7 @@ internal static class StructuredTargetWriterService
             };
         }
         var publication = await WindowsSplitOutputPublisher.TryPublishTargetAsync(finalPath, overwriteExisting,
-            session.CopyToAttemptAsync, expected, token).ConfigureAwait(false);
+            session.CopyToAttemptAsync, expected, token, validateEditedPhoto, validateEditedMotion).ConfigureAwait(false);
         if (publication.Failure is { } publicationFailure)
         {
             LogService.Error($"单文件目标写入/校验失败 ({profile.TargetProtocol}): {publicationFailure.Message}", publicationFailure);

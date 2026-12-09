@@ -202,6 +202,8 @@ struct lpb_context
     std::mutex error_mutex;
     std::string last_error;
     lpb_failure_diagnostic_v1 failure_diagnostic{sizeof(lpb_failure_diagnostic_v1), 1};
+    std::mutex video_encoder_adapters_mutex;
+    std::shared_ptr<const std::vector<lpb_video_encoder_adapter_v1>> video_encoder_adapters;
     lpb_inspection_status inspection_status{};
     lpb_extractor_test_hook extractor_hook{};
     lpb_cleaner_snapshot_callback cleaner_post_snapshot_callback{nullptr};

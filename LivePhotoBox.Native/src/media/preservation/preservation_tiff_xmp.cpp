@@ -63,6 +63,7 @@ size_t get_tiff_type_size(uint16_t type) {
         case 5: return 8; // RATIONAL
         case 6: return 1; // SBYTE
         case 7: return 1; // UNDEFINED
+        case 129: return 1; // Exif UTF-8
         case 8: return 2; // SSHORT
         case 9: return 4; // SLONG
         case 10: return 8; // SRATIONAL

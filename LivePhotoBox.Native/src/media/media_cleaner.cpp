@@ -692,11 +692,11 @@ static lpb_result clean_vivo_modern_video(lpb_context* context,const std::vector
     const auto* empty=find_authorized_action(actions,count,LPB_SOURCE_PROTOCOL_VIVO_X300,"vivo-modern-empty-audio",
         LPB_ARTIFACT_MOTION_VIDEO,LPB_RESIDUE_QUICKTIME_METADATA_TRACK,"soun:no-sample-table","EmptyAudioPlaceholder",
         LPB_REMOVAL_REBUILD_CONTAINER,LPB_COORD_STRUCTURED_SELECTOR);
-    if(bool(action)!=facts.binding||bool(empty)!=placeholder.found) {
+    if(bool(action)!=(facts.binding||facts.compatibility)||bool(empty)!=placeholder.found) {
         set_error(context,"Modern vivo rewrite lacks exact complete mixed-owner and placeholder authority.");return LPB_RESULT_AUTHORITY_VIOLATION;
     }
     std::string fingerprint,empty_fingerprint;
-    if(facts.binding) {
+    if(action) {
         const auto bytes=std::span<const uint8_t>(input).subspan(facts.box_begin,facts.box_end-facts.box_begin);
         fingerprint=lpb::crypto::compute_isobmff_box_fingerprint("uuid",bytes.size(),bytes.data(),bytes.size());
         if(fingerprint!=action->expected_fingerprint)return LPB_RESULT_SOURCE_CHANGED;
@@ -707,7 +707,7 @@ static lpb_result clean_vivo_modern_video(lpb_context* context,const std::vector
         if(empty_fingerprint!=empty->expected_fingerprint)return LPB_RESULT_SOURCE_CHANGED;
     }
     std::vector<uint8_t> result;
-    if(facts.binding) {
+    if(action) {
         if(!rebuild_vivo_neutral_movie(input,facts,result)){set_error(context,"Modern vivo field-level rebuild failed closed.");return LPB_RESULT_INVALID_ARGUMENT;}
     }else result=input;
     if(placeholder.found) {
@@ -719,7 +719,8 @@ static lpb_result clean_vivo_modern_video(lpb_context* context,const std::vector
         std::memcpy(result.data()+fresh.begin+4,"free",4);
     }
     vivo_modern_inventory checked;empty_audio_placeholder checked_empty;
-    if(!observe_vivo_modern(result,checked)||checked.binding||(placeholder.found&&(!observe_empty_audio_placeholder(result,checked_empty)||checked_empty.found)))
+    if(!observe_vivo_modern(result,checked)||checked.binding||checked.compatibility||
+       (placeholder.found&&(!observe_empty_audio_placeholder(result,checked_empty)||checked_empty.found)))
         return LPB_RESULT_INVALID_ARGUMENT;
     if(!write_file_binary(context,LPB_ARTIFACT_MOTION_VIDEO,output,result))return LPB_RESULT_INTERNAL_ERROR;
     if(action)add_fact(removed,"vivo","MP4 mixed UUID live fields","Removed exact live fields/footer pairing; retained ordinary raw metadata",

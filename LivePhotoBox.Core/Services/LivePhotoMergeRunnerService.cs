@@ -110,6 +110,9 @@ namespace LivePhotoBox.Services
 
         public long? KeyPhotoTimestampUs { get; init; }
 
+        internal Func<Stream, CancellationToken, Exception?>? ValidateEditedPhoto { get; init; }
+        internal Func<Stream, ulong, ulong, CancellationToken, Exception?>? ValidateEditedMotion { get; init; }
+
         /// <summary>Explicit choice for this input only; batch invocation rejects it.</summary>
 
         public UnspecifiedImageOrientationHandling UnspecifiedImageOrientationHandling { get; init; }
@@ -850,7 +853,8 @@ namespace LivePhotoBox.Services
                     {
                         warnings = ProductExportAssessment.Warnings(bundle, notCarried.Concat(targetNotes));
                         return path;
-                    }).ConfigureAwait(false);
+                    }, validateEditedPhoto: options.ValidateEditedPhoto,
+                    validateEditedMotion: options.ValidateEditedMotion).ConfigureAwait(false);
 
                 if (publication.Failure is { } publicationFailure)
                 {
