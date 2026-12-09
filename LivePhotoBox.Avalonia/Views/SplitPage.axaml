@@ -26,21 +26,18 @@
                   CornerRadius="6"
                   Background="{DynamicResource LpbAccentSoftBrush}"
                   VerticalAlignment="Center">
-            <ic:SymbolIcon Symbol="Cut"
-                           FontSize="16"
+            <ic:SymbolIcon Symbol="{x:Static controls:LpbIcons.Split}"
+                           FontSize="18"
                            Foreground="{DynamicResource LpbAccentBrush}"
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center" />
           </Border>
           <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
             <TextBlock Text="{loc:Loc SplitPage_PageTitle.Text}"
-                       FontSize="15"
-                       FontWeight="Normal"
-                       Foreground="{DynamicResource LpbTextBrush}"
+                       Classes="lpb-workspace-title"
                        TextTrimming="CharacterEllipsis" />
             <TextBlock Text="{loc:Loc SplitPage_PageSubtitle.Text}"
-                       FontSize="11"
-                       Foreground="{DynamicResource LpbText2Brush}"
+                       Classes="lpb-workspace-subtitle"
                        TextTrimming="CharacterEllipsis" />
           </StackPanel>
         </Grid>
@@ -71,7 +68,7 @@
                   Click="OnAddFilesClicked">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
               <ic:SymbolIcon Symbol="DocumentAdd" FontSize="14" Foreground="{DynamicResource LpbText2Brush}" />
-              <TextBlock Text="{loc:Loc SplitPage_AddFilesBtn_Text.Text}" FontSize="12" VerticalAlignment="Center" />
+              <TextBlock Text="{loc:Loc SplitPage_AddFilesBtn_Text.Text}" FontSize="13" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
 
@@ -84,7 +81,7 @@
                   IsEnabled="{Binding IsNotScanning}">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
               <ic:SymbolIcon Symbol="{Binding SecondaryBtnSymbol}" FontSize="14" Foreground="{DynamicResource LpbText2Brush}" />
-              <TextBlock Text="{Binding SecondaryBtnText}" FontSize="12" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding SecondaryBtnText}" FontSize="13" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
 
@@ -98,7 +95,7 @@
                   IsEnabled="{Binding IsProcessingAllowed}">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
               <ic:SymbolIcon Symbol="{Binding ActionBtnSymbol}" FontSize="14" />
-              <TextBlock Text="{Binding ActionBtnText}" FontSize="12" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding ActionBtnText}" FontSize="14" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
         </StackPanel>
@@ -131,7 +128,7 @@
                     <ic:SymbolIcon Symbol="Folder" FontSize="14" Foreground="{DynamicResource LpbAccentBrush}" />
                     <TextBlock Text="{loc:Loc SplitPage_InputOutputHeader.Text}"
                                FontSize="13"
-                               FontWeight="Normal"
+                               FontWeight="SemiBold"
                                Foreground="{DynamicResource LpbTextBrush}"
                                VerticalAlignment="Center" />
                   </StackPanel>
@@ -153,7 +150,7 @@
                   <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
                     <TextBlock Grid.Column="0"
                                Text="{loc:Loc SplitPage_InputLabel.Text}"
-                               FontSize="12"
+                               FontSize="13"
                                Foreground="{DynamicResource LpbText2Brush}"
                                VerticalAlignment="Center" />
                     <Button Grid.Column="1"
@@ -161,7 +158,7 @@
                             Height="26"
                             MinHeight="26"
                             Padding="8,0"
-                            FontSize="12"
+                            FontSize="13"
                             Command="{Binding OpenSplitInputFolderCommand}"
                             Content="{loc:Loc SplitPage_OpenInputBtn.Content}" />
                     <Button x:Name="BrowseInputButton"
@@ -170,7 +167,7 @@
                             Height="26"
                             MinHeight="26"
                             Padding="8,0"
-                            FontSize="12"
+                            FontSize="13"
                             IsEnabled="{Binding CanChangeInputDirectory}"
                             Click="OnBrowseInputClicked"
                             Content="{loc:Loc SplitPage_BrowseBtn1.Content}" />
@@ -191,7 +188,7 @@
                   <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
                     <TextBlock Grid.Column="0"
                                Text="{loc:Loc SplitPage_OutputLabel.Text}"
-                               FontSize="12"
+                               FontSize="13"
                                Foreground="{DynamicResource LpbText2Brush}"
                                VerticalAlignment="Center" />
                     <Button Grid.Column="1"
@@ -199,7 +196,7 @@
                             Height="26"
                             MinHeight="26"
                             Padding="8,0"
-                            FontSize="12"
+                            FontSize="13"
                             Command="{Binding OpenSplitOutputFolderCommand}"
                             Content="{loc:Loc SplitPage_OpenOutputBtn.Content}" />
                     <Button x:Name="BrowseOutputButton"
@@ -208,7 +205,7 @@
                             Height="26"
                             MinHeight="26"
                             Padding="8,0"
-                            FontSize="12"
+                            FontSize="13"
                             IsEnabled="{Binding CanEditOutputConfiguration}"
                             Click="OnBrowseOutputClicked"
                             Content="{loc:Loc SplitPage_BrowseBtn2.Content}" />
@@ -228,7 +225,7 @@
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                   <TextBlock Grid.Column="0"
                              Text="{loc:Loc SplitPage_MatchMethodLabel.Text}"
-                             FontSize="12"
+                             FontSize="13"
                              Foreground="{DynamicResource LpbText2Brush}"
                              VerticalAlignment="Center" />
                   <ComboBox x:Name="MatchProtocolComboBox"
@@ -243,23 +240,29 @@
                             VerticalAlignment="Center">
                     <ComboBox.SelectionBoxItemTemplate>
                       <DataTemplate x:DataType="models:BatchSelectOption">
-                        <TextBlock Text="{Binding DisplayName}"
-                                   FontSize="12"
-                                   TextTrimming="CharacterEllipsis"
-                                   VerticalAlignment="Center" />
+                        <Grid ColumnDefinitions="Auto,*">
+                          <ic:SymbolIcon Symbol="Warning" FontSize="12" Foreground="{DynamicResource LpbWarnTextBrush}" IsVisible="{Binding HasWarning}" Margin="0,0,5,0" VerticalAlignment="Center" />
+                          <TextBlock Grid.Column="1" Text="{Binding DisplayName}"
+                                     FontSize="13"
+                                     TextTrimming="CharacterEllipsis"
+                                     VerticalAlignment="Center" />
+                        </Grid>
                       </DataTemplate>
                     </ComboBox.SelectionBoxItemTemplate>
                     <ComboBox.ItemTemplate>
                       <DataTemplate x:DataType="models:BatchSelectOption">
                         <StackPanel Spacing="2" Margin="0,2" MaxWidth="260">
-                          <TextBlock Text="{Binding DisplayName}"
-                                     FontSize="12"
-                                     FontWeight="Normal"
-                                     Foreground="{DynamicResource LpbTextBrush}"
-                                     TextTrimming="CharacterEllipsis" />
+                          <Grid ColumnDefinitions="Auto,*">
+                            <ic:SymbolIcon Symbol="Warning" FontSize="12" Foreground="{DynamicResource LpbWarnTextBrush}" IsVisible="{Binding HasWarning}" Margin="0,0,5,0" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="{Binding DisplayName}"
+                                       FontSize="13"
+                                       FontWeight="Normal"
+                                       Foreground="{DynamicResource LpbTextBrush}"
+                                       TextTrimming="CharacterEllipsis" />
+                          </Grid>
                           <TextBlock Text="{Binding Hint}"
-                                     FontSize="11"
-                                     LineHeight="15"
+                                     FontSize="12"
+                                     LineHeight="17"
                                      Foreground="{DynamicResource LpbText2Brush}"
                                      TextWrapping="Wrap"
                                      IsVisible="{Binding HasHint}" />
@@ -278,24 +281,24 @@
                   <ic:SymbolIcon Symbol="Settings" FontSize="14" Foreground="{DynamicResource LpbAccentBrush}" />
                   <TextBlock Text="{loc:Loc SplitPage_ConfigHeader.Text}"
                              FontSize="13"
-                             FontWeight="Normal"
+                             FontWeight="SemiBold"
                              Foreground="{DynamicResource LpbTextBrush}"
                              VerticalAlignment="Center" />
                 </StackPanel>
 
                 <!-- Output Protocol -->
-                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                  <TextBlock Grid.Column="0"
+                <StackPanel Spacing="4">
+                  <TextBlock
                              Text="{loc:Loc SplitPage_ProtocolLabel.Text}"
-                             FontSize="12"
+                             FontSize="13"
                              Foreground="{DynamicResource LpbText2Brush}"
                              VerticalAlignment="Center" />
                   <ComboBox x:Name="ProtocolComboBox"
-                            Grid.Column="1"
                             ItemsSource="{Binding ProtocolOptions}"
                             SelectedItem="{Binding SelectedProtocolOption, Mode=TwoWay}"
+                            ToolTip.Tip="{Binding SelectedProtocolOption.DisplayName}"
                             IsEnabled="{Binding CanEditSelectedMode}"
-                            FontSize="12"
+                            FontSize="13"
                             MinHeight="30"
                             Height="30"
                             HorizontalAlignment="Stretch"
@@ -303,7 +306,7 @@
                     <ComboBox.SelectionBoxItemTemplate>
                       <DataTemplate x:DataType="models:BatchSelectOption">
                         <TextBlock Text="{Binding DisplayName}"
-                                   FontSize="12"
+                                   FontSize="13"
                                    TextTrimming="CharacterEllipsis"
                                    VerticalAlignment="Center" />
                       </DataTemplate>
@@ -312,13 +315,13 @@
                       <DataTemplate x:DataType="models:BatchSelectOption">
                         <StackPanel Spacing="2" Margin="0,2" MaxWidth="260">
                           <TextBlock Text="{Binding DisplayName}"
-                                     FontSize="12"
+                                     FontSize="13"
                                      FontWeight="Normal"
                                      Foreground="{DynamicResource LpbTextBrush}"
                                      TextTrimming="CharacterEllipsis" />
                           <TextBlock Text="{Binding Hint}"
-                                     FontSize="11"
-                                     LineHeight="15"
+                                     FontSize="12"
+                                     LineHeight="17"
                                      Foreground="{DynamicResource LpbText2Brush}"
                                      TextWrapping="Wrap"
                                      IsVisible="{Binding HasHint}" />
@@ -326,21 +329,21 @@
                       </DataTemplate>
                     </ComboBox.ItemTemplate>
                   </ComboBox>
-                </Grid>
+                </StackPanel>
 
                 <!-- Output Format -->
-                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                  <TextBlock Grid.Column="0"
+                <StackPanel Spacing="4">
+                  <TextBlock
                              Text="{loc:Loc SplitPage_OutputFormatLabel.Text}"
-                             FontSize="12"
+                             FontSize="13"
                              Foreground="{DynamicResource LpbText2Brush}"
                              VerticalAlignment="Center" />
                   <ComboBox x:Name="OutputFormatComboBox"
-                            Grid.Column="1"
                             ItemsSource="{Binding AvailableOutputFormats}"
                             SelectedItem="{Binding SelectedOutputFormat, Mode=TwoWay}"
+                            ToolTip.Tip="{Binding SelectedOutputFormat.DisplayName}"
                             IsEnabled="{Binding CanEditSelectedMode}"
-                            FontSize="12"
+                            FontSize="13"
                             MinHeight="30"
                             Height="30"
                             HorizontalAlignment="Stretch"
@@ -348,7 +351,7 @@
                     <ComboBox.SelectionBoxItemTemplate>
                       <DataTemplate x:DataType="models:BatchSelectOption">
                         <TextBlock Text="{Binding DisplayName}"
-                                   FontSize="12"
+                                   FontSize="13"
                                    TextTrimming="CharacterEllipsis"
                                    VerticalAlignment="Center" />
                       </DataTemplate>
@@ -357,13 +360,13 @@
                       <DataTemplate x:DataType="models:BatchSelectOption">
                         <StackPanel Spacing="2" Margin="0,2" MaxWidth="260">
                           <TextBlock Text="{Binding DisplayName}"
-                                     FontSize="12"
+                                     FontSize="13"
                                      FontWeight="Normal"
                                      Foreground="{DynamicResource LpbTextBrush}"
                                      TextTrimming="CharacterEllipsis" />
                           <TextBlock Text="{Binding Hint}"
-                                     FontSize="11"
-                                     LineHeight="15"
+                                     FontSize="12"
+                                     LineHeight="17"
                                      Foreground="{DynamicResource LpbText2Brush}"
                                      TextWrapping="Wrap"
                                      IsVisible="{Binding HasHint}" />
@@ -371,7 +374,7 @@
                       </DataTemplate>
                     </ComboBox.ItemTemplate>
                   </ComboBox>
-                </Grid>
+                </StackPanel>
 
                 <!-- Format hint banner (if available) -->
                 <Border Classes="lpb-badge-info"
@@ -399,7 +402,7 @@
                     <TextBlock Grid.Column="0"
                                Text="{loc:Loc SplitPage_NamingTemplate_Header.Text}"
                                FontSize="12"
-                               FontWeight="Normal"
+                               FontWeight="SemiBold"
                                Foreground="{DynamicResource LpbTextBrush}"
                                VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis" />
@@ -413,7 +416,7 @@
                             Click="OnNamingClearClicked">
                       <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                         <ic:SymbolIcon Symbol="Delete" FontSize="11" Foreground="{DynamicResource LpbText2Brush}" />
-                        <TextBlock Text="{loc:Loc SplitPage_NamingTemplate_ClearBtn_Text.Text}" FontSize="11" VerticalAlignment="Center" />
+                        <TextBlock Text="{loc:Loc SplitPage_NamingTemplate_ClearBtn_Text.Text}" FontSize="12" VerticalAlignment="Center" />
                       </StackPanel>
                     </Button>
                     <Button x:Name="NamingResetButton"
@@ -426,7 +429,7 @@
                             Click="OnNamingResetClicked">
                       <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                         <ic:SymbolIcon Symbol="ArrowCounterclockwise" FontSize="11" Foreground="{DynamicResource LpbText2Brush}" />
-                        <TextBlock Text="{loc:Loc SplitPage_NamingTemplate_ResetBtn_Text.Text}" FontSize="11" VerticalAlignment="Center" />
+                        <TextBlock Text="{loc:Loc SplitPage_NamingTemplate_ResetBtn_Text.Text}" FontSize="12" VerticalAlignment="Center" />
                       </StackPanel>
                     </Button>
                   </Grid>
@@ -578,7 +581,7 @@
                               VerticalAlignment="Center">
                       <ComboBox.ItemTemplate>
                         <DataTemplate x:DataType="models:BatchSelectOption">
-                          <TextBlock Text="{Binding DisplayName}" FontSize="12" />
+                          <TextBlock Text="{Binding DisplayName}" FontSize="13" />
                         </DataTemplate>
                       </ComboBox.ItemTemplate>
                     </ComboBox>
@@ -587,13 +590,16 @@
                   <!-- Live Naming Preview -->
                   <StackPanel Spacing="2" Margin="0,2,0,0">
                     <TextBlock Text="{loc:Loc SplitPage_NamingTemplate_PreviewLabel.Text}"
-                               FontSize="11"
+                               FontSize="12"
                                Foreground="{DynamicResource LpbText3Brush}" />
-                    <SelectableTextBlock Text="{Binding NamingPreviewText}"
+                    <Grid ColumnDefinitions="Auto,*">
+                      <ic:SymbolIcon Symbol="Warning" FontSize="13" Margin="0,0,6,0" VerticalAlignment="Top" Foreground="{DynamicResource LpbWarnTextBrush}" IsVisible="{Binding HasInvalidNamingPreview}" />
+                      <SelectableTextBlock Grid.Column="1" Text="{Binding NamingPreviewText}"
                                          FontSize="12"
                                          FontWeight="Normal"
                                          Foreground="{DynamicResource LpbTextBrush}"
                                          TextWrapping="Wrap" />
+                    </Grid>
                   </StackPanel>
                 </StackPanel>
 
@@ -636,7 +642,7 @@
                             VerticalAlignment="Center">
                     <ComboBox.ItemTemplate>
                       <DataTemplate x:DataType="models:BatchSelectOption">
-                        <TextBlock Text="{Binding DisplayName}" FontSize="12" />
+                        <TextBlock Text="{Binding DisplayName}" FontSize="13" />
                       </DataTemplate>
                     </ComboBox.ItemTemplate>
                   </ComboBox>
@@ -707,7 +713,7 @@
                   <TextBlock Grid.Column="0"
                              Text="{loc:Loc SplitPage_QueueHeader.Text}"
                              FontSize="14"
-                             FontWeight="Normal"
+                             FontWeight="SemiBold"
                              Foreground="{DynamicResource LpbTextBrush}"
                              VerticalAlignment="Center" />
                   <TextBlock Grid.Column="1"
@@ -726,7 +732,7 @@
                          Width="136"
                          MinHeight="28"
                          Height="28"
-                         FontSize="12"
+                         FontSize="13"
                          Padding="8,3"
                          VerticalAlignment="Center"
                          VerticalContentAlignment="Center"
@@ -745,7 +751,7 @@
                           VerticalAlignment="Center">
                   <ComboBox.ItemTemplate>
                     <DataTemplate x:DataType="models:BatchSelectOption">
-                      <TextBlock Text="{Binding DisplayName}" FontSize="12" />
+                      <TextBlock Text="{Binding DisplayName}" FontSize="13" />
                     </DataTemplate>
                   </ComboBox.ItemTemplate>
                 </ComboBox>
@@ -769,7 +775,7 @@
                   <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                     <ic:SymbolIcon Symbol="Filter" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" />
                     <TextBlock Text="{Binding FilterBadgeText}"
-                               FontSize="11"
+                               FontSize="12"
                                IsVisible="{Binding IsFilterActive}"
                                VerticalAlignment="Center" />
                   </StackPanel>
@@ -792,11 +798,11 @@
                     BorderThickness="0,0,0,1"
                     Padding="18,6,22,6">
               <Grid ColumnDefinitions="26,52,*,60,82,60" ColumnSpacing="6">
-                <TextBlock Grid.Column="0" Text="{loc:Loc SplitPage_ColSeq.Text}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Text="{loc:Loc SplitPage_ColFile.Text}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="3" Text="{loc:Loc SplitPage_ColSize.Text}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="4" Text="{loc:Loc SplitPage_ColStatus.Text}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="5" Text="{loc:Loc SplitPage_ColActions.Text}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="0" Text="{loc:Loc SplitPage_ColSeq.Text}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Text="{loc:Loc SplitPage_ColFile.Text}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="3" Text="{loc:Loc SplitPage_ColSize.Text}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="4" Text="{loc:Loc SplitPage_ColStatus.Text}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="5" Text="{loc:Loc SplitPage_ColActions.Text}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
               </Grid>
             </Border>
 
@@ -888,7 +894,7 @@
                                            VerticalAlignment="Center" />
                             <TextBlock Grid.Column="1"
                                        controls:AdaptiveFileName.FileName="{Binding DisplaySourceFileName}"
-                                       FontSize="12"
+                                       FontSize="13"
                                        Foreground="{DynamicResource LpbTextBrush}"
                                        VerticalAlignment="Center" />
                           </Grid>
@@ -941,7 +947,7 @@
                                   Tag="{Binding}"
                                   Click="OnDeleteTaskClicked"
                                   ToolTip.Tip="{loc:Loc SplitPage_Menu_Delete.Text}">
-                            <ic:SymbolIcon Symbol="Delete" FontSize="13" Foreground="{DynamicResource LpbText2Brush}" />
+                            <ic:SymbolIcon Symbol="Dismiss" FontSize="13" Foreground="{DynamicResource LpbText2Brush}" />
                           </Button>
 
                           <Button Classes="lpb-btn-ghost"
@@ -1004,7 +1010,7 @@
                         <ic:SymbolIcon Symbol="Info" FontSize="14" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
                         <TextBlock Text="{loc:Loc ScanDiagnostic_Header.Text}"
                                    FontSize="12"
-                                   FontWeight="Normal"
+                                   FontWeight="SemiBold"
                                    Foreground="{DynamicResource LpbTextBrush}"
                                    VerticalAlignment="Center" />
                         <Border Classes="lpb-badge-accent" VerticalAlignment="Center">
@@ -1096,14 +1102,14 @@
                                     Click="OnRevealSourceFileClicked"
                                     ToolTip.Tip="{Binding PrimaryPath}">
                               <TextBlock controls:AdaptiveFileName.FileName="{Binding DisplayFileName}"
-                                         FontSize="12"
+                                         FontSize="13"
                                          Foreground="{DynamicResource LpbTextBrush}" />
                             </Button>
 
                             <TextBlock Grid.Column="3"
                                        Classes="lpb-tabular"
                                        Text="{Binding DisplayFileSize}"
-                                       FontSize="11"
+                                       FontSize="12"
                                        Foreground="{DynamicResource LpbText3Brush}"
                                        HorizontalAlignment="Right"
                                        VerticalAlignment="Center" />
@@ -1126,7 +1132,7 @@
                                 <TextBlock Grid.Column="1"
                                            Text="{Binding DisplayStatusText}"
                                            Foreground="{Binding StatusBrush}"
-                                           FontSize="11"
+                                           FontSize="12"
                                            FontWeight="Normal"
                                            TextTrimming="CharacterEllipsis" />
                               </Grid>
@@ -1151,7 +1157,7 @@
                         CornerRadius="28"
                         Background="{DynamicResource LpbAccentSoftBrush}"
                         HorizontalAlignment="Center">
-                  <ic:SymbolIcon Symbol="Cut"
+                  <ic:SymbolIcon Symbol="{x:Static controls:LpbIcons.Split}"
                                  FontSize="26"
                                  Foreground="{DynamicResource LpbAccentBrush}"
                                  HorizontalAlignment="Center"
@@ -1160,7 +1166,7 @@
                 <StackPanel Spacing="6" HorizontalAlignment="Center">
                   <TextBlock Text="{loc:Loc SplitPage_EmptyQueueTitle.Text}"
                              FontSize="14"
-                             FontWeight="Normal"
+                             FontWeight="SemiBold"
                              Foreground="{DynamicResource LpbTextBrush}"
                              TextAlignment="Center"
                              TextWrapping="Wrap"

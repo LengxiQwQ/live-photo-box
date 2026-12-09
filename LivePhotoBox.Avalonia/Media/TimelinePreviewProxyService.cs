@@ -59,7 +59,7 @@ public sealed class TimelinePreviewProxyService : IDisposable
     public static string ComputeEdlHash(string sourceVideoPath, EditDraftState draft)
     {
         var sb = new StringBuilder(512);
-        sb.Append("v3|src=").Append(sourceVideoPath.ToLowerInvariant());
+        sb.Append("v4|src=").Append(sourceVideoPath.ToLowerInvariant());
         try
         {
             var fi = new FileInfo(sourceVideoPath);
@@ -75,11 +75,14 @@ public sealed class TimelinePreviewProxyService : IDisposable
               .Append(vc.SourceStartUs).Append(',')
               .Append(vc.SourceEndUs).Append(',')
               .Append(vc.FreezeSourceFrameIndex).Append(',')
-              .Append(vc.AssetPath?.ToLowerInvariant() ?? string.Empty).Append(';');
+              .Append(vc.AssetPath?.ToLowerInvariant() ?? string.Empty).Append(',')
+              .Append(vc.FrameImagePath?.ToLowerInvariant() ?? string.Empty).Append(';');
         }
         sb.Append("]|A[");
-        foreach (var ac in draft.AudioClips)
+        foreach (var audio in TimelineProjection.Build(draft.VideoClips, draft.AudioClips).AudioClips)
         {
+            var ac = audio.Clip;
+            sb.Append(audio.TimelineStartUs).Append(',');
             sb.Append(ac.SourceStartUs).Append(',')
               .Append(ac.SourceEndUs).Append(',')
               .Append(ac.IsMuted ? '1' : '0').Append(',')
@@ -227,7 +230,7 @@ public sealed class TimelinePreviewProxyService : IDisposable
                 TrimEndUs = 0L
             };
 
-            List<NativeMediaService.EditVideoFrameOp> ops = EditSavePipeline.BuildFrameEditOps(draft);
+            List<NativeMediaService.EditVideoFrameOp> ops = EditSavePipeline.BuildFrameEditOps(draft with { RemoveAudioTrack = false });
             var attempt = await NativeMediaService.TryEditVideoFramesAsync(
                 sourceVideoPath,
                 tempPath,
@@ -237,6 +240,9 @@ public sealed class TimelinePreviewProxyService : IDisposable
 
             if (ct.IsCancellationRequested || !attempt.Succeeded || !File.Exists(tempPath))
             {
+                if (!ct.IsCancellationRequested)
+                    LogService.Warn($"Timeline preview render did not produce a file: {attempt.Diagnostic ?? attempt.Failure?.Message ?? "missing output"}",
+                        source: LogSource.UI);
                 TryDeleteFileQuietly(tempPath);
                 return null;
             }

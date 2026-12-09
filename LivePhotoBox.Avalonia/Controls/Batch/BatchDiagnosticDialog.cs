@@ -241,7 +241,7 @@ public static class BatchDiagnosticDialog
             _titleText = new TextBlock
             {
                 FontSize = 13,
-                FontWeight = FontWeight.Normal,
+                FontWeight = FontWeight.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
@@ -413,7 +413,7 @@ public static class BatchDiagnosticDialog
                 },
                 Opacity = 0
             };
-            LpbRenderAssist.SetClearTypeSurface(_surface, true);
+            LpbRenderAssist.SetGrayscaleText(_surface, true);
             LpbRenderAssist.SetAlignBaselines(_surface, true);
 
             _hostCanvas = new Canvas
@@ -900,7 +900,7 @@ public static class BatchDiagnosticDialog
         private static (Symbol Symbol, string BgKey, string BorderKey, string FgKey) ResolveSemantics(ProcessStatus? status) => status switch
         {
             ProcessStatus.Success => (Symbol.CheckmarkCircle, "LpbOkBgBrush", "LpbOkBorderBrush", "LpbOkTextBrush"),
-            ProcessStatus.Failed => (Symbol.DismissCircle, "LpbErrBgBrush", "LpbErrBorderBrush", "LpbErrTextBrush"),
+            ProcessStatus.Failed => (LpbIcons.Failed, "LpbErrBgBrush", "LpbErrBorderBrush", "LpbErrTextBrush"),
             ProcessStatus.Warning => (Symbol.Warning, "LpbWarnBgBrush", "LpbWarnBorderBrush", "LpbWarnTextBrush"),
             ProcessStatus.Pending => (Symbol.Clock, "LpbWarnBgBrush", "LpbWarnBorderBrush", "LpbWarnTextBrush"),
             ProcessStatus.Processing => (Symbol.ArrowSync, "LpbInfoBgBrush", "LpbInfoBorderBrush", "LpbInfoTextBrush"),

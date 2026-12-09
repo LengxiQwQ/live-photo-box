@@ -59,7 +59,7 @@ public static class CliManualDialogService
         {
             Text = ResourceService.GetString("AboutPage_CliManualDialog_Title"),
             FontSize = 17,
-            FontWeight = FontWeight.Normal,
+            FontWeight = FontWeight.SemiBold,
             VerticalAlignment = VerticalAlignment.Center
         });
 

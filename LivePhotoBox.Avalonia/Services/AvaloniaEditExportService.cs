@@ -109,10 +109,9 @@ public sealed class AvaloniaEditExportService : IDisposable
                 : ImageContainer.Jpeg;
 
             // Case 0: External image or external video clip at playhead
-            if (positionMapping is { Clip.Kind: TimelineClipKind.ExternalImage } extImgMap &&
-                !string.IsNullOrWhiteSpace(extImgMap.Clip.AssetPath) && File.Exists(extImgMap.Clip.AssetPath))
+            if (positionMapping?.Clip.DisplayImagePath is { Length: > 0 } frameImagePath)
             {
-                await ExportStaticImageWithDraftTransformsAsync(extImgMap.Clip.AssetPath, targetPath, doc, draft, cancellationToken);
+                await ExportStaticImageWithDraftTransformsAsync(frameImagePath, targetPath, doc, draft, cancellationToken);
             }
             else if (positionMapping is { Clip.Kind: TimelineClipKind.ExternalVideo } extVidMap &&
                      !string.IsNullOrWhiteSpace(extVidMap.Clip.AssetPath) && File.Exists(extVidMap.Clip.AssetPath))
@@ -136,7 +135,7 @@ public sealed class AvaloniaEditExportService : IDisposable
                 if (!attempt.Succeeded)
                     throw attempt.Failure ?? new InvalidOperationException(attempt.Diagnostic ?? "External video frame extraction failed.");
 
-                string publishSource = await ApplyDraftImageEditsIfNeededAsync(stagedPath, targetExt, doc, draft, workspace, cancellationToken).ConfigureAwait(false);
+                string publishSource = await ApplyDraftImageEditsIfNeededAsync(stagedPath, doc, draft, workspace, cancellationToken).ConfigureAwait(false);
                 await PublishCopySafeAsync(publishSource, targetPath, MediaArtifactKind.PrimaryImage, overwrite: true, cancellationToken);
             }
             // Case 1: Externally edited frame override
@@ -196,7 +195,7 @@ public sealed class AvaloniaEditExportService : IDisposable
                 if (!attempt.Succeeded)
                     throw attempt.Failure ?? new InvalidOperationException(attempt.Diagnostic ?? "Native frame extraction failed.");
 
-                string publishSource = await ApplyDraftImageEditsIfNeededAsync(stagedPath, targetExt, doc, draft, workspace, cancellationToken).ConfigureAwait(false);
+                string publishSource = await ApplyDraftImageEditsIfNeededAsync(stagedPath, doc, draft, workspace, cancellationToken).ConfigureAwait(false);
                 await PublishCopySafeAsync(publishSource, targetPath, MediaArtifactKind.PrimaryImage, overwrite: true, cancellationToken);
             }
 
@@ -328,7 +327,7 @@ public sealed class AvaloniaEditExportService : IDisposable
                         if (!attempt.Succeeded)
                             throw attempt.Failure ?? new InvalidOperationException(attempt.Diagnostic ?? "External frame extract failed.");
 
-                        string publishSource = await ApplyDraftImageEditsIfNeededAsync(staged, formatExt, doc, draft, workspace, token).ConfigureAwait(false);
+                        string publishSource = await ApplyDraftImageEditsIfNeededAsync(staged, doc, draft, workspace, token).ConfigureAwait(false);
                         await PublishCopySafeAsync(publishSource, finalPath, MediaArtifactKind.PrimaryImage, overwrite: false, token).ConfigureAwait(false);
                     }
                     else if (item.SourceFrame is { } frame)
@@ -355,7 +354,7 @@ public sealed class AvaloniaEditExportService : IDisposable
                             if (!attempt.Succeeded)
                                 throw attempt.Failure ?? new InvalidOperationException(attempt.Diagnostic ?? "Frame extract failed.");
 
-                            string publishSource = await ApplyDraftImageEditsIfNeededAsync(staged, formatExt, doc, draft, workspace, token).ConfigureAwait(false);
+                            string publishSource = await ApplyDraftImageEditsIfNeededAsync(staged, doc, draft, workspace, token).ConfigureAwait(false);
                             await PublishCopySafeAsync(publishSource, finalPath, MediaArtifactKind.PrimaryImage, overwrite: false, token).ConfigureAwait(false);
                         }
                     }
@@ -513,6 +512,7 @@ public sealed class AvaloniaEditExportService : IDisposable
                     TargetCodec = targetCodec,
                     TargetDirectory = conversionWorkspace.RootDirectory,
                     Crf = 23,
+                    KeepVideoStabilizationEdges = AppSettingsService.GetValue("KeepVideoStabilizationEdges", false),
                     PreferHardwareAcceleration = HardwareService.ShouldPreferHardwareAcceleration()
                 }, cancellationToken).ConfigureAwait(false);
 
@@ -590,47 +590,17 @@ public sealed class AvaloniaEditExportService : IDisposable
         if (string.IsNullOrWhiteSpace(ext)) ext = ".jpg";
         string convertedPath = workspace.AllocateFilePath("static-conv", ext);
         await ExportStaticImageAsync(sourcePath, convertedPath, token).ConfigureAwait(false);
-        string transformed = await ApplyDraftImageEditsIfNeededAsync(convertedPath, ext, doc, draft, workspace, token).ConfigureAwait(false);
+        string transformed = await ApplyDraftImageEditsIfNeededAsync(convertedPath, doc, draft, workspace, token).ConfigureAwait(false);
         await PublishCopySafeAsync(transformed, targetPath, MediaArtifactKind.PrimaryImage, overwrite: true, token).ConfigureAwait(false);
     }
 
-    private static async Task<string> ApplyDraftImageEditsIfNeededAsync(
+    private static Task<string> ApplyDraftImageEditsIfNeededAsync(
         string stagedImagePath,
-        string targetExt,
         EditDocument doc,
         EditDraftState draft,
         MediaWorkspace workspace,
-        CancellationToken token)
-    {
-        var eval = draft.Evaluate(doc);
-        if (!eval.HasTransformChange && !eval.HasMetadataChange)
-            return stagedImagePath;
-
-        string editedPath = workspace.AllocateFilePath("edited-img", targetExt);
-        string? captureDateTimeExif = draft.CaptureDateTimeOverride is DateTime dt &&
-                                      dt != doc.Metadata.DateTaken
-            ? dt.ToString("yyyy:MM:dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)
-            : null;
-
-        var attempt = await NativeMediaService.TryEditImageAsync(
-            stagedImagePath,
-            editedPath,
-            new NativeMediaService.EditImageOptions
-            {
-                RotationDegrees = draft.RotationDegrees,
-                FlipHorizontal = draft.FlipHorizontal,
-                StripGps = draft.StripGpsLocation,
-                StripCameraModel = draft.StripCameraModel,
-                Quality = 94,
-                CaptureDateTimeExif = captureDateTimeExif
-            },
-            token).ConfigureAwait(false);
-
-        if (!attempt.Succeeded)
-            throw attempt.Failure ?? new InvalidOperationException(attempt.Diagnostic ?? "Native image edit failed.");
-
-        return editedPath;
-    }
+        CancellationToken token) =>
+        EditPhotoMetadataService.ApplyAsync(stagedImagePath, doc, draft, workspace, token, transformQuality: 94);
 
     private enum BatchFrameExportItemKind
     {
@@ -666,6 +636,14 @@ public sealed class AvaloniaEditExportService : IDisposable
             foreach (var pc in proj.VideoClips)
             {
                 var vc = pc.Clip;
+                if (vc.DisplayImagePath is { Length: > 0 } imagePath)
+                {
+                    seq++;
+                    items.Add(new BatchFrameExportItem(
+                        BatchFrameExportItemKind.StaticImage,
+                        $"{baseName}_frame_{seq:D3}{formatExt}", null, imagePath, 0L, -1));
+                    continue;
+                }
                 switch (vc.Kind)
                 {
                     case TimelineClipKind.VideoSource:
@@ -705,21 +683,6 @@ public sealed class AvaloniaEditExportService : IDisposable
                                 null,
                                 f.TimestampUs,
                                 f.FrameIndex));
-                        }
-                        break;
-                    }
-                    case TimelineClipKind.ExternalImage:
-                    {
-                        if (!string.IsNullOrWhiteSpace(vc.AssetPath) && File.Exists(vc.AssetPath))
-                        {
-                            seq++;
-                            items.Add(new BatchFrameExportItem(
-                                BatchFrameExportItemKind.StaticImage,
-                                $"{baseName}_frame_{seq:D3}{formatExt}",
-                                null,
-                                vc.AssetPath,
-                                0L,
-                                -1));
                         }
                         break;
                     }

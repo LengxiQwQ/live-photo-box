@@ -18,7 +18,9 @@
                  Foreground="{DynamicResource LpbTextBrush}"
                  DragDrop.AllowDrop="True">
 
-  <Grid x:Name="RootGrid" RowDefinitions="36,*">
+  <Grid x:Name="RootGrid" RowDefinitions="36,*"
+        ctrl:LpbRenderAssist.GrayscaleText="True"
+        ctrl:LpbRenderAssist.AlignBaselines="True">
     <!-- Official Avalonia Acrylic material layer (single persistent Material instance to avoid Avalonia 12 subscription NRE) -->
     <ExperimentalAcrylicBorder x:Name="AcrylicBackdropLayer"
                                Grid.Row="0"
@@ -28,7 +30,7 @@
       <ExperimentalAcrylicBorder.Material>
         <ExperimentalAcrylicMaterial BackgroundSource="Digger"
                                      TintColor="#FFFFFF"
-                                     TintOpacity="1"
+                                     TintOpacity="0.2"
                                      MaterialOpacity="0.2"
                                      FallbackColor="#F3F5F8" />
       </ExperimentalAcrylicBorder.Material>
@@ -53,7 +55,7 @@
                Stretch="Uniform" />
         <TextBlock Text="{loc:Loc MainWindow_Title.Text}"
                    FontSize="12"
-                   FontWeight="Normal"
+                   FontWeight="SemiBold"
                    Foreground="{DynamicResource LpbTextBrush}"
                    VerticalAlignment="Center" />
       </StackPanel>
@@ -107,6 +109,7 @@
         <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="Transparent" />
         <SolidColorBrush x:Key="NavigationViewTopPaneBackground" Color="Transparent" />
         <Thickness x:Key="NavigationViewContentMargin">0</Thickness>
+        <x:Double x:Key="NavigationViewItemOnLeftIconBoxHeight">16</x:Double>
       </ui:FANavigationView.Resources>
 
       <ui:FANavigationView.MenuItems>
@@ -115,7 +118,7 @@
                                  Content="{loc:Loc Nav_Home.Content}"
                                  IsSelected="True">
           <ui:FANavigationViewItem.IconSource>
-            <ic:SymbolIconSource Symbol="Home" />
+            <ic:SymbolIconSource Symbol="Home" FontSize="16" />
           </ui:FANavigationViewItem.IconSource>
         </ui:FANavigationViewItem>
 
@@ -123,7 +126,7 @@
                                  Tag="Edit"
                                  Content="{loc:Loc Nav_KeyPhoto.Content}">
           <ui:FANavigationViewItem.IconSource>
-            <ic:SymbolIconSource Symbol="Edit" />
+            <ic:SymbolIconSource Symbol="Edit" FontSize="16" />
           </ui:FANavigationViewItem.IconSource>
         </ui:FANavigationViewItem>
 
@@ -131,7 +134,7 @@
                                  Tag="Merge"
                                  Content="{loc:Loc Nav_Merge.Content}">
           <ui:FANavigationViewItem.IconSource>
-            <ic:SymbolIconSource Symbol="Merge" />
+            <ic:SymbolIconSource Symbol="{x:Static ctrl:LpbIcons.Merge}" FontSize="16" />
           </ui:FANavigationViewItem.IconSource>
         </ui:FANavigationViewItem>
 
@@ -139,7 +142,7 @@
                                  Tag="Split"
                                  Content="{loc:Loc Nav_Split.Content}">
           <ui:FANavigationViewItem.IconSource>
-            <ic:SymbolIconSource Symbol="Cut" />
+            <ic:SymbolIconSource Symbol="{x:Static ctrl:LpbIcons.Split}" FontSize="16" />
           </ui:FANavigationViewItem.IconSource>
         </ui:FANavigationViewItem>
 
@@ -147,7 +150,7 @@
                                  Tag="Repair"
                                  Content="{loc:Loc Nav_Repair.Content}">
           <ui:FANavigationViewItem.IconSource>
-            <ic:SymbolIconSource Symbol="Wrench" />
+            <ic:SymbolIconSource Symbol="Wrench" FontSize="16" />
           </ui:FANavigationViewItem.IconSource>
         </ui:FANavigationViewItem>
 
@@ -156,7 +159,7 @@
                                  Content="{loc:Loc Nav_History.Content}"
                                  IsVisible="False">
           <ui:FANavigationViewItem.IconSource>
-            <ic:SymbolIconSource Symbol="History" />
+            <ic:SymbolIconSource Symbol="History" FontSize="16" />
           </ui:FANavigationViewItem.IconSource>
         </ui:FANavigationViewItem>
       </ui:FANavigationView.MenuItems>
@@ -166,7 +169,7 @@
                                  Tag="About"
                                  Content="{loc:Loc Nav_About.Content}">
           <ui:FANavigationViewItem.IconSource>
-            <ic:SymbolIconSource Symbol="Info" />
+            <ic:SymbolIconSource Symbol="Info" FontSize="16" />
           </ui:FANavigationViewItem.IconSource>
         </ui:FANavigationViewItem>
       </ui:FANavigationView.FooterMenuItems>

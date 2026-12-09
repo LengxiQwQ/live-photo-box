@@ -38,11 +38,14 @@ internal static class Phase3SplitVerifier
     private sealed class NoOpNotificationService : INotificationService
     {
         public event Action<InAppBannerMessage>? InAppBannerRequested { add { } remove { } }
+        public event Action<string?>? SystemNotificationActivated { add { } remove { } }
+        public void Initialize() { }
         public void SetWindowHandle(nint handle) { }
         public void ShowInAppBanner(string title, string message, InAppBannerSeverity severity = InAppBannerSeverity.Informational, string? actionText = null, Action? actionCallback = null) { }
         public void ShowBatchCompleted(string feature, int succeeded, int failed, double elapsedSeconds, string? outputDir = null) { }
+        public bool ShowTestSystemNotification() => true;
         public string? GetSoundEventWavPath(int soundIndex) => null;
-        public void PreviewSound(int soundIndex) { }
+        public bool TryPreviewSound(int soundIndex) => false;
     }
 
     public static async Task<int> RunAsync()

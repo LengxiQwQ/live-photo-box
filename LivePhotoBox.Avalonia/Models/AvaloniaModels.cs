@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json.Serialization;
 using FluentIcons.Common;
+using LivePhotoBox.Avalonia.Controls;
 using LivePhotoBox.Media.Models;
 using LivePhotoBox.Models;
 using LivePhotoBox.Services;
@@ -86,7 +87,7 @@ public sealed record ProductHistoryCard(
         };
         bool isSplit = outcome.Operation == ProductOperationKind.Split;
         string kind = ResourceService.GetString(isSplit ? "ProductHistory_Split" : "ProductHistory_Merge");
-        Symbol kindSymbol = isSplit ? Symbol.Cut : Symbol.Merge;
+        Symbol kindSymbol = isSplit ? LpbIcons.Split : LpbIcons.Merge;
         string timeDisplay = $"{outcome.CompletedUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}";
         string title = $"{timeDisplay} · {kind} · {status}";
 

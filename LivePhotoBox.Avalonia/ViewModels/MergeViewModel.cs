@@ -329,6 +329,9 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
     [ObservableProperty]
     private string _namingPreviewText = string.Empty;
 
+    [ObservableProperty]
+    private bool _hasInvalidNamingPreview;
+
     public void LoadSegmentsFromTemplate()
     {
         NamingSegments.Clear();
@@ -367,13 +370,15 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
     {
         try
         {
+            HasInvalidNamingPreview = false;
             string sampleBaseName = Tasks.FirstOrDefault()?.BaseName ?? ResourceService.GetString("NamingPreview_PlaceholderName");
             NamingPreviewText = LivePhotoMergeService.RenderNamingTemplate(
                 CustomNamingPattern, sampleBaseName, SelectedModeIndex, 1);
         }
         catch
         {
-            NamingPreviewText = "⚠ Invalid template";
+            HasInvalidNamingPreview = true;
+            NamingPreviewText = ResourceService.GetString("NamingPreview_InvalidTemplate");
         }
     }
 
@@ -609,7 +614,8 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
             {
                 Id = id,
                 DisplayName = ResourceService.GetString(nameKey),
-                Hint = ResolveHint(hintKey)
+                Hint = ResolveHint(hintKey),
+                HasWarning = nameKey == "MergePage_Protocol_Vivo.Content"
             });
         }
 
@@ -755,7 +761,8 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
         {
             Id = formatIndex,
             DisplayName = name,
-            Hint = ResolveHint(hintKey)
+            Hint = ResolveHint(hintKey),
+            HasWarning = formatIndex == ProtocolFormatMatrix.FormatHeicMov
         };
     }
 
@@ -1330,9 +1337,9 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
             });
 
             var tasksToProcess = Tasks.Where(t => t.Status != ProcessStatus.Success).ToList();
-            bool hasHeic = tasksToProcess.Any(t => HeicConverterService.IsHeicFile(t.ImagePath));
-            int userThreads = AppSettingsService.GetValue("MergeThreadCount", 4);
-            int maxParallel = hasHeic ? Math.Clamp(userThreads, 1, 4) : Math.Clamp(userThreads, 1, 8);
+            bool hasHeic = tasksToProcess.Any(t => HeicConverterService.IsHeicFile(t.ImagePath))
+                           || outputProfile.MediaRequirement.ImageContainer == ImageContainer.Heic;
+            int maxParallel = BatchConcurrencyPolicy.ResolveMergeParallelism(hasHeic);
 
             var options = new LivePhotoMergeRunOptions
             {
@@ -1352,7 +1359,7 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
                 CustomNamingPattern = CustomNamingPattern,
                 MaxDegreeOfParallelism = maxParallel,
                 OverwriteExisting = OverwriteExisting,
-                PreserveSubfolders = AppSettingsService.GetValue("IsOutputPreserveSubfolderStructure", false),
+                PreserveSubfolders = AppSettingsService.GetValue("IsOutputPreserveSubfolderStructure", true),
                 InputDirectory = InputDirectory
             };
 

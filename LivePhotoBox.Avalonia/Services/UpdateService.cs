@@ -68,7 +68,7 @@ public static class UpdateService
             {
                 if (string.IsNullOrWhiteSpace(_gitHubToken))
                     return string.Empty;
-                return _gitHubToken.Length <= 6 ? _gitHubToken : _gitHubToken[..6] + "…";
+                return _gitHubToken.Length <= 6 ? "…" : _gitHubToken[..6] + "…";
             }
         }
     }
@@ -80,7 +80,6 @@ public static class UpdateService
         ApiClient.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github.v3+json");
 
         LoadAndMigrateToken();
-        AppSettingsService.SettingsCleared += () => SetApiToken(null);
     }
 
     private static void LoadAndMigrateToken()
@@ -96,11 +95,16 @@ public static class UpdateService
         string legacyPlaintext = AppSettingsService.GetValue(LegacyGitHubTokenSettingsKey, string.Empty);
         if (!string.IsNullOrWhiteSpace(legacyPlaintext))
         {
-            string trimmedLegacy = legacyPlaintext.Trim();
             if (string.IsNullOrWhiteSpace(stored))
             {
+                string trimmedLegacy = legacyPlaintext.Trim();
+                if (!WindowsCredentialStore.TryWriteSecret(CredentialTargetName, trimmedLegacy))
+                {
+                    LogService.Warn("UpdateService: could not migrate the legacy GitHub token to Windows Credential Manager.", source: LogSource.System);
+                    return;
+                }
+
                 stored = trimmedLegacy;
-                WindowsCredentialStore.TryWriteSecret(CredentialTargetName, stored);
             }
 
             AppSettingsService.RemoveValue(LegacyGitHubTokenSettingsKey);
@@ -114,7 +118,7 @@ public static class UpdateService
         }
     }
 
-    public static void SetApiToken(string? token)
+    public static bool TrySetApiToken(string? token)
     {
         string? trimmed = token?.Trim();
         if (string.IsNullOrWhiteSpace(trimmed))
@@ -122,16 +126,17 @@ public static class UpdateService
 
         lock (TokenLock)
         {
+            bool saved = trimmed == null
+                ? WindowsCredentialStore.TryDeleteSecret(CredentialTargetName)
+                : WindowsCredentialStore.TryWriteSecret(CredentialTargetName, trimmed);
+            if (!saved)
+                return false;
+
             _gitHubToken = trimmed;
+            AppSettingsService.RemoveValue(LegacyGitHubTokenSettingsKey);
+            AppSettingsService.Flush();
+            return true;
         }
-
-        if (trimmed == null)
-            WindowsCredentialStore.TryDeleteSecret(CredentialTargetName);
-        else
-            WindowsCredentialStore.TryWriteSecret(CredentialTargetName, trimmed);
-
-        // Guarantee legacy plaintext key never lingers in appsettings.json
-        AppSettingsService.RemoveValue(LegacyGitHubTokenSettingsKey);
     }
 
     internal static HttpRequestMessage CreateAuthorizedRequest(string requestUrl, string? tokenOverride = null)

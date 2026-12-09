@@ -5,6 +5,7 @@ using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Styling;
+using LivePhotoBox.Avalonia.Controls;
 using LivePhotoBox.Avalonia.Services;
 using LivePhotoBox.Avalonia.ViewModels;
 using LivePhotoBox.Avalonia.Views;
@@ -19,6 +20,9 @@ public partial class App : Application
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
+        Resources["LpbUiFontFamily"] = LpbTypography.UiFontFamily;
+        Resources["LpbMonospaceFontFamily"] = LpbTypography.MonospaceFontFamily;
+        Resources["ContentControlThemeFontFamily"] = LpbTypography.UiFontFamily;
         LogService.Initialize();
         AvaloniaCrashHandler.Initialize();
         LogService.Info($"Avalonia build: {AppInfo.DisplayVersionWithRevision}", LogSource.System);

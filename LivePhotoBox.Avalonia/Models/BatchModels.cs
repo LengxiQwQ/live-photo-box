@@ -56,6 +56,7 @@ public sealed partial class BatchSelectOption : ObservableObject
     public int Id { get; init; }
     public string DisplayName { get; init; } = string.Empty;
     public string Hint { get; init; } = string.Empty;
+    public bool HasWarning { get; init; }
 
     [ObservableProperty]
     private bool _isDropdownExpanded;

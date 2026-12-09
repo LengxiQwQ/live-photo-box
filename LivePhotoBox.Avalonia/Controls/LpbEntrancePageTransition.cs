@@ -12,7 +12,7 @@ namespace LivePhotoBox.Avalonia.Controls;
 /// <summary>
 /// Crisp Win11 / WinUI 3 EntranceNavigationTransitionInfo equivalent:
 /// outgoing view fades quickly (75ms) while incoming view rises subtly (+8px -> 0px) and fades in over 145ms CubicEaseOut.
-/// Clears RenderTransform at completion so resting ClearType subpixel text rendering stays 100% sharp.
+/// Clears RenderTransform at completion so resting text returns to the layout's pixel alignment.
 /// </summary>
 public sealed class LpbEntrancePageTransition : IPageTransition
 {

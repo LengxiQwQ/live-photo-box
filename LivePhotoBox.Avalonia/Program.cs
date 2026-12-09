@@ -8,7 +8,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
-using Avalonia.Media;
+using Avalonia.Fonts.Inter;
+using LivePhotoBox.Avalonia.Controls;
 using LivePhotoBox.Avalonia.Media;
 using LivePhotoBox.Avalonia.Services;
 
@@ -185,8 +186,8 @@ internal static class Program
                     return 1;
                 }
 
-                // Verify live HWND official backdrop modes (0=Mica, 1=Acrylic + MaterialOpacity slider, 2=None)
-                (global::Avalonia.Controls.WindowTransparencyLevel ActualLevel, IReadOnlyList<global::Avalonia.Controls.WindowTransparencyLevel> Hints, bool AcrylicLayerVisible, double MaterialOpacity) ProbeBackdrop(int idx, double slider)
+                // Verify live HWND backdrop modes and the full Acrylic tint range.
+                (global::Avalonia.Controls.WindowTransparencyLevel ActualLevel, IReadOnlyList<global::Avalonia.Controls.WindowTransparencyLevel> Hints, bool AcrylicLayerVisible, double TintOpacity) ProbeBackdrop(int idx, double slider)
                 {
                     win.ApplyBackdropCore(idx, slider, ignoreAuditGuard: true);
                     global::Avalonia.Threading.Dispatcher.UIThread.RunJobs();
@@ -194,8 +195,16 @@ internal static class Program
                 }
 
                 var bMica = ProbeBackdrop(0, 0.2);
-                var bAcrylicLow = ProbeBackdrop(1, 0.2);
-                var bAcrylicHigh = ProbeBackdrop(1, 0.75);
+                double[] tintLevels = [0.0, 0.2, 0.75, 0.95, 1.0];
+                bool acrylicMatches = true;
+                foreach (double tint in tintLevels)
+                {
+                    var acrylic = ProbeBackdrop(1, tint);
+                    Console.WriteLine($"[UI Smoke] Acrylic@{tint:P0}: level={acrylic.ActualLevel}, tint={acrylic.TintOpacity:P0}");
+                    acrylicMatches &= acrylic.ActualLevel == global::Avalonia.Controls.WindowTransparencyLevel.AcrylicBlur
+                        && acrylic.AcrylicLayerVisible
+                        && Math.Abs(acrylic.TintOpacity - tint) < 0.001;
+                }
                 var bNone = ProbeBackdrop(2, 0.2);
                 win.ApplyBackdropCore(
                     ViewModels.SettingsViewModel.Instance.BackdropIndex,
@@ -206,13 +215,10 @@ internal static class Program
                 Console.WriteLine(
                     $"[UI Smoke] HWND Official Backdrop check: " +
                     $"Mica=({bMica.ActualLevel},layer={bMica.AcrylicLayerVisible}) | " +
-                    $"Acrylic@20%=({bAcrylicLow.ActualLevel},matOp={bAcrylicLow.MaterialOpacity:F2}) | " +
-                    $"Acrylic@75%=({bAcrylicHigh.ActualLevel},matOp={bAcrylicHigh.MaterialOpacity:F2}) | " +
                     $"None=({bNone.ActualLevel},layer={bNone.AcrylicLayerVisible})");
 
                 if (bMica.ActualLevel != global::Avalonia.Controls.WindowTransparencyLevel.Mica || bMica.AcrylicLayerVisible ||
-                    bAcrylicLow.ActualLevel != global::Avalonia.Controls.WindowTransparencyLevel.AcrylicBlur || !bAcrylicLow.AcrylicLayerVisible || Math.Abs(bAcrylicLow.MaterialOpacity - 0.20) > 0.01 ||
-                    bAcrylicHigh.ActualLevel != global::Avalonia.Controls.WindowTransparencyLevel.AcrylicBlur || !bAcrylicHigh.AcrylicLayerVisible || Math.Abs(bAcrylicHigh.MaterialOpacity - 0.75) > 0.01 ||
+                    !acrylicMatches ||
                     bNone.ActualLevel != global::Avalonia.Controls.WindowTransparencyLevel.None || bNone.AcrylicLayerVisible)
                 {
                     Console.Error.WriteLine("[UI Smoke] FAIL: Official 3-mode backdrop assertion failed.");
@@ -306,9 +312,12 @@ internal static class Program
         int origH = LivePhotoBox.Services.AppSettingsService.GetValue(WindowLayoutMemoryService.WndKeyHeight, -1);
         bool origMax = LivePhotoBox.Services.AppSettingsService.GetValue(WindowLayoutMemoryService.WndKeyMaximized, false);
         bool origPane = LivePhotoBox.Services.AppSettingsService.GetValue(WindowLayoutMemoryService.NavPaneOpenKey, true);
+        var settings = ViewModels.SettingsViewModel.Instance;
+        bool origRememberLayout = settings.IsRememberWindowLayout;
 
         try
         {
+            settings.IsRememberWindowLayout = true;
             // Simulate Win32 minimized (-32000, -32000) poison + custom saved size
             LivePhotoBox.Services.AppSettingsService.SetValue(WindowLayoutMemoryService.LegacyWndKeyX, -32000);
             LivePhotoBox.Services.AppSettingsService.SetValue(WindowLayoutMemoryService.LegacyWndKeyY, -32000);
@@ -342,10 +351,24 @@ internal static class Program
                 return false;
             }
 
+            settings.IsRememberWindowLayout = false;
+            LivePhotoBox.Services.AppSettingsService.SetValue(WindowLayoutMemoryService.NavPaneOpenKey, false);
+            var defaultProbe = new Views.MainWindow(isOffscreenAuditMode: false);
+            var defaultNav = global::Avalonia.Controls.ControlExtensions.FindControl<FluentAvalonia.UI.Controls.FANavigationView>(defaultProbe, "NavView");
+            defaultProbe.ApplyResponsiveNavPane(1180);
+            if (Math.Abs(defaultProbe.Width - WindowLayoutMemoryService.DefaultWindowWidth) > 1 ||
+                Math.Abs(defaultProbe.Height - WindowLayoutMemoryService.DefaultWindowHeight) > 1 ||
+                defaultNav?.IsPaneOpen != true)
+            {
+                Console.Error.WriteLine("[UI Smoke] FAIL: Layout memory was used while disabled.");
+                return false;
+            }
+
             return true;
         }
         finally
         {
+            settings.IsRememberWindowLayout = origRememberLayout;
             WindowLayoutMemoryService.PurgeLegacyPositionKeys();
             if (origW > 0) LivePhotoBox.Services.AppSettingsService.SetValue(WindowLayoutMemoryService.WndKeyWidth, origW);
             else LivePhotoBox.Services.AppSettingsService.RemoveValue(WindowLayoutMemoryService.WndKeyWidth);
@@ -361,16 +384,8 @@ internal static class Program
     public static AppBuilder BuildAvaloniaApp()
         => AppBuilder.Configure<App>()
             .UsePlatformDetect()
-            .With(new FontManagerOptions
-            {
-                DefaultFamilyName = "Segoe UI",
-                FontFallbacks =
-                [
-                    new FontFallback { FontFamily = new FontFamily("Microsoft YaHei UI") },
-                    new FontFallback { FontFamily = new FontFamily("Segoe UI Emoji") },
-                    new FontFallback { FontFamily = new FontFamily("Segoe UI Symbol") }
-                ]
-            })
+            .WithInterFont()
+            .With(LpbTypography.CreateFontOptions())
             .LogToTrace();
 
     private static async Task<int> RunHeadlessPocAsync()

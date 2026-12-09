@@ -23,9 +23,9 @@
           <Color x:Key="LpbBorderColor">#E3E7EE</Color>
           <Color x:Key="LpbControlBorderColor">#D0D6DF</Color>
           <Color x:Key="LpbDividerColor">#E6EAF0</Color>
-          <Color x:Key="LpbTextColor">#1A1A1A</Color>
-          <Color x:Key="LpbText2Color">#555A64</Color>
-          <Color x:Key="LpbText3Color">#747A86</Color>
+          <Color x:Key="LpbTextColor">#141414</Color>
+          <Color x:Key="LpbText2Color">#3D3D3D</Color>
+          <Color x:Key="LpbText3Color">#5C5C5C</Color>
           <Color x:Key="LpbTextDisabledColor">#9CA3AF</Color>
           <Color x:Key="LpbAccentColor">#005FB8</Color>
           <Color x:Key="LpbAccentHoverColor">#146EC2</Color>
@@ -77,6 +77,9 @@
           <SolidColorBrush x:Key="LpbTextBrush" Color="{StaticResource LpbTextColor}" />
           <SolidColorBrush x:Key="LpbText2Brush" Color="{StaticResource LpbText2Color}" />
           <SolidColorBrush x:Key="LpbText3Brush" Color="{StaticResource LpbText3Color}" />
+          <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="{StaticResource LpbTextColor}" />
+          <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="{StaticResource LpbText2Color}" />
+          <SolidColorBrush x:Key="TextFillColorTertiaryBrush" Color="{StaticResource LpbText3Color}" />
           <SolidColorBrush x:Key="LpbTextDisabledBrush" Color="{StaticResource LpbTextDisabledColor}" />
           <SolidColorBrush x:Key="LpbAccentBrush" Color="{StaticResource LpbAccentColor}" />
           <SolidColorBrush x:Key="LpbAccentHoverBrush" Color="{StaticResource LpbAccentHoverColor}" />
@@ -135,9 +138,9 @@
           <Color x:Key="LpbBorderColor">#3A3A3A</Color>
           <Color x:Key="LpbControlBorderColor">#4A4A4A</Color>
           <Color x:Key="LpbDividerColor">#383838</Color>
-          <Color x:Key="LpbTextColor">#F3F4F6</Color>
-          <Color x:Key="LpbText2Color">#C2C6CE</Color>
-          <Color x:Key="LpbText3Color">#9298A4</Color>
+          <Color x:Key="LpbTextColor">#F5F5F5</Color>
+          <Color x:Key="LpbText2Color">#D1D1D1</Color>
+          <Color x:Key="LpbText3Color">#A6A6A6</Color>
           <Color x:Key="LpbTextDisabledColor">#6B7280</Color>
           <Color x:Key="LpbAccentColor">#60CDFF</Color>
           <Color x:Key="LpbAccentHoverColor">#78D6FF</Color>
@@ -189,6 +192,9 @@
           <SolidColorBrush x:Key="LpbTextBrush" Color="{StaticResource LpbTextColor}" />
           <SolidColorBrush x:Key="LpbText2Brush" Color="{StaticResource LpbText2Color}" />
           <SolidColorBrush x:Key="LpbText3Brush" Color="{StaticResource LpbText3Color}" />
+          <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="{StaticResource LpbTextColor}" />
+          <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="{StaticResource LpbText2Color}" />
+          <SolidColorBrush x:Key="TextFillColorTertiaryBrush" Color="{StaticResource LpbText3Color}" />
           <SolidColorBrush x:Key="LpbTextDisabledBrush" Color="{StaticResource LpbTextDisabledColor}" />
           <SolidColorBrush x:Key="LpbAccentBrush" Color="{StaticResource LpbAccentColor}" />
           <SolidColorBrush x:Key="LpbAccentHoverBrush" Color="{StaticResource LpbAccentHoverColor}" />
@@ -235,35 +241,37 @@
     </ResourceDictionary>
   </Styles.Resources>
 
-  <!-- Window Default Font Stack & Pixel-Aligned Baselines -->
-  <Style Selector="Window">
+  <Style Selector=":is(Window)">
     <Setter Property="FontFamily" Value="{DynamicResource LpbUiFontFamily}" />
+  </Style>
+
+  <Style Selector=":is(TopLevel)">
+    <Setter Property="ctrl:LpbRenderAssist.GrayscaleText" Value="True" />
     <Setter Property="ctrl:LpbRenderAssist.AlignBaselines" Value="True" />
   </Style>
 
-  <!-- ClearType Subpixel Text Rendering on Opaque Desktop Surfaces -->
   <Style Selector="Border.lpb-card">
     <Setter Property="Background" Value="{DynamicResource LpbSurfaceBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource LpbBorderBrush}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="8" />
-    <Setter Property="ctrl:LpbRenderAssist.ClearTypeSurface" Value="True" />
+    <Setter Property="ctrl:LpbRenderAssist.GrayscaleText" Value="True" />
   </Style>
 
   <Style Selector="ui|FAContentDialog">
-    <Setter Property="ctrl:LpbRenderAssist.ClearTypeSurface" Value="True" />
+    <Setter Property="ctrl:LpbRenderAssist.GrayscaleText" Value="True" />
   </Style>
 
   <Style Selector="ui|FASettingsExpander">
-    <Setter Property="ctrl:LpbRenderAssist.ClearTypeSurface" Value="True" />
+    <Setter Property="ctrl:LpbRenderAssist.GrayscaleText" Value="True" />
   </Style>
 
   <Style Selector="FlyoutPresenter">
-    <Setter Property="ctrl:LpbRenderAssist.ClearTypeSurface" Value="True" />
+    <Setter Property="ctrl:LpbRenderAssist.GrayscaleText" Value="True" />
   </Style>
 
   <Style Selector="MenuFlyoutPresenter">
-    <Setter Property="ctrl:LpbRenderAssist.ClearTypeSurface" Value="True" />
+    <Setter Property="ctrl:LpbRenderAssist.GrayscaleText" Value="True" />
   </Style>
 
   <Style Selector="Border.lpb-card-subtle">
@@ -323,24 +331,35 @@
     <Setter Property="Padding" Value="8,6" />
   </Style>
 
-  <!-- 5-Tier Integer Desktop Typography Ladder (Zero Fractional Sizes) -->
+  <!-- Shared heading, body, and caption styles -->
   <Style Selector="TextBlock.lpb-page-title">
-    <Setter Property="FontSize" Value="28" />
-    <Setter Property="FontWeight" Value="Normal" />
-    <Setter Property="LineHeight" Value="36" />
+    <Setter Property="FontSize" Value="30" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="LineHeight" Value="38" />
     <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
   </Style>
 
   <Style Selector="TextBlock.lpb-section-title">
     <Setter Property="FontSize" Value="18" />
-    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="LineHeight" Value="24" />
     <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
   </Style>
 
+  <Style Selector="TextBlock.lpb-workspace-title">
+    <Setter Property="FontSize" Value="16" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
+  </Style>
+
+  <Style Selector="TextBlock.lpb-workspace-subtitle">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource LpbText2Brush}" />
+  </Style>
+
   <Style Selector="TextBlock.lpb-card-title">
     <Setter Property="FontSize" Value="14" />
-    <Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="LineHeight" Value="20" />
     <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
   </Style>
@@ -352,15 +371,35 @@
   </Style>
 
   <Style Selector="TextBlock.lpb-caption">
-    <Setter Property="FontSize" Value="12" />
-    <Setter Property="LineHeight" Value="17" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="LineHeight" Value="18" />
     <Setter Property="Foreground" Value="{DynamicResource LpbText2Brush}" />
   </Style>
 
   <Style Selector="TextBlock.lpb-muted">
-    <Setter Property="FontSize" Value="11" />
-    <Setter Property="LineHeight" Value="16" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="LineHeight" Value="17" />
     <Setter Property="Foreground" Value="{DynamicResource LpbText3Brush}" />
+  </Style>
+
+  <Style Selector="ui|FASettingsExpanderItem /template/ TextBlock#DescriptionText">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="LineHeight" Value="18" />
+  </Style>
+
+  <!-- Keep compact labels readable at 120 DPI without changing their size at other scales. -->
+  <Style Selector=":is(Window).lpb-typography-125 TextBlock.lpb-body, :is(Window).lpb-typography-125 TextBlock.lpb-card-title">
+    <Setter Property="FontSize" Value="14.4" />
+  </Style>
+
+  <Style Selector=":is(Window).lpb-typography-125 TextBlock.lpb-caption, :is(Window).lpb-typography-125 ui|FASettingsExpanderItem /template/ TextBlock#DescriptionText">
+    <Setter Property="FontSize" Value="13.6" />
+    <Setter Property="LineHeight" Value="19.2" />
+  </Style>
+
+  <Style Selector=":is(Window).lpb-typography-125 TextBlock.lpb-muted">
+    <Setter Property="FontSize" Value="12.8" />
+    <Setter Property="LineHeight" Value="17.6" />
   </Style>
 
   <Style Selector="TextBlock.lpb-tabular">

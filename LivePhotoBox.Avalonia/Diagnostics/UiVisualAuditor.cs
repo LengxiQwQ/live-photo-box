@@ -380,7 +380,7 @@ internal static class UiVisualAuditor
                 }
             }
 
-            // Capture & audit Markdown CLI Manual Dialog surface (ClearType + dynamic brushes)
+            // Capture the Markdown CLI Manual dialog with its themed text and surface.
             CaptureAndAuditMarkdownModal(win, repoRoot, outDir, report, ref totalHoverBleeds);
 
             // Multi-DPI High-Scale Verification:
@@ -394,6 +394,7 @@ internal static class UiVisualAuditor
 
             foreach (var (dpiLabel, dpiScale, dipW, dipH) in dpiProfiles)
             {
+                win.ApplyTypographyScale(dpiScale);
                 foreach (string tag in new[] { "Home", "Edit", "Split", "Merge", "Repair", "History", "About", "Settings" })
                 {
                     win.NavigateToTag(tag);
@@ -417,6 +418,7 @@ internal static class UiVisualAuditor
             }
 
             // Restore standard window size before exit
+            win.ApplyTypographyScale(win.RenderScaling);
             LayoutWindow(win, 1222, 731);
 
             report.AppendLine("---");
@@ -480,8 +482,7 @@ internal static class UiVisualAuditor
 
     private static void CaptureWindow(Window win, string path, double width, double height, double dpiScale = 1.0)
     {
-        // Render RootGrid with an opaque themed background so Skia LCD text antialiasing
-        // matches the real Mica/desktop composite without transparent-alpha artifacts.
+        // Render the root grid on the audit theme's opaque background.
         Control target = win.FindControl<Grid>("RootGrid") ?? (Control)win;
         int pxW = Math.Max(1, (int)Math.Round(width * dpiScale));
         int pxH = Math.Max(1, (int)Math.Round(height * dpiScale));
@@ -602,7 +603,7 @@ internal static class UiVisualAuditor
             VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Center,
             Child = cardStack
         };
-        Controls.LpbRenderAssist.SetClearTypeSurface(dialogCard, true);
+        Controls.LpbRenderAssist.SetGrayscaleText(dialogCard, true);
 
         var scrim = new Border
         {
@@ -743,6 +744,17 @@ internal static class UiVisualAuditor
             {
                 clipped.Add($"`{DescribeControl(ctrl)}` ({FmtRect(ctrl.Bounds)}) overflows parent `{DescribeControl(parent)}` ({parent.Bounds.Width:F0}×{parent.Bounds.Height:F0})");
             }
+        }
+
+        foreach (var timecode in page.GetVisualDescendants().OfType<TextBlock>())
+        {
+            if (timecode.Name is not ("StageCurrentTimecode" or "StageTotalTimecode") ||
+                !IsEffectivelyVisible(timecode) || string.IsNullOrEmpty(timecode.Text))
+                continue;
+
+            double textWidth = timecode.TextLayout.Width;
+            if (textWidth > timecode.Bounds.Width + 0.5)
+                clipped.Add($"Timecode `{timecode.Text}` requires {textWidth:F1} DIPs but has {timecode.Bounds.Width:F1}.");
         }
 
         return new PageFindings(deadButtons, overlaps, clipped, hoverBleeds, buttonMetrics);

@@ -25,20 +25,17 @@
                   Background="{DynamicResource LpbAccentSoftBrush}"
                   VerticalAlignment="Center">
             <ic:SymbolIcon Symbol="Wrench"
-                           FontSize="16"
+                           FontSize="18"
                            Foreground="{DynamicResource LpbAccentBrush}"
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center" />
           </Border>
           <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
             <TextBlock Text="{loc:Loc Nav_Repair.Content}"
-                       FontSize="15"
-                       FontWeight="Normal"
-                       Foreground="{DynamicResource LpbTextBrush}"
+                       Classes="lpb-workspace-title"
                        TextTrimming="CharacterEllipsis" />
             <TextBlock Text="{loc:Loc AboutPage_FeatureRepairDesc.Text}"
-                       FontSize="11"
-                       Foreground="{DynamicResource LpbText2Brush}"
+                       Classes="lpb-workspace-subtitle"
                        TextTrimming="CharacterEllipsis" />
           </StackPanel>
         </Grid>
@@ -52,7 +49,7 @@
                         IsChecked="{Binding IsDirectoryPanelOpen, Mode=TwoWay}">
             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
               <ic:SymbolIcon Symbol="Folder" FontSize="13" />
-              <TextBlock x:Name="DirPanelToggleText" Text="{loc:Loc ScanDiagnostic_Collapse}" FontSize="12" VerticalAlignment="Center" />
+              <TextBlock x:Name="DirPanelToggleText" Text="{loc:Loc ScanDiagnostic_Collapse}" FontSize="13" VerticalAlignment="Center" />
               <ic:SymbolIcon x:Name="DirPanelToggleIcon" Symbol="ChevronUp" FontSize="11" />
             </StackPanel>
           </ToggleButton>
@@ -89,7 +86,7 @@
                   IsEnabled="{Binding IsNotScanning}">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
               <ic:SymbolIcon Symbol="{Binding SecondaryBtnSymbol}" FontSize="14" Foreground="{DynamicResource LpbText2Brush}" />
-              <TextBlock Text="{Binding SecondaryBtnText}" FontSize="12" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding SecondaryBtnText}" FontSize="13" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
 
@@ -101,7 +98,7 @@
                   IsEnabled="{Binding IsProcessingAllowed}">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
               <ic:SymbolIcon Symbol="{Binding ActionBtnSymbol}" FontSize="14" />
-              <TextBlock Text="{Binding ActionBtnText}" FontSize="12" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding ActionBtnText}" FontSize="14" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
         </StackPanel>
@@ -121,7 +118,7 @@
         <TextBlock Grid.Row="0" Grid.Column="0"
                    Text="{loc:Loc RepairPage_InputLabel.Text}"
                    IsVisible="{Binding IsOutputToDirectory}"
-                   FontSize="12" FontWeight="Normal"
+                   FontSize="13" FontWeight="Normal"
                    Foreground="{DynamicResource LpbText2Brush}"
                    VerticalAlignment="Center" />
         <TextBlock Grid.Row="0" Grid.Column="0"
@@ -159,7 +156,7 @@
                 Content="{loc:Loc RepairPage_OpenInputOutputBtn.Content}" />
 
         <StackPanel Grid.Row="0" Grid.Column="4" Orientation="Horizontal" Spacing="6" Margin="6,0,0,0" VerticalAlignment="Center">
-          <TextBlock Text="{loc:Loc RepairPage_OutputModeLabel.Text}" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+          <TextBlock Text="{loc:Loc RepairPage_OutputModeLabel.Text}" FontSize="13" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
           <ToggleSwitch IsChecked="{Binding IsOutputToDirectory, Mode=TwoWay}"
                         IsEnabled="{Binding IsNotProcessing}"
                         OnContent="{loc:Loc RepairPage_OutputSwitch.OnContent}"
@@ -173,7 +170,7 @@
         <TextBlock Grid.Row="1" Grid.Column="0"
                    Text="{loc:Loc RepairPage_OutputLabel.Text}"
                    IsVisible="{Binding IsOutputToDirectory}"
-                   FontSize="12" FontWeight="Normal"
+                   FontSize="13" FontWeight="Normal"
                    Foreground="{DynamicResource LpbText2Brush}"
                    VerticalAlignment="Center" />
 
@@ -288,11 +285,11 @@
                   BorderThickness="0,0,0,1"
                   Padding="18,6,22,6">
             <Grid ColumnDefinitions="36,54,2.1*,1.4*,0.95*,62" ColumnSpacing="8">
-              <TextBlock Grid.Column="0" Text="{loc:Loc RepairPage_ColSeq.Text}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-              <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Text="{loc:Loc RepairPage_ColFile.Text}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-              <TextBlock Grid.Column="3" Text="{loc:Loc RepairPage_ColIssue.Text}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-              <TextBlock Grid.Column="4" Text="{loc:Loc RepairPage_ColStatus.Text}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-              <TextBlock Grid.Column="5" Text="{loc:Loc RepairPage_ColActions.Text}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="0" Text="{loc:Loc RepairPage_ColSeq.Text}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Text="{loc:Loc RepairPage_ColFile.Text}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="3" Text="{loc:Loc RepairPage_ColIssue.Text}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="4" Text="{loc:Loc RepairPage_ColStatus.Text}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="5" Text="{loc:Loc RepairPage_ColActions.Text}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Grid>
           </Border>
 
@@ -374,7 +371,7 @@
                             ToolTip.Tip="{Binding File1Path}">
                       <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
                         <ic:SymbolIcon Grid.Column="0" Symbol="{Binding File1Symbol}" FontSize="14" Foreground="{Binding File1IconBrush}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1" controls:AdaptiveFileName.FileName="{Binding File1Name}" FontSize="12" Foreground="{DynamicResource LpbTextBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" controls:AdaptiveFileName.FileName="{Binding File1Name}" FontSize="13" Foreground="{DynamicResource LpbTextBrush}" VerticalAlignment="Center" />
                       </Grid>
                     </Button>
 
@@ -451,7 +448,7 @@
                             ToolTip.Tip="{Binding File2Path}">
                       <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
                         <ic:SymbolIcon Grid.Column="0" Symbol="{Binding File2Symbol}" FontSize="14" Foreground="{Binding File2IconBrush}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1" controls:AdaptiveFileName.FileName="{Binding File2Name}" FontSize="12" Foreground="{DynamicResource LpbTextBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" controls:AdaptiveFileName.FileName="{Binding File2Name}" FontSize="13" Foreground="{DynamicResource LpbTextBrush}" VerticalAlignment="Center" />
                       </Grid>
                     </Button>
 
@@ -533,7 +530,7 @@
               <ic:SymbolIcon Symbol="Wrench" FontSize="26" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Border>
             <TextBlock Text="{loc:Loc RepairPage_EmptyQueueTitle.Text}"
-                       FontSize="15" FontWeight="Normal"
+                       FontSize="15" FontWeight="SemiBold"
                        Foreground="{DynamicResource LpbTextBrush}"
                        HorizontalAlignment="Center" />
             <TextBlock Text="{loc:Loc RepairPage_EmptyQueueDesc.Text}"

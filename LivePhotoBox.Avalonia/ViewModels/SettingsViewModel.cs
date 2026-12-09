@@ -9,6 +9,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using LivePhotoBox.Avalonia.Media;
 using LivePhotoBox.Avalonia.Models;
 using LivePhotoBox.Avalonia.Services;
 using LivePhotoBox.Models;
@@ -203,12 +204,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     [ObservableProperty]
-    private bool _isDragDropAutoPairEnabled;
+    private int _batchConcurrencyTierIndex; // 0 = Auto (Recommended), 1 = Eco, 2 = Performance
 
-    partial void OnIsDragDropAutoPairEnabledChanged(bool value)
+    partial void OnBatchConcurrencyTierIndexChanged(int value)
     {
         if (_isInitializing) return;
-        AppSettingsService.SetValue(nameof(IsDragDropAutoPairEnabled), value);
+        int clamped = Math.Clamp(value, 0, 2);
+        AppSettingsService.SetValue(BatchConcurrencyPolicy.SettingsKey, clamped);
+        LogService.Info($"Batch concurrency tier changed to: {(BatchConcurrencyTier)clamped}", LogSource.Settings);
     }
 
     // ── Transcode ─────────────────────────────────────────────────
@@ -233,47 +236,28 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnSelectedHardwareChanged(HardwareService.HardwareInfo? value)
     {
         if (_isInitializing || value == null) return;
-        int idx = AvailableHardware.IndexOf(value);
-        if (idx >= 0)
-        {
-            AppSettingsService.SetValue("SplitHardwareIndex", idx);
-            AppSettingsService.SetValue("SplitHardwareEncoder", value.FfmpegEncoder ?? string.Empty);
-            EncoderHelper.SaveEncoderForBothCodecs(value.FfmpegEncoder);
-        }
+        if (AvailableHardware.Contains(value))
+            HardwareService.SaveVideoHardwarePreference(value);
     }
 
-    [ObservableProperty]
-    private int _threadCount = 4;
+    // ── Edit / Repair ─────────────────────────────────────────────
 
-    partial void OnThreadCountChanged(int value)
+    [ObservableProperty]
+    private bool _isGeoLocationEnabled;
+
+    [ObservableProperty]
+    private int _geoLocationRegionIndex;
+
+    partial void OnGeoLocationRegionIndexChanged(int value)
     {
-        if (_isInitializing) return;
-        AppSettingsService.SetValue("SplitThreadCount", value);
+        if (!_isInitializing)
+            AppSettingsService.SetValue(nameof(GeoLocationRegionIndex), Math.Clamp(value, 0, 2));
     }
-
-    [ObservableProperty]
-    private int _maxThreadCount = 20;
-
-    // ── Edit / Merge / Repair ─────────────────────────────────────
-
-    [ObservableProperty]
-    private bool _isGeoLocationEnabled = true;
 
     partial void OnIsGeoLocationEnabledChanged(bool value)
     {
         if (_isInitializing) return;
         AppSettingsService.SetValue(nameof(IsGeoLocationEnabled), value);
-    }
-
-    [ObservableProperty]
-    private int _mergeThreadCount = 4;
-
-    public int MaxMergeThreadCount => 10;
-
-    partial void OnMergeThreadCountChanged(int value)
-    {
-        if (_isInitializing) return;
-        AppSettingsService.SetValue("MergeThreadCount", value);
     }
 
     [ObservableProperty]
@@ -342,17 +326,25 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void PreviewNotificationSound() => AvaloniaNotificationService.Instance.PreviewSound(NotificationSoundIndex);
+    private void PreviewNotificationSound()
+    {
+        if (!AvaloniaNotificationService.Instance.TryPreviewSound(NotificationSoundIndex))
+            ShowSettingsFeedback("SettingsPage_NotifSound_PreviewFailed", InAppBannerSeverity.Warning);
+    }
 
     [RelayCommand]
     private void TestNotificationBanner()
     {
-        AvaloniaNotificationService.Instance.ShowInAppBanner(
-            ResourceService.GetString("Notif_BatchDone_Title"),
-            AvaloniaLocalizationService.Instance.IsChineseUi
-                ? "通知服务正常（支持 Windows 原生通知与便携版应用内横幅兜底）。"
-                : "Notification service active (Windows toast + portable in-app banner fallback).",
-            InAppBannerSeverity.Success);
+        bool shown = AvaloniaNotificationService.Instance.ShowTestSystemNotification();
+        if (!shown)
+        {
+            AvaloniaNotificationService.Instance.ShowInAppBanner(
+                ResourceService.GetString("Notif_BatchDone_Title"),
+                AvaloniaLocalizationService.Instance.IsChineseUi
+                    ? "发送系统通知失败，请检查 Windows 系统设置中的通知权限是否已开启。"
+                    : "Failed to send Windows system notification. Please check your Windows notification settings.",
+                InAppBannerSeverity.Warning);
+        }
     }
 
     // ── Debug & Diagnostics ───────────────────────────────────────
@@ -425,6 +417,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (_isInitializing) return;
         AppSettingsService.SetValue("HeicConcurrency", value);
+        ThumbnailCacheService.Instance.SetStaticConcurrency(value);
     }
 
     [ObservableProperty]
@@ -461,6 +454,8 @@ public sealed partial class SettingsViewModel : ObservableObject
             OnPropertyChanged(nameof(CurrentLogFileNameText));
             OnPropertyChanged(nameof(PreviousLogFileNameText));
             RefreshGitHubTokenStatus();
+            if (AvailableHardware.Count > 0)
+                ApplyHardwareChoices(AvailableHardware.Where(h => h.Type == HardwareService.HardwareType.Cpu || h.AdapterLuid != 0).ToArray());
         };
 
         _ = LoadHardwareInfoAsync();
@@ -515,14 +510,14 @@ public sealed partial class SettingsViewModel : ObservableObject
 
             IsRecursiveScanEnabled = AppSettingsService.GetValue(nameof(IsRecursiveScanEnabled), false);
             IsOutputPreserveSubfolderStructure = AppSettingsService.GetValue(nameof(IsOutputPreserveSubfolderStructure), true);
-            IsDragDropAutoPairEnabled = AppSettingsService.GetValue(nameof(IsDragDropAutoPairEnabled), false);
+            BatchConcurrencyTierIndex = Math.Clamp(
+                AppSettingsService.GetValue(BatchConcurrencyPolicy.SettingsKey, (int)BatchConcurrencyTier.Auto),
+                0, 2);
 
             KeepVideoStabilizationEdges = AppSettingsService.GetValue(nameof(KeepVideoStabilizationEdges), false);
-            ThreadCount = Math.Clamp(AppSettingsService.GetValue("SplitThreadCount", 4), 1, Math.Min(Environment.ProcessorCount, 20));
-            MaxThreadCount = Math.Clamp(Environment.ProcessorCount, 4, 20);
 
-            IsGeoLocationEnabled = AppSettingsService.GetValue(nameof(IsGeoLocationEnabled), true);
-            MergeThreadCount = Math.Clamp(AppSettingsService.GetValue("MergeThreadCount", 4), 1, MaxMergeThreadCount);
+            IsGeoLocationEnabled = AppSettingsService.GetValue(nameof(IsGeoLocationEnabled), false);
+            GeoLocationRegionIndex = Math.Clamp(AppSettingsService.GetValue(nameof(GeoLocationRegionIndex), 0), 0, 2);
 
             IsAppleOnlyScanEnabled = AppSettingsService.GetValue(nameof(IsAppleOnlyScanEnabled), true);
             IsHeicRepairEnabled = AppSettingsService.GetValue(nameof(IsHeicRepairEnabled), false);
@@ -537,6 +532,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             IsDetailedHistoryEnabled = AppSettingsService.GetValue(nameof(IsDetailedHistoryEnabled), false);
             IsRepairScanLoadThumbnail = AppSettingsService.GetValue(nameof(IsRepairScanLoadThumbnail), false);
             HeicConcurrency = Math.Clamp(AppSettingsService.GetValue("HeicConcurrency", 8), 1, MaxHeicConcurrency);
+            ThumbnailCacheService.Instance.SetStaticConcurrency(HeicConcurrency);
             IsExperimentalMergeDualFileEnabled = AppSettingsService.GetValue(AppSettingsService.KeyEnableExperimentalMergeDualFile, false);
             IsTestToolsVisible = AppSettingsService.GetValue(nameof(IsTestToolsVisible), false) || LogService.LastSessionCrashed;
         }
@@ -556,9 +552,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             var hardware = await HardwareService.GetAvailableHardwareAsync().ConfigureAwait(false);
             await AvaloniaUiDispatcher.Instance.InvokeAsync(() =>
             {
-                AvailableHardware.Clear();
-                foreach (var h in hardware) AvailableHardware.Add(h);
-                SelectInitialHardware(hardware);
+                ApplyHardwareChoices(hardware);
                 IsHardwareLoading = false;
             });
         }
@@ -569,34 +563,65 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    private void SelectInitialHardware(List<HardwareService.HardwareInfo> hardware)
+    private void ApplyHardwareChoices(IReadOnlyList<HardwareService.HardwareInfo> hardware)
+    {
+        bool wasInitializing = _isInitializing;
+        _isInitializing = true;
+        try
+        {
+            AvailableHardware.Clear();
+            AvailableHardware.Add(new HardwareService.HardwareInfo
+            {
+                Name = ResourceService.GetString("SettingsPage_Transcode_Hardware_Automatic"),
+                Type = HardwareService.HardwareType.Automatic
+            });
+            foreach (var device in hardware)
+                AvailableHardware.Add(device);
+
+            SelectInitialHardware();
+        }
+        finally
+        {
+            _isInitializing = wasInitializing;
+        }
+    }
+
+    private void SelectInitialHardware()
     {
         if (AvailableHardware.Count == 0) return;
 
-        HardwareService.HardwareInfo? pick = null;
-        int savedIdx = AppSettingsService.GetValue("SplitHardwareIndex", -1);
-        if (savedIdx >= 0 && savedIdx < AvailableHardware.Count)
-        {
-            pick = AvailableHardware[savedIdx];
-        }
-        else
-        {
-            var rec = HardwareService.GetRecommendedHardwareFromList(hardware);
-            if (rec != null)
-                pick = AvailableHardware.FirstOrDefault(h => h.Name == rec.Name && h.Type == rec.Type);
-            pick ??= AvailableHardware.FirstOrDefault(h => h.Type == HardwareService.HardwareType.Gpu && h.IsHardwareEncodingSupported);
-            pick ??= AvailableHardware[0];
-        }
-
+        string? preference = HardwareService.GetVideoHardwarePreference();
+        var cpu = AvailableHardware.FirstOrDefault(h => h.Type == HardwareService.HardwareType.Cpu);
+        bool wasInitializing = _isInitializing;
         _isInitializing = true;
-        SelectedHardware = pick;
-        _isInitializing = false;
-
-        if (pick != null)
+        try
         {
-            AppSettingsService.SetValue("SplitHardwareIndex", AvailableHardware.IndexOf(pick));
-            AppSettingsService.SetValue("SplitHardwareEncoder", pick.FfmpegEncoder ?? string.Empty);
-            EncoderHelper.SaveEncoderForBothCodecs(pick.FfmpegEncoder);
+            foreach (var unavailable in AvailableHardware.Where(h => h.DeviceInstanceId != null && h.AdapterLuid == 0).ToArray())
+                AvailableHardware.Remove(unavailable);
+
+            if (preference == null || preference == HardwareService.CpuVideoHardware)
+            {
+                SelectedHardware = preference == null ? AvailableHardware[0] : cpu ?? AvailableHardware[0];
+                return;
+            }
+
+            var selected = AvailableHardware.FirstOrDefault(h =>
+                string.Equals(h.DeviceInstanceId, preference, StringComparison.OrdinalIgnoreCase));
+            if (selected == null)
+            {
+                selected = new HardwareService.HardwareInfo
+                {
+                    Name = ResourceService.GetString("SettingsPage_Transcode_Hardware_Unavailable"),
+                    Type = HardwareService.HardwareType.Gpu,
+                    DeviceInstanceId = preference
+                };
+                AvailableHardware.Add(selected);
+            }
+            SelectedHardware = selected;
+        }
+        finally
+        {
+            _isInitializing = wasInitializing;
         }
     }
 
@@ -633,6 +658,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             ResourceService.GetString("SettingsPage_Restore_Confirm_Message"));
         if (!confirmed) return;
 
+        bool tokenCleared = UpdateService.TrySetApiToken(null);
         AppSettingsService.ClearAll();
         ProcessingBackendSettingsService.Reset();
         LoadSettings();
@@ -644,14 +670,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         BannerImageChanged?.Invoke(this, CurrentBannerBitmap);
 
         if (AvailableHardware.Count > 0)
-            SelectInitialHardware(AvailableHardware.ToList());
+            SelectInitialHardware();
 
         RefreshGitHubTokenStatus();
         SettingsRestored?.Invoke(this, EventArgs.Empty);
-        AvaloniaNotificationService.Instance.ShowInAppBanner(
-            ResourceService.GetString("SettingsPage_Title.Text"),
-            AvaloniaLocalizationService.Instance.IsChineseUi ? "所有设置已恢复默认值。" : "All settings restored to defaults.",
-            InAppBannerSeverity.Informational);
+        ShowSettingsFeedback(
+            tokenCleared ? "SettingsPage_Restore_Completed" : "SettingsPage_Restore_TokenClearFailed",
+            tokenCleared ? InAppBannerSeverity.Informational : InAppBannerSeverity.Warning);
     }
 
     [RelayCommand]
@@ -727,7 +752,11 @@ public sealed partial class SettingsViewModel : ObservableObject
             return;
         }
 
-        UpdateService.SetApiToken(token);
+        if (!UpdateService.TrySetApiToken(token))
+        {
+            GitHubTokenStatusText = ResourceService.GetString("SettingsPage_Debug_GitHubTokenSaveFailed");
+            return;
+        }
         GitHubTokenInput = string.Empty;
         RefreshGitHubTokenStatus();
     }
@@ -735,7 +764,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private void ClearGitHubToken()
     {
-        UpdateService.SetApiToken(null);
+        if (!UpdateService.TrySetApiToken(null))
+        {
+            GitHubTokenStatusText = ResourceService.GetString("SettingsPage_Debug_GitHubTokenClearFailed");
+            return;
+        }
         GitHubTokenInput = string.Empty;
         RefreshGitHubTokenStatus();
     }
@@ -784,18 +817,25 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     [RelayCommand(CanExecute = nameof(HasCurrentLog))]
-    private async Task ExportCurrentLogAsync()
-    {
-        if (LogService.CurrentLogPath is { } p && File.Exists(p))
-            await AvaloniaFilePickerService.Instance.ExportFileCopyAsync(p, Path.GetFileName(p));
-    }
+    private Task ExportCurrentLogAsync() => ExportLogAsync(LogService.CurrentLogPath);
 
     [RelayCommand(CanExecute = nameof(HasCrashArtifacts))]
-    private async Task ExportPreviousLogAsync()
+    private Task ExportPreviousLogAsync() => ExportLogAsync(GetLatestCrashArtifactPath());
+
+    private async Task ExportLogAsync(string? path)
     {
-        if (GetLatestCrashArtifactPath() is { } p && File.Exists(p))
-            await AvaloniaFilePickerService.Instance.ExportFileCopyAsync(p, Path.GetFileName(p));
+        FileCopyExportResult result = path == null
+            ? FileCopyExportResult.Failed
+            : await AvaloniaFilePickerService.Instance.ExportFileCopyAsync(path, Path.GetFileName(path));
+        if (result == FileCopyExportResult.Saved)
+            ShowSettingsFeedback("SettingsPage_CrashExport_Completed", InAppBannerSeverity.Success);
+        else if (result == FileCopyExportResult.Failed)
+            ShowSettingsFeedback("SettingsPage_CrashExport_Failed", InAppBannerSeverity.Warning);
     }
+
+    private static void ShowSettingsFeedback(string key, InAppBannerSeverity severity) =>
+        AvaloniaNotificationService.Instance.ShowInAppBanner(
+            ResourceService.GetString("SettingsPage_Title.Text"), ResourceService.GetString(key), severity);
 
     [RelayCommand(CanExecute = nameof(HasCrashArtifacts))]
     private void ClearCrashLogs()

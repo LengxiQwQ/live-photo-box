@@ -332,6 +332,9 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
     [ObservableProperty]
     private string _namingPreviewText = string.Empty;
 
+    [ObservableProperty]
+    private bool _hasInvalidNamingPreview;
+
     public void LoadSegmentsFromTemplate()
     {
         NamingSegments.Clear();
@@ -370,13 +373,15 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
     {
         try
         {
+            HasInvalidNamingPreview = false;
             string sampleBaseName = ResourceService.GetString("NamingPreview_PlaceholderName");
             NamingPreviewText = LivePhotoMergeService.RenderNamingTemplate(
                 CustomNamingPattern, sampleBaseName, ProtocolIndex, 1);
         }
         catch
         {
-            NamingPreviewText = "⚠ Invalid template";
+            HasInvalidNamingPreview = true;
+            NamingPreviewText = ResourceService.GetString("NamingPreview_InvalidTemplate");
         }
     }
 
@@ -617,7 +622,8 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
             {
                 Id = id,
                 DisplayName = ResourceService.GetString(nameKey),
-                Hint = ResolveHint(hintKey)
+                Hint = ResolveHint(hintKey),
+                HasWarning = nameKey == "SplitPage_Match_Vivo.Content"
             });
         }
 
@@ -1255,7 +1261,7 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
         string outputDir = OutputDirectory;
         bool overwriteExisting = OverwriteExisting;
         bool keepVideoStabilizationEdges = AppSettingsService.GetValue("KeepVideoStabilizationEdges", false);
-        string? inputDirectory = AppSettingsService.GetValue("IsOutputPreserveSubfolderStructure", false)
+        string? inputDirectory = AppSettingsService.GetValue("IsOutputPreserveSubfolderStructure", true)
             ? InputDirectory
             : null;
         int sourceAction = AfterCompletionActionIndex;
@@ -1287,7 +1293,10 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
                     return;
                 }
 
-                int maxParallel = Math.Clamp(AppSettingsService.GetValue("SplitThreadCount", 4), 1, 8);
+                bool involvesTranscode = outputFormat != SplitMediaFormat.KeepSource || keepVideoStabilizationEdges;
+                int maxParallel = BatchConcurrencyPolicy.ResolveSplitParallelism(
+                    involvesTranscode,
+                    HardwareService.ShouldPreferHardwareAcceleration());
                 using var semaphore = new SemaphoreSlim(maxParallel, maxParallel);
                 var pendingTasks = new List<Task>();
                 int localCompletedCount = Tasks.Count(t => t.Status == ProcessStatus.Success);

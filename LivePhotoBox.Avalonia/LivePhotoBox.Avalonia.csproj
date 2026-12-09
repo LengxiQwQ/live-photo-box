@@ -57,7 +57,13 @@
   </ItemGroup>
 
   <ItemGroup>
-    <AvaloniaResource Include="Assets\Icons\*" />
+    <AvaloniaResource Include="Assets\Fonts\LPB-NotoSansSC-*.ttf" />
+    <Content Include="Assets\Fonts\Inter-OFL.txt;Assets\Fonts\NotoSansSC-OFL.txt">
+      <Link>licenses\fonts\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <AvaloniaResource Include="Assets\Icons\*;Assets\Icons\Social\*.png" />
     <AvaloniaResource Include="Assets\Banners\*.jpg" />
     <AvaloniaResource Include="Assets\Tutorials\*.png" />
     <AvaloniaResource Include="Assets\Credits\*.png" />

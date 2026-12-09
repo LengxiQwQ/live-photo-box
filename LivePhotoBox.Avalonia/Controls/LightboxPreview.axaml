@@ -138,7 +138,7 @@
           <Border Grid.Column="1" Background="#26FFFFFF" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
             <TextBlock x:Name="CounterText"
                        Classes="lpb-tabular"
-                       FontSize="11"
+                       FontSize="12"
                        Foreground="#D8DEE9"
                        Text="1 / 1" />
           </Border>
@@ -150,7 +150,7 @@
                   IsVisible="False"
                   VerticalAlignment="Center">
             <TextBlock x:Name="MetaInfoText"
-                       FontSize="11"
+                       FontSize="12"
                        Foreground="#8AD8FF" />
           </Border>
         </Grid>
@@ -173,7 +173,7 @@
                   Click="OnToggleFitPixelClicked"
                   Padding="8,4"
                   MinWidth="54"
-                  FontSize="11"
+                  FontSize="12"
                   Content="100%"
                   ToolTip.Tip="{loc:Loc Lightbox_ToggleFitPixel.ToolTip}" />
           <Button Classes="lpb-hud-btn"
@@ -273,9 +273,9 @@
                    Grid.Column="1"
                    Classes="lpb-tabular"
                    Text="00:00.0"
-                   Width="46"
+                   MinWidth="46"
                    TextAlignment="Right"
-                   FontSize="11"
+                   FontSize="12"
                    Foreground="#D8DEE9"
                    VerticalAlignment="Center"
                    Margin="6,0" />
@@ -292,9 +292,9 @@
                    Grid.Column="3"
                    Classes="lpb-tabular"
                    Text="00:00.0"
-                   Width="46"
+                   MinWidth="46"
                    TextAlignment="Left"
-                   FontSize="11"
+                   FontSize="12"
                    Foreground="#A3ADB8"
                    VerticalAlignment="Center"
                    Margin="6,0" />

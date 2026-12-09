@@ -76,7 +76,7 @@ public sealed class AvaloniaDialogService : IDialogService
         if (_hostWindow == null)
             return FAContentDialogResult.None;
 
-        LpbRenderAssist.SetClearTypeSurface(dialog, true);
+        LpbRenderAssist.SetGrayscaleText(dialog, true);
         LpbRenderAssist.SetAlignBaselines(dialog, true);
 
         return await AvaloniaUiDispatcher.Instance.InvokeAsync(async () =>

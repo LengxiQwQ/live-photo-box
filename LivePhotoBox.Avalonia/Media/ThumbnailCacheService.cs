@@ -89,9 +89,9 @@ public sealed class ThumbnailCacheService : IDisposable
     private readonly Dictionary<ThumbnailCacheKey, InFlightRequest> _inflight = new();
     private readonly ConcurrentDictionary<ThumbnailCacheKey, int> _failedAtGeneration = new();
 
-    private readonly SemaphoreSlim _staticLimiter;
+    private volatile SemaphoreSlim _staticLimiter;
     private readonly SemaphoreSlim _videoLimiter;
-    private readonly int _staticConcurrency;
+    private volatile int _staticConcurrency;
     private readonly int _videoConcurrency;
 
     private CancellationTokenSource _generationCts = new();
@@ -113,10 +113,26 @@ public sealed class ThumbnailCacheService : IDisposable
         int videoConcurrency = 2)
     {
         _budgetBytes = Math.Max(16L * 1024 * 1024, budgetBytes);
-        _staticConcurrency = staticConcurrency ?? Math.Clamp(Environment.ProcessorCount / 2, 2, 4);
+        int defaultStatic = LivePhotoBox.Services.AppSettingsService.GetValue(
+            "HeicConcurrency",
+            Math.Clamp(Environment.ProcessorCount / 2, 2, 8));
+        _staticConcurrency = Math.Clamp(staticConcurrency ?? defaultStatic, 1, 64);
         _videoConcurrency = Math.Clamp(videoConcurrency, 1, 4);
         _staticLimiter = new SemaphoreSlim(_staticConcurrency, _staticConcurrency);
         _videoLimiter = new SemaphoreSlim(_videoConcurrency, _videoConcurrency);
+    }
+
+    public void SetStaticConcurrency(int concurrency)
+    {
+        int clamped = Math.Clamp(concurrency, 1, 64);
+        lock (_lock)
+        {
+            if (_disposed || _staticConcurrency == clamped)
+                return;
+            _staticConcurrency = clamped;
+            // Replace reference without disposing in-flight semaphore so active waiters release cleanly.
+            _staticLimiter = new SemaphoreSlim(clamped, clamped);
+        }
     }
 
     public int CurrentGeneration => Volatile.Read(ref _currentGeneration);

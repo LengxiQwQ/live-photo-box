@@ -17,11 +17,17 @@ public interface IFilePickerService
     Task<string?> PickFileAsync(string? title = null, IReadOnlyList<FilePickerFileType>? fileTypes = null);
     Task<IReadOnlyList<string>> PickFilesAsync(string? title = null, IReadOnlyList<FilePickerFileType>? fileTypes = null);
     Task<string?> SaveFileAsync(string suggestedFileName, string? title = null, IReadOnlyList<FilePickerFileType>? fileTypes = null);
-    Task<bool> ExportFileCopyAsync(string sourcePath, string suggestedFileName);
     void OpenFolderInExplorer(string folderPath);
     void RevealFileInExplorer(string filePath);
     Task<bool> OpenFileAsync(string filePath);
     Task<bool> OpenUriAsync(string uri);
+}
+
+internal enum FileCopyExportResult
+{
+    Saved,
+    Cancelled,
+    Failed
 }
 
 public sealed class AvaloniaFilePickerService : IFilePickerService
@@ -97,29 +103,64 @@ public sealed class AvaloniaFilePickerService : IFilePickerService
         return file?.TryGetLocalPath();
     }
 
-    public async Task<bool> ExportFileCopyAsync(string sourcePath, string suggestedFileName)
+    internal async Task<FileCopyExportResult> ExportFileCopyAsync(string sourcePath, string suggestedFileName)
     {
-        if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath))
-            return false;
-
-        string? destPath = await SaveFileAsync(suggestedFileName);
-        if (string.IsNullOrWhiteSpace(destPath))
-            return false;
-
         try
         {
+            if (_hostWindow?.StorageProvider is not { } storage || !storage.CanSave || !File.Exists(sourcePath))
+                return FileCopyExportResult.Failed;
+
+            var destination = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = suggestedFileName,
+                SuggestedFileName = suggestedFileName,
+                DefaultExtension = Path.GetExtension(suggestedFileName).TrimStart('.')
+            });
+            if (destination == null)
+                return FileCopyExportResult.Cancelled;
+            if (destination.TryGetLocalPath() is not { Length: > 0 } destPath)
+                return FileCopyExportResult.Failed;
+
             string fullSrc = Path.GetFullPath(sourcePath);
             string fullDst = Path.GetFullPath(destPath);
             if (string.Equals(fullSrc, fullDst, StringComparison.OrdinalIgnoreCase))
-                return true;
+                return FileCopyExportResult.Failed;
 
-            await Task.Run(() => File.Copy(fullSrc, fullDst, overwrite: true));
-            return true;
+            await CopyFileForExportAsync(fullSrc, fullDst);
+            return FileCopyExportResult.Saved;
         }
         catch (Exception ex)
         {
             LogService.Warn($"ExportFileCopy failed: {ex.Message}", source: LogSource.UI);
-            return false;
+            return FileCopyExportResult.Failed;
+        }
+    }
+
+    private static async Task CopyFileForExportAsync(string sourcePath, string destPath)
+    {
+        string stagePath = Path.Combine(Path.GetDirectoryName(destPath)!, $".lpb-export-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            await using (var source = new FileStream(sourcePath, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete, bufferSize: 81920, useAsync: true))
+            await using (var stage = new FileStream(stagePath, FileMode.CreateNew, FileAccess.Write,
+                FileShare.None, bufferSize: 81920, useAsync: true))
+            {
+                await source.CopyToAsync(stage).ConfigureAwait(false);
+            }
+
+            File.Move(stagePath, destPath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(stagePath))
+            {
+                try { File.Delete(stagePath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    LogService.Warn($"Could not remove staged log export: {ex.Message}", source: LogSource.UI);
+                }
+            }
         }
     }
 

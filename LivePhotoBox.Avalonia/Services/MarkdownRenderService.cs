@@ -9,6 +9,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using LivePhotoBox.Avalonia.Controls;
 using Markdig;
 using Markdig.Extensions.Tables;
 using Markdig.Syntax;
@@ -132,7 +133,7 @@ public static class MarkdownRenderService
         var codeTb = new SelectableTextBlock
         {
             Text = codeText.TrimEnd('\r', '\n'),
-            FontFamily = new FontFamily("Cascadia Code, Consolas, Courier New, monospace"),
+            FontFamily = LpbTypography.MonospaceFontFamily,
             FontSize = 12,
             LineHeight = 18
         };
@@ -321,7 +322,7 @@ public static class MarkdownRenderService
                 case CodeInline code:
                     target.Add(new Run($" {code.Content} ")
                     {
-                        FontFamily = new FontFamily("Cascadia Code, Consolas, Courier New, monospace"),
+                        FontFamily = LpbTypography.MonospaceFontFamily,
                         Background = GetBrush("LpbSurfaceSubtleBrush", Brushes.Transparent),
                         FontSize = 12
                     });

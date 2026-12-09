@@ -19,6 +19,7 @@ using Avalonia.Threading;
 using FluentAvalonia.UI.Controls;
 using FluentAvalonia.UI.Windowing;
 using FluentIcons.Common;
+using FluentSymbolIconSource = FluentIcons.Avalonia.Fluent.SymbolIconSource;
 using LivePhotoBox.Avalonia.Controls;
 using LivePhotoBox.Avalonia.Media;
 using LivePhotoBox.Avalonia.Models;
@@ -145,6 +146,8 @@ public partial class MainWindow : FAAppWindow
             _skipLayoutSaveOnClose = true;
 
         InitializeComponent();
+        ApplyTypographyScale(RenderScaling);
+        ScalingChanged += (_, _) => ApplyTypographyScale(RenderScaling);
         RenderOptions.SetBitmapInterpolationMode(this, global::Avalonia.Media.Imaging.BitmapInterpolationMode.MediumQuality);
 
         // Configure native Win11 custom title bar with Snap Layouts
@@ -168,12 +171,12 @@ public partial class MainWindow : FAAppWindow
         AvaloniaFilePickerService.Instance.AttachHostWindow(this);
 
         // Restore NavView pane preference before first render
-        _userPreferredPaneOpen = AppSettingsService.GetValue(NavPaneKey, true);
+        _userPreferredPaneOpen = WindowLayoutMemoryService.ReadSaved(NavPaneKey, true);
         NavHistoryItem.IsVisible = _settings.IsHistoryPageVisible;
 
         // Wire drag-drop handlers
         AddHandler(DragDrop.DragEnterEvent, OnWindowDragEnter);
-        AddHandler(DragDrop.DragOverEvent, OnWindowDragOver);
+        AddHandler(DragDrop.DragOverEvent, OnWindowDragOver, handledEventsToo: true);
         AddHandler(DragDrop.DragLeaveEvent, OnWindowDragLeave);
         AddHandler(DragDrop.DropEvent, OnWindowDrop);
 
@@ -188,6 +191,7 @@ public partial class MainWindow : FAAppWindow
         _settings.RequestRestartApplication += (_, _) => RestartApplication(skipLayoutSave: false);
         _settings.RequestResetWindowLayout += (_, _) => RestartApplication(skipLayoutSave: true);
         AvaloniaNotificationService.Instance.InAppBannerRequested += ShowInAppBanner;
+        AvaloniaNotificationService.Instance.SystemNotificationActivated += OnSystemNotificationActivated;
         AvaloniaLocalizationService.Instance.LanguageChanged += (_, _) => UpdateLocalizedShellChrome();
         ActualThemeVariantChanged += (_, _) => ApplyBackdrop();
 
@@ -211,6 +215,7 @@ public partial class MainWindow : FAAppWindow
 
     private void OnWindowOpened(object? sender, EventArgs e)
     {
+        ApplyTypographyScale(RenderScaling);
         nint? hwnd = TryGetPlatformHandle()?.Handle;
         if (hwnd is { } handle && handle != nint.Zero)
             AvaloniaNotificationService.Instance.SetWindowHandle(handle);
@@ -260,6 +265,8 @@ public partial class MainWindow : FAAppWindow
         Width = DefaultWindowWidth;
         Height = DefaultWindowHeight;
         ApplyResponsiveNavPane(DefaultWindowWidth);
+        if (_editPage != null)
+            _editPage.ViewModel.IsInspectorOpen = true;
         CenterWindowOnActiveWorkArea(TryGetPlatformHandle()?.Handle ?? nint.Zero);
     }
 
@@ -371,6 +378,7 @@ public partial class MainWindow : FAAppWindow
         _settings.PropertyChanged -= OnSettingsPropertyChanged;
         _settings.SettingsRestored -= OnSettingsRestored;
         AvaloniaNotificationService.Instance.InAppBannerRequested -= ShowInAppBanner;
+        AvaloniaNotificationService.Instance.SystemNotificationActivated -= OnSystemNotificationActivated;
 
         if (_editPage != null)
         {
@@ -622,6 +630,9 @@ public partial class MainWindow : FAAppWindow
     /// Prepares this window instance for offscreen --ui-audit rendering without stealing focus,
     /// appearing on screen, or overwriting the user's saved window geometry.
     /// </summary>
+    internal void ApplyTypographyScale(double scale)
+        => Classes.Set("lpb-typography-125", Math.Abs(scale - 1.25) < 0.001);
+
     internal void EnableOffscreenAuditMode()
     {
         _isOffscreenAuditMode = true;
@@ -685,13 +696,11 @@ public partial class MainWindow : FAAppWindow
             {
                 TransparencyLevelHint = [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.None];
                 Background = Brushes.Transparent;
-                double materialOpacity = Math.Clamp(acrylicTintOpacity, 0.0, 0.95);
                 if (AcrylicBackdropLayer.Material is { } mat)
                 {
                     mat.BackgroundSource = AcrylicBackgroundSource.Digger;
                     mat.TintColor = isDark ? Color.FromRgb(0x00, 0x00, 0x00) : Color.FromRgb(0xFF, 0xFF, 0xFF);
-                    mat.TintOpacity = 1.0;
-                    mat.MaterialOpacity = materialOpacity;
+                    mat.TintOpacity = Math.Clamp(acrylicTintOpacity, 0.0, 1.0);
                     mat.FallbackColor = isDark ? Color.FromRgb(0x20, 0x20, 0x20) : Color.FromRgb(0xF3, 0xF5, 0xF8);
                 }
                 AcrylicBackdropLayer.IsVisible = true;
@@ -712,10 +721,10 @@ public partial class MainWindow : FAAppWindow
         }
     }
 
-    internal (WindowTransparencyLevel ActualLevel, IReadOnlyList<WindowTransparencyLevel> Hints, bool AcrylicLayerVisible, double MaterialOpacity) GetBackdropStateForDiagnostics()
+    internal (WindowTransparencyLevel ActualLevel, IReadOnlyList<WindowTransparencyLevel> Hints, bool AcrylicLayerVisible, double TintOpacity) GetBackdropStateForDiagnostics()
     {
-        double matOpacity = AcrylicBackdropLayer.Material is { } mat ? mat.MaterialOpacity : 0.0;
-        return (ActualTransparencyLevel, TransparencyLevelHint, AcrylicBackdropLayer.IsVisible, matOpacity);
+        double tintOpacity = AcrylicBackdropLayer.Material is { } mat ? mat.TintOpacity : 0.0;
+        return (ActualTransparencyLevel, TransparencyLevelHint, AcrylicBackdropLayer.IsVisible, tintOpacity);
     }
 
     private void ApplyWindowOpacity()
@@ -756,7 +765,11 @@ public partial class MainWindow : FAAppWindow
     private void UpdateSettingsItemLabel()
     {
         if (NavView.SettingsItem is FANavigationViewItem settingsItem)
+        {
             settingsItem.Content = ResourceService.GetString("Nav_Settings");
+            if (settingsItem.IconSource is not FluentSymbolIconSource)
+                settingsItem.IconSource = new FluentSymbolIconSource { Symbol = Symbol.Settings, FontSize = 16 };
+        }
     }
 
     // ── Keyboard Shortcuts ────────────────────────────────────────
@@ -809,6 +822,12 @@ public partial class MainWindow : FAAppWindow
 
     private void OnWindowDragOver(object? sender, DragEventArgs e)
     {
+        if (e.Handled)
+        {
+            DragDropOverlay.Opacity = 0.0;
+            DragDropOverlay.IsVisible = false;
+            return;
+        }
         e.DragEffects = HasFileDrop(e) ? DragDropEffects.Copy : DragDropEffects.None;
     }
 
@@ -971,6 +990,15 @@ public partial class MainWindow : FAAppWindow
 
     // ── In-App Notification Banner ────────────────────────────────
 
+    private void OnSystemNotificationActivated(string? pageTag)
+    {
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        Activate();
+        if (!string.IsNullOrWhiteSpace(pageTag))
+            NavigateToTag(pageTag);
+    }
+
     private void ShowInAppBanner(InAppBannerMessage msg)
     {
         _bannerDismissCts?.Cancel();
@@ -1033,8 +1061,8 @@ public partial class MainWindow : FAAppWindow
         // Purge legacy MainWindow_X / MainWindow_Y (-32000 minimized poison) so window never traps at (0, 0)
         WindowLayoutMemoryService.PurgeLegacyPositionKeys();
 
-        double w = AppSettingsService.GetValue(WndKeyW, (int)DefaultWindowWidth);
-        double h = AppSettingsService.GetValue(WndKeyH, (int)DefaultWindowHeight);
+        double w = WindowLayoutMemoryService.ReadSaved(WndKeyW, (int)DefaultWindowWidth);
+        double h = WindowLayoutMemoryService.ReadSaved(WndKeyH, (int)DefaultWindowHeight);
         if (w < MinWidth) w = DefaultWindowWidth;
         if (h < MinHeight) h = DefaultWindowHeight;
 
@@ -1055,7 +1083,7 @@ public partial class MainWindow : FAAppWindow
         ApplyResponsiveNavPane(w);
 
         CenterWindowOnActiveWorkArea(nint.Zero);
-        _pendingStartupMaximize = AppSettingsService.GetValue(WndKeyMax, false);
+        _pendingStartupMaximize = WindowLayoutMemoryService.ReadSaved(WndKeyMax, false);
     }
 
     internal void CenterWindowOnActiveWorkArea(nint hwnd)

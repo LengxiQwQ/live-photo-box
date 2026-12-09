@@ -80,6 +80,11 @@ internal static class WindowLayoutMemoryService
         }
     }
 
+    internal static T ReadSaved<T>(string key, T defaultValue) =>
+        SettingsViewModel.Instance.IsRememberWindowLayout
+            ? AppSettingsService.GetValue(key, defaultValue)
+            : defaultValue;
+
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsZoomed(nint hWnd);
@@ -159,6 +164,8 @@ internal sealed class DualModeSplitterPersistence
     private string CurrentRatioKey => _lastMaximized ? _fullscreenRatioKey : _windowRatioKey;
 
     private double CurrentDefaultRatio => _lastMaximized ? _defaultFullscreenRatio : _defaultWindowRatio;
+    private double? _windowSessionRatio;
+    private double? _fullscreenSessionRatio;
 
     private void OnGridAttached(object? sender, VisualTreeAttachmentEventArgs e)
     {
@@ -195,6 +202,8 @@ internal sealed class DualModeSplitterPersistence
 
     private void OnSettingsRestored(object? sender, EventArgs e)
     {
+        _windowSessionRatio = null;
+        _fullscreenSessionRatio = null;
         ApplySavedRatioForCurrentMode();
     }
 
@@ -264,13 +273,17 @@ internal sealed class DualModeSplitterPersistence
 
     private double ReadSavedOrLegacyRatio(double total)
     {
-        double savedRatio = AppSettingsService.GetValue(CurrentRatioKey, -1.0);
+        double? sessionRatio = _lastMaximized ? _fullscreenSessionRatio : _windowSessionRatio;
+        if (sessionRatio.HasValue)
+            return sessionRatio.Value;
+
+        double savedRatio = WindowLayoutMemoryService.ReadSaved(CurrentRatioKey, -1.0);
         if (savedRatio > 0.08 && savedRatio < 0.85)
             return savedRatio;
 
         if (!_lastMaximized && !string.IsNullOrEmpty(_legacyPixelKey))
         {
-            int legacyPx = AppSettingsService.GetValue(_legacyPixelKey, -1);
+            int legacyPx = WindowLayoutMemoryService.ReadSaved(_legacyPixelKey, -1);
             if (legacyPx >= 200 && legacyPx <= 600 && total > 400)
                 return Math.Clamp(legacyPx / total, 0.15, 0.60);
         }
@@ -289,11 +302,14 @@ internal sealed class DualModeSplitterPersistence
 
     private void SaveRatioIfEnabled(double ratio)
     {
-        if (!SettingsViewModel.Instance.IsRememberWindowLayout)
-            return;
-
         double clampedRatio = Math.Clamp(Math.Round(ratio, 4), 0.12, 0.75);
-        AppSettingsService.SetValue(CurrentRatioKey, clampedRatio);
+        if (_lastMaximized)
+            _fullscreenSessionRatio = clampedRatio;
+        else
+            _windowSessionRatio = clampedRatio;
+
+        if (SettingsViewModel.Instance.IsRememberWindowLayout)
+            AppSettingsService.SetValue(CurrentRatioKey, clampedRatio);
     }
 
     private sealed class ActionObserver<T>(Action<T> onNext) : IObserver<T>

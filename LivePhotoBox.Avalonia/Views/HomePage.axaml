@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ctrl="using:LivePhotoBox.Avalonia.Controls"
              xmlns:ic="using:FluentIcons.Avalonia.Fluent"
              xmlns:loc="using:LivePhotoBox.Avalonia.Services"
              xmlns:vm="using:LivePhotoBox.Avalonia.ViewModels"
@@ -34,7 +35,7 @@
               <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Bottom">
                 <TextBlock Text="{loc:Loc HomePage_WelcomeTitle.Text}"
                            FontSize="20"
-                           FontWeight="Normal"
+                           FontWeight="SemiBold"
                            Foreground="#FFFFFF"
                            TextWrapping="Wrap" />
               </StackPanel>
@@ -74,7 +75,7 @@
                        Margin="0,10,0,4"
                        Text="{loc:Loc Nav_KeyPhoto.Content}"
                        FontSize="14"
-                       FontWeight="Normal"
+                       FontWeight="SemiBold"
                        Foreground="{DynamicResource LpbTextBrush}"
                        TextTrimming="CharacterEllipsis" />
             <TextBlock Grid.Row="2"
@@ -98,7 +99,7 @@
           <Grid RowDefinitions="Auto,Auto,Auto">
             <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto">
               <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" Background="{DynamicResource LpbAccentSoftBrush}">
-                <ic:SymbolIcon Symbol="Merge" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <ic:SymbolIcon Symbol="{x:Static ctrl:LpbIcons.Merge}" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
               </Border>
               <ic:SymbolIcon Grid.Column="2" Symbol="ChevronRight" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
             </Grid>
@@ -106,7 +107,7 @@
                        Margin="0,10,0,4"
                        Text="{loc:Loc Nav_Merge.Content}"
                        FontSize="14"
-                       FontWeight="Normal"
+                       FontWeight="SemiBold"
                        Foreground="{DynamicResource LpbTextBrush}"
                        TextTrimming="CharacterEllipsis" />
             <TextBlock Grid.Row="2"
@@ -130,7 +131,7 @@
           <Grid RowDefinitions="Auto,Auto,Auto">
             <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto">
               <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" Background="{DynamicResource LpbAccentSoftBrush}">
-                <ic:SymbolIcon Symbol="Cut" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <ic:SymbolIcon Symbol="{x:Static ctrl:LpbIcons.Split}" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
               </Border>
               <ic:SymbolIcon Grid.Column="2" Symbol="ChevronRight" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
             </Grid>
@@ -138,7 +139,7 @@
                        Margin="0,10,0,4"
                        Text="{loc:Loc Nav_Split.Content}"
                        FontSize="14"
-                       FontWeight="Normal"
+                       FontWeight="SemiBold"
                        Foreground="{DynamicResource LpbTextBrush}"
                        TextTrimming="CharacterEllipsis" />
             <TextBlock Grid.Row="2"
@@ -170,7 +171,7 @@
                        Margin="0,10,0,4"
                        Text="{loc:Loc Nav_Repair.Content}"
                        FontSize="14"
-                       FontWeight="Normal"
+                       FontWeight="SemiBold"
                        Foreground="{DynamicResource LpbTextBrush}"
                        TextTrimming="CharacterEllipsis" />
             <TextBlock Grid.Row="2"
@@ -216,7 +217,7 @@
                 <ic:SymbolIcon Symbol="Edit" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
               </Border>
               <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock Text="{loc:Loc Nav_KeyPhoto.Content}" FontSize="15" FontWeight="Normal" />
+                <TextBlock Text="{loc:Loc Nav_KeyPhoto.Content}" FontSize="16" FontWeight="SemiBold" />
                 <TextBlock Text="{loc:Loc AboutPage_FeatureEditDesc.Text}" Classes="lpb-caption" TextWrapping="Wrap" />
               </StackPanel>
             </StackPanel>
@@ -235,7 +236,7 @@
                   <Border Width="22" Height="22" CornerRadius="11" Background="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center">
                     <TextBlock Text="1" Classes="lpb-tabular" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbAccentFgBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                   </Border>
-                  <TextBlock Text="{loc:Loc HomePage_EditGuide_Step1_Title}" FontSize="13" FontWeight="Normal" VerticalAlignment="Center" />
+                  <TextBlock Text="{loc:Loc HomePage_EditGuide_Step1_Title}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </StackPanel>
                 <TextBlock Text="{loc:Loc HomePage_EditGuide_Step1_Desc}" Classes="lpb-caption" TextWrapping="Wrap" />
               </StackPanel>
@@ -247,7 +248,7 @@
                   <Border Width="22" Height="22" CornerRadius="11" Background="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center">
                     <TextBlock Text="2" Classes="lpb-tabular" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbAccentFgBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                   </Border>
-                  <TextBlock Text="{loc:Loc HomePage_EditGuide_Step2_Title}" FontSize="13" FontWeight="Normal" VerticalAlignment="Center" />
+                  <TextBlock Text="{loc:Loc HomePage_EditGuide_Step2_Title}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </StackPanel>
                 <TextBlock Text="{loc:Loc HomePage_EditGuide_Step2_Desc}" Classes="lpb-caption" TextWrapping="Wrap" />
               </StackPanel>
@@ -259,7 +260,7 @@
                   <Border Width="22" Height="22" CornerRadius="11" Background="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center">
                     <TextBlock Text="3" Classes="lpb-tabular" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbAccentFgBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                   </Border>
-                  <TextBlock Text="{loc:Loc HomePage_EditGuide_Step3_Title}" FontSize="13" FontWeight="Normal" VerticalAlignment="Center" />
+                  <TextBlock Text="{loc:Loc HomePage_EditGuide_Step3_Title}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </StackPanel>
                 <TextBlock Text="{loc:Loc HomePage_EditGuide_Step3_Desc}" Classes="lpb-caption" TextWrapping="Wrap" />
               </StackPanel>
@@ -274,10 +275,10 @@
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
               <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource LpbAccentSoftBrush}">
-                <ic:SymbolIcon Symbol="Merge" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <ic:SymbolIcon Symbol="{x:Static ctrl:LpbIcons.Merge}" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
               </Border>
               <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock Text="{loc:Loc HomePage_MergeTitle.Text}" FontSize="15" FontWeight="Normal" />
+                <TextBlock Text="{loc:Loc HomePage_MergeTitle.Text}" FontSize="16" FontWeight="SemiBold" />
                 <TextBlock Text="{loc:Loc HomePage_MergeSubtitle.Text}" Classes="lpb-caption" TextWrapping="Wrap" />
               </StackPanel>
             </StackPanel>
@@ -296,7 +297,7 @@
                 <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentFillColorDefaultBrush}" VerticalAlignment="Center">
                   <TextBlock Text="1" Classes="lpb-tabular" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
-                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_Tutorial_Step1_Title.Text}" FontSize="14" FontWeight="Normal" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_Tutorial_Step1_Title.Text}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
               </Grid>
               <TextBlock Text="{loc:Loc HomePage_Tutorial_Step1_Desc.Text}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource LpbText2Brush}" />
             </StackPanel>
@@ -321,7 +322,7 @@
                 <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentFillColorDefaultBrush}" VerticalAlignment="Center">
                   <TextBlock Text="2" Classes="lpb-tabular" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
-                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_Tutorial_Step2_Title.Text}" FontSize="14" FontWeight="Normal" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_Tutorial_Step2_Title.Text}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
               </Grid>
               <TextBlock Text="{loc:Loc HomePage_Tutorial_Step2_Desc.Text}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource LpbText2Brush}" />
             </StackPanel>
@@ -346,7 +347,7 @@
                 <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentFillColorDefaultBrush}" VerticalAlignment="Center">
                   <TextBlock Text="3" Classes="lpb-tabular" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
-                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_Tutorial_Step3_Title.Text}" FontSize="14" FontWeight="Normal" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_Tutorial_Step3_Title.Text}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
               </Grid>
               <TextBlock Text="{loc:Loc HomePage_Tutorial_Step3_Desc.Text}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource LpbText2Brush}" />
             </StackPanel>
@@ -371,7 +372,7 @@
                 <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentFillColorDefaultBrush}" VerticalAlignment="Center">
                   <TextBlock Text="4" Classes="lpb-tabular" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
-                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_Tutorial_Step4_Title.Text}" FontSize="14" FontWeight="Normal" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_Tutorial_Step4_Title.Text}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
               </Grid>
               <TextBlock Text="{loc:Loc HomePage_Tutorial_Step4_Desc.Text}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource LpbText2Brush}" />
             </StackPanel>
@@ -395,10 +396,10 @@
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
               <Border Width="36" Height="36" CornerRadius="8" Background="{DynamicResource LpbAccentSoftBrush}">
-                <ic:SymbolIcon Symbol="Cut" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <ic:SymbolIcon Symbol="{x:Static ctrl:LpbIcons.Split}" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
               </Border>
               <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock Text="{loc:Loc HomePage_SplitTitle.Text}" FontSize="15" FontWeight="Normal" />
+                <TextBlock Text="{loc:Loc HomePage_SplitTitle.Text}" FontSize="16" FontWeight="SemiBold" />
                 <TextBlock Text="{loc:Loc HomePage_SplitSubtitle.Text}" Classes="lpb-caption" TextWrapping="Wrap" />
               </StackPanel>
             </StackPanel>
@@ -417,7 +418,7 @@
                 <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentFillColorDefaultBrush}" VerticalAlignment="Center">
                   <TextBlock Text="1" Classes="lpb-tabular" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
-                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_SplitTutorial_Step1_Title.Text}" FontSize="14" FontWeight="Normal" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_SplitTutorial_Step1_Title.Text}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
               </Grid>
               <TextBlock Text="{loc:Loc HomePage_SplitTutorial_Step1_Desc.Text}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource LpbText2Brush}" />
             </StackPanel>
@@ -442,7 +443,7 @@
                 <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentFillColorDefaultBrush}" VerticalAlignment="Center">
                   <TextBlock Text="2" Classes="lpb-tabular" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
-                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_SplitTutorial_Step2_Title.Text}" FontSize="14" FontWeight="Normal" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_SplitTutorial_Step2_Title.Text}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
               </Grid>
               <TextBlock Text="{loc:Loc HomePage_SplitTutorial_Step2_Desc.Text}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource LpbText2Brush}" />
             </StackPanel>
@@ -467,7 +468,7 @@
                 <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentFillColorDefaultBrush}" VerticalAlignment="Center">
                   <TextBlock Text="3" Classes="lpb-tabular" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
-                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_SplitTutorial_Step3_Title.Text}" FontSize="14" FontWeight="Normal" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_SplitTutorial_Step3_Title.Text}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
               </Grid>
               <TextBlock Text="{loc:Loc HomePage_SplitTutorial_Step3_Desc.Text}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource LpbText2Brush}" />
             </StackPanel>
@@ -494,7 +495,7 @@
                 <ic:SymbolIcon Symbol="Wrench" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
               </Border>
               <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock Text="{loc:Loc HomePage_RepairTitle.Text}" FontSize="15" FontWeight="Normal" />
+                <TextBlock Text="{loc:Loc HomePage_RepairTitle.Text}" FontSize="16" FontWeight="SemiBold" />
                 <TextBlock Text="{loc:Loc HomePage_RepairSubtitle.Text}" Classes="lpb-caption" TextWrapping="Wrap" />
               </StackPanel>
             </StackPanel>
@@ -513,7 +514,7 @@
                 <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentFillColorDefaultBrush}" VerticalAlignment="Center">
                   <TextBlock Text="1" Classes="lpb-tabular" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
-                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_RepairTutorial_Step1_Title.Text}" FontSize="14" FontWeight="Normal" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_RepairTutorial_Step1_Title.Text}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
               </Grid>
               <TextBlock Text="{loc:Loc HomePage_RepairTutorial_Step1_Desc.Text}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource LpbText2Brush}" />
             </StackPanel>
@@ -538,7 +539,7 @@
                 <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentFillColorDefaultBrush}" VerticalAlignment="Center">
                   <TextBlock Text="2" Classes="lpb-tabular" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
-                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_RepairTutorial_Step2_Title.Text}" FontSize="14" FontWeight="Normal" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_RepairTutorial_Step2_Title.Text}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
               </Grid>
               <TextBlock Text="{loc:Loc HomePage_RepairTutorial_Step2_Desc.Text}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource LpbText2Brush}" />
             </StackPanel>
@@ -563,7 +564,7 @@
                 <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentFillColorDefaultBrush}" VerticalAlignment="Center">
                   <TextBlock Text="3" Classes="lpb-tabular" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
-                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_RepairTutorial_Step3_Title.Text}" FontSize="14" FontWeight="Normal" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <TextBlock Grid.Column="1" Text="{loc:Loc HomePage_RepairTutorial_Step3_Title.Text}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
               </Grid>
               <TextBlock Text="{loc:Loc HomePage_RepairTutorial_Step3_Desc.Text}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource LpbText2Brush}" />
             </StackPanel>

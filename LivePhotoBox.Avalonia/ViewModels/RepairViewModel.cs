@@ -628,9 +628,10 @@ public sealed partial class RepairViewModel : BatchWorkViewModelBase
 
             await Task.Run(async () =>
             {
-                int parallel = Math.Clamp(AppSettingsService.GetValue("RepairParallelCount", 4), 1, 8);
+                int parallel = BatchConcurrencyPolicy.ResolveRepairScanParallelism();
                 bool heicRepairEnabled = AppSettingsService.GetValue("IsHeicRepairEnabled", false);
                 bool nonLiveVideoEnabled = AppSettingsService.GetValue("IsNonLivePhotoVideoRepairEnabled", false);
+                bool preloadVideoThumbnails = AppSettingsService.GetValue("IsRepairScanLoadThumbnail", false);
 
                 // Paired items
                 int pairBatchSize = Math.Max(1, parallel / 2);
@@ -729,6 +730,11 @@ public sealed partial class RepairViewModel : BatchWorkViewModelBase
                     {
                         entry.NeedsRepair = false;
                         entry.Details = ResourceService.GetString("RepairPage_Task_SkippedDuration");
+                    }
+
+                    if (vidPath != null && preloadVideoThumbnails)
+                    {
+                        ThumbnailCacheService.Instance.Prefetch(vidPath, 128, token);
                     }
 
                     scannedTasks.Add(new RepairTaskItem(entryIndex, 0, baseName, isPaired: false, entry) { Index = taskGridIndex });
@@ -1018,7 +1024,10 @@ public sealed partial class RepairViewModel : BatchWorkViewModelBase
         bool allDevices = !AppSettingsService.GetValue("IsAppleOnlyScanEnabled", true);
         bool longVideos = AppSettingsService.GetValue("IsNonLivePhotoVideoRepairEnabled", false);
         bool copyPerfect = IsOutputToDirectory && AppSettingsService.GetValue("IsCopyPerfectToOutput", false);
+        bool preserveSubfolders = AppSettingsService.GetValue("IsRecursiveScanEnabled", false)
+                                  && AppSettingsService.GetValue("IsOutputPreserveSubfolderStructure", true);
         string destination = GetEffectiveOutputDirectory();
+        string normalizedInputRoot = (InputDirectory ?? string.Empty).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
         var options = new RepairOptions
         {
@@ -1081,14 +1090,28 @@ public sealed partial class RepairViewModel : BatchWorkViewModelBase
                 {
                     var input = task.Entries.FirstOrDefault(e => e.IsImage) ?? task.Entries[0];
                     var effectiveOptions = RepairQueuePolicy.OptionsFor(options, input.IsImageRepairDisabled);
+                    string taskDestination;
+                    if (!IsOutputToDirectory)
+                    {
+                        taskDestination = Path.GetDirectoryName(input.FilePath) ?? destination;
+                    }
+                    else if (preserveSubfolders && !string.IsNullOrWhiteSpace(normalizedInputRoot))
+                    {
+                        string? relSub = PathHelper.GetRelativeSubDirectory(normalizedInputRoot, input.FilePath);
+                        taskDestination = !string.IsNullOrEmpty(relSub) ? Path.Combine(destination, relSub) : destination;
+                    }
+                    else
+                    {
+                        taskDestination = destination;
+                    }
 
                     LivePhotoRepairService.RepairResult result = !RepairQueuePolicy.HasSelectedAction(effectiveOptions)
                         ? new("skipped", ResourceService.GetString("RepairPage_Task_Skipped"))
                         : input.IsImage
                             ? await LivePhotoRepairService.RepairImageFileAsync(
-                                input.FilePath, destination, allDevices, false, effectiveOptions, token, copyPerfect, batchContext)
+                                input.FilePath, taskDestination, allDevices, false, effectiveOptions, token, copyPerfect, batchContext)
                             : await LivePhotoRepairService.RepairVideoFileAsync(
-                                input.FilePath, destination, allDevices, longVideos, false, false, effectiveOptions, token, copyPerfect, batchContext);
+                                input.FilePath, taskDestination, allDevices, longVideos, false, false, effectiveOptions, token, copyPerfect, batchContext);
 
                     result = LivePhotoRepairService.EnsureRecorded(input.FilePath, effectiveOptions, result);
                     task.ApplyRepairResult(result);

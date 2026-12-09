@@ -1,10 +1,28 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ctrl="using:LivePhotoBox.Avalonia.Controls"
              xmlns:ic="using:FluentIcons.Avalonia.Fluent"
              xmlns:loc="using:LivePhotoBox.Avalonia.Services"
              xmlns:vm="using:LivePhotoBox.Avalonia.ViewModels"
              x:Class="LivePhotoBox.Avalonia.Views.AboutPage"
              x:DataType="vm:AboutViewModel">
+
+  <UserControl.Resources>
+    <!-- Alpha masks from the WinUI 3 branch keep the original marks legible on themed buttons. -->
+    <ImageBrush x:Key="GitHubMark" Source="avares://LivePhotoBox.Avalonia/Assets/Icons/Social/github.png" Stretch="Uniform" />
+    <ImageBrush x:Key="BilibiliMark" Source="avares://LivePhotoBox.Avalonia/Assets/Icons/Social/bilibili.png" Stretch="Uniform" />
+    <ImageBrush x:Key="YouTubeMark" Source="avares://LivePhotoBox.Avalonia/Assets/Icons/Social/youtube.png" Stretch="Uniform" />
+    <ImageBrush x:Key="AfdianMark" Source="avares://LivePhotoBox.Avalonia/Assets/Icons/Social/afdian.png" Stretch="Uniform" />
+    <ImageBrush x:Key="MicrosoftStoreMark" Source="avares://LivePhotoBox.Avalonia/Assets/Icons/Social/store-microsoft.png" Stretch="Uniform" />
+  </UserControl.Resources>
+  <UserControl.Styles>
+    <Style Selector="Border.lpb-brand-mark">
+      <Setter Property="Width" Value="16" />
+      <Setter Property="Height" Value="16" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Background" Value="{Binding $parent[Button].Foreground}" />
+    </Style>
+  </UserControl.Styles>
 
   <ScrollViewer Padding="28,16,28,28">
     <StackPanel Spacing="20" MaxWidth="1220" HorizontalAlignment="Stretch">
@@ -19,7 +37,7 @@
                  VerticalAlignment="Center" />
 
           <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="10">
-            <TextBlock Text="{loc:Loc AboutPage_Title.Text}" FontSize="24" FontWeight="Normal" />
+            <TextBlock Text="{loc:Loc AboutPage_Title.Text}" FontSize="26" FontWeight="SemiBold" />
 
             <Button Classes="lpb-btn-text"
                     Padding="0"
@@ -36,8 +54,7 @@
             </Button>
 
             <TextBlock Text="{loc:Loc AboutPage_Description.Text}"
-                       FontSize="13"
-                       LineHeight="20"
+                       Classes="lpb-body"
                        Foreground="{DynamicResource LpbText2Brush}"
                        TextWrapping="Wrap" />
 
@@ -46,7 +63,7 @@
                       Command="{Binding OpenLinkCommand}"
                       CommandParameter="https://github.com/LengxiQwQ/live-photo-box">
                 <StackPanel Orientation="Horizontal" Spacing="6">
-                  <ic:SymbolIcon Symbol="Code" FontSize="14" />
+                  <Border Classes="lpb-brand-mark" OpacityMask="{StaticResource GitHubMark}" />
                   <TextBlock Text="{loc:Loc AboutPage_GitHubButton.Content}" VerticalAlignment="Center" />
                 </StackPanel>
               </Button>
@@ -55,7 +72,7 @@
                       Command="{Binding OpenLinkCommand}"
                       CommandParameter="ms-windows-store://pdp/?ProductId=9N3D1QNRTVCH">
                 <StackPanel Orientation="Horizontal" Spacing="6">
-                  <ic:SymbolIcon Symbol="StoreMicrosoft" FontSize="14" />
+                  <Border Classes="lpb-brand-mark" OpacityMask="{StaticResource MicrosoftStoreMark}" />
                   <TextBlock Text="{loc:Loc AboutPage_StoreButton.Content}" VerticalAlignment="Center" />
                 </StackPanel>
               </Button>
@@ -118,7 +135,7 @@
       <!-- ═══════════════ Features ═══════════════ -->
       <StackPanel Spacing="10">
         <StackPanel Orientation="Horizontal" Spacing="8">
-          <ic:SymbolIcon Symbol="Apps" FontSize="17" Foreground="{DynamicResource LpbAccentBrush}" />
+          <ic:SymbolIcon Symbol="Apps" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" />
           <TextBlock Text="{loc:Loc AboutPage_FeaturesTitle.Text}" Classes="lpb-section-title" />
         </StackPanel>
 
@@ -127,7 +144,7 @@
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
               <ic:SymbolIcon Symbol="Edit" FontSize="24" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" Spacing="3">
-                <TextBlock Text="{loc:Loc AboutPage_FeatureEditTitle.Text}" FontSize="14" FontWeight="Normal" />
+                <TextBlock Text="{loc:Loc AboutPage_FeatureEditTitle.Text}" FontSize="14" FontWeight="SemiBold" />
                 <TextBlock Text="{loc:Loc AboutPage_FeatureEditDesc.Text}" Classes="lpb-caption" TextWrapping="Wrap" />
               </StackPanel>
             </Grid>
@@ -135,9 +152,9 @@
 
           <Border Grid.Row="0" Grid.Column="1" Classes="lpb-card" Padding="18">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
-              <ic:SymbolIcon Symbol="Merge" FontSize="24" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+              <ic:SymbolIcon Symbol="{x:Static ctrl:LpbIcons.Merge}" FontSize="24" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" Spacing="3">
-                <TextBlock Text="{loc:Loc AboutPage_FeatureMergeTitle.Text}" FontSize="14" FontWeight="Normal" />
+                <TextBlock Text="{loc:Loc AboutPage_FeatureMergeTitle.Text}" FontSize="14" FontWeight="SemiBold" />
                 <TextBlock Text="{loc:Loc AboutPage_FeatureMergeDesc.Text}" Classes="lpb-caption" TextWrapping="Wrap" />
               </StackPanel>
             </Grid>
@@ -145,9 +162,9 @@
 
           <Border Grid.Row="1" Grid.Column="0" Classes="lpb-card" Padding="18">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
-              <ic:SymbolIcon Symbol="Cut" FontSize="24" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
+              <ic:SymbolIcon Symbol="{x:Static ctrl:LpbIcons.Split}" FontSize="24" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" Spacing="3">
-                <TextBlock Text="{loc:Loc AboutPage_FeatureSplitTitle.Text}" FontSize="14" FontWeight="Normal" />
+                <TextBlock Text="{loc:Loc AboutPage_FeatureSplitTitle.Text}" FontSize="14" FontWeight="SemiBold" />
                 <TextBlock Text="{loc:Loc AboutPage_FeatureSplitDesc.Text}" Classes="lpb-caption" TextWrapping="Wrap" />
               </StackPanel>
             </Grid>
@@ -157,7 +174,7 @@
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
               <ic:SymbolIcon Symbol="Wrench" FontSize="24" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" Spacing="3">
-                <TextBlock Text="{loc:Loc AboutPage_FeatureRepairTitle.Text}" FontSize="14" FontWeight="Normal" />
+                <TextBlock Text="{loc:Loc AboutPage_FeatureRepairTitle.Text}" FontSize="14" FontWeight="SemiBold" />
                 <TextBlock Text="{loc:Loc AboutPage_FeatureRepairDesc.Text}" Classes="lpb-caption" TextWrapping="Wrap" />
               </StackPanel>
             </Grid>
@@ -168,7 +185,7 @@
       <!-- ═══════════════ Developer ═══════════════ -->
       <StackPanel Spacing="10">
         <StackPanel Orientation="Horizontal" Spacing="8">
-          <ic:SymbolIcon Symbol="Person" FontSize="17" Foreground="{DynamicResource LpbAccentBrush}" />
+          <ic:SymbolIcon Symbol="Person" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" />
           <TextBlock Text="{loc:Loc AboutPage_DeveloperTitle.Text}" Classes="lpb-section-title" />
         </StackPanel>
 
@@ -193,7 +210,7 @@
                         Foreground="{DynamicResource LpbTextBrush}"
                         Command="{Binding OpenLinkCommand}"
                         CommandParameter="https://github.com/LengxiQwQ">
-                  <TextBlock Text="{loc:Loc AboutPage_DeveloperName.Text}" FontSize="16" FontWeight="Normal" />
+                  <TextBlock Text="{loc:Loc AboutPage_DeveloperName.Text}" FontSize="17" FontWeight="Normal" />
                 </Button>
                 <TextBlock Text="{loc:Loc AboutPage_DeveloperBio.Text}" Classes="lpb-caption" />
               </StackPanel>
@@ -204,28 +221,28 @@
                 <Button Classes="lpb-btn" Margin="0,0,8,4"
                         Command="{Binding OpenLinkCommand}" CommandParameter="https://lengxiqwq.com/">
                   <StackPanel Orientation="Horizontal" Spacing="6">
-                    <ic:SymbolIcon Symbol="Globe" FontSize="14" />
+                    <ic:SymbolIcon Symbol="Globe" FontSize="15" />
                     <TextBlock Text="{loc:Loc AboutPage_DevWebsite.Text}" VerticalAlignment="Center" />
                   </StackPanel>
                 </Button>
                 <Button Classes="lpb-btn" Margin="0,0,8,4"
                         Command="{Binding OpenLinkCommand}" CommandParameter="https://github.com/LengxiQwQ">
                   <StackPanel Orientation="Horizontal" Spacing="6">
-                    <ic:SymbolIcon Symbol="Code" FontSize="14" />
+                    <Border Classes="lpb-brand-mark" OpacityMask="{StaticResource GitHubMark}" />
                     <TextBlock Text="GitHub" VerticalAlignment="Center" />
                   </StackPanel>
                 </Button>
                 <Button Classes="lpb-btn" Margin="0,0,8,4"
                         Command="{Binding OpenLinkCommand}" CommandParameter="https://space.bilibili.com/477811145">
                   <StackPanel Orientation="Horizontal" Spacing="6">
-                    <ic:SymbolIcon Symbol="Tv" FontSize="14" />
+                    <Border Classes="lpb-brand-mark" OpacityMask="{StaticResource BilibiliMark}" />
                     <TextBlock Text="bilibili" VerticalAlignment="Center" />
                   </StackPanel>
                 </Button>
                 <Button Classes="lpb-btn" Margin="0,0,0,4"
                         Command="{Binding OpenLinkCommand}" CommandParameter="https://www.youtube.com/@lengxiya">
                   <StackPanel Orientation="Horizontal" Spacing="6">
-                    <ic:SymbolIcon Symbol="PlayCircle" FontSize="14" />
+                    <Border Classes="lpb-brand-mark" OpacityMask="{StaticResource YouTubeMark}" />
                     <TextBlock Text="YouTube" VerticalAlignment="Center" />
                   </StackPanel>
                 </Button>
@@ -235,7 +252,7 @@
                 <!-- Contact Flyout -->
                 <Button Classes="lpb-btn-text">
                   <StackPanel Orientation="Horizontal" Spacing="6">
-                    <ic:SymbolIcon Symbol="Mail" FontSize="14" />
+                    <ic:SymbolIcon Symbol="Mail" FontSize="15" />
                     <TextBlock Text="{loc:Loc AboutPage_ContactAuthor.Text}" VerticalAlignment="Center" />
                   </StackPanel>
                   <Button.Flyout>
@@ -244,7 +261,7 @@
                         <StackPanel Spacing="4">
                           <TextBlock Text="{loc:Loc AboutPage_ContactEmail.Text}" Classes="lpb-caption" />
                           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                            <SelectableTextBlock Text="me@lengxiqwq.com" FontFamily="Consolas" FontSize="13" VerticalAlignment="Center" />
+                            <SelectableTextBlock Text="me@lengxiqwq.com" FontFamily="{DynamicResource LpbMonospaceFontFamily}" FontSize="13" VerticalAlignment="Center" />
                             <Button Grid.Column="1" Classes="lpb-btn-accent" Click="OnCopyEmailClicked">
                               <TextBlock Text="{loc:Loc AboutPage_CopyEmail.Text}" />
                             </Button>
@@ -253,16 +270,16 @@
                         <StackPanel Spacing="4">
                           <TextBlock Text="{loc:Loc AboutPage_ContactQQ.Text}" Classes="lpb-caption" />
                           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                            <SelectableTextBlock Text="3197635836" FontFamily="Consolas" FontSize="13" VerticalAlignment="Center" />
+                            <SelectableTextBlock Text="3197635836" FontFamily="{DynamicResource LpbMonospaceFontFamily}" FontSize="13" VerticalAlignment="Center" />
                             <Button Grid.Column="1" Classes="lpb-btn-accent" Click="OnCopyQqClicked">
                               <TextBlock Text="{loc:Loc AboutPage_CopyQQ.Text}" />
                             </Button>
                           </Grid>
                         </StackPanel>
-                        <TextBlock Text="{loc:Loc AboutPage_EmailCopied.Text}"
-                                   Foreground="{DynamicResource LpbAccentBrush}"
-                                   FontSize="12"
-                                   IsVisible="{Binding ShowCopiedFeedback}" />
+                        <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding ShowCopiedFeedback}">
+                          <ic:SymbolIcon Symbol="CheckmarkCircle" FontSize="13" Foreground="{DynamicResource LpbOkTextBrush}" VerticalAlignment="Center" />
+                          <TextBlock Text="{loc:Loc AboutPage_EmailCopied.Text}" FontSize="12" Foreground="{DynamicResource LpbOkTextBrush}" VerticalAlignment="Center" />
+                        </StackPanel>
                       </StackPanel>
                     </Flyout>
                   </Button.Flyout>
@@ -271,22 +288,28 @@
                 <!-- Sponsor Flyout -->
                 <Button Classes="lpb-btn-text">
                   <StackPanel Orientation="Horizontal" Spacing="6">
-                    <ic:SymbolIcon Symbol="Heart" FontSize="14" />
+                    <ic:SymbolIcon Symbol="Heart" FontSize="15" />
                     <TextBlock Text="{loc:Loc AboutPage_SponsorButton.Text}" VerticalAlignment="Center" />
                   </StackPanel>
                   <Button.Flyout>
                     <Flyout Placement="Left">
                       <StackPanel Spacing="10" Width="240">
-                        <TextBlock Text="{loc:Loc AboutPage_Sponsor_Title.Text}" FontSize="14" FontWeight="Normal" />
+                        <TextBlock Text="{loc:Loc AboutPage_Sponsor_Title.Text}" FontSize="14" FontWeight="SemiBold" />
                         <Button Classes="lpb-btn-accent" HorizontalAlignment="Stretch"
                                 Command="{Binding OpenLinkCommand}"
                                 CommandParameter="https://github.com/sponsors/LengxiQwQ">
-                          <TextBlock Text="{loc:Loc AboutPage_Sponsor_GitHub.Text}" HorizontalAlignment="Center" />
+                          <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                            <Border Classes="lpb-brand-mark" OpacityMask="{StaticResource GitHubMark}" />
+                            <TextBlock Text="{loc:Loc AboutPage_Sponsor_GitHub.Text}" VerticalAlignment="Center" />
+                          </StackPanel>
                         </Button>
                         <Button Classes="lpb-btn" HorizontalAlignment="Stretch"
                                 Command="{Binding OpenLinkCommand}"
                                 CommandParameter="https://afdian.com/a/lengxiqwq">
-                          <TextBlock Text="{loc:Loc AboutPage_Sponsor_Afdian.Text}" HorizontalAlignment="Center" />
+                          <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                            <Border Classes="lpb-brand-mark" OpacityMask="{StaticResource AfdianMark}" />
+                            <TextBlock Text="{loc:Loc AboutPage_Sponsor_Afdian.Text}" VerticalAlignment="Center" />
+                          </StackPanel>
                         </Button>
                         <StackPanel Spacing="6" HorizontalAlignment="Center">
                           <TextBlock Text="{loc:Loc AboutPage_Sponsor_WeChat.Text}" Classes="lpb-muted" HorizontalAlignment="Center" />
@@ -308,7 +331,7 @@
       <!-- ═══════════════ Open Source Credits ═══════════════ -->
       <StackPanel Spacing="10">
         <StackPanel Orientation="Horizontal" Spacing="8">
-          <ic:SymbolIcon Symbol="Heart" FontSize="17" Foreground="{DynamicResource LpbAccentBrush}" />
+          <ic:SymbolIcon Symbol="Heart" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" />
           <TextBlock Text="{loc:Loc AboutPage_OpenSourceTitle.Text}" Classes="lpb-section-title" />
         </StackPanel>
 
@@ -359,9 +382,7 @@
 
           <Button Grid.Row="2" Grid.Column="0" Classes="lpb-card-btn" MinHeight="78" Command="{Binding OpenLinkCommand}" CommandParameter="https://avaloniaui.net/">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-              <Border Width="34" Height="34" CornerRadius="6" Background="{DynamicResource LpbAccentSoftBrush}" VerticalAlignment="Center">
-                <ic:SymbolIcon Symbol="Window" FontSize="17" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-              </Border>
+              <Image Source="avares://LivePhotoBox.Avalonia/Assets/Credits/avalonia.png" Width="34" Height="34" VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
                 <TextBlock Text="Avalonia UI &amp; FluentAvalonia" FontWeight="Normal" FontSize="14" TextTrimming="CharacterEllipsis" />
                 <TextBlock Text="{loc:Loc AboutPage_CreditAvaloniaDesc.Text}" Classes="lpb-muted" TextWrapping="Wrap" MaxLines="2" />
@@ -408,7 +429,7 @@
       <!-- ═══════════════ Legal ═══════════════ -->
       <StackPanel Spacing="10">
         <StackPanel Orientation="Horizontal" Spacing="8">
-          <ic:SymbolIcon Symbol="ShieldCheckmark" FontSize="17" Foreground="{DynamicResource LpbAccentBrush}" />
+          <ic:SymbolIcon Symbol="ShieldCheckmark" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" />
           <TextBlock Text="{loc:Loc AboutPage_LegalTitle.Text}" Classes="lpb-section-title" />
         </StackPanel>
 
@@ -416,7 +437,7 @@
           <StackPanel Spacing="8">
             <StackPanel Orientation="Horizontal" Spacing="8">
               <ic:SymbolIcon Symbol="LockClosed" FontSize="15" Foreground="{DynamicResource LpbAccentBrush}" />
-              <TextBlock Text="{loc:Loc AboutPage_PrivacyTitle.Text}" FontWeight="Normal" FontSize="14" />
+              <TextBlock Text="{loc:Loc AboutPage_PrivacyTitle.Text}" FontWeight="SemiBold" FontSize="14" />
             </StackPanel>
             <TextBlock Text="{loc:Loc AboutPage_Privacy_Local.Text}" Classes="lpb-caption" TextWrapping="Wrap" LineHeight="20" />
             <TextBlock Text="{loc:Loc AboutPage_Privacy_NoCollect.Text}" Classes="lpb-caption" TextWrapping="Wrap" LineHeight="20" />
@@ -427,7 +448,7 @@
           <StackPanel Spacing="8">
             <StackPanel Orientation="Horizontal" Spacing="8">
               <ic:SymbolIcon Symbol="Info" FontSize="15" Foreground="{DynamicResource LpbAccentBrush}" />
-              <TextBlock Text="{loc:Loc AboutPage_DisclaimerHeader.Text}" FontWeight="Normal" FontSize="14" />
+              <TextBlock Text="{loc:Loc AboutPage_DisclaimerHeader.Text}" FontWeight="SemiBold" FontSize="14" />
             </StackPanel>
             <TextBlock Text="{loc:Loc AboutPage_DisclaimerBody.Text}" Classes="lpb-caption" TextWrapping="Wrap" LineHeight="20" />
           </StackPanel>
@@ -440,7 +461,7 @@
             <StackPanel Spacing="6">
               <StackPanel Orientation="Horizontal" Spacing="8">
                 <ic:SymbolIcon Symbol="Scales" FontSize="15" Foreground="{DynamicResource LpbAccentBrush}" />
-                <TextBlock Text="{loc:Loc AboutPage_LicenseTitle.Text}" FontWeight="Normal" FontSize="14" />
+                <TextBlock Text="{loc:Loc AboutPage_LicenseTitle.Text}" FontWeight="SemiBold" FontSize="14" />
               </StackPanel>
               <TextBlock Text="{loc:Loc AboutPage_LicenseDesc.Text}" Classes="lpb-caption" TextWrapping="Wrap" LineHeight="20" />
             </StackPanel>
