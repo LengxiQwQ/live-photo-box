@@ -261,7 +261,7 @@ Views: **6,462** ｜ Uniques: **229** (14-day) ｜ Clones: **9,290** ｜ Cloners
 **Top referrers (14-day):** github.com · Google · Bing · lengxiqwq.com · noisedaohang.netlify.app · yandex.ru  
 **Top content (14-day):** releases · releases/tag/v2.2.1 · issues · issues/11
 
-> Data since 2026-08-02 · Last updated: 2026-12-09 (UTC+8)
+> Data since 2026-08-02 · Last updated: 2026-12-11 (UTC+8)
 <!-- INSIGHTS:END -->
 
 ---
