@@ -57,9 +57,9 @@
 
 ## 📸 应用截图
 
-<p align="center"><b>🖼️ 实况照片编辑</b><br><img src="https://raw.githubusercontent.com/lengxiqwq/live-photo-box/master/screenshots/%E7%BC%96%E8%BE%91%E9%A1%B5.png" alt="编辑" width="80%" /></p>
+<p align="center"><b>🖼️ 实况照片编辑</b><br><img src="screenshots/%E7%BC%96%E8%BE%91%E9%A1%B5.png" alt="编辑" width="80%" /></p>
 
-<p align="center"><b>🔗 实况照片合成</b><br><img src="https://raw.githubusercontent.com/lengxiqwq/live-photo-box/master/screenshots/%E5%90%88%E6%88%90%E9%A1%B5.png" alt="合成" width="80%" /></p>
+<p align="center"><b>✂️ 实况照片拆分与协议转换</b><br><img src="screenshots/%E6%8B%86%E5%88%86%E9%A1%B5.png" alt="拆分与协议转换" width="80%" /></p>
 
 ---
 
@@ -74,7 +74,7 @@
 - 快速实况照片协议转换
 - 文件基本属性查看，实况照片协议查看
 
-### 🔗 实况照片合成
+### ✂️ 实况照片拆分与协议转换
 
 将**双文件实况照片**（或任意图片 + 视频）转换为**单文件实况照片**，在 Windows 及 Android 设备上均可查看。
 

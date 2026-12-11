@@ -57,9 +57,9 @@ It also preserves as much of the original detail and information as possible, in
 
 ## 📸 Screenshots
 
-<p align="center"><b>🖼️ Live Photo Edit</b><br><img src="https://raw.githubusercontent.com/lengxiqwq/live-photo-box/master/screenshots/Edit.png" alt="Edit" width="80%" /></p>
+<p align="center"><b>🖼️ Live Photo Edit</b><br><img src="screenshots/%E7%BC%96%E8%BE%91%E9%A1%B5.png" alt="Edit" width="80%" /></p>
 
-<p align="center"><b>🔗 Merge Live Photo</b><br><img src="https://raw.githubusercontent.com/lengxiqwq/live-photo-box/master/screenshots/merge.png" alt="Merge" width="80%" /></p>
+<p align="center"><b>✂️ Split and Convert Live Photos</b><br><img src="screenshots/%E6%8B%86%E5%88%86%E9%A1%B5.png" alt="Split and Convert" width="80%" /></p>
 
 ---
 
@@ -74,7 +74,7 @@ Change the key photo / cover frame of a Live Photo, picking the perfect moment f
 - Quick live photo protocol conversion
 - View basic file attributes and live photo protocol information
 
-### 🔗 Merge Live Photo (Combo)
+### ✂️ Split and Convert Live Photos (Combo)
 
 Convert a **dual-file Live Photo** (or any image + video pair) into a **single-file Live Photo**, viewable on Windows and Android devices.
 
