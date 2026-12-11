@@ -42,7 +42,8 @@ public static class MarkdownRenderService
         var panel = new StackPanel
         {
             Spacing = 10,
-            Margin = new Thickness(2, 4, 10, 8)
+            Margin = new Thickness(2, 4, 10, 8),
+            HorizontalAlignment = HorizontalAlignment.Stretch
         };
 
         if (string.IsNullOrWhiteSpace(markdown))
@@ -79,6 +80,7 @@ public static class MarkdownRenderService
         return new ScrollViewer
         {
             Content = panel,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };

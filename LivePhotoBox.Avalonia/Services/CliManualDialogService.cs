@@ -37,8 +37,7 @@ public static class CliManualDialogService
 
         var contentHost = new Border
         {
-            MinWidth = 640,
-            MaxWidth = 820,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             Height = 440,
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
@@ -81,7 +80,12 @@ public static class CliManualDialogService
         Grid.SetColumn(openExternalBtn, 1);
         headerGrid.Children.Add(openExternalBtn);
 
-        var root = new StackPanel { Spacing = 6 };
+        var root = new StackPanel
+        {
+            Spacing = 6,
+            MinWidth = 0,
+            MaxWidth = 820
+        };
         root.Children.Add(headerGrid);
         root.Children.Add(contentHost);
 

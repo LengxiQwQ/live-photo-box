@@ -206,12 +206,9 @@
               </Border>
 
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
-                <Button Classes="lpb-btn-text" Padding="0" MinHeight="24" HorizontalAlignment="Left"
-                        Foreground="{DynamicResource LpbTextBrush}"
-                        Command="{Binding OpenLinkCommand}"
-                        CommandParameter="https://github.com/LengxiQwQ">
-                  <TextBlock Text="{loc:Loc AboutPage_DeveloperName.Text}" FontSize="17" FontWeight="Normal" />
-                </Button>
+                <TextBlock Text="{loc:Loc AboutPage_DeveloperName.Text}" FontSize="17" FontWeight="Normal"
+                           Padding="0" MinHeight="24" HorizontalAlignment="Left"
+                           Foreground="{DynamicResource LpbTextBrush}" />
                 <TextBlock Text="{loc:Loc AboutPage_DeveloperBio.Text}" Classes="lpb-caption" />
               </StackPanel>
             </Grid>

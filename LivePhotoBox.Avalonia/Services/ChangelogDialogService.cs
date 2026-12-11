@@ -33,8 +33,7 @@ public static class ChangelogDialogService
 
         var contentHost = new Border
         {
-            MinWidth = 620,
-            MaxWidth = 760,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             Height = 430,
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
@@ -67,7 +66,12 @@ public static class ChangelogDialogService
         headerGrid.Children.Add(titleBlock);
         headerGrid.Children.Add(openBrowserBtn);
 
-        var root = new StackPanel { Spacing = 6 };
+        var root = new StackPanel
+        {
+            Spacing = 6,
+            MinWidth = 0,
+            MaxWidth = 760
+        };
         root.Children.Add(headerGrid);
         root.Children.Add(contentHost);
 
