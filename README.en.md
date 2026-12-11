@@ -249,12 +249,12 @@ This project is open-source under the **GNU General Public License v3.0 (GPL 3.0
 <!-- INSIGHTS:START -->
 **📊 Repository Traffic**
 
-Views: **6,462** ｜ Uniques: **229** (14-day) ｜ Clones: **9,290** ｜ Cloners: **121** (14-day)
+Views: **6,480** ｜ Uniques: **227** (14-day) ｜ Clones: **9,348** ｜ Cloners: **136** (14-day)
 
-**Top referrers (14-day):** github.com · Google · Bing · lengxiqwq.com · noisedaohang.netlify.app · yandex.ru  
+**Top referrers (14-day):** github.com · Google · Bing · lengxiqwq.com · yandex.ru · jira.wycx.com  
 **Top content (14-day):** releases · releases/tag/v2.2.1 · issues · issues/11
 
-> Data since 2026-08-02 · Last updated: 2026-12-11 (UTC+8)
+> Data since 2026-08-02 · Last updated: 2026-12-12 (UTC+8)
 <!-- INSIGHTS:END -->
 
 ---
