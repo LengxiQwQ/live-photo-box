@@ -14,10 +14,10 @@ namespace LivePhotoBox.Avalonia.Services;
 public static class ChangelogDialogService
 {
     private const string RawUrlEn = "https://raw.githubusercontent.com/LengxiQwQ/live-photo-box/master/changelogs/CHANGELOG.en.md";
-    private const string RawUrlZh = "https://raw.githubusercontent.com/LengxiQwQ/live-photo-box/master/changelogs/CHANGELOG.zh-CN.md";
+    private const string RawUrlZh = "https://raw.githubusercontent.com/LengxiQwQ/live-photo-box/master/changelogs/CHANGELOG.md";
     private const string BlobUrlEn = "https://github.com/LengxiQwQ/live-photo-box/blob/master/changelogs/CHANGELOG.en.md";
-    private const string BlobUrlZh = "https://github.com/LengxiQwQ/live-photo-box/blob/master/changelogs/CHANGELOG.zh-CN.md";
-    private const string BaseUrl = "https://github.com/LengxiQwQ/live-photo-box/blob/master/";
+    private const string BlobUrlZh = "https://github.com/LengxiQwQ/live-photo-box/blob/master/changelogs/CHANGELOG.md";
+    private const string BaseUrl = "https://github.com/LengxiQwQ/live-photo-box/blob/master/changelogs/";
 
     private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromSeconds(15) };
 

@@ -78,7 +78,7 @@ catch {
 
 [xml]$propsXml = Get-Content 'Directory.Build.props' -Raw -Encoding UTF8
 $versionFull = ($propsXml.Project.PropertyGroup.LivePhotoBoxVersion | Where-Object { $_ } | Select-Object -First 1)
-if ([string]::IsNullOrWhiteSpace($versionFull)) { $versionFull = '3.0.0.0' }
+$fileVersion = $propsXml.Project.PropertyGroup.LivePhotoBoxFileVersion
 $version = $versionFull -replace '\.0$', ''
 if ($env:LivePhotoBoxBetaTag) {
     $betaPattern = '^v' + [regex]::Escape($version) + '-beta\.[1-9][0-9]*$'
@@ -125,29 +125,7 @@ Write-Host '       CLI publish OK' -ForegroundColor Green
 Write-Host ''
 Write-Host '[1.5/4] Building Go alias shims (symlink-safe)...' -ForegroundColor Yellow
 
-$goCmd = (Get-Command go -ErrorAction SilentlyContinue).Source
-$shimSrc = Join-Path $projectRoot 'scripts\utils\alias-launcher.go'
-
-if ($goCmd -and (Test-Path $shimSrc)) {
-    $cliAliases = @('livephotobox', 'livebox', 'lpb', 'livephoto')
-    foreach ($alias in $cliAliases) {
-        $outExe = Join-Path $outDir "$alias.exe"
-        & $goCmd build -ldflags="-s -w" -o $outExe $shimSrc 2>&1 | Out-Null
-        if ($LASTEXITCODE -eq 0 -and (Test-Path $outExe)) {
-            $shimSize = '{0:N1} KB' -f ((Get-Item $outExe).Length / 1KB)
-            Write-Host "       $alias.exe  ($shimSize)" -ForegroundColor Green
-            # Remove apphost-copy leftovers (Go shim doesn't need these)
-            Remove-Item -Force "$outDir\$alias.runtimeconfig.json" -ErrorAction SilentlyContinue
-            Remove-Item -Force "$outDir\$alias.deps.json" -ErrorAction SilentlyContinue
-            Remove-Item -Force "$outDir\$alias.pdb" -ErrorAction SilentlyContinue
-        } else {
-            Write-Host "       $alias.exe  BUILD FAILED - keeping apphost copy" -ForegroundColor DarkYellow
-        }
-    }
-} else {
-    if (-not $goCmd) { Write-Host '       Go not found - keeping apphost copies (winget symlinks will NOT work!)' -ForegroundColor DarkYellow }
-    if (-not (Test-Path $shimSrc)) { Write-Host "       $shimSrc not found" -ForegroundColor DarkYellow }
-}
+& "$PSScriptRoot\build-cli-launchers.ps1" -OutputDirectory $outDir -FileVersion $fileVersion -ProductVersion $version
 
 # ── 2. Clean unnecessary files ─────────────────────────────────
 Write-Host ''

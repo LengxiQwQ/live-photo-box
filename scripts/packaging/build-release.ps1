@@ -92,7 +92,7 @@ catch {
 
 [xml]$propsXml = Get-Content 'Directory.Build.props' -Raw -Encoding UTF8
 $versionFull = ($propsXml.Project.PropertyGroup.LivePhotoBoxVersion | Where-Object { $_ } | Select-Object -First 1)
-if ([string]::IsNullOrWhiteSpace($versionFull)) { $versionFull = '3.0.0.0' }
+$fileVersion = $propsXml.Project.PropertyGroup.LivePhotoBoxFileVersion
 $version = $versionFull -replace '\.0$', ''
 if ($env:LivePhotoBoxBetaTag) {
     $betaPattern = '^v' + [regex]::Escape($version) + '-beta\.[1-9][0-9]*$'
@@ -207,28 +207,7 @@ if (Test-Path (Join-Path $cliSingleDir 'livephotobox-boot.exe')) {
     if (-not (Test-Path (Join-Path $cliSingleDir 'LivePhotoBox.Native.dll'))) {
         throw 'CLI single-file publish is missing LivePhotoBox.Native.dll.'
     }
-    $goCmd = (Get-Command go -ErrorAction SilentlyContinue).Source
-    $shimSrc = Join-Path $projectRoot 'scripts\utils\alias-launcher.go'
-
-    if ($goCmd -and (Test-Path $shimSrc)) {
-        $cliAliases = @('livephotobox', 'livebox', 'lpb', 'livephoto')
-        foreach ($alias in $cliAliases) {
-            $outExe = Join-Path $cliSingleDir "$alias.exe"
-            & $goCmd build -ldflags="-s -w" -o $outExe $shimSrc 2>&1 | Out-Null
-            if ($LASTEXITCODE -eq 0 -and (Test-Path $outExe)) {
-                $shimSize = '{0:N1} KB' -f ((Get-Item $outExe).Length / 1KB)
-                Write-Host "       $alias.exe  ($shimSize)" -ForegroundColor Green
-                Remove-Item -Force (Join-Path $cliSingleDir "$alias.runtimeconfig.json") -ErrorAction SilentlyContinue
-                Remove-Item -Force (Join-Path $cliSingleDir "$alias.deps.json") -ErrorAction SilentlyContinue
-                Remove-Item -Force (Join-Path $cliSingleDir "$alias.pdb") -ErrorAction SilentlyContinue
-            } else {
-                Write-Host "       $alias.exe  BUILD FAILED - keeping apphost copy" -ForegroundColor DarkYellow
-            }
-        }
-    } else {
-        if (-not $goCmd) { Write-Host '       Go not found - keeping apphost copies (winget symlinks will NOT work!)' -ForegroundColor DarkYellow }
-        if (-not (Test-Path $shimSrc)) { Write-Host "       $shimSrc not found" -ForegroundColor DarkYellow }
-    }
+    & "$PSScriptRoot\build-cli-launchers.ps1" -OutputDirectory $cliSingleDir -FileVersion $fileVersion -ProductVersion $version
 
     $cliDir = Join-Path $publishRoot 'cli_standalone'
     Copy-Item $cliSingleDir $cliDir -Recurse -Force
@@ -320,7 +299,7 @@ Write-Host "       $zipName  ($zipSize)" -ForegroundColor Green
 Write-Host ''
 Write-Host '[6/7] Creating Inno Setup installer...' -ForegroundColor Yellow
 
-& $iscc /Qp "/dVERSION=$versionFull" "/dVERSION_SHORT=$version" "/dSOURCE_DIR=$outDir" "/dOUTPUT_DIR=$publishRoot" 'scripts\packaging\setup.iss'
+& $iscc /Qp "/dVERSION=$fileVersion" "/dVERSION_SHORT=$version" "/dSOURCE_DIR=$outDir" "/dOUTPUT_DIR=$publishRoot" 'scripts\packaging\setup.iss'
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup failed with exit code $LASTEXITCODE."
 }

@@ -108,12 +108,16 @@ jobs:
         env:
           LivePhotoBoxBetaTag: ${{ contains(github.ref_name, '-beta.') && github.ref_name || '' }}
           LPB_RELEASE_TAG: ${{ github.ref_name }}
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/packaging/build-release.ps1 -CI
+        run: |
+          $packaging = @('-CI')
+          if ($env:LivePhotoBoxBetaTag) { $packaging += '-SkipMsix' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/packaging/build-release.ps1 @packaging
         shell: pwsh
       - name: Create draft release / 创建草稿 Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
+          name: ${{ contains(github.ref_name, '-beta.') && format('Live Photo Box {0} · 公开测试版', github.ref_name) || github.ref_name }}
           body_path: changelogs/release-${{ github.ref_name }}.md
           draft: true
           prerelease: ${{ contains(github.ref_name, '-beta.') }}
@@ -121,5 +125,5 @@ jobs:
           files: |
             publish/*.zip
             publish/*.exe
-            publish/*.msix
+            ${{ !contains(github.ref_name, '-beta.') && 'publish/*.msix' || '' }}
           fail_on_unmatched_files: true

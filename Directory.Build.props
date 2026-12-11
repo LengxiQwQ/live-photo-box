@@ -1,9 +1,11 @@
 <Project>
   <PropertyGroup>
-    <!-- Single version source shared across Core, CLI, Avalonia GUI, and packaging -->
+    <!-- The app version and the Windows file revision are independent of the release channel. -->
     <LivePhotoBoxVersion>3.0.0.0</LivePhotoBoxVersion>
+    <LivePhotoBoxFileVersion>3.0.0.1</LivePhotoBoxFileVersion>
     <Version>$(LivePhotoBoxVersion)</Version>
-    <FileVersion>$(LivePhotoBoxVersion)</FileVersion>
+    <FileVersion>$(LivePhotoBoxFileVersion)</FileVersion>
+    <InformationalVersion Condition="'$(LivePhotoBoxBetaTag)' != ''">$(LivePhotoBoxBetaTag.Substring(1))</InformationalVersion>
   </PropertyGroup>
   <ItemGroup Condition="'$(LivePhotoBoxBetaTag)' != ''">
     <AssemblyMetadata Include="BetaTag" Value="$(LivePhotoBoxBetaTag)" />

@@ -1,16 +1,21 @@
 # Live Photo Box Changelog
 
-> Current version: **v2.2.1**
+> Current preview: **v3.0.0-beta.1**
+> Latest stable release: **v2.2.1**
 > Project started: 2026-03-27
-> Tech stack: WinUI 3 + .NET 9 + C# 13
+> Tech stack: Avalonia + .NET 10 + C# 13 + C++20
 
 ---
 
 <p align="center">
-  📖 Language / 语言: &nbsp;<strong>English</strong> &nbsp;·&nbsp; <a href="CHANGELOG.zh-CN.md">简体中文</a>
+  📖 Language / 语言: &nbsp;<strong>English</strong> &nbsp;·&nbsp; <a href="CHANGELOG.md">简体中文</a>
 </p>
 
 ---
+
+## v3.0.x — Rebuilt Media Engine and Desktop Experience
+
+> **[v3.0.0-beta.1](release-v3.0.0-beta.1.en.md)** (2026-12-11) **[Release]** First public 3.0 preview; **[Redesign]** New media engine, desktop UI, and multi-track editor; **[Feature]** Home statistics, CLI image and video conversion, and experimental dual-file merging; **[Optimize]** Playback, cross-brand conversion, HDR, and batch workflows.
 
 ## v2.2.x — HDR Support, Split Protocol Conversion & CLI Split/Repair
 

@@ -20,7 +20,7 @@
 #endif
 #define IconFile "..\..\LivePhotoBox.Avalonia\Assets\Icons\AppIcon.ico"
 
-; 版本号从 Directory.Build.props 读取（命令行 /dVERSION=x.x.x.x 传入）
+; VERSION 是 Windows 文件版本，VERSION_SHORT 是公开发布版本。
 #ifndef VERSION
   #define VERSION "1.0.0.0"
 #endif
@@ -32,7 +32,7 @@
 AppId={{B3E8F5A2-9D4C-4F1A-A6E7-8B2C0D5F3A9E}}
 AppName={#AppName}
 AppVerName={#AppName} {#VERSION_SHORT}
-AppVersion={#VERSION}
+AppVersion={#VERSION_SHORT}
 AppPublisher={#AppPublisher}
 AppPublisherURL={#AppURL}
 AppSupportURL={#AppURL}
