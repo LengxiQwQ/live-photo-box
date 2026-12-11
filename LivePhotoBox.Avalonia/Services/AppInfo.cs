@@ -62,6 +62,7 @@ public static class AppInfo
     {
         get
         {
+            if (LivePhotoBox.Services.ReleaseChannel.BetaTag is { } tag) return tag[1..];
             string[] parts = AppVersion.Split('.');
             return parts.Length > 3
                 ? string.Join('.', parts[0], parts[1], parts[2])

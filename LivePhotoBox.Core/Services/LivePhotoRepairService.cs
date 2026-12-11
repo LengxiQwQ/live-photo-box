@@ -23,6 +23,8 @@ namespace LivePhotoBox.Services
             internal RepairLimitation[] Limitations { get; init; } = [];
             internal bool? HistoryRecorded { get; init; }
             internal RepairActionResult[] Actions { get; init; } = [];
+            internal SourceProtocol? InsightsSource { get; init; }
+            internal LocalInsights.Fault? InsightsFault { get; init; }
             internal RepairPublishedOutput[] PublishedOutputs => CreatePublishedOutputs(this);
             internal string Completion => Status == "success" ? "completed" : Status == "healthy" ? "not_needed" : Status;
             internal string OutcomeKey => Status;
@@ -101,7 +103,9 @@ namespace LivePhotoBox.Services
             if (sourceProtection.TryPin(new MediaArtifact { Path = sourcePath, Kind = MediaArtifactKind.PrimaryImage }) is { } protectionFailure)
                 return new("failed", protectionFailure.Message);
             using var sourceRead = SourceReadAttempt.Open(sourcePath);
-            if (!sourceRead.Succeeded) return new("failed", $"Cannot read source (system error {sourceRead.Error}).");
+            if (!sourceRead.Succeeded)
+                return new("failed", $"Cannot read source (system error {sourceRead.Error}).")
+                { InsightsFault = LocalInsights.DescribeWin32(sourceRead.Error, "Inspection") };
             using var sourceLease = new FileStream(sourceRead.Handle, FileAccess.Read);
             var (inspection, confirmedCompanion) = await InspectRepairSourceAsync(sourcePath, !allDevices, token, batch);
             if (token.IsCancellationRequested) return new("cancelled", "用户取消，本项未完成发布。");
@@ -115,14 +119,14 @@ namespace LivePhotoBox.Services
             {
                 var samsung = await RepairSamsungAsync(sourcePath,outputDirectory,dryRun,options,token,copyPerfect);
 
-                return samsung;
+                return samsung with { InsightsSource = source.Protocol };
             }
             if (source.Protocol == SourceProtocol.HuaweiMovingPhoto)
             {
                 if (!allDevices) return new("skipped", "Skipped by default Apple/Samsung repair scope.");
                 var huawei = await RepairHuaweiAsync(sourcePath, outputDirectory, dryRun, options, token, copyPerfect);
 
-                return huawei;
+                return huawei with { InsightsSource = source.Protocol };
             }
             var container = source.PrimaryImage.Container;
             bool jpeg = container == ImageContainer.Jpeg;
@@ -931,9 +935,11 @@ namespace LivePhotoBox.Services
                 catch (IOException ex) { associationWarning = "照片检查已完成；视频关联范围未完成：" + ex.Message; }
                 if (associationWarning != null) analysis.VideoCheckIncomplete = true;
             }
-            // 单导健康图片（同目录无配对视频）直接判定为正常，不再误标为“修复待确认(Limited)”。
+            // An ordinary image can be healthy on its own. An identified Apple
+            // Live Photo with an unconfirmed companion still has an open check.
             analysis.IssueType = jpegRotation || (metadata & 2) != 0 ? RepairIssueType.NeedsRebuild
-                : analysis.HasThumbnail ? RepairIssueType.NeedsStrip : RepairIssueType.Perfect;
+                : analysis.HasThumbnail ? RepairIssueType.NeedsStrip
+                : associationWarning != null ? RepairIssueType.Limited : RepairIssueType.Perfect;
             analysis.IssueDescription = analysis.NeedsRepair
                 ? $"Orientation={observedImage.Orientation}; embedded thumbnail/preview={analysis.HasThumbnail}; HEIF orientation conflict={(metadata & 2) != 0}."
                 : "No image repair needed.";

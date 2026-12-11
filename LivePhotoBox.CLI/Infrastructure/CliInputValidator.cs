@@ -12,6 +12,7 @@ using System.CommandLine;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using LivePhotoBox.Services;
 
 namespace LivePhotoBox.Cli.Infrastructure
 {
@@ -68,6 +69,7 @@ namespace LivePhotoBox.Cli.Infrastructure
                     ? $" (this is a file without a file extension; {supportedExtensionsHint})"
                     : "";
                 CliConsole.WriteErrorLine($"Error: Directory not found: {path}{hint}");
+                LocalInsights.RecordFailure(new("Discovery", "DirectoryUnavailable", "DirectoryProbe", "unknown"));
                 return FolderInputStatus.NotFound;
             }
             dir ??= new DirectoryInfo(path);
@@ -99,6 +101,7 @@ namespace LivePhotoBox.Cli.Infrastructure
                 ? " (this is a file, not a folder)"
                 : HasWildcard(dir.FullName) ? " (wildcards are not supported)" : "";
             CliConsole.WriteErrorLine($"Error: Directory not found: {dir.FullName}{hint}");
+            LocalInsights.RecordFailure(new("Discovery", "DirectoryUnavailable", "DirectoryProbe", "unknown"));
             return false;
         }
 
@@ -107,6 +110,7 @@ namespace LivePhotoBox.Cli.Infrastructure
         {
             if (file.Exists) return true;
             CliConsole.WriteErrorLine($"Error: File not found: {file.FullName}");
+            LocalInsights.RecordFailure(new("Discovery", "FileUnavailable", "FileProbe", "unknown"));
             return false;
         }
 
@@ -125,6 +129,7 @@ namespace LivePhotoBox.Cli.Infrastructure
             CliConsole.WriteErrorWithHint(
                 $"Error: Output path is a file, not a folder: {output.FullName}",
                 "Choose an output folder, or delete/rename that file.");
+            LocalInsights.RecordFailure(new("Publication", "OutputIsFile", "FileConfirmed", "confirmed"));
             return false;
         }
 

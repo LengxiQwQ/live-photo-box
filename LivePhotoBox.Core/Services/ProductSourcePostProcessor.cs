@@ -19,6 +19,11 @@ internal static class ProductSourcePostProcessor
         var completed = new List<string>();
         ProductSourcePostProcessing Refused(Exception error)
         {
+            if (error is not OperationCanceledException)
+                LocalInsights.RecordItem(new(outcome.Operation.ToString(), outcome.RequestedSelection.TargetProtocol?.ToString(),
+                    null, 0, 0, 0, LocalInsights.Describe(error, "SourcePostProcessing") with
+                    { SourceState = completed.Count == 0 ? "NoActionConfirmed" : "PartiallyProcessed" },
+                    outcome.SourceProtocol?.ToString(), ExportCompleted: true));
             string reason = error.Message;
             if (completed.Count > 0) reason += Environment.NewLine + "Already processed: " + string.Join(", ", completed);
             return new(action, error is OperationCanceledException ? "cancelled" : "failed", reason, directory);

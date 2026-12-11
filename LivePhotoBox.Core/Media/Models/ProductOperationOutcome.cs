@@ -42,6 +42,7 @@ internal sealed record ProductCommittedArtifact
 
 internal sealed record ProductOperationDiagnostic
 {
+    internal LocalInsights.Fault? InsightsFault { get; init; }
     public ProductOperationStage Stage { get; init; }
     public ProductFailureCategory Category { get; init; }
     public string Message { get; init; } = string.Empty;
@@ -74,6 +75,7 @@ internal sealed record ProductOperationOutcome
 {
     public int SchemaVersion { get; init; } = 1;
     public Guid OperationId { get; init; }
+    public SourceProtocol? SourceProtocol { get; init; }
     public DateTimeOffset StartedUtc { get; init; }
     public DateTimeOffset CompletedUtc { get; init; }
     public ProductOperationKind Operation { get; init; }
@@ -94,6 +96,7 @@ internal sealed record ProductOperationOutcome
     public ProductOperationDiagnostic Diagnostic { get; init; } = new();
     [JsonIgnore] public string? HistoryWarning { get; init; }
     [JsonIgnore] internal ProductSourceActionGuard? SourceActionGuard { get; init; }
+    [JsonIgnore] internal string? InsightsCamera { get; init; }
     [JsonIgnore] public bool IsSuccess => Status == ProductOperationStatus.Success;
     [JsonIgnore] public bool HasUsableOutputs => IsSuccess && CommittedOutputs.Count > 0;
     [JsonIgnore] public int ExitCode => Status == ProductOperationStatus.Cancelled ? 130 : IsSuccess ? 0 : 1;
@@ -113,6 +116,7 @@ internal static class ProductOutcomeCompletion
             ProductOperationStatus.Cancelled => ProductCompletionKind.Cancelled,
             _ => ProductCompletionKind.NoOutput
         }) };
+        LocalInsights.Record(outcome);
         try
         {
             if (LogService.RecordProductOutcome(outcome)) return outcome;
@@ -150,6 +154,7 @@ internal static class ProductOutcomeCompletion
                     ? ProductFailureCategory.Inspection : exception is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception ? ProductFailureCategory.Io :
                 truth is not null ? ProductFailureCategory.Conversion : ProductFailureCategory.Internal,
             Message = exception.Message,
+            InsightsFault = LocalInsights.Describe(exception, stage.ToString()),
             ConversionStage = truth?.FailureStage,
             ConversionCategory = truth?.FailureCategory,
             InspectionStage = inspection?.Stage, InspectionCategory = inspection?.Category,

@@ -1,3 +1,4 @@
+using LivePhotoBox.Services;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -43,6 +44,7 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        AvaloniaApplicationShutdown.WaitForRestartParent();
         if (args.Contains("--poc-headless", StringComparer.OrdinalIgnoreCase))
         {
             return RunHeadlessPocAsync().GetAwaiter().GetResult();
@@ -86,7 +88,13 @@ internal static class Program
 
         SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
 
-        bool allowMulti = args.Contains("--allow-multi", StringComparer.OrdinalIgnoreCase);
+        bool verifyInsightsExit = args.Contains("--verify-insights-exit", StringComparer.Ordinal);
+        if (verifyInsightsExit &&
+            (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LPB_INSIGHTS_DIRECTORY")) ||
+             !int.TryParse(Environment.GetEnvironmentVariable("LPB_INSIGHTS_LOOPBACK_PORT"), out int testPort) ||
+             testPort is < 1 or > 65535))
+            return 2;
+        bool allowMulti = verifyInsightsExit || args.Contains("--allow-multi", StringComparer.OrdinalIgnoreCase);
         using var singleInstance = new SingleInstanceService();
         if (!allowMulti && !singleInstance.TryAcquireOrNotify(args))
         {
@@ -98,11 +106,13 @@ internal static class Program
 
         try
         {
-            BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+            if (!verifyInsightsExit) InsightsUpload.Start();
+            BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, global::Avalonia.Controls.ShutdownMode.OnExplicitShutdown);
             return 0;
         }
         catch (Exception ex)
         {
+            InsightsUpload.QueueException("Startup", "DesktopLifetime", ex, immediate: true);
             LivePhotoBox.Services.LogService.Error($"Fatal startup/runtime crash: {ex}", ex, LivePhotoBox.Models.LogSource.App);
             Console.Error.WriteLine($"[Fatal] {ex}");
             return 1;

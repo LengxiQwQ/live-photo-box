@@ -65,7 +65,6 @@
     </Content>
     <AvaloniaResource Include="Assets\Icons\*;Assets\Icons\Social\*.png" />
     <AvaloniaResource Include="Assets\Banners\*.jpg" />
-    <AvaloniaResource Include="Assets\Tutorials\*.png" />
     <AvaloniaResource Include="Assets\Credits\*.png" />
     <AvaloniaResource Include="Assets\Sponsor\*.jpg" />
   </ItemGroup>

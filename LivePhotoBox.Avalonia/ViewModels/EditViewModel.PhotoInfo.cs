@@ -265,6 +265,8 @@ public sealed partial class EditViewModel
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or UnauthorizedAccessException)
         {
+            if (error is UnauthorizedAccessException)
+                InsightsUpload.QueueDiagnostic("Editor", LocalInsights.Describe(error, "PreviewMetadata"));
             // A replacement can disappear while probing. The inspector retains its unknown values.
         }
     }

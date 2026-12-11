@@ -75,14 +75,43 @@ public partial class App : Application
                 LogService.Warn($"Startup publication recovery unavailable: {error.Message}", source: LogSource.System);
             }
 
-            var mainWindow = new MainWindow();
+            bool verifyInsightsExit = Array.IndexOf(Program.StartupArgs, "--verify-insights-exit") >= 0;
+            var mainWindow = new MainWindow(isOffscreenAuditMode: verifyInsightsExit);
+            if (verifyInsightsExit) mainWindow.EnableOffscreenAuditMode();
             desktop.MainWindow = mainWindow;
+            mainWindow.Opened += (_, _) =>
+            {
+                if (verifyInsightsExit)
+                {
+                    global::Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        var auxiliary = new global::Avalonia.Controls.Window
+                        {
+                            Position = new PixelPoint(-30000, -30000), ShowInTaskbar = false
+                        };
+                        auxiliary.Show(mainWindow);
+                        auxiliary.Closed += (_, _) => Console.WriteLine("INSIGHTS_TEST_AUXILIARY_CLOSED");
+                        mainWindow.Closed += (_, _) => Console.WriteLine("INSIGHTS_TEST_MAIN_CLOSED");
+                        AvaloniaApplicationShutdown.BeginShutdown(mainWindow, true, false, () => { }, () => { });
+                    });
+                }
+                else
+                {
+                    _ = Task.Run(InsightsUpload.QueueActivity);
+                    _ = UpdateDialogService.CheckAtStartupAsync();
+                }
+            };
 
             if (Program.SingleInstance != null)
             {
                 Program.SingleInstance.ActivationReceived += args =>
                 {
-                    AvaloniaUiDispatcher.Instance.Post(() => mainWindow.HandleExternalActivation(args));
+                    if (!AvaloniaApplicationShutdown.DeferActivation(args))
+                        AvaloniaUiDispatcher.Instance.Post(() =>
+                        {
+                            if (!AvaloniaApplicationShutdown.DeferActivation(args))
+                                mainWindow.HandleExternalActivation(args);
+                        });
                 };
             }
 

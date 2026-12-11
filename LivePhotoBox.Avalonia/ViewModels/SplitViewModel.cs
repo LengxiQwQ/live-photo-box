@@ -250,9 +250,14 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
         set
         {
             if (value != null && value.Id != ProtocolIndex)
+            {
+                _insightsTargetSelected = true;
                 ProtocolIndex = value.Id;
+            }
         }
     }
+
+    private bool _insightsTargetSelected;
 
     [ObservableProperty]
     private BatchSelectOption? _selectedOutputFormat;
@@ -260,7 +265,10 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
     partial void OnSelectedOutputFormatChanged(BatchSelectOption? value)
     {
         if (value != null && value.Id != OutputFormatIndex)
+        {
+            _insightsTargetSelected = true;
             OutputFormatIndex = value.Id;
+        }
     }
 
     public int OutputFormatIndex
@@ -1243,12 +1251,14 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
     public async Task RunSplitTasksAsync(bool showCompletionDialog = true)
     {
         SplitMediaFormat outputFormat;
+        using var insights = LocalInsights.Begin("Split", selection: _insightsTargetSelected ? "Explicit" : "Default");
         try
         {
             outputFormat = ProductSelectionAdapter.Split(ProtocolIndex, OutputFormatIndex);
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
         {
+            LocalInsights.SetTaskStatus("PreparationFailed");
             SetStatus("Status_Error", ex.Message);
             return;
         }

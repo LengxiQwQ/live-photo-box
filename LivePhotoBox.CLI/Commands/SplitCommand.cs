@@ -514,6 +514,7 @@ namespace LivePhotoBox.Cli.Commands
                         .InspectForDiscoveryAsync(singlePath!, companionPath, ct);
                     if (filterInspection?.Failure is { } refusal)
                     {
+                        LocalInsights.RecordFailure(new("Inspection", "SourceInspectionFailed", "DiscoveryRefused", "unknown"));
                         if (json) PrintSingleJson(singlePath!, "", "", "failed", reason: refusal.Reason);
                         else CliConsole.WriteErrorLine(refusal.Reason);
                         return 1;

@@ -165,6 +165,7 @@ namespace LivePhotoBox.Cli.Commands
             bool viewOnly,
             CancellationToken ct)
         {
+            using var insights = LocalInsights.Begin("cover", !viewOnly && !dryRun);
             if (output != null && !CliInputValidator.ValidateOutputDirectory(output))
             {
                 if (json)
@@ -191,6 +192,8 @@ namespace LivePhotoBox.Cli.Commands
                         WriteJsonError("invalid_input", msg);
                     else
                         CliConsole.WriteErrorLine($"Error: {msg}");
+                    LocalInsights.RecordItem(new("Cover", null, null, 0, 1, 0,
+                        new("Discovery", "InputUnresolved", "NoRecognizedLivePhoto", "unknown")));
                     return 1;
                 }
 
@@ -323,6 +326,7 @@ namespace LivePhotoBox.Cli.Commands
                         string.Equals(key.Trim(), "no", StringComparison.OrdinalIgnoreCase))
                     {
                         Console.WriteLine("Cancelled.");
+                        LocalInsights.RecordItem(new("Cover", null, null, 0, 0, 1));
                         return 1;
                     }
                 }
@@ -341,6 +345,9 @@ namespace LivePhotoBox.Cli.Commands
                     OutputImagePath = plannedOutput,
                     OverwriteExisting = overwrite
                 }, ct).ConfigureAwait(false);
+                var camera = await LocalInsights.ReadCameraAsync(fullSourceImage, ct).ConfigureAwait(false);
+                LocalInsights.RecordItem(new("Cover", null, null, 1, 0, 0, Source: facts.Protocol.ToString(), Camera: camera,
+                    ActualFormat: LocalInsights.ActualFormat(new[] { result.OutputImagePath, result.OutputVideoPath }.OfType<string>())));
 
                 if (json)
                 {
@@ -372,6 +379,7 @@ namespace LivePhotoBox.Cli.Commands
             }
             catch (OperationCanceledException)
             {
+                LocalInsights.RecordItem(new("Cover", null, null, 0, 0, 1));
                 if (json)
                     WriteJsonError("cancelled", "Operation cancelled.");
                 else
@@ -380,6 +388,7 @@ namespace LivePhotoBox.Cli.Commands
             }
             catch (Exception ex)
             {
+                LocalInsights.RecordItem(new("Cover", null, null, 0, 1, 0, LocalInsights.Describe(ex, "Cover")));
                 LogService.Error($"Cover command failed: {ex.Message}", ex, LogSource.System);
                 if (json)
                     WriteJsonError("cover_failed", ex.Message);

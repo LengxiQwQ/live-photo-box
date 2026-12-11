@@ -763,6 +763,7 @@ public sealed partial class EditViewModel
         }
         catch (Exception ex)
         {
+            InsightsUpload.QueueDiagnostic("Editor", LocalInsights.Describe(ex, "ExternalCoverFrame"));
             LogService.Warn($"MarkExternalVideoFrameAsCoverAsync failed: {ex.Message}", source: LogSource.UI);
         }
     }
@@ -1309,6 +1310,7 @@ public sealed partial class EditViewModel
         string? folder = await AvaloniaFilePickerService.Instance.PickFolderAsync();
         if (string.IsNullOrWhiteSpace(folder)) return;
 
+        using var insights = LocalInsights.Begin("QuickRepair");
         IsQuickDiagnosticRepairRunning = true;
         try
         {
@@ -1337,6 +1339,7 @@ public sealed partial class EditViewModel
         }
         catch (Exception ex)
         {
+            LocalInsights.RecordFailure(LocalInsights.Describe(ex, "Repair"));
             DiagnosticSeverity = EditDiagnosticSeverity.Error;
             DiagnosticNoticeTitle = ResourceService.GetString("EditPage_DiagnosticRepairFailedTitle");
             DiagnosticNoticeMessage = ex.Message;

@@ -1037,6 +1037,7 @@ public sealed partial class RepairViewModel : BatchWorkViewModelBase
             FixVideoRotation = RepairOptions.FixVideoRotation
         };
 
+        using var insights = LocalInsights.Begin("Repair");
         using var batchContext = new RepairBatchContext();
         _totalRepairEntries = Tasks.Sum(t => t.Entries.Count);
 

@@ -441,6 +441,7 @@
             </StackPanel>
             <TextBlock Text="{loc:Loc AboutPage_Privacy_Local.Text}" Classes="lpb-caption" TextWrapping="Wrap" LineHeight="20" />
             <TextBlock Text="{loc:Loc AboutPage_Privacy_NoCollect.Text}" Classes="lpb-caption" TextWrapping="Wrap" LineHeight="20" />
+            <TextBlock Text="{loc:Loc AboutPage_Privacy_UsageStats.Text}" Classes="lpb-caption" TextWrapping="Wrap" LineHeight="20" />
           </StackPanel>
         </Border>
 

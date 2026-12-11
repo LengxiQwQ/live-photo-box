@@ -4,6 +4,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using LivePhotoBox.Avalonia.ViewModels;
 using LivePhotoBox.Models;
@@ -18,9 +19,12 @@ namespace LivePhotoBox.Avalonia.Services;
 /// </summary>
 internal static class AvaloniaApplicationShutdown
 {
+    internal const string RestartParentVariable = "LPB_RESTART_PARENT";
     private static int _started;
     private static ShutdownDeadline? _deadline;
     private static string _stage = "running";
+    private static string[]? _reopenArgs;
+    private static readonly object ActivationGate = new();
 
     public static bool IsShuttingDown => Volatile.Read(ref _started) != 0;
     public static bool ReadyToClose { get; private set; }
@@ -54,27 +58,32 @@ internal static class AvaloniaApplicationShutdown
             {
                 HadCleanupFailure = true;
                 LogService.Error("Shutdown layout save failed.", ex, LogSource.App);
+                InsightsUpload.QueueDiagnostic("Shutdown", LocalInsights.Describe(ex, "Layout"), crash: true);
             }
         }
 
-        try
-        {
-            Trace("hide.begin");
-            mainWindow.Hide();
-            Trace("hide.end");
-        }
-        catch (Exception ex)
-        {
-            LogService.Warn($"Shutdown window hide failed: {ex.Message}", source: LogSource.App);
-        }
-
-        _ = DrainAndFinishAsync(mainWindow, restartAfterDrain, cleanupUiResourcesAction);
+        var elapsed = Stopwatch.StartNew();
+        InsightsUpload.StopScheduling();
+        var desktop = global::Avalonia.Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
+        ReadyToClose = true;
+        if (desktop == null)
+            mainWindow.Close();
+        else
+            foreach (var window in new System.Collections.Generic.List<Window>(desktop.Windows))
+                if (System.Linq.Enumerable.Contains(desktop.Windows, window)) window.Close();
+        _ = DrainAndFinishAsync(desktop, restartAfterDrain, cleanupUiResourcesAction, elapsed);
     }
 
-    private static async Task DrainAndFinishAsync(
-        Window mainWindow,
-        bool restartAfterDrain,
-        Action cleanupUiResourcesAction)
+    internal static bool DeferActivation(string[] args)
+    {
+        if (!IsShuttingDown) return false;
+        lock (ActivationGate) _reopenArgs = args;
+        InsightsUpload.NotifyReopened();
+        return true;
+    }
+
+    private static async Task DrainAndFinishAsync(IClassicDesktopStyleApplicationLifetime? desktop,
+        bool restartAfterDrain, Action cleanupUiResourcesAction, Stopwatch elapsed)
     {
         try
         {
@@ -93,6 +102,7 @@ internal static class AvaloniaApplicationShutdown
                 {
                     HadCleanupFailure = true;
                     LogService.Error("Shutdown UI cleanup failed.", ex, LogSource.App);
+                    InsightsUpload.QueueDiagnostic("Shutdown", LocalInsights.Describe(ex, "Cleanup"), crash: true);
                 }
                 Trace("ui.cleanup.end");
             });
@@ -100,7 +110,14 @@ internal static class AvaloniaApplicationShutdown
             Trace("settings.flush");
             AppSettingsService.Flush();
 
-            if (restartAfterDrain)
+            if (desktop?.Windows.Count == 0)
+            {
+                var remaining = TimeSpan.FromMilliseconds(Math.Min(3000, 9500 - elapsed.Elapsed.TotalMilliseconds));
+                await InsightsUpload.FinishAsync(remaining).ConfigureAwait(false);
+            }
+            string[]? reopenArgs;
+            lock (ActivationGate) reopenArgs = _reopenArgs;
+            if (restartAfterDrain || reopenArgs != null)
             {
                 Trace("restart.launch");
                 try
@@ -108,7 +125,15 @@ internal static class AvaloniaApplicationShutdown
                     string? exe = Environment.ProcessPath;
                     Program.SingleInstance?.Dispose();
                     if (!string.IsNullOrWhiteSpace(exe))
-                        Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true });
+                    {
+                        using var current = Process.GetCurrentProcess();
+                        var launch = new ProcessStartInfo(exe) { UseShellExecute = false };
+                        launch.Environment[RestartParentVariable] =
+                            $"{current.Id}:{current.StartTime.ToUniversalTime().Ticks}";
+                        if (reopenArgs != null)
+                            foreach (var argument in reopenArgs) launch.ArgumentList.Add(argument);
+                        Process.Start(launch);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -132,7 +157,7 @@ internal static class AvaloniaApplicationShutdown
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                mainWindow.Close();
+                desktop?.Shutdown();
             });
         }
         catch (Exception ex)
@@ -142,6 +167,22 @@ internal static class AvaloniaApplicationShutdown
             LogService.Error($"Avalonia shutdown pipeline failed: {ex}", ex, LogSource.App);
             LogService.ForceFlush();
         }
+    }
+
+    internal static void WaitForRestartParent()
+    {
+        string? value = Environment.GetEnvironmentVariable(RestartParentVariable);
+        if (value == null) return;
+        Environment.SetEnvironmentVariable(RestartParentVariable, null);
+        string[] identity = value.Split(':', 2);
+        if (identity.Length != 2 || !int.TryParse(identity[0], out int pid) || pid == Environment.ProcessId ||
+            !long.TryParse(identity[1], out long started)) return;
+        try
+        {
+            using var parent = Process.GetProcessById(pid);
+            if (parent.StartTime.ToUniversalTime().Ticks == started) parent.WaitForExit(10_000);
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
     }
 
     private static void Trace(string stage)

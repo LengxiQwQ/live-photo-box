@@ -1,0 +1,16 @@
+lpb-insights.lengxiqwq.com {
+    @collector path /v1/batches
+    handle @collector {
+        log_skip
+        reverse_proxy lpb-insights:8080 {
+            transport http {
+                response_header_timeout 6s
+            }
+            header_up X-Insights-Client-IP {remote_host}
+            header_up -X-Forwarded-For
+        }
+    }
+    handle {
+        respond 404
+    }
+}

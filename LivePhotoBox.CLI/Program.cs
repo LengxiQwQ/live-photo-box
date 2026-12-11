@@ -1,4 +1,4 @@
-﻿using LivePhotoBox.Cli.Commands;
+using LivePhotoBox.Cli.Commands;
 using LivePhotoBox.Cli.Infrastructure;
 using LivePhotoBox.Models;
 using LivePhotoBox.Services;
@@ -21,6 +21,11 @@ namespace LivePhotoBox.Cli
     {
         static async Task<int> Main(string[] args)
         {
+            if (args.Length == 1 && args[0] == "--internal-insights-flush")
+            {
+                await InsightsUpload.FlushCliAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+                return 0;
+            }
             using var cancellation = new CancellationTokenSource();
             ConsoleCancelEventHandler cancelHandler = (_, signal) =>
             {
@@ -90,6 +95,7 @@ namespace LivePhotoBox.Cli
                         ProtocolsCommand.Create(),
                         UpdateCommand.Create(),
                         UpdateCommand.CreateUpdate(),
+                        InsightsCommand.Create(),
                         coverCommand
                     };
 
@@ -104,9 +110,41 @@ namespace LivePhotoBox.Cli
                     }
                     else
                     {
+                        bool shouldFlush = false;
                         try
                         {
-                            int invocationExitCode = await parseResult.InvokeAsync(cancellationToken: cancellation.Token);
+                            string command = parseResult.CommandResult.Command.Name;
+                            var options = parseResult.CommandResult.Command.Options;
+                            bool dryRun = options.OfType<Option<bool>>().Any(option =>
+                                option.Name == "--dry-run" && parseResult.GetValue(option));
+                            bool variants = options.OfType<Option<bool>>().Any(option =>
+                                option.Name == "--all-variants" && parseResult.GetValue(option));
+                            bool selected = options.Any(option => option.Name is "--protocol" or "--format" &&
+                                parseResult.GetResult(option) is { Implicit: false });
+                            bool help = args.Contains("--help", StringComparer.Ordinal) || args.Contains("-h", StringComparer.Ordinal);
+                            bool export = command is "merge" or "split" or "repair" or "convert" or "cover";
+                            export &= !help;
+                            if (export && !dryRun) InsightsUpload.Start();
+                            int invocationExitCode;
+                            using (LocalInsights.Begin(command, export && !dryRun,
+                                variants ? "BatchVariants" : selected || command == "convert" ? "Explicit" :
+                                command is "merge" or "split" ? "Default" : "Unknown"))
+                            {
+                                try
+                                {
+                                    invocationExitCode = await parseResult.InvokeAsync(cancellationToken: cancellation.Token);
+                                    if (cancellation.IsCancellationRequested) LocalInsights.SetTaskStatus("CancelledBeforeWork");
+                                    else if (invocationExitCode != 0 || Environment.ExitCode != 0)
+                                        LocalInsights.SetTaskStatus("PreparationFailed");
+                                }
+                                catch (Exception error)
+                                {
+                                    LocalInsights.SetTaskStatus(error is OperationCanceledException
+                                        ? "CancelledBeforeWork" : "PreparationFailed");
+                                    throw;
+                                }
+                            }
+                            shouldFlush = export && !dryRun && InsightsUpload.HasSendableRecords();
                             // Command actions in System.CommandLine return 0 even when
                             // they set Environment.ExitCode themselves.
                             exitCode = invocationExitCode != 0
@@ -115,9 +153,20 @@ namespace LivePhotoBox.Cli
                         }
                         catch (Exception ex)
                         {
+                            if (parseResult.CommandResult.Command.Name is "merge" or "split" or "repair" or "convert" or "cover"
+                                && ex is not OperationCanceledException &&
+                                !parseResult.CommandResult.Command.Options.OfType<Option<bool>>().Any(option =>
+                                    option.Name == "--dry-run" && parseResult.GetValue(option)))
+                                InsightsUpload.QueueDiagnostic("CLI", LocalInsights.Describe(ex, "Command"));
                             OnUnhandledException(ex, args);
                             exitCode = 1;
+                            bool failedExport = parseResult.CommandResult.Command.Name is "merge" or "split" or "repair" or "convert" or "cover" &&
+                                !args.Contains("--help", StringComparer.Ordinal) && !args.Contains("-h", StringComparer.Ordinal) &&
+                                !parseResult.CommandResult.Command.Options.OfType<Option<bool>>().Any(option =>
+                                    option.Name == "--dry-run" && parseResult.GetValue(option));
+                            shouldFlush = failedExport && InsightsUpload.HasSendableRecords();
                         }
+                        if (shouldFlush) InsightsUpload.TryStartCliFlush();
                     }
                 }
             }

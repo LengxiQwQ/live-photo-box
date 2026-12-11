@@ -39,7 +39,8 @@ internal static class UiVisualAuditor
             return 2;
         }
 
-        string outDir = Path.Combine(repoRoot, ".ai-tmp", "workspace", "ui-audit");
+        string outDir = Environment.GetEnvironmentVariable("LPB_UI_AUDIT_OUTPUT") ??
+            Path.Combine(repoRoot, ".ai-tmp", "workspace", "ui-audit");
         Directory.CreateDirectory(outDir);
 
         Program.BuildAvaloniaApp().SetupWithoutStarting();
@@ -344,6 +345,8 @@ internal static class UiVisualAuditor
                     LayoutWindow(win, 1222, 731);
                 }
                 CaptureWindow(win, Path.Combine(outDir, $"dark_{tag.ToLowerInvariant()}.png"), 1222, 731);
+                if (tag == "Home")
+                    CaptureHomeStatistics(win, Path.Combine(outDir, "dark_home_stats.png"), 1222, 731);
                 if (tag == "Edit" && win.FindControl<ContentControl>("PageHost")?.Content is EditPage darkEditPage && darkEditPage.ViewModel.CanEditTransform)
                 {
                     darkEditPage.ViewModel.RotateRight();
@@ -369,6 +372,8 @@ internal static class UiVisualAuditor
                     LayoutWindow(win, 900, 600);
                 }
                 CaptureWindow(win, Path.Combine(outDir, $"narrow_{tag.ToLowerInvariant()}.png"), 900, 600);
+                if (tag == "Home")
+                    CaptureHomeStatistics(win, Path.Combine(outDir, "narrow_home_stats.png"), 900, 600);
                 if (tag is "Edit" or "Split" or "Merge" or "Repair")
                 {
                     var narrowFindings = AuditCurrentPage(win, $"{tag}-Narrow");
@@ -636,6 +641,15 @@ internal static class UiVisualAuditor
             rootGrid.Children.Remove(scrim);
             LayoutWindow(win, 1222, 731);
         }
+    }
+
+    private static void CaptureHomeStatistics(MainWindow win, string path, double width, double height)
+    {
+        if (FindPrimaryScrollViewer(win) is not { } scroll) return;
+        scroll.Offset = new Vector(0, Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height));
+        LayoutWindow(win, width, height);
+        CaptureWindow(win, path, width, height);
+        scroll.Offset = new Vector(0, 0);
     }
 
     private static ScrollViewer? FindPrimaryScrollViewer(MainWindow win)

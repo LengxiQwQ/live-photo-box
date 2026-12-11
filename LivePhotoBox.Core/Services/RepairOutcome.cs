@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -47,7 +47,7 @@ public static partial class LivePhotoRepairService
         catch (Exception ex)
         {
             LogService.Repair("Repair operation failed: " + source, LogLevel.Error, ex);
-            result = new("failed", ex.Message);
+            result = new("failed", ex.Message) { InsightsFault = LocalInsights.Describe(ex, "Repair") };
         }
         var cleanupFailures = cleanupScope.Failures;
         if (cleanupFailures.Count > 0)
@@ -64,12 +64,38 @@ public static partial class LivePhotoRepairService
         if (result.Actions.Length == 0)
             result = result with { Actions = ActionResults(options, 0, 0, result.Status == "planned",
                 result.Status is "healthy" or "copied" ? "not_needed" : "not_checked", video) };
-        return EnsureRecorded(source, options, result);
+        string? camera = result.Image != null
+            ? await LocalInsights.ReadCameraAsync(source, token).ConfigureAwait(false) : null;
+        return EnsureRecorded(source, options, result, camera);
     }
 
-    internal static RepairResult EnsureRecorded(string source, RepairOptions options, RepairResult result)
+    internal static RepairResult EnsureRecorded(string source, RepairOptions options, RepairResult result, string? camera = null)
     {
         if (result.HistoryRecorded != null) return result;
+        if (result.Status != "planned")
+        {
+            var outputs = result.PublishedOutputs;
+            bool failed = result.Status == "failed" && outputs.Length == 0;
+            bool live = outputs.Length > 0 && (result.InsightsSource is SourceProtocol.SamsungMotionPhotoJpeg
+                or SourceProtocol.SamsungMotionPhotoHeic or SourceProtocol.HuaweiMovingPhoto ||
+                outputs.Any(output => output.Role == "image") && outputs.Any(output => output.Role == "video"));
+            var evidence = result.Limitations.Any(limitation => limitation.ReasonCode == "companion_missing") ?
+                "CompanionMissing" : "ResultFailed";
+            LocalInsights.RecordItem(new("Repair", null, null, live ? 1 : 0, failed ? 1 : 0,
+                result.Status == "cancelled" ? 1 : 0,
+                result.Status == "failed" ? result.InsightsFault ?? new("Repair", "RepairFailed", evidence, "unknown") : null,
+                Source: result.InsightsSource?.ToString(),
+                Images: live ? 0 : outputs.Count(output => output.Role == "image"),
+                Videos: live ? 0 : outputs.Count(output => output.Role == "video"),
+                Camera: camera, ActualFormat: LocalInsights.ActualFormat(outputs.Select(output => output.Path)),
+                CameraSource: camera != null ? source : null,
+                Skipped: result.Status == "skipped" ? 1 : 0,
+                NotNeeded: result.Status == "healthy" ? 1 : 0));
+            if (result.Limitations.Any(limitation => limitation.ReasonCode == "workspace_cleanup"))
+                LocalInsights.RecordItem(new("Repair", null, null, 0, 0, 0,
+                    new("Cleanup", "CleanupFailed", "WorkspaceCleanup", "confirmed", CleanupState: "Incomplete"),
+                    ExportCompleted: outputs.Length > 0));
+        }
         return result with { HistoryRecorded = RecordRepairOutcome(source, options, result) };
     }
 

@@ -79,7 +79,7 @@ internal static class ConvertCommand
             catch (Exception ex)
             {
                 CliConsole.WriteErrorLine($"Error: {ex.Message}");
-                Environment.ExitCode = 1;
+                Environment.ExitCode = RecordFailure(ex, "Conversion");
             }
         });
 
@@ -93,12 +93,14 @@ internal static class ConvertCommand
         bool overwrite,
         CancellationToken cancellationToken)
     {
-        if (cancellationToken.IsCancellationRequested) return 130;
+        if (cancellationToken.IsCancellationRequested) return RecordFailure(new OperationCanceledException(), "Selection");
         string sourcePath = Path.GetFullPath(sourceFile.FullName);
         string outputPath = Path.GetFullPath(outputFile.FullName);
         if (!sourceFile.Exists)
         {
             CliConsole.WriteErrorLine($"Error: File not found: {sourcePath}");
+            using var probe = SourceReadAttempt.Open(sourcePath);
+            LocalInsights.RecordFailure(LocalInsights.DescribeWin32(probe.Error, "Discovery"));
             return 1;
         }
 
@@ -117,10 +119,15 @@ internal static class ConvertCommand
         string outputExtension = Path.GetExtension(outputPath);
         string sourceExtension = Path.GetExtension(sourcePath);
         if (OutputDirectoryAttempt.Ensure(Path.GetDirectoryName(outputPath)!) is { } directoryFailure)
-        { CliConsole.WriteErrorLine(directoryFailure.Message); return 1; }
+        { CliConsole.WriteErrorLine(directoryFailure.Message); return RecordFailure(directoryFailure, "Publication"); }
         using var sourceRead = SourceReadAttempt.Open(sourcePath);
         if (!sourceRead.Succeeded || !sourceRead.TryGetLength(out long sourceLength, out _))
-        { CliConsole.WriteErrorLine($"Cannot read source (system error {sourceRead.Error})."); return 1; }
+        {
+            CliConsole.WriteErrorLine($"Cannot read source (system error {sourceRead.Error}).");
+            LocalInsights.RecordItem(new("Convert", null, null, 0, 1, 0,
+                LocalInsights.DescribeWin32(sourceRead.Error, "Inspection")));
+            return 1;
+        }
 
         if (TryGetImageContainer(outputExtension, out ImageContainer imageContainer))
         {
@@ -134,7 +141,7 @@ internal static class ConvertCommand
             if (workspaceAttempt.Failure is { } workspaceFailure)
             {
                 CliConsole.WriteErrorLine($"Error: {workspaceFailure.Message}");
-                return workspaceFailure is OperationCanceledException ? 130 : 1;
+                return RecordFailure(workspaceFailure, "Workspace");
             }
             await using var workspace = workspaceAttempt.Workspace!;
 
@@ -156,7 +163,7 @@ internal static class ConvertCommand
             {
                 Exception? prepFailure = preparation.Failure;
                 CliConsole.WriteErrorLine($"Error: {prepFailure?.Message ?? "Neutral image conversion did not complete."}");
-                return prepFailure is OperationCanceledException || cancellationToken.IsCancellationRequested ? 130 : 1;
+                return RecordFailure(cancellationToken.IsCancellationRequested ? new OperationCanceledException() : prepFailure, "ImageConversion");
             }
 
             var publication = await WindowsOutputArtifactPublisher.TryPublishCopyAsync(
@@ -164,8 +171,11 @@ internal static class ConvertCommand
             if (publication.Failure is { } failure)
             {
                 CliConsole.WriteErrorLine($"Error: {failure.Message}");
-                return failure is OperationCanceledException ? 130 : 1;
+                return RecordFailure(failure, "Publication");
             }
+            var camera = await LocalInsights.ReadCameraAsync(sourcePath, cancellationToken).ConfigureAwait(false);
+            LocalInsights.RecordItem(new("Convert", null, imageContainer.ToString(), 0, 0, 0,
+                Images: 1, Camera: camera, ActualFormat: imageContainer.ToString()));
             CliConsole.WriteLine($"Converted image: {outputPath}", CliConsole.Success);
             return 0;
         }
@@ -187,7 +197,10 @@ internal static class ConvertCommand
             if (!probe.Succeeded)
             {
                 CliConsole.WriteErrorLine($"Error: {probe.Diagnostic ?? "Video inspection did not complete."}");
-                return probe.Result == NativeResult.Cancelled ? 130 : 1;
+                if (probe.Result == NativeResult.Cancelled) return RecordFailure(new OperationCanceledException(), "Inspection");
+                LocalInsights.RecordItem(new("Convert", null, null, 0, 1, 0,
+                    new("Inspection", "VideoProbeFailed", probe.Result.ToString(), "unknown")));
+                return 1;
             }
             VideoFacts facts = probe.Facts!;
             var result = await converter.TryConvertAsync(new VideoConversionRequest
@@ -224,12 +237,16 @@ internal static class ConvertCommand
             if (!result.Success || result.OutputArtifact == null)
             {
                 CliConsole.WriteErrorLine($"Error: {result.ErrorMessage ?? "Native video conversion did not complete."}");
-                return cancellationToken.IsCancellationRequested ? 130 : 1;
+                return RecordFailure(cancellationToken.IsCancellationRequested ? new OperationCanceledException() : null, "VideoConversion");
             }
 
             var publicationFailure = await TryPublishConvertedArtifactAsync(outputPath, outputPath, overwrite,
                 result.OutputArtifact, null, cancellationToken).ConfigureAwait(false);
-            if (publicationFailure is { } failure) { CliConsole.WriteErrorLine(failure.Message); return failure is OperationCanceledException ? 130 : 1; }
+            if (publicationFailure is { } failure) { CliConsole.WriteErrorLine(failure.Message); return RecordFailure(failure, "Publication"); }
+            LocalInsights.RecordItem(new("Convert", null, videoContainer.ToString(), 0, 0, 0,
+                result.ExecutionRecord.HardwareFallbackOccurred
+                    ? new("VideoConversion", "HardwareFallback", "HardwareFallbackOccurred", "confirmed") : null,
+                Videos: 1, ActualFormat: videoContainer.ToString()));
             CliConsole.WriteLine(
                 $"Converted video: {outputPath} ({result.ExecutionRecord.InputCodec} -> {result.ExecutionRecord.OutputCodec}, " +
                 $"{result.ExecutionRecord.Truth.ActualOperationKind})",
@@ -239,6 +256,15 @@ internal static class ConvertCommand
 
         CliConsole.WriteErrorLine("Error: Output extension must be .jpg, .jpeg, .heic, .heif, .mp4, or .mov.");
         return 1;
+    }
+
+    private static int RecordFailure(Exception? failure, string stage)
+    {
+        bool cancelled = failure is OperationCanceledException;
+        LocalInsights.RecordItem(new("Convert", null, null, 0, cancelled ? 0 : 1, cancelled ? 1 : 0,
+            cancelled ? null : failure == null ? new(stage, "ConversionFailed", "ResultFailed", "unknown")
+                : LocalInsights.Describe(failure, stage)));
+        return cancelled ? 130 : 1;
     }
 
     // Strict compatibility wrapper retained for callers/tests requesting exceptions.

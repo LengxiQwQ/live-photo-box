@@ -249,9 +249,14 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
         set
         {
             if (value != null && value.Id != SelectedModeIndex)
+            {
+                _insightsTargetSelected = true;
                 SelectedModeIndex = value.Id;
+            }
         }
     }
+
+    private bool _insightsTargetSelected;
 
     public bool ShowSamsungVersion => SelectedModeIndex == 5;
     public bool ShowHuaweiVersion => SelectedModeIndex == 6;
@@ -282,7 +287,10 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
     partial void OnSelectedOutputFormatChanged(BatchSelectOption? value)
     {
         if (value != null && value.Id != OutputFormatIndex)
+        {
+            _insightsTargetSelected = true;
             OutputFormatIndex = value.Id;
+        }
     }
 
     public int OutputFormatIndex
@@ -1304,12 +1312,14 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
     public async Task RunMergeTasksAsync(bool showCompletionDialog = true)
     {
         OutputProfile outputProfile;
+        using var insights = LocalInsights.Begin("Merge", selection: _insightsTargetSelected ? "Explicit" : "Default");
         try
         {
             outputProfile = ProductSelectionAdapter.Merge(SelectedModeIndex, OutputFormatIndex);
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
         {
+            LocalInsights.SetTaskStatus("PreparationFailed");
             SetStatus("Status_Error", ex.Message);
             return;
         }

@@ -1,0 +1,8 @@
+{
+  "name": "live-photo-box-insights",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": { "start": "node server.mjs" },
+  "dependencies": { "maxmind": "5.1.1" }
+}

@@ -46,6 +46,13 @@ public sealed class AvaloniaEditExportService : IDisposable
     private CancellationTokenSource? _activeCts;
     private bool _disposed;
 
+    private static void RecordExportFailure(string operation, Exception error)
+    {
+        bool cancelled = error is OperationCanceledException;
+        LocalInsights.RecordItem(new(operation, null, null, 0, cancelled ? 0 : 1, cancelled ? 1 : 0,
+            cancelled ? null : LocalInsights.Describe(error, operation)));
+    }
+
     public async Task ExportCurrentFrameAsync(
         EditDocument? doc,
         EditDraftState draft,
@@ -96,6 +103,7 @@ public sealed class AvaloniaEditExportService : IDisposable
             return;
         }
 
+        using var insights = LocalInsights.Begin("ExportFrame");
         progress.NotifyBegin(ResourceService.GetString("EditPage_ExportCurrentFrameInProgress"));
         string? outputDir = Path.GetDirectoryName(targetPath);
 
@@ -199,6 +207,7 @@ public sealed class AvaloniaEditExportService : IDisposable
                 await PublishCopySafeAsync(publishSource, targetPath, MediaArtifactKind.PrimaryImage, overwrite: true, cancellationToken);
             }
 
+            LocalInsights.RecordItem(new("ExportFrame", null, null, 0, 0, 0, Images: 1));
             LogService.FileOp($"Avalonia ExportCurrentFrame -> '{targetPath}'", LogLevel.Info);
             progress.NotifyComplete(ResourceService.GetString("EditPage_ExportCurrentFrameComplete"), outputDir);
         }
@@ -208,6 +217,7 @@ public sealed class AvaloniaEditExportService : IDisposable
         }
         catch (Exception ex)
         {
+            RecordExportFailure("ExportFrame", ex);
             LogService.FileOp($"Avalonia ExportCurrentFrame failed: {ex.Message}", LogLevel.Error, ex);
             progress.NotifyFailure(ResourceService.GetString("EditPage_ExportCurrentFrameFailed"), ex.Message, outputDir);
         }
@@ -277,6 +287,7 @@ public sealed class AvaloniaEditExportService : IDisposable
         _activeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         CancellationToken token = _activeCts.Token;
 
+        using var insights = LocalInsights.Begin("ExportFrames");
         progress.NotifyBegin($"0/{exportItems.Count}", ResourceService.GetString("EditPage_ExportAllFramesInProgress"));
 
         try
@@ -359,6 +370,7 @@ public sealed class AvaloniaEditExportService : IDisposable
                         }
                     }
 
+                    LocalInsights.RecordItem(new("ExportFrames", null, null, 0, 0, 0, Images: 1));
                     Interlocked.Increment(ref succeeded);
                 }
                 catch (OperationCanceledException)
@@ -367,6 +379,7 @@ public sealed class AvaloniaEditExportService : IDisposable
                 }
                 catch (Exception ex)
                 {
+                    RecordExportFailure("ExportFrames", ex);
                     Interlocked.CompareExchange(ref firstError, ex.Message, null);
                 }
                 finally
@@ -397,6 +410,7 @@ public sealed class AvaloniaEditExportService : IDisposable
         }
         catch (Exception ex)
         {
+            RecordExportFailure("ExportFrames", ex);
             progress.NotifyFailure(ResourceService.GetString("EditPage_ExportAllFramesFailed"), ex.Message, exportDir);
         }
         finally
@@ -441,6 +455,7 @@ public sealed class AvaloniaEditExportService : IDisposable
             return;
         }
 
+        using var insights = LocalInsights.Begin("ExportVideo");
         progress.NotifyBegin(ResourceService.GetString("EditPage_ExportVideoInProgress"));
         string? outputDir = Path.GetDirectoryName(targetPath);
 
@@ -528,11 +543,13 @@ public sealed class AvaloniaEditExportService : IDisposable
                     throw pub.Failure;
             }
 
+            LocalInsights.RecordItem(new("ExportVideo", null, null, 0, 0, 0, Videos: 1));
             LogService.FileOp($"Avalonia ExportVideo -> '{targetPath}'", LogLevel.Info);
             progress.NotifyComplete(ResourceService.GetString("EditPage_ExportVideoComplete"), outputDir);
         }
         catch (Exception ex)
         {
+            RecordExportFailure("ExportVideo", ex);
             LogService.FileOp($"Avalonia ExportVideo failed: {ex.Message}", LogLevel.Error, ex);
             progress.NotifyFailure(ResourceService.GetString("EditPage_ExportVideoFailed"), ex.Message, outputDir);
         }

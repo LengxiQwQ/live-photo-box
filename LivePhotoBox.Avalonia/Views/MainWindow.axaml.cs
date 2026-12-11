@@ -126,6 +126,8 @@ public partial class MainWindow : FAAppWindow
     private bool _userPreferredPaneOpen = true;
     private bool _isUpdatingPaneProgrammatically;
     private bool _isWindowOpened;
+    internal bool CanInstallUpdate => _editPage?.ViewModel.IsDraftDirty != true &&
+        _editPage?.ViewModel.IsExporting != true && !BatchWorkCoordinator.Instance.IsAnyWorkbenchBusy;
     private bool _pendingStartupMaximize;
     private bool _skipLayoutSaveOnClose;
     private bool _isOffscreenAuditMode;
@@ -354,7 +356,8 @@ public partial class MainWindow : FAAppWindow
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
-        CleanupWindowResources();
+        if (!AvaloniaApplicationShutdown.IsShuttingDown)
+            CleanupWindowResources();
         if (_isOffscreenAuditMode)
         {
             BatchWorkCoordinator.Instance.RequestStopAll();

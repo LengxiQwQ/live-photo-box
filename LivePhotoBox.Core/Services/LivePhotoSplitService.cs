@@ -120,7 +120,11 @@ namespace LivePhotoBox.Services
                 outputBaseName, overwriteExisting, secondaryPath, keyTimestampUs, keepVideoStabilizationEdges, preparationCache).ConfigureAwait(false);
             var outcome = await CleanupCompletion.ApplyAsync(attempt.Outcome, cleanupScope.Failures, outputDirectory, token).ConfigureAwait(false);
             if (outcome.Status == ProductOperationStatus.Success)
-                outcome = outcome with { SourceActionGuard = LivePhotoMergeRunnerService.CaptureSourceActionGuard(outcome.Inputs, outcome.CommittedOutputs) };
+                outcome = outcome with
+                {
+                    SourceActionGuard = LivePhotoMergeRunnerService.CaptureSourceActionGuard(outcome.Inputs, outcome.CommittedOutputs),
+                    InsightsCamera = await LocalInsights.ReadCameraAsync(sourcePath, token).ConfigureAwait(false)
+                };
             else
                 outcome = outcome with { SourceActionGuard = null };
             var result = attempt.Result;
@@ -254,6 +258,7 @@ namespace LivePhotoBox.Services
                     Status = ProductOperationStatus.Success,
                     CompletionKind = ProductCompletionKind.TargetCompleted,
                     Warnings = warnings,
+                    SourceProtocol = prepared?.SourceProvenance.Protocol,
 
                     PreparationSemantics = prepared?.Semantics,
 

@@ -1,0 +1,21 @@
+services:
+  lpb-insights:
+    build: .
+    init: true
+    restart: unless-stopped
+    environment:
+      INSIGHTS_TRUST_CADDY: "${INSIGHTS_TRUST_CADDY:-0}"
+      INSIGHTS_ADMIN_SOCKET: /data/admin.sock
+    volumes:
+      - insights-data:/data
+    networks:
+      - collector
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  insights-data:
+
+networks:
+  collector:
+    internal: true

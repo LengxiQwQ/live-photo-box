@@ -436,7 +436,11 @@ namespace LivePhotoBox.Services
                 token).ConfigureAwait(false);
 
             if (outcome.Status == ProductOperationStatus.Success)
-                outcome = outcome with { SourceActionGuard = CaptureSourceActionGuard(outcome.Inputs, outcome.CommittedOutputs) };
+                outcome = outcome with
+                {
+                    SourceActionGuard = CaptureSourceActionGuard(outcome.Inputs, outcome.CommittedOutputs),
+                    InsightsCamera = await LocalInsights.ReadCameraAsync(imagePath, token).ConfigureAwait(false)
+                };
             else
                 outcome = outcome with { SourceActionGuard = null };
 
@@ -903,6 +907,7 @@ namespace LivePhotoBox.Services
                     Status = ProductOperationStatus.Success,
                     CompletionKind = ProductCompletionKind.TargetCompleted,
                     Warnings = warnings,
+                    SourceProtocol = bundle.SourceProvenance.Protocol,
                     PreparationSemantics = bundle.Semantics,
                     PreparationManifest = bundle.Manifest,
                     PreparationExecution = bundle.PreparationExecution,
