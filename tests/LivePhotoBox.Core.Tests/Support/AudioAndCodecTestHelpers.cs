@@ -249,7 +249,7 @@ namespace LivePhotoBox.Core.Tests.Support
                 new Span<byte>(info, 80).Clear();
                 *(uint*)info = 80;
                 int result = ((delegate* unmanaged[Cdecl]<byte*, int>)query)(info);
-                if (result != 0 || *(uint*)info != 80 || *(uint*)(info + 4) != 1 || *(uint*)(info + 8) != 5 ||
+                if (result != 0 || *(uint*)info != 80 || *(uint*)(info + 4) != 1 || *(uint*)(info + 8) != 6 ||
                     (*(uint*)(info + 12) & 0x15) != 0x15 || Marshal.PtrToStringUTF8((nint)(info + 48)) != "9.0.1")
                     throw new InvalidOperationException("Independent video sidecar ABI/version/capability check failed.");
             }

@@ -1397,6 +1397,7 @@ public sealed class R1ProtocolTailPairingTests
 
 // ==================== Merged from Media/R1RangeBoxHeifTests.cs ====================
 
+[Trait("Category", "DerivedRealSamples")]
 public sealed class R1RangeBoxHeifTests
 {
     [Fact]

@@ -4326,6 +4326,7 @@ public sealed class P7R2OwnedObjectProofTests
     [Fact]
     [Trait("Category", "R2")]
     [Trait("Category", "RealFilesystem")]
+    [Trait("Category", "Extended")]
     public void ObjectGoneProbe_RealDifferentVolume_FailsClosedAndPreservesOwnedFile()
     {
         string volumeRoot = Environment.GetEnvironmentVariable("LPB_R2_DISK_ROOT")

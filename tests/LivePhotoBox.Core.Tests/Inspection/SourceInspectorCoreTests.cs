@@ -1634,7 +1634,8 @@ public sealed class SourceInspectorRoutingRegressionTests
         string export = ReadProductionSource("LivePhotoBox.Avalonia", "Services", "AvaloniaEditExportService.cs");
         Assert.DoesNotContain("RunExifToolAsync", export, StringComparison.Ordinal);
         Assert.DoesNotContain("CopyExifForExportAsync", export, StringComparison.Ordinal);
-        Assert.Contains("IsSamePath(targetPath, primaryPath)", export, StringComparison.Ordinal);
+        Assert.Contains("SourceFileOverwriteGuard.FindConflictingSourcePath(targetPath, doc, draft, playableVideoPath)",
+            export, StringComparison.Ordinal);
         Assert.Contains("MediaWorkspace.TryCreate", export, StringComparison.Ordinal);
         Assert.Contains("WindowsOutputArtifactPublisher.TryPublishCopyAsync", export, StringComparison.Ordinal);
     }

@@ -2470,7 +2470,7 @@ public sealed class MediaGeneralityTests
     [InlineData("success",ProcessStatus.Success)]
     [InlineData("healthy",ProcessStatus.Success)]
     [InlineData("copied",ProcessStatus.Success)]
-    [InlineData("warning",ProcessStatus.Success)]
+    [InlineData("warning",ProcessStatus.Pending)]
     [InlineData("failed",ProcessStatus.Failed)]
     [InlineData("skipped",ProcessStatus.Pending)]
     [InlineData("planned",ProcessStatus.Pending)]

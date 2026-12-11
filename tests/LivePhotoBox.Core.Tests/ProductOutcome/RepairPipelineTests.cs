@@ -320,7 +320,7 @@ public class RepairQueuePolicyTests
 
     [Theory]
     [InlineData("success", "copied")]
-    [InlineData("warning", "copied")]
+    [InlineData("warning", "skipped")]
     [InlineData("copied", "copied")]
     [InlineData("failed", "failed")]
     [InlineData("healthy", "skipped")]

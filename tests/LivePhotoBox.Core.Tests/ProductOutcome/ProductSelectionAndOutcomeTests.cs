@@ -213,14 +213,14 @@ public sealed class P8ExplicitMediaPreparationTests
     [Fact]
     public async Task ExplicitOrdinaryPair_MalformedCompanionCannotBecomeSourceAuthorityOrPublish()
     {
-        string inputs = Environment.GetEnvironmentVariable("LIVEPHOTOBOX_P8_PLAIN_PAIR_ROOT")
-            ?? throw new InvalidOperationException("Required derived inputs missing.");
         using var workspace = new MediaWorkspace();
-        using var inputsWorkspace = new LivePhotoBox.Core.Tests.Support.TestFixtureWorkspace();
+        using var inputsWorkspace = new TestFixtureWorkspace();
+        string image = inputsWorkspace.AllocateFilePath("plain", ".jpg");
+        File.WriteAllBytes(image, P9TargetTestInputs.Image);
         string malformed = Path.Combine(inputsWorkspace.RootDirectory, "malformed.mp4");
         await File.WriteAllTextAsync(malformed, "not an MP4");
         string output = Path.Combine(workspace.RootDirectory, "must-not-exist.jpg");
-        var result = await LivePhotoMergeRunnerService.ProcessSinglePairAsync(Path.Combine(inputs, "image.jpg"),
+        var result = await LivePhotoMergeRunnerService.ProcessSinglePairAsync(image,
             malformed, "invalid", 1, new LivePhotoMergeRunOptions { OutputDirectory = workspace.RootDirectory,
                 OutputProfile = OutputProfile.Create(TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.JpegMp4),
                 OutputFilePath = output }, workspace.RootDirectory, CancellationToken.None);
@@ -249,6 +249,8 @@ public sealed class P8ProductOutcomeTests
     public async Task OrdinarySingleImageIsAClassifiedRefusalWithoutThrowingInspectionExceptions()
     {
         using var workspace = new TestFixtureWorkspace();
+        string image = workspace.AllocateFilePath("plain", ".jpg");
+        File.WriteAllBytes(image, P9TargetTestInputs.Image);
         var raised = new System.Collections.Concurrent.ConcurrentBag<SourceInspectionException>();
         EventHandler<System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs> observer = (_, e) =>
         { if (e.Exception is SourceInspectionException inspection) raised.Add(inspection); };
@@ -257,7 +259,7 @@ public sealed class P8ProductOutcomeTests
         {
             string output = Path.Combine(workspace.RootDirectory, "no-output");
             var result = await LivePhotoMergeRunnerService.ProcessSinglePairWithOutcomeAsync(
-                Image(), "", "ordinary", 1, Options(output), CancellationToken.None);
+                image, "", "ordinary", 1, Options(output), CancellationToken.None);
             Assert.Equal(ProductOperationStatus.Unsupported, result.Status);
             Assert.Contains("No motion video", result.Details);
             Assert.Empty(result.CommittedOutputs);
@@ -284,7 +286,7 @@ public sealed class P8ProductOutcomeTests
     }
 
     [Fact]
-    [Trait("Category", "SyntheticWithRealInputs")]
+    [Trait("Category", "DerivedRealSamples")]
     public async Task NeutralConverterFailure_RetainsActualReturnedRecordAndLegacyExceptionType()
     {
         // Resolve env-gated plain-pair inputs BEFORE Assert.ThrowsAsync<InvalidOperationException>,
@@ -307,7 +309,7 @@ public sealed class P8ProductOutcomeTests
     }
 
     [Fact]
-    [Trait("Category", "SyntheticWithRealInputs")]
+    [Trait("Category", "DerivedRealSamples")]
     public async Task NeutralCancellation_AfterCompanionPreparationRetainsCompletedRecordAndSameOce()
     {
         using var workspace = new MediaWorkspace();

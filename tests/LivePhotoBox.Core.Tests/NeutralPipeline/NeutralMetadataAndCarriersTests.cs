@@ -26,6 +26,7 @@ namespace LivePhotoBox.Core.Tests.Media;
 
 // ==================== Merged from Media/P7R1Bx007ProductPathTests.cs ====================
 
+[Trait("Category", "DerivedRealSamples")]
 public sealed class P7R1Bx007ProductPathTests
 {
     private const string SampleName = "红米老款-GV1.JPG";
@@ -814,8 +815,11 @@ public sealed class P7R1Bx007ProductPathTests
 
 // ==================== Merged from Media/P7R1MiCameraCarrierTests.cs ====================
 
-public sealed class P7R1MiCameraCarrierTests
+public sealed class P7R1MiCameraCarrierTests : IDisposable
 {
+    private readonly TestFixtureWorkspace _workspace = new();
+
+    public void Dispose() => _workspace.Dispose();
     private const string GCameraNamespace = "http://ns.google.com/photos/1.0/camera/";
     private const string MiCameraNamespace = "http://ns.xiaomi.com/photos/1.0/camera/";
     private const string WrongMiCameraNamespace = "https://example.invalid/not-micamera/";
@@ -961,7 +965,7 @@ public sealed class P7R1MiCameraCarrierTests
         });
     }
 
-    private static async Task<object> InspectRejectedAsync(string caseName, CandidateOptions options)
+    private async Task<object> InspectRejectedAsync(string caseName, CandidateOptions options)
     {
         Candidate candidate = CreateCandidate(caseName, options);
         Exception? error = null;
@@ -996,10 +1000,10 @@ public sealed class P7R1MiCameraCarrierTests
         return result;
     }
 
-    private static Candidate CreateCandidate(string name, CandidateOptions? options = null)
+    private Candidate CreateCandidate(string name, CandidateOptions? options = null)
     {
         options ??= new CandidateOptions();
-        string workspace = RequiredEnvironment("P7_R1_BX007_WORKSPACE");
+        string workspace = Environment.GetEnvironmentVariable("P7_R1_BX007_WORKSPACE") ?? _workspace.RootDirectory;
         string directory = Path.Combine(workspace, "mi-camera-cases", name);
         if (Directory.Exists(directory))
         {
@@ -1183,16 +1187,9 @@ public sealed class P7R1MiCameraCarrierTests
     private static byte[] CreateMinimalPng() => Convert.FromBase64String(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==");
 
-    private static string RequiredEnvironment(string name)
+    private void WriteEvidence(string fileName, object value)
     {
-        string? value = Environment.GetEnvironmentVariable(name);
-        if (string.IsNullOrWhiteSpace(value)) throw new InvalidOperationException($"Required environment variable '{name}' is missing.");
-        return Path.GetFullPath(value);
-    }
-
-    private static void WriteEvidence(string fileName, object value)
-    {
-        string directory = RequiredEnvironment("P7_R1_BX007_EVIDENCE_DIRECTORY");
+        string directory = Environment.GetEnvironmentVariable("P7_R1_BX007_EVIDENCE_DIRECTORY") ?? _workspace.RootDirectory;
         string path = Path.Combine(directory, fileName);
         using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         JsonSerializer.Serialize(stream, value, EvidenceJsonOptions);
