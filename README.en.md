@@ -74,7 +74,7 @@ Change the key photo / cover frame of a Live Photo, picking the perfect moment f
 - Quick live photo protocol conversion
 - View basic file attributes and live photo protocol information
 
-### ✂️ Split and Convert Live Photos (Combo)
+### 🔗 Merge Live Photo (Combo)
 
 Convert a **dual-file Live Photo** (or any image + video pair) into a **single-file Live Photo**, viewable on Windows and Android devices.
 
