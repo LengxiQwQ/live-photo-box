@@ -34,14 +34,7 @@
 
 ---
 
-> 📌 **Project Refactoring Status & Upcoming Update Plan**
->
-> The project is currently undergoing a comprehensive core refactor, and there have been no new releases over the past two months. This work is now nearing completion, with the next major release expected in approximately **two weeks**.
->
-> - **Complete Format Compatibility & Stability**: Once the core refactor and testing are finished, conversion stability will be significantly improved, ensuring that virtually all Live Photos from various brands and devices convert into any format smoothly, completely, and reliably.
-> - **Upcoming Major Overhaul of the Editor**: Following the core refactor, the Editor page will also receive a major redesign with several new capabilities, including **editing photos and videos independently**, **editing Live Photos frame-by-frame**, and **supporting edits via external tools followed by re-importing**.
->
-> While spare time for development is limited outside of schoolwork, I will do my absolute best to make every feature solid and polished. My goal is to build a truly reliable tool that allows Live Photos across different brands to flow seamlessly. Thank you all for your understanding and continued support!
+> 📌 **The rebuilt Live Photo Box 3.0 is in public beta** · [Go to the Beta 1 release page](https://github.com/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.1)
 
 ---
 
