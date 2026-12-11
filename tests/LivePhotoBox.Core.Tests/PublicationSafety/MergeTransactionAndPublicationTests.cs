@@ -1375,6 +1375,7 @@ public sealed class P7R2OutputTransactionTests
         await File.WriteAllBytesAsync(imageTarget, [0x46, 0x4F, 0x52, 0x45, 0x49, 0x47, 0x4E, 0x2D, 0x49]);
         await File.WriteAllBytesAsync(videoTarget, [0x46, 0x4F, 0x52, 0x45, 0x49, 0x47, 0x4E, 0x2D, 0x56]);
 
+        File.SetAttributes(imageTarget, FileAttributes.Normal);
         var imageBefore = CaptureFile(imageTarget);
         var videoBefore = CaptureFile(videoTarget);
         using var cancellation = new CancellationTokenSource();

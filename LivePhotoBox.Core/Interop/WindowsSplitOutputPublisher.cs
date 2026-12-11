@@ -700,7 +700,7 @@ internal static partial class WindowsSplitOutputPublisher
             var afterHash=MediaFileHashAttempt.ComputeHeld(mutationHandle,finalLength,token);
             if(afterHash.Failure is { } afterHashFailure)return afterHashFailure;
             string finalSha=afterHash.Sha256!;
-            if (!SameObjectAndAttributes(baseline.Identity!, afterWrite))
+            if (!SameOverwriteTarget(baseline.Identity!, afterWrite))
                 return new IOException($"Existing Split target '{slot.FinalPath}' changed identity or attributes during the in-place update.");
             if (afterWrite.LinkCount != 1)
                 return new IOException($"A concurrent hard-link alias was observed for existing Split target '{slot.FinalPath}'.");
@@ -750,7 +750,7 @@ internal static partial class WindowsSplitOutputPublisher
         {
             TransactionFile stage = slot.Stage!;
             WindowsFileIdentity expectedIdentity = slot.Baseline!.Exists
-                ? slot.Baseline.Identity!
+                ? slot.FinalIdentity!
                 : stage.Identity;
             SafeFileHandle finalHandle = slot.Baseline.Exists
                 ? slot.MutationHandle!
@@ -1035,8 +1035,13 @@ internal static partial class WindowsSplitOutputPublisher
             if (backupHash.Failure is { } hashFailure) return hashFailure;
             if (backupLength != baselineLength || !string.Equals(backupHash.Sha256, baselineSha, StringComparison.Ordinal))
                 return new IOException($"Rollback backup '{backup.Path}' no longer matches its verified original bytes.");
+            if (!WindowsFileIdentity.TryCapture(mutation, out var current, out int currentError) ||
+                !SameOverwriteTarget(baseline.Identity!, current!) || current!.LinkCount < 1)
+                return new IOException($"Rollback target changed before restoration (system error {currentError}).");
             if (CopyHandleBytesFailure(backup.Handle, mutation, baselineLength, slot.FinalPath, CancellationToken.None) is { } copyFailure)
                 return copyFailure;
+            if (RestoreOverwriteAttributes(mutation, baseline.Identity!) is { } attributeFailure)
+                return attributeFailure;
             if (!WindowsFileIdentity.TryCapture(mutation, out var restoredIdentity, out int restoredError) ||
                 !SameObjectAndAttributes(baseline.Identity!, restoredIdentity!) || restoredIdentity!.IsReparsePoint ||
                 (restoredIdentity.FileAttributes & FileAttributeDirectory) != 0 || restoredIdentity.LinkCount < 1)
@@ -1269,6 +1274,33 @@ internal static partial class WindowsSplitOutputPublisher
         expected.VolumeSerialNumber == actual.VolumeSerialNumber &&
         expected.FileIndex == actual.FileIndex &&
         expected.FileAttributes == actual.FileAttributes;
+
+    private static bool SameOverwriteTarget(WindowsFileIdentity baseline, WindowsFileIdentity actual)
+    {
+        // NTFS sets Archive when file contents are written and clears Normal when
+        // another attribute is set. All other attributes and the object ID must match.
+        uint written = (baseline.FileAttributes & ~(uint)FileAttributes.Normal) | (uint)FileAttributes.Archive;
+        return SameObjectAndAttributes(baseline, actual) ||
+            SameObjectAndAttributes(baseline with { FileAttributes = written }, actual);
+    }
+
+    private static Exception? RestoreOverwriteAttributes(SafeFileHandle handle, WindowsFileIdentity baseline)
+    {
+        if (!WindowsFileIdentity.TryCapture(handle, out var actual, out int error) ||
+            !SameOverwriteTarget(baseline, actual!))
+            return new IOException($"Rollback target attributes changed unexpectedly (system error {error}).");
+        if (SameObjectAndAttributes(baseline, actual!))
+            return null;
+
+        // FILE_BASIC_INFO holds four unchanged timestamps and the original attributes.
+        byte[] basicInfo = new byte[40];
+        BitConverter.GetBytes(baseline.FileAttributes).CopyTo(basicInfo, 32);
+        if (!SetFileInformationByHandle(handle, 0, basicInfo, (uint)basicInfo.Length))
+            return BuildIOException("Cannot restore original target attributes.", Marshal.GetLastWin32Error());
+        if (!FlushFileBuffers(handle))
+            return BuildIOException("Cannot flush original target attributes.", Marshal.GetLastWin32Error());
+        return null;
+    }
 
     private static long GetLength(SafeFileHandle handle, string description)
     {

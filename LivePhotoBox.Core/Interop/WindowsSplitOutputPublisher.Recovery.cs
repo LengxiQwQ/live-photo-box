@@ -33,7 +33,9 @@ internal static partial class WindowsSplitOutputPublisher
             using var opened = SourceReadAttempt.Open(path, share: 0, access: GenericRead | GenericWrite | DeleteAccess | FileReadAttributes);
             if (!opened.Succeeded)
             {
-                if (opened.Error is not (32 or 33)) Issue(BuildIOException("Cannot retain recovery manifest.", opened.Error));
+                // A publisher can retire a completed manifest after enumeration.
+                if (opened.Error is not (ErrorFileNotFound or ErrorPathNotFound or 32 or 33 or 303))
+                    Issue(BuildIOException("Cannot retain recovery manifest.", opened.Error));
                 continue;
             }
             var manifestIdentity = TryCaptureRegularFile(opened.Handle, path, 1);
@@ -333,7 +335,8 @@ internal static partial class WindowsSplitOutputPublisher
                 pins.Add(target);
                 var identity = TryCaptureRegularFile(target, slot.Path, 1);
                 if (identity.Failure is { } identityFailure) return identityFailure;
-                if (!SameObjectAndAttributes(slot.Identity, identity.Identity!))
+                if (!(slot.Existed ? SameOverwriteTarget(slot.Identity, identity.Identity!) :
+                    SameObjectAndAttributes(slot.Identity, identity.Identity!)))
                     return new IOException("Recovery target was replaced; retained without modification.");
                 targets.Add((slot, target));
                 var stage = TryOpenRecoveryCopy(slot.Stage);
@@ -364,6 +367,8 @@ internal static partial class WindowsSplitOutputPublisher
                     using var backup = opened.Reader!;
                     if (CopyHandleBytesFailure(backup.SafeFileHandle, handle, slot.Backup!.Length, slot.Path, CancellationToken.None) is { } copyFailure)
                         return copyFailure;
+                    if (RestoreOverwriteAttributes(handle, slot.Identity) is { } attributeFailure)
+                        return attributeFailure;
                     if (!GetFileSizeEx(handle, out long length)) return BuildIOException("Cannot verify recovered length.", Marshal.GetLastWin32Error());
                     var hash = MediaFileHashAttempt.ComputeHeld(handle, length, CancellationToken.None);
                     if (hash.Failure is { } hashFailure) return hashFailure;
