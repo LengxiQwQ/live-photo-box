@@ -56,13 +56,15 @@ jobs:
             ~/AppData/Local/vcpkg/archives
           key: native-deps-v3-${{ runner.os }}-${{ hashFiles('vcpkg.json', 'build/native/**', 'scripts/native/restore-*.ps1', 'scripts/native/build-hevc-codecs.py') }}
       - name: Verify build and tests / 构建与测试门禁
+        env:
+          LivePhotoBoxBetaTag: ${{ startsWith(github.ref, 'refs/tags/') && contains(github.ref_name, '-beta.') && github.ref_name || '' }}
+          LPB_R2_EVIDENCE: ${{ runner.temp }}\lpb-r2-evidence-${{ github.run_attempt }}
         shell: pwsh
-        run: >-
-          powershell -NoProfile -ExecutionPolicy Bypass
-          -File scripts/verify.ps1
-          -Scope $env:VERIFY_SCOPE
-          -Configuration Release
-          -AllowBroadTests
+        run: |
+          if ($env:VERIFY_SCOPE -in @('Full', 'Release')) {
+            New-Item -ItemType Directory -Path $env:LPB_R2_EVIDENCE -Force | Out-Null
+          }
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify.ps1 -Scope $env:VERIFY_SCOPE -Configuration Release -AllowBroadTests
       - name: Upload Native symbols / 上传 Native 符号
         if: always() && startsWith(github.ref, 'refs/tags/')
         uses: actions/upload-artifact@v4
@@ -103,6 +105,9 @@ jobs:
         run: choco install innosetup -y --no-progress --limit-output
         shell: pwsh
       - name: Build and package / 构建与打包
+        env:
+          LivePhotoBoxBetaTag: ${{ contains(github.ref_name, '-beta.') && github.ref_name || '' }}
+          LPB_RELEASE_TAG: ${{ github.ref_name }}
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/packaging/build-release.ps1 -CI
         shell: pwsh
       - name: Create draft release / 创建草稿 Release
@@ -111,10 +116,10 @@ jobs:
           tag_name: ${{ github.ref_name }}
           body_path: changelogs/release-${{ github.ref_name }}.md
           draft: true
-          prerelease: false
-          make_latest: true
+          prerelease: ${{ contains(github.ref_name, '-beta.') }}
+          make_latest: ${{ !contains(github.ref_name, '-beta.') }}
           files: |
             publish/*.zip
             publish/*.exe
             publish/*.msix
-          fail_on_unmatched_files: false
+          fail_on_unmatched_files: true

@@ -26,7 +26,7 @@ if (-not (Test-Path -LiteralPath $manifestTemplate -PathType Leaf)) {
 if ([string]::IsNullOrWhiteSpace($VersionFull)) {
     [xml]$propsXml = Get-Content (Join-Path $projectRoot 'Directory.Build.props') -Raw -Encoding UTF8
     $VersionFull = ($propsXml.Project.PropertyGroup.LivePhotoBoxVersion | Where-Object { $_ } | Select-Object -First 1)
-    if ([string]::IsNullOrWhiteSpace($VersionFull)) { $VersionFull = '2.2.2.0' }
+    if ([string]::IsNullOrWhiteSpace($VersionFull)) { $VersionFull = '3.0.0.0' }
 }
 
 $makeappx = (Get-Command makeappx.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source

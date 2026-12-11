@@ -49,6 +49,8 @@ namespace LivePhotoBox.Cli.Commands
             var yesOption = new Option<bool>("--yes", "-y") { Description = "Skip the confirmation prompt and update automatically" };
             var cmd = new Command("update",
                 "Check for a newer version and update this copy automatically");
+            var releaseOption = new Option<string?>("--release") { Hidden = true };
+            cmd.Add(releaseOption);
             cmd.Add(yesOption);
 
             cmd.SetAction(async parseResult =>
@@ -56,7 +58,7 @@ namespace LivePhotoBox.Cli.Commands
                 var yes = parseResult.GetValue(yesOption);
                 try
                 {
-                    Environment.ExitCode = await SelfUpdateService.RunAsync(yes);
+                    Environment.ExitCode = await SelfUpdateService.RunAsync(yes, parseResult.GetValue(releaseOption));
                 }
                 catch (Exception ex)
                 {
@@ -94,7 +96,11 @@ namespace LivePhotoBox.Cli.Commands
                 {
                     CliConsole.Write("A newer version is available: ", CliConsole.Notice);
                     CliConsole.WriteLine($"v{result.CurrentVersion} → v{result.LatestVersion}", CliConsole.Highlight);
-                    if (result.ManagedByWinget)
+                    if (result.ManagedByWinget && result.LatestTag!.Contains("-beta.", StringComparison.Ordinal))
+                    {
+                        UpdateCheckService.PrintManualDownload();
+                    }
+                    else if (result.ManagedByWinget)
                     {
                         // WinGet 管理的副本不自更新，直接给 winget upgrade 指令
                         Console.Write("Update with: ");

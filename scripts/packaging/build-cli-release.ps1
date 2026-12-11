@@ -78,8 +78,18 @@ catch {
 
 [xml]$propsXml = Get-Content 'Directory.Build.props' -Raw -Encoding UTF8
 $versionFull = ($propsXml.Project.PropertyGroup.LivePhotoBoxVersion | Where-Object { $_ } | Select-Object -First 1)
-if ([string]::IsNullOrWhiteSpace($versionFull)) { $versionFull = '2.2.2.0' }
+if ([string]::IsNullOrWhiteSpace($versionFull)) { $versionFull = '3.0.0.0' }
 $version = $versionFull -replace '\.0$', ''
+if ($env:LivePhotoBoxBetaTag) {
+    $betaPattern = '^v' + [regex]::Escape($version) + '-beta\.[1-9][0-9]*$'
+    if ($env:LivePhotoBoxBetaTag -cnotmatch $betaPattern) {
+        throw "Beta tag must match v$version-beta.N (N starts at 1)."
+    }
+    $version = $env:LivePhotoBoxBetaTag.Substring(1)
+}
+if ($env:LPB_RELEASE_TAG -and $env:LPB_RELEASE_TAG -cne "v$version") {
+    throw "Release tag does not match the package version v$version."
+}
 
 Write-Host '============================================' -ForegroundColor Cyan
 Write-Host "  Live Photo Box CLI-Only Release v$version" -ForegroundColor Cyan
@@ -162,7 +172,8 @@ $kb = (Get-ChildItem $outDir -Recurse -ErrorAction SilentlyContinue | Measure-Ob
 Write-Host "       Final size: $('{0:N0}' -f $kb) KB" -ForegroundColor Green
 
 # 3.5 拷贝 PATH 辅助脚本（用户可一键把本目录加入用户 PATH）
-Copy-Item 'THIRD-PARTY-NOTICES.md' "$outDir\THIRD-PARTY-NOTICES.md" -Force
+Copy-Item 'docs\Insights-Privacy.md' "$outDir\Insights-Privacy.md" -Force
+Copy-Item 'THIRD-PARTY-NOTICES.md'  "$outDir\THIRD-PARTY-NOTICES.md" -Force
 Copy-Item 'scripts\packaging\add-to-path.cmd'      "$outDir\add-to-path.cmd"      -Force
 Copy-Item 'scripts\packaging\remove-from-path.cmd' "$outDir\remove-from-path.cmd" -Force
 Write-Host '       Licenses + PATH helper scripts (add/remove-to-path.cmd) copied' -ForegroundColor Green
@@ -173,7 +184,7 @@ Write-Host '[3/3] Creating CLI zip...' -ForegroundColor Yellow
 
 $zipName = "Live-Photo-Box-v$version-x64-cli.zip"
 $zipPath = "publish\$zipName"
-Invoke-ReliableZip -SourceDir $outDir -ZipPath $zipPath -RequiredNames @('livephotobox-boot.exe','LivePhotoBox.Native.dll','LivePhotoBox.Video.Libav.dll','FFmpeg-COPYING.GPLv3','x264-copyright.txt','x265-copyright.txt','THIRD-PARTY-NOTICES.md','add-to-path.cmd','remove-from-path.cmd') -CI:$CI
+Invoke-ReliableZip -SourceDir $outDir -ZipPath $zipPath -RequiredNames @('livephotobox-boot.exe','LivePhotoBox.Native.dll','LivePhotoBox.Video.Libav.dll','FFmpeg-COPYING.GPLv3','x264-copyright.txt','x265-copyright.txt','THIRD-PARTY-NOTICES.md','Insights-Privacy.md','add-to-path.cmd','remove-from-path.cmd') -CI:$CI
 $zipSize = '{0:N1} MB' -f ((Get-Item $zipPath).Length / 1MB)
 Write-Host "       $zipName  ($zipSize)" -ForegroundColor Green
 

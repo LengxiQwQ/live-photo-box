@@ -29,7 +29,7 @@ public sealed record ReleaseFetchResult(
 /// </summary>
 public static class UpdateService
 {
-    private const string GitHubApiUrl = "https://api.github.com/repos/LengxiQwQ/live-photo-box/releases/latest";
+    private const string GitHubApiUrl = "https://api.github.com/repos/LengxiQwQ/live-photo-box/releases";
     private const string GitHubApiHost = "api.github.com";
     private const string LastCheckKey = "UpdateLastCheckTime";
     private const string SkippedVersionKey = "UpdateSkippedVersion";
@@ -192,10 +192,12 @@ public static class UpdateService
     public static async Task<ReleaseFetchResult> FetchLatestReleaseResultAsync(
         CancellationToken ct = default,
         HttpMessageInvoker? customInvoker = null,
-        string? requestUrl = null)
+        string? requestUrl = null,
+        bool manual = false)
     {
         HttpMessageInvoker invoker = customInvoker ?? ApiClient;
-        string targetUrl = requestUrl ?? GitHubApiUrl;
+        bool includeBeta = manual || (!IsPackagedMode && ReleaseChannel.IsBeta);
+        string targetUrl = requestUrl ?? (includeBeta ? GitHubApiUrl + "?per_page=100" : GitHubApiUrl + "/latest");
 
         try
         {
@@ -204,12 +206,19 @@ public static class UpdateService
             if (!response.IsSuccessStatusCode)
             {
                 int code = (int)response.StatusCode;
+                if (customInvoker == null && requestUrl == null)
+                    InsightsUpload.QueueDiagnostic("Update", new("FetchRelease", "HttpStatus", $"Http-{code}", "confirmed"));
                 LogService.Warn($"UpdateService: GitHub API returned HTTP {code}", source: LogSource.System);
                 return new ReleaseFetchResult(null, IsNetworkError: false, HttpStatusCode: code);
             }
 
             string json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            var parsed = JsonSerializer.Deserialize<GitHubReleaseResponse>(json);
+            using var document = JsonDocument.Parse(json);
+            GitHubReleaseResponse[] releases = document.RootElement.ValueKind == JsonValueKind.Array
+                ? document.RootElement.Deserialize<GitHubReleaseResponse[]>() ?? []
+                : document.RootElement.Deserialize<GitHubReleaseResponse>() is { } entry ? [entry] : [];
+            var parsed = ReleaseChannel.SelectLatest(releases, release => release.TagName,
+                release => release.Prerelease, release => release.Draft, includeBeta);
             return new ReleaseFetchResult(parsed, IsNetworkError: false, HttpStatusCode: (int)response.StatusCode);
         }
         catch (HttpRequestException ex)
@@ -219,11 +228,15 @@ public static class UpdateService
         }
         catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
         {
+            if (customInvoker == null && requestUrl == null)
+                InsightsUpload.QueueDiagnostic("Update", new("FetchRelease", "Timeout", "RequestTimedOut", "confirmed"));
             LogService.Warn($"UpdateService: timed out fetching latest release: {ex.Message}", source: LogSource.System);
             return new ReleaseFetchResult(null, IsNetworkError: true, HttpStatusCode: null);
         }
         catch (Exception ex)
         {
+            if (customInvoker == null && requestUrl == null)
+                InsightsUpload.QueueException("Update", "ReadRelease", ex);
             LogService.Warn($"UpdateService: FetchLatestReleaseResultAsync failed: {ex.Message}", source: LogSource.System);
             return new ReleaseFetchResult(null, IsNetworkError: false, HttpStatusCode: null);
         }
@@ -232,19 +245,9 @@ public static class UpdateService
     public static UpdateRelation CompareWithLatest(GitHubReleaseResponse? release)
     {
         if (release == null) return UpdateRelation.UpToDate;
-        string tag = release.TagName?.TrimStart('v', 'V') ?? string.Empty;
-        if (!Version.TryParse(tag, out Version? latestVersion))
+        if (!ReleaseChannel.TryCompare(AppInfo.DisplayVersion, release.TagName, out int order))
             return UpdateRelation.UpToDate;
-
-        if (!Version.TryParse(AppInfo.AppVersion, out Version? currentVersion))
-            return UpdateRelation.UpToDate;
-
-        var current3 = new Version(currentVersion.Major, currentVersion.Minor, Math.Max(0, currentVersion.Build));
-        var latest3 = new Version(latestVersion.Major, latestVersion.Minor, Math.Max(0, latestVersion.Build));
-
-        return current3 > latest3 ? UpdateRelation.Ahead
-            : current3 < latest3 ? UpdateRelation.UpdateAvailable
-            : UpdateRelation.UpToDate;
+        return order < 0 ? UpdateRelation.UpdateAvailable : order > 0 ? UpdateRelation.Ahead : UpdateRelation.UpToDate;
     }
 
     public static void CleanupUpdateTempFiles()

@@ -29,13 +29,13 @@ namespace LivePhotoBox.Cli.Infrastructure
 
         // 主名 + 全部别名：替换前必须等这些进程全部退出
         private static readonly string[] AliasNames =
-            { "livephotobox-boot", "livephotobox", "livebox", "lpb", "livephoto" };
+            { "livephotobox-boot", "livephotobox", "livebox", "lpb", "livephoto", "LivePhotoBox.Avalonia", "Live Photo Box" };
 
         /// <summary>
         /// 执行手动更新流程，返回进程退出码。
         /// </summary>
         /// <param name="yes">true 时跳过确认提示。</param>
-        public static async Task<int> RunAsync(bool yes)
+        public static async Task<int> RunAsync(bool yes, string? requestedTag = null)
         {
             var baseDir = AppContext.BaseDirectory;
 
@@ -47,7 +47,8 @@ namespace LivePhotoBox.Cli.Infrastructure
             {
                 UpdateCheckService.BeginCheck();
                 release = await UpdateCheckService.FetchLatestReleaseAsync(
-                    onRetry: UpdateCheckService.WriteCheckRetry);
+                    onRetry: UpdateCheckService.WriteCheckRetry,
+                    requestedTag: requestedTag);
                 if (release is not null) break;
 
                 UpdateCheckService.WriteCheckStatus(
@@ -85,6 +86,11 @@ namespace LivePhotoBox.Cli.Infrastructure
             {
                 CliConsole.Write("A newer version is available: ", CliConsole.Notice);
                 CliConsole.WriteLine($"v{current} → v{release.Version}", CliConsole.Highlight);
+                if (release.TagName.Contains("-beta.", StringComparison.Ordinal))
+                {
+                    UpdateCheckService.PrintManualDownload();
+                    return 0;
+                }
                 Console.Write("Update with: ");
                 CliConsole.WriteLine("winget upgrade LengxiQwQ.LivePhotoBox", CliConsole.CommandPurple);
                 LogService.Info($"[Update] WinGet-managed install — instructing to use winget upgrade (v{current} → v{release.Version}).", LogSource.System);
@@ -132,7 +138,7 @@ namespace LivePhotoBox.Cli.Infrastructure
                 }
             }
 
-            var tempDir = Path.Combine(Path.GetTempPath(), TempRootName, release.Version);
+            var tempDir = Path.Combine(Path.GetTempPath(), TempRootName, release.Version, Guid.NewGuid().ToString("N"));
             try
             {
                 Directory.CreateDirectory(tempDir);
@@ -169,11 +175,15 @@ namespace LivePhotoBox.Cli.Infrastructure
         }
 
         // 安装类型展示：纯 CLI / GUI + CLI 便携包 / 安装版
+        private static bool HasDesktopApp(string baseDir) =>
+            File.Exists(Path.Combine(baseDir, "LivePhotoBox.Avalonia.exe")) ||
+            File.Exists(Path.Combine(baseDir, "Live Photo Box.exe"));
+
         private static string DescribeInstallType(string baseDir)
         {
             if (File.Exists(Path.Combine(baseDir, "unins000.exe")))
                 return "Installer (Inno Setup, GUI + CLI)";
-            if (File.Exists(Path.Combine(baseDir, "Live Photo Box.exe")))
+            if (HasDesktopApp(baseDir))
                 return "Portable bundle (GUI + CLI)";
             return "Portable CLI-only";
         }
@@ -184,7 +194,7 @@ namespace LivePhotoBox.Cli.Infrastructure
         {
             var suffix = File.Exists(Path.Combine(baseDir, "unins000.exe"))
                 ? "-setup.exe"
-                : File.Exists(Path.Combine(baseDir, "Live Photo Box.exe"))
+                : HasDesktopApp(baseDir)
                     ? "-portable.zip"
                     : "-cli.zip";
 
@@ -406,14 +416,8 @@ namespace LivePhotoBox.Cli.Infrastructure
         // 安装版：静默运行新版 setup.exe（与 GUI 更新同模式）
         private static int LaunchSetup(string setupPath)
         {
-            var psi = new ProcessStartInfo
-            {
-                FileName = "cmd.exe",
-                Arguments = $"/c \"\"{setupPath}\" /SILENT /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS /NORESTART\"",
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                WindowStyle = ProcessWindowStyle.Hidden
-            };
+            var psi = new ProcessStartInfo(setupPath, "/SILENT /SUPPRESSMSGBOXES /NORESTART")
+            { UseShellExecute = true };
             Process.Start(psi);
             CliConsole.WriteLine("Installer launched in silent mode.", CliConsole.Notice);
             CliConsole.WriteLine("It will close running applications and install the new version.", CliConsole.Notice);
@@ -493,12 +497,11 @@ namespace LivePhotoBox.Cli.Infrastructure
             sb.AppendLine("$message = ''");
             sb.AppendLine("try {");
             sb.AppendLine("  while ($true) {");
-            sb.AppendLine("    $running = @(Get-Process -Name $names -ErrorAction SilentlyContinue)");
+            sb.AppendLine("    $running = @(Get-Process -Name $names -ErrorAction SilentlyContinue | Where-Object {");
+            sb.AppendLine("      $_.Path -and [IO.Path]::GetDirectoryName($_.Path) -eq $appDir");
+            sb.AppendLine("    })");
             sb.AppendLine("    if ($running.Count -eq 0) { break }");
             sb.AppendLine("    Start-Sleep -Seconds 2");
-            sb.AppendLine("  }");
-            sb.AppendLine("  Get-ChildItem -LiteralPath $appDir -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object {");
-            sb.AppendLine("    $_.Attributes = $_.Attributes -band -bnot [System.IO.FileAttributes]::ReadOnly");
             sb.AppendLine("  }");
             sb.AppendLine("  Get-ChildItem -LiteralPath $extractDir -Force | ForEach-Object {");
             sb.AppendLine("    Copy-Item -LiteralPath $_.FullName -Destination $appDir -Recurse -Force");

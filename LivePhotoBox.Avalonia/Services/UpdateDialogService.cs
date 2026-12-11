@@ -1,4 +1,7 @@
 using System;
+using System.Diagnostics;
+using System.IO;
+using Avalonia.Controls.ApplicationLifetimes;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -6,13 +9,26 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using FluentAvalonia.UI.Controls;
 using LivePhotoBox.Avalonia.Models;
+using LivePhotoBox.Avalonia.Views;
 using LivePhotoBox.Services;
 
 namespace LivePhotoBox.Avalonia.Services;
 
 public static class UpdateDialogService
 {
-    public static async Task PerformUpdateCheckAndShowDialogAsync()
+    internal static async Task CheckAtStartupAsync()
+    {
+        if (!UpdateService.ShouldCheckForUpdate()) return;
+        var fetch = await UpdateService.FetchLatestReleaseResultAsync();
+        if (fetch.Release is not { } release) return;
+        UpdateService.RecordCheckTime();
+        if (!AvaloniaApplicationShutdown.IsShuttingDown &&
+            UpdateService.CompareWithLatest(release) == UpdateRelation.UpdateAvailable &&
+            !UpdateService.IsVersionSkipped(release.TagName))
+            await PerformUpdateCheckAndShowDialogAsync(release);
+    }
+
+    public static async Task PerformUpdateCheckAndShowDialogAsync(GitHubReleaseResponse? discovered = null)
     {
         var contentHost = new Border
         {
@@ -58,10 +74,14 @@ public static class UpdateDialogService
 
         GitHubReleaseResponse? foundRelease = null;
         bool isPackaged = UpdateService.IsPackagedMode;
+        string updater = Path.Combine(AppContext.BaseDirectory, "livephotobox-boot.exe");
+        bool localUpdater = !isPackaged && File.Exists(updater);
 
         _ = Task.Run(async () =>
         {
-            ReleaseFetchResult fetch = await UpdateService.FetchLatestReleaseResultAsync().ConfigureAwait(false);
+            ReleaseFetchResult fetch = discovered == null
+                ? await UpdateService.FetchLatestReleaseResultAsync(manual: true).ConfigureAwait(false)
+                : new(discovered, false, null);
             GitHubReleaseResponse? release = fetch.Release;
             if (release == null)
             {
@@ -87,12 +107,15 @@ public static class UpdateDialogService
 
             AvaloniaUiDispatcher.Instance.Post(() =>
             {
-                dialog.PrimaryButtonText = ResourceService.GetString(isPackaged ? "Update_Btn_StoreUpdate" : "Update_GitHubLink");
+                bool useStore = isPackaged && !release.Prerelease;
+                dialog.PrimaryButtonText = ResourceService.GetString(useStore ? "Update_Btn_StoreUpdate" : localUpdater ? "Update_Btn_DownloadInstall" : "Update_GitHubLink");
                 dialog.SecondaryButtonText = ResourceService.GetString("Update_Btn_SkipVersion");
                 dialog.DefaultButton = FAContentDialogButton.Primary;
 
                 var stack = new StackPanel { Spacing = 10 };
-                string headerMsg = ResourceService.GetString(isPackaged ? "Update_NewVersion_Store_Message" : "Update_NewVersion_Message")
+                string headerKey = useStore ? "Update_NewVersion_Store_Message" :
+                    localUpdater ? "Update_NewVersion_Message" : "Update_NewVersion_GitHub_Message";
+                string headerMsg = ResourceService.GetString(headerKey)
                     .Replace("{0}", latest, StringComparison.Ordinal)
                     .Replace("{1}", AppInfo.DisplayVersion, StringComparison.Ordinal);
                 stack.Children.Add(new TextBlock
@@ -126,10 +149,14 @@ public static class UpdateDialogService
         {
             if (result == FAContentDialogResult.Primary)
             {
-                if (isPackaged)
+                if (isPackaged && !foundRelease.Prerelease)
                 {
                     bool ok = await AvaloniaFilePickerService.Instance.OpenUriAsync(UpdateService.StorePageProtocolUri);
                     if (!ok) await AvaloniaFilePickerService.Instance.OpenUriAsync(UpdateService.StorePageUrl);
+                }
+                else if (localUpdater)
+                {
+                    await StartUpdateAsync(updater, foundRelease.TagName);
                 }
                 else
                 {
@@ -141,6 +168,41 @@ public static class UpdateDialogService
             {
                 UpdateService.SkipVersion(foundRelease.TagName);
             }
+        }
+    }
+
+    private static async Task StartUpdateAsync(string updater, string tag)
+    {
+        var mainWindow = (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow;
+        if (mainWindow is MainWindow { CanInstallUpdate: false })
+        {
+            await AvaloniaDialogService.Instance.ShowInfoAsync(ResourceService.GetString("Update_CheckDialog_Title"),
+                ResourceService.GetString("Update_FinishWorkFirst"));
+            return;
+        }
+        try
+        {
+            var start = new ProcessStartInfo(updater) { UseShellExecute = false, CreateNoWindow = true };
+            foreach (string argument in new[] { "update", "--yes", "--release", tag })
+                start.ArgumentList.Add(argument);
+            using var child = Process.Start(start) ?? throw new InvalidOperationException();
+            var progress = new FAContentDialog
+            {
+                Title = ResourceService.GetString("Update_Downloading_Title"),
+                Content = ChangelogDialogService.BuildLoadingPanel(ResourceService.GetString("Update_Downloading_Message"))
+            };
+            var showing = AvaloniaDialogService.Instance.ShowCustomAsync(progress);
+            try { await child.WaitForExitAsync(); }
+            finally { progress.Hide(); }
+            await showing;
+            if (child.ExitCode != 0) throw new InvalidOperationException($"Updater exited with code {child.ExitCode}.");
+            mainWindow?.Close();
+        }
+        catch (Exception error)
+        {
+            LogService.Warn($"Could not start update {tag}: {error.GetType().Name}.");
+            await AvaloniaDialogService.Instance.ShowInfoAsync(ResourceService.GetString("Update_DownloadFailed_Title"),
+                ResourceService.GetString("Update_NoAssetAvailable"));
         }
     }
 

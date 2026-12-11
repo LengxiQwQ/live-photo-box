@@ -1,8 +1,11 @@
 <Project>
   <PropertyGroup>
     <!-- Single version source shared across Core, CLI, Avalonia GUI, and packaging -->
-    <LivePhotoBoxVersion>2.2.2.0</LivePhotoBoxVersion>
+    <LivePhotoBoxVersion>3.0.0.0</LivePhotoBoxVersion>
     <Version>$(LivePhotoBoxVersion)</Version>
     <FileVersion>$(LivePhotoBoxVersion)</FileVersion>
   </PropertyGroup>
+  <ItemGroup Condition="'$(LivePhotoBoxBetaTag)' != ''">
+    <AssemblyMetadata Include="BetaTag" Value="$(LivePhotoBoxBetaTag)" />
+  </ItemGroup>
 </Project>

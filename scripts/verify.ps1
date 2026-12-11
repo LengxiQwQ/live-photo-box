@@ -116,6 +116,11 @@ try {
     if (-not (Test-Path -LiteralPath $vswhere)) { throw 'Visual Studio Installer (vswhere.exe) is required.' }
     $visualStudioPath = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1).Trim()
     $desktopMsbuild = Join-Path $visualStudioPath 'MSBuild\Current\Bin\MSBuild.exe'
+    if ($Scope -in @('Full', 'Release')) {
+        Invoke-VerificationStep -Name "Build matching Native test harness ($Configuration x64)" -Action {
+            & pwsh -NoProfile -File (Join-Path $projectRoot 'scripts\native\build-native.ps1') -Configuration $Configuration -Architecture x64 -TestHarness
+        }
+    }
     Invoke-VerificationStep -Name "Build public solution with Visual Studio MSBuild ($Configuration x64)" -Action {
         & $desktopMsbuild $solutionPath /nologo /m /restore /t:Build "/p:Configuration=$Configuration" /p:Platform=x64 /v:minimal
     }

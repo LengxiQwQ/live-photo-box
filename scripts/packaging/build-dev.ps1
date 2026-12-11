@@ -21,7 +21,7 @@ catch {
 
 [xml]$propsXml = Get-Content 'Directory.Build.props' -Raw -Encoding UTF8
 $version = ($propsXml.Project.PropertyGroup.LivePhotoBoxVersion | Where-Object { $_ } | Select-Object -First 1)
-if ([string]::IsNullOrWhiteSpace($version)) { $version = '2.2.2.0' }
+if ([string]::IsNullOrWhiteSpace($version)) { $version = '3.0.0.0' }
 
 Write-Host '============================================' -ForegroundColor Cyan
 Write-Host "  Live Photo Box Dev Build v$version" -ForegroundColor Cyan

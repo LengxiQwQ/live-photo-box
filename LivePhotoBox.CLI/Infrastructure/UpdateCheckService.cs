@@ -10,6 +10,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using LivePhotoBox.Services;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Text.Json;
@@ -20,9 +22,7 @@ namespace LivePhotoBox.Cli.Infrastructure
     internal static class UpdateCheckService
     {
         // 默认 GitHub API；可用环境变量 LPB_GITHUB_RELEASES_API_URL 覆盖（本地假服务验证重试/下载用）
-        private static readonly string ReleasesApiUrl =
-            Environment.GetEnvironmentVariable("LPB_GITHUB_RELEASES_API_URL")
-            ?? "https://api.github.com/repos/lengxiqwq/live-photo-box/releases/latest";
+        private const string ReleasesApiUrl = "https://api.github.com/repos/lengxiqwq/live-photo-box/releases";
         public const string ReleasesPageUrl =
             "https://github.com/lengxiqwq/live-photo-box/releases";
 
@@ -160,14 +160,16 @@ namespace LivePhotoBox.Cli.Infrastructure
         /// 获取 GitHub 最新 Release（含资产列表）。网络失败返回 null，原因见 <see cref="LastFetchError"/>。
         /// </summary>
         public static async Task<LatestRelease?> FetchLatestReleaseAsync(
-            int maxAttempts = 3, Action<int, int>? onRetry = null)
+            int maxAttempts = 3, Action<int, int>? onRetry = null, bool includeBeta = true, string? requestedTag = null)
         {
+            string requestUrl = Environment.GetEnvironmentVariable("LPB_GITHUB_RELEASES_API_URL")
+                ?? ReleasesApiUrl + (includeBeta ? "?per_page=100" : "/latest");
             string json;
             for (var attempt = 1; ; attempt++)
             {
                 try
                 {
-                    json = await _http.GetStringAsync(ReleasesApiUrl);
+                    json = await _http.GetStringAsync(requestUrl);
                     break;
                 }
                 catch (HttpRequestException ex)
@@ -189,9 +191,23 @@ namespace LivePhotoBox.Cli.Infrastructure
             try
             {
                 using var doc = JsonDocument.Parse(json);
-                var root = doc.RootElement;
-
-                var latestTag = root.GetProperty("tag_name").GetString() ?? "";
+                JsonElement[] releases = doc.RootElement.ValueKind == JsonValueKind.Array
+                    ? doc.RootElement.EnumerateArray().ToArray() : [doc.RootElement];
+                string Tag(JsonElement release) => release.TryGetProperty("tag_name", out var value) ? value.GetString() ?? "" : "";
+                bool Flag(JsonElement release, string field) => release.TryGetProperty(field, out var value)
+                    && value.ValueKind == JsonValueKind.True;
+                var selection = ReleaseChannel.SelectLatest(releases.Where(release => release.ValueKind == JsonValueKind.Object)
+                    .Select(release => new { Release = release, Tag = Tag(release) })
+                    .Where(entry => requestedTag == null || entry.Tag == requestedTag),
+                    entry => entry.Tag, entry => Flag(entry.Release, "prerelease"),
+                    entry => Flag(entry.Release, "draft"), includeBeta);
+                if (selection == null)
+                {
+                    _lastFetchError = "no compatible published release";
+                    return null;
+                }
+                var root = selection.Release;
+                var latestTag = selection.Tag;
                 var latestVersion = latestTag.StartsWith("v", StringComparison.OrdinalIgnoreCase)
                     ? latestTag[1..]
                     : latestTag;
@@ -242,11 +258,9 @@ namespace LivePhotoBox.Cli.Infrastructure
         /// <param name="comparison">&lt;0 有新版本；0 相同；&gt;0 当前更新。</param>
         public static bool TryCompare(string current, string latest, out int comparison)
         {
-            comparison = 0;
-            if (!TryParseVersion(current, out var cur) || !TryParseVersion(latest, out var latestVer))
-                return false;
-            comparison = CompareVersions(cur, latestVer);
-            return true;
+            if (Version.TryParse(current, out var numeric) && numeric.Revision >= 0)
+                current = numeric.ToString(3);
+            return ReleaseChannel.TryCompare(current, latest, out comparison);
         }
 
         // 系统本地化的异常文本（如中文系统的“目标计算机积极拒绝”）不直接透出，
@@ -279,25 +293,5 @@ namespace LivePhotoBox.Cli.Infrastructure
             return ex.Message;
         }
 
-        private static bool TryParseVersion(string s, out (int Major, int Minor, int Build) v)
-        {
-            v = default;
-            var parts = s.Split('.');
-            if (parts.Length < 3) return false;
-            if (!int.TryParse(parts[0], out int ma)) return false;
-            if (!int.TryParse(parts[1], out int mi)) return false;
-            if (!int.TryParse(parts[2], out int bu)) return false;
-            v = (ma, mi, bu);
-            return true;
-        }
-
-        private static int CompareVersions(
-            (int Major, int Minor, int Build) a,
-            (int Major, int Minor, int Build) b)
-        {
-            if (a.Major != b.Major) return a.Major.CompareTo(b.Major);
-            if (a.Minor != b.Minor) return a.Minor.CompareTo(b.Minor);
-            return a.Build.CompareTo(b.Build);
-        }
     }
 }

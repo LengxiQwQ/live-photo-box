@@ -28,6 +28,7 @@ namespace LivePhotoBox.Cli.Infrastructure
         // 2.1.4.0 → 2.1.4；Revision 非零时保留完整四位
         public static string GetDisplayVersion()
         {
+            if (LivePhotoBox.Services.ReleaseChannel.BetaTag is { } tag) return tag[1..];
             var ver = Assembly.GetEntryAssembly()?.GetName().Version;
             if (ver is null || ver.Major == 0 && ver.Minor == 0 && ver.Build == 0)
                 return "dev";
