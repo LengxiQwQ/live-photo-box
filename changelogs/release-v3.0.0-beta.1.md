@@ -1,6 +1,4 @@
-🌐 [**English Version / 英文版**](https://github.com/LengxiQwQ/live-photo-box/blob/v3.0.0-beta.1/changelogs/release-v3.0.0-beta.1.en.md)
-
-## 🚀 Live Photo Box 3.0 — 全面重构，重新出发
+## 🚀 Live Photo Box 3.0.0 Beta 1 · 公开测试版
 
 距离上次正式发布已经过去近四个月。这一次，我们不只是增加功能，而是**从底层到界面重新打造了 Live Photo Box**。
 
@@ -43,6 +41,10 @@
 - **🔄 跨品牌兼容性增强** — 完善 Apple、Google、小米、OPPO、vivo、Samsung、Huawei / HONOR 等协议的转换，以及 HDR 和元数据处理。
 
   > Improved conversion for Apple, Google, Xiaomi, OPPO, vivo, Samsung, and Huawei / HONOR formats, including HDR and metadata handling.
+
+- **📦 安装包体积缩小近 40%** — 改用自研 C++ 媒体引擎处理实况照片，安装包无需再附带独立媒体工具。
+
+  > **📦 Nearly 40% smaller installer** — Our in-house C++ media engine now handles Live Photo processing, so the installer no longer needs to bundle standalone media tools.
 
 - **📋 批量处理体验优化** — 重新整理合成、拆分与修复页面，改进队列、扫描、预览及任务反馈。
 
