@@ -8,9 +8,9 @@
 
 ## ✨ 新增功能 / New Features
 
-- **🎞️ 全新实况照片编辑器** — 新增多轨时间轴，支持逐帧编辑、裁剪拼接、音频调整、封面修改及更多导出方式。
+- **🎞️ 全新实况照片编辑器** — 时间轴只有一条视频轨和一条音频轨，支持逐帧定位、简单裁剪、调整音频和更换封面，也能把连续照片制作成实况照片。
 
-  > A new multi-track timeline supports frame-level editing, trimming, clip composition, audio adjustments, cover changes, and more export options.
+  > The timeline has one video track and one audio track. It supports frame-by-frame navigation, basic trimming, audio and cover-frame adjustments, and making Live Photos from a sequence of still images.
 
 - **📊 个人统计与使用洞察** — 首页可离线查看近期任务、导出数量和使用趋势；新增使用统计与错误诊断，帮助持续改进软件。
 
@@ -58,7 +58,7 @@
 
 > 🧪 **预览版提示：** 这是 3.0 重构后的首个 Beta，部分设备与协议可能仍存在兼容性问题。欢迎通过 [GitHub Issues](https://github.com/LengxiQwQ/live-photo-box/issues) 反馈，处理重要照片前建议保留备份。
 >
-> 📊 使用统计默认开启，可通过 `lpb insights disable usage` 关闭；照片、视频及文件路径不会上传。[查看统计与隐私说明](https://github.com/LengxiQwQ/live-photo-box/blob/v3.0.0-beta.1/docs/Insights-Privacy.md)。
+> 📊 使用统计默认开启，可通过 `lpb insights disable usage` 关闭；照片、视频及文件路径不会上传。
 
 ---
 
