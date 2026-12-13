@@ -57,8 +57,6 @@
   > Improved processing of some HEIC, MOV, and vendor-specific files, alongside editor, video preview, and batch task reliability.
 
 > 🧪 **预览版提示：** 这是 3.0 重构后的首个 Beta，部分设备与协议可能仍存在兼容性问题。欢迎通过 [GitHub Issues](https://github.com/LengxiQwQ/live-photo-box/issues) 反馈，处理重要照片前建议保留备份。
->
-> 📊 使用统计默认开启，可通过 `lpb insights disable usage` 关闭。
 
 ---
 
