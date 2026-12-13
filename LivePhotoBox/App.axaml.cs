@@ -74,31 +74,12 @@ public partial class App : Application
                 LogService.Warn($"Startup publication recovery unavailable: {error.Message}", source: LogSource.System);
             }
 
-            bool verifyInsightsExit = Array.IndexOf(Program.StartupArgs, "--verify-insights-exit") >= 0;
-            var mainWindow = new MainWindow(isOffscreenAuditMode: verifyInsightsExit);
-            if (verifyInsightsExit) mainWindow.EnableOffscreenAuditMode();
+            var mainWindow = new MainWindow();
             desktop.MainWindow = mainWindow;
             mainWindow.Opened += (_, _) =>
             {
-                if (verifyInsightsExit)
-                {
-                    global::Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                    {
-                        var auxiliary = new global::Avalonia.Controls.Window
-                        {
-                            Position = new PixelPoint(-30000, -30000), ShowInTaskbar = false
-                        };
-                        auxiliary.Show(mainWindow);
-                        auxiliary.Closed += (_, _) => Console.WriteLine("INSIGHTS_TEST_AUXILIARY_CLOSED");
-                        mainWindow.Closed += (_, _) => Console.WriteLine("INSIGHTS_TEST_MAIN_CLOSED");
-                        ApplicationShutdown.BeginShutdown(mainWindow, true, false, () => { }, () => { });
-                    });
-                }
-                else
-                {
-                    _ = Task.Run(InsightsUpload.QueueActivity);
-                    _ = UpdateDialogService.CheckAtStartupAsync();
-                }
+                InsightsUpload.QueueStartupHeartbeat();
+                _ = UpdateDialogService.CheckAtStartupAsync();
             };
 
             if (Program.SingleInstance != null)

@@ -1773,6 +1773,8 @@
   "SettingsPage_Restore_Confirm_Title": "Restore Default Settings",
   "SettingsPage_SampleContent_CardDesc.Text": "Download or clear sample photos used to try Merge, Split, and Repair",
   "SettingsPage_SampleContent_CardHeader.Text": "Local sample photos",
+  "SettingsPage_Insights_Header.Text": "Help improve Live Photo Box",
+  "SettingsPage_Insights_Desc.Text": "Send anonymous usage statistics and error diagnostics to help fix issues; turning this off stops detailed activity and error reporting.",
   "SettingsPage_SampleContent_ClearButtonText.Text": "Clear local samples",
   "SettingsPage_SampleContent_Clear_Confirm_Message": "All locally cached sample photos will be deleted. You can re-download them anytime. Continue?",
   "SettingsPage_SampleContent_Clear_Confirm_Title": "Clear local samples",

@@ -52,6 +52,10 @@ internal sealed record ProductOperationDiagnostic
     public SourceInspectionFailureCategory? InspectionCategory { get; init; }
     public CleanerFailureStage? CleanerStage { get; init; }
     public CleanerFailureCategory? CleanerCategory { get; init; }
+    [JsonIgnore] internal string? ExceptionType { get; init; }
+    [JsonIgnore] internal string? HResultHex { get; init; }
+    [JsonIgnore] internal string? NativeErrorCode { get; init; }
+    [JsonIgnore] internal string? StackSummary { get; init; }
 }
 
 /// <summary>Executed converter diagnostics; never Native authority or target correctness.</summary>
@@ -140,9 +144,14 @@ internal static class ProductOutcomeCompletion
             ? execution?.Image?.Truth : stage == ProductOperationStage.VideoConversion ? execution?.Videos.LastOrDefault()?.Truth : null;
         var inspection = exception as SourceInspectionException;
         var cleaner = exception as CleanerException;
+        var resolvedStage = inspection is not null ? ProductOperationStage.Inspection : cleaner is not null ? ProductOperationStage.Cleaning : stage;
+        var resolvedSubStage = truth?.FailureStage.ToString()
+            ?? inspection?.Stage.ToString()
+            ?? cleaner?.Stage.ToString();
+        var fault = LocalInsights.Describe(exception, resolvedStage.ToString(), resolvedSubStage);
         return new()
         {
-            Stage = inspection is not null ? ProductOperationStage.Inspection : cleaner is not null ? ProductOperationStage.Cleaning : stage,
+            Stage = resolvedStage,
             Category = exception is OperationCanceledException ? ProductFailureCategory.Cancelled :
                 exception is RebuiltPipelineNotReadyException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException ||
                 truth?.FailureCategory == ConversionFailureCategory.BackendUnavailable ? ProductFailureCategory.Environment :
@@ -154,11 +163,15 @@ internal static class ProductOutcomeCompletion
                     ? ProductFailureCategory.Inspection : exception is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception ? ProductFailureCategory.Io :
                 truth is not null ? ProductFailureCategory.Conversion : ProductFailureCategory.Internal,
             Message = exception.Message,
-            InsightsFault = LocalInsights.Describe(exception, stage.ToString()),
+            InsightsFault = fault,
             ConversionStage = truth?.FailureStage,
             ConversionCategory = truth?.FailureCategory,
             InspectionStage = inspection?.Stage, InspectionCategory = inspection?.Category,
-            CleanerStage = cleaner?.Stage, CleanerCategory = cleaner?.Category
+            CleanerStage = cleaner?.Stage, CleanerCategory = cleaner?.Category,
+            ExceptionType = fault.ExceptionType,
+            HResultHex = fault.HResult,
+            NativeErrorCode = fault.NativeCode,
+            StackSummary = fault.StackSummary
         };
     }
 

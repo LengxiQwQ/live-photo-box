@@ -1158,6 +1158,8 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
             if (!request.IsCurrent) return;
 
             LogService.Merge($"Merge scan done: pairs={Tasks.Count}, diagnostics={ScanDiagnostics.Count}, totalMs={scanTiming.ElapsedMilliseconds}");
+            if (Tasks.Count == 0 && ScanDiagnostics.Count > 0)
+                LocalInsights.RecordScanOnlyBlocked("Merge", ScanDiagnostics.Select(d => d.DiagnosticCode), scanTiming.ElapsedMilliseconds);
 
             await ApplyScanResultAsync(() =>
             {
@@ -1311,6 +1313,8 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
     {
         OutputProfile outputProfile;
         using var insights = LocalInsights.Begin("Merge", selection: _insightsTargetSelected ? "Explicit" : "Default");
+        if (ScanDiagnostics.Count > 0)
+            LocalInsights.RecordScanIssueCodes(ScanDiagnostics.Select(d => d.DiagnosticCode));
         try
         {
             outputProfile = ProductSelectionAdapter.Merge(SelectedModeIndex, OutputFormatIndex);

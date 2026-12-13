@@ -2015,11 +2015,15 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             return null;
 
         using var insights = LocalInsights.Begin("EditSave");
+        var saveStopwatch = System.Diagnostics.Stopwatch.StartNew();
         string? camera = null;
-        if (!CurrentDraft.StripCameraModel && InsightsUpload.ReadPreferences() is { Camera: true, Usage: true })
+        if (!CurrentDraft.StripCameraModel && InsightsUpload.IsDetailedEnabled)
         {
-            doc.Metadata.Photo?.Fields.TryGetValue(PhotoField.CameraModel, out camera);
-            camera = LocalInsights.CameraCode(camera);
+            string? make = null;
+            string? model = null;
+            doc.Metadata.Photo?.Fields.TryGetValue(PhotoField.CameraMake, out make);
+            doc.Metadata.Photo?.Fields.TryGetValue(PhotoField.CameraModel, out model);
+            camera = LocalInsights.NormalizeCameraModel(make, model);
         }
         string? outputDir = Path.GetDirectoryName(outputPath);
         BeginExportProgress(ResourceService.GetString("EditPage_SaveCopyInProgress"));
@@ -2034,9 +2038,11 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
                 KeepVideoStabilizationEdges = AppSettingsService.GetValue("KeepVideoStabilizationEdges", false)
             }, ct).ConfigureAwait(false);
 
+            saveStopwatch.Stop();
             LocalInsights.RecordItem(new("EditSave", result.AppliedProfile.TargetProtocol.ToString(),
                 result.AppliedProfile.Format.ToString(), 1, 0, 0, Source: doc.SourceProtocol.ToString(), Camera: camera,
-                ActualFormat: LocalInsights.ActualFormat(new[] { result.OutputImagePath, result.OutputVideoPath }.OfType<string>())));
+                ActualFormat: LocalInsights.ActualFormat(new[] { result.OutputImagePath, result.OutputVideoPath }.OfType<string>()),
+                DurationMs: saveStopwatch.ElapsedMilliseconds));
             NotifyShellFileCreated(result.OutputImagePath);
             if (!string.IsNullOrEmpty(result.OutputVideoPath))
                 NotifyShellFileCreated(result.OutputVideoPath);
@@ -2049,9 +2055,30 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         }
         catch (Exception ex)
         {
+            saveStopwatch.Stop();
             bool cancelled = ex is OperationCanceledException;
-            LocalInsights.RecordItem(new("EditSave", null, null, 0, cancelled ? 0 : 1, cancelled ? 1 : 0,
-                cancelled ? null : LocalInsights.Describe(ex, "EditSave"), doc.SourceProtocol.ToString()));
+            string? targetProto = CurrentDraft.TargetProtocol?.ToString();
+            string? targetFmt = CurrentDraft.TargetMediaFormat?.ToString();
+            try
+            {
+                var planned = EditSavePipeline.ResolveOutputProfile(
+                    doc.SourceProtocol, doc.ImageContainer, doc.VideoContainer,
+                    CurrentDraft.TargetProtocol, CurrentDraft.TargetMediaFormat);
+                targetProto = planned.TargetProtocol.ToString();
+                targetFmt = planned.Format.ToString();
+            }
+            catch { /* fall back to draft selection */ }
+            Dictionary<string, object>? mediaProfile = cancelled ? null : new(StringComparer.Ordinal)
+            {
+                ["imageContainer"] = doc.ImageContainer.ToString(),
+                ["videoContainer"] = doc.VideoContainer.ToString(),
+                ["isLivePhoto"] = doc.IsLivePhoto,
+                ["hasReplacedCover"] = !string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath),
+                ["hasReplacedVideo"] = !string.IsNullOrWhiteSpace(CurrentDraft.ReplacedVideoPath)
+            };
+            LocalInsights.RecordItem(new("EditSave", targetProto, targetFmt, 0, cancelled ? 0 : 1, cancelled ? 1 : 0,
+                cancelled ? null : LocalInsights.Describe(ex, "EditSave"), doc.SourceProtocol.ToString(),
+                Camera: camera, DurationMs: saveStopwatch.ElapsedMilliseconds, MediaProfile: mediaProfile));
             LogService.FileOp($"SaveCopy failed: {ex.Message}", LogLevel.Error, ex);
             RunOnUi(() => FailExportProgress(ResourceService.GetString("EditPage_SaveCopyFailed"), ex.Message, outputDir));
             return null;

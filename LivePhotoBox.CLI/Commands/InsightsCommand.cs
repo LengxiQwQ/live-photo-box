@@ -9,20 +9,20 @@ internal static class InsightsCommand
 {
     internal static Command Create()
     {
-        var command = new Command("insights", "View local statistics and manage optional reporting.");
-        var status = new Command("status", "Show local task totals and reporting settings.");
+        var command = new Command("insights", "View local statistics and manage optional detailed reporting.");
+        var status = new Command("status", "Show local task totals and reporting status.");
         status.SetAction(_ =>
         {
             var settings = InsightsUpload.ReadPreferences();
             var days = LocalInsights.GetSummary(30).Days;
             Console.WriteLine($"Last 30 days on this computer: {days.Sum(day => day.Tasks)} tasks, " +
                 $"{days.Sum(day => day.Exported)} live photos, {days.Sum(day => day.Failed)} failed items.");
-            Console.WriteLine($"Usage: {State(settings.Usage)}; diagnostics: {State(settings.Diagnostics)}; " +
-                $"region: {State(settings.Region)}; camera: {State(settings.Camera)}.");
+            Console.WriteLine($"Detailed usage & error reporting: {State(settings.DetailedEnabled)}.");
         });
         var sync = new Command("sync", "Try to send queued reports now.");
         sync.SetAction(async (_, token) =>
         {
+            InsightsUpload.ConfigureContext("Cli", "Cli");
             if (await InsightsUpload.SyncAsync(token)) return 0;
             Console.WriteLine("Some reports are still pending.");
             return 1;
@@ -36,29 +36,17 @@ internal static class InsightsCommand
 
     private static Command CreateToggle(string name, bool enabled)
     {
-        var category = new Argument<string>("category");
-        category.AcceptOnlyFromAmong("usage", "diagnostics", "region", "camera");
-        var command = new Command(name, $"Turn {State(enabled)} reporting for a category.") { category };
-        command.SetAction(result =>
+        var category = new Argument<string?>("category")
         {
-            string selected = result.GetValue(category)!;
-            InsightsUpload.ChangePreferences(options => selected switch
-            {
-                "usage" => options with { Usage = enabled },
-                "diagnostics" => options with { Diagnostics = enabled },
-                "region" => options with { Region = enabled },
-                "camera" => options with { Camera = enabled },
-                _ => options
-            });
-            var saved = InsightsUpload.ReadPreferences();
-            bool actual = selected switch
-            {
-                "usage" => saved.Usage,
-                "diagnostics" => saved.Diagnostics,
-                "region" => saved.Region,
-                _ => saved.Camera
-            };
-            Console.WriteLine($"{selected}: {State(actual)}.");
+            Description = "Optional legacy category name (all map to detailed usage & error reporting).",
+            Arity = ArgumentArity.ZeroOrOne
+        };
+        var command = new Command(name, $"Turn {State(enabled)} detailed usage and error reporting.") { category };
+        command.SetAction(_ =>
+        {
+            InsightsUpload.SetDetailedEnabled(enabled);
+            bool actual = InsightsUpload.IsDetailedEnabled;
+            Console.WriteLine($"Detailed usage & error reporting: {State(actual)}.");
             return actual == enabled ? 0 : 1;
         });
         return command;

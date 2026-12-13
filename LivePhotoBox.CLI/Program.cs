@@ -23,7 +23,8 @@ namespace LivePhotoBox.Cli
         {
             if (args.Length == 1 && args[0] == "--internal-insights-flush")
             {
-                await InsightsUpload.FlushCliAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+                InsightsUpload.ConfigureContext("Cli", "Cli");
+                await InsightsUpload.FlushCliAsync(TimeSpan.FromSeconds(8)).ConfigureAwait(false);
                 return 0;
             }
             using var cancellation = new CancellationTokenSource();
@@ -124,7 +125,7 @@ namespace LivePhotoBox.Cli
                             bool help = args.Contains("--help", StringComparer.Ordinal) || args.Contains("-h", StringComparer.Ordinal);
                             bool export = command is "merge" or "split" or "repair" or "convert" or "cover";
                             export &= !help;
-                            if (export && !dryRun) InsightsUpload.Start();
+                            InsightsUpload.EnsureInitialized("Cli", "Cli");
                             int invocationExitCode;
                             using (LocalInsights.Begin(command, export && !dryRun,
                                 variants ? "BatchVariants" : selected || command == "convert" ? "Explicit" :

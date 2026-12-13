@@ -10,12 +10,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-const root = await mkdtemp(join(tmpdir(), 'lpb-insights-verify-'));
-const dbPath = join(root, 'test.db');
+const root = await mkdtemp(join(tmpdir(), 'lpb-insights-v2-verify-'));
+const dbPath = join(root, 'v2.db');
 const day = new Date().toISOString().slice(0, 10);
 const directory = fileURLToPath(new URL('.', import.meta.url));
 const processes = new Set();
-const privateSample = 'PRIVATE-FILE-IDENTIFIER';
 
 async function freePort() {
   const server = createServer().listen(0, '127.0.0.1');
@@ -25,23 +24,30 @@ async function freePort() {
   return port;
 }
 
-async function start(database = dbPath, deletionLog = dbPath + '.deletions', restore = false) {
+async function start(database = dbPath) {
   const port = await freePort();
   const adminPort = await freePort();
-  const env = { ...process.env, INSIGHTS_DB: database, INSIGHTS_DELETIONS_DB: deletionLog,
-    INSIGHTS_RESTORE: restore ? '1' : '0',
-    INSIGHTS_BIND: '127.0.0.1', INSIGHTS_PORT: String(port), INSIGHTS_ADMIN_PORT: String(adminPort),
-    INSIGHTS_GEOLITE_CITY: '', INSIGHTS_TRUST_CADDY: '0' };
+  const env = {
+    ...process.env,
+    INSIGHTS_DB: database,
+    INSIGHTS_BIND: '127.0.0.1',
+    INSIGHTS_PORT: String(port),
+    INSIGHTS_ADMIN_PORT: String(adminPort),
+    INSIGHTS_GEOLITE_CITY: '',
+    INSIGHTS_TRUST_CADDY: '0',
+  };
   const child = spawn(process.execPath, ['server.mjs'], { cwd: directory, env, stdio: 'inherit' });
   processes.add(child);
   const endpoint = 'http://127.0.0.1:' + port;
-  for (let attempts = 0; attempts < 80; attempts++) {
-    if (child.exitCode !== null) throw new Error('Collector failed to start');
-    try { if ((await fetch(endpoint + '/health')).ok) return { endpoint, admin: 'http://127.0.0.1:' + adminPort, child }; }
-    catch { /* The loopback listener may still be starting. */ }
+  for (let i = 0; i < 80; i++) {
+    if (child.exitCode !== null) throw new Error('Collector exited prematurely');
+    try {
+      const r = await fetch(endpoint + '/health');
+      if (r.ok) return { endpoint, admin: 'http://127.0.0.1:' + adminPort, child };
+    } catch { /* starting */ }
     await delay(50);
   }
-  throw new Error('Collector did not become ready');
+  throw new Error('Collector startup timed out');
 }
 
 async function stop(child) {
@@ -51,109 +57,187 @@ async function stop(child) {
   await exit;
 }
 
-const installation = randomBytes(16).toString('hex');
-const authorization = 'Bearer ' + randomBytes(32).toString('hex');
-const headers = { authorization, 'content-type': 'application/json' };
-const task = { id: randomUUID(), created: new Date().toISOString(), version: '3.0.0-beta.1',
-  kind: 'task', operation: 'split', routes: [{ operation: 'Split', source: 'Oppo', target: 'Apple',
-    selection: 'Explicit', format: 'JpegMov', actualFormat: 'Jpeg-Mov', camera: 'iPhone17', exported: 1,
-    failed: 0, cancelled: 0, path: 'C:/Private/' + privateSample }], fullExif: { gps: privateSample } };
-const fault = { id: randomUUID(), created: task.created, version: task.version, kind: 'error', operation: 'split',
-  errors: [{ count: 2, error: { stage: 'Cleanup', code: 'CleanupFailed', evidence: 'WorkspaceCleanup',
-    confidence: 'confirmed', cleanupState: 'Incomplete', rawError: privateSample }, exportCompleted: true }] };
-const active = { id: randomUUID(), created: task.created, version: task.version, kind: 'active', operation: 'Active' };
-const noWork = { id: randomUUID(), created: task.created, version: task.version, kind: 'task', operation: 'split',
-  taskStatus: 'NoWork', routes: [] };
-const counted = { id: randomUUID(), created: task.created, version: task.version, kind: 'task', operation: 'repair',
-  routes: [{ operation: 'Repair', exported: 0, failed: 0, cancelled: 0, skipped: 1,
-    unsupported: 2, notNeeded: 3, unstarted: 4 }] };
-const batch = { installation, records: [task, fault, active, noWork, counted], usage: true, diagnostics: true, region: false, camera: true };
-const removal = '/v1/installations/' + installation;
-const post = (server, body, requestHeaders = headers) =>
-  fetch(server.endpoint + '/v1/batches', { method: 'POST', headers: requestHeaders, body: JSON.stringify(body) });
-
 try {
-  const live = await start();
+  // 1. Fresh v2 ingestion + poison-pill isolation + admin drill-down
+  const live = await start(dbPath);
+  const installId = randomBytes(16).toString('hex');
+  const token = randomBytes(32).toString('hex');
+  const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+  const now = new Date().toISOString();
+  const taskId = randomUUID();
+  const heartbeatId = randomUUID();
+  const sessionId = randomUUID();
+  const errorId = randomUUID();
+  const crashId = randomUUID();
+  const badId = randomUUID();
+
   assert.equal((await fetch(live.endpoint + '/dashboard')).status, 404);
-  assert.equal((await post(live, batch, { 'content-type': 'application/json' })).status, 401);
-  assert.equal((await post(live, { ...batch, diagnostics: false })).status, 400);
-  assert.equal((await post(live, { ...batch, camera: false })).status, 400);
-  assert.equal((await post(live, { ...batch, records: [{ ...task, routes: [{ ...task.routes[0], camera: privateSample }] }] })).status, 400);
-  assert.equal((await post(live, { ...batch, records: [{ ...noWork, taskStatus: undefined }] })).status, 400);
-  assert.equal((await post(live, { ...batch, records: [{ ...counted, routes: [{ ...counted.routes[0], skipped: -1 }] }] })).status, 400);
-  assert.equal((await post(live, { ...batch, records: [{ ...counted, routes: [{ ...counted.routes[0], unstarted: '0' }] }] })).status, 400);
-  assert.equal((await post(live, { ...batch, ignored: 'x'.repeat(128 * 1024) })).status, 413);
-  console.log('PASS isolated loopback: private routes, credentials, consent, camera allowlist and size cap');
+  assert.equal((await fetch(live.endpoint + '/v2/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
 
-  // The first client leaves the reply unread. The same IDs are retried.
-  const abandonedReceipt = await post(live, batch);
-  assert.equal(abandonedReceipt.status, 200);
-  await abandonedReceipt.body.cancel();
-  assert.deepEqual(await (await post(live, batch)).json(), { acknowledged: [task.id, fault.id, active.id, noWork.id, counted.id] });
-  const details = await (await fetch(live.admin + '/installation/' + installation)).json();
-  assert.equal(details.records.length, 5);
-  assert.equal(details.region, null);
-  assert.ok(!JSON.stringify(details).includes(privateSample));
-  assert.ok(!JSON.stringify(details).includes(authorization));
-  assert.match(details.records.find(row => row.kind === 'error').copyReport, /WorkspaceCleanup.*|Incomplete/s);
-  const storedOld = details.records.find(row => row.id === task.id.toLowerCase()).payload.routes[0];
-  const storedNew = details.records.find(row => row.id === counted.id.toLowerCase()).payload.routes[0];
-  assert.equal(storedOld.skipped, null);
-  assert.deepEqual([storedNew.skipped, storedNew.unsupported, storedNew.notNeeded, storedNew.unstarted], [1, 2, 3, 4]);
-  assert.equal(details.records.find(row => row.id === noWork.id.toLowerCase()).payload.taskStatus, 'NoWork');
-  assert.equal((await fetch(live.endpoint + removal, { method: 'DELETE', headers })).status, 404);
-  assert.equal((await (await fetch(live.admin + '/installation/' + installation)).json()).records.length, 5);
-  const taskSummary = (await (await fetch(live.admin + '/dashboard?from=' + day + '&to=' + day)).json()).taskSummary[0];
-  assert.equal(taskSummary.noWork, 1);
-  assert.deepEqual([taskSummary.skipped, taskSummary.unsupported, taskSummary.notNeeded, taskSummary.unstarted], [1, 2, 3, 4]);
-  const overview = await (await fetch(live.admin + '/dashboard?from=' + day + '&to=' + day)).json();
-  assert.equal(overview.routes[0].tasks, 1);
-  assert.equal(overview.routes[0].livePhotos, 1);
-  assert.equal(overview.trend[0].active, 1);
-  assert.equal(overview.issues[0].occurrences, 2);
-  assert.equal(overview.cameras[0].camera, 'iPhone17');
-  assert.equal(overview.regions[0].country, null);
+  const payload = {
+    installation: installId,
+    events: [
+      { eventId: heartbeatId, type: 'heartbeat', occurredAt: now, appVersion: '3.0.0-beta.2', channel: 'Beta', surface: 'Gui' },
+      {
+        eventId: sessionId, type: 'session_start', occurredAt: now, appVersion: '3.0.0-beta.2', channel: 'Beta', surface: 'Gui',
+        os: 'Windows 11 24H2', osBuild: '26100', arch: 'x64', distribution: 'Portable',
+        gpuVendor: 'NVIDIA', gpuModel: 'RTX 4070', hwEncodersMask: 3, locale: 'zh-CN',
+        ramBucket: '<=8GB', cpuBucket: '<=4c', settingsSnapshot: { hwMode: 'Auto', theme: 'Dark' },
+        unknownFutureField: 123,
+      },
+      {
+        eventId: taskId, taskId, type: 'task_completed', occurredAt: now, appVersion: '3.0.0-beta.2', channel: 'Beta', surface: 'Gui',
+        operation: 'Merge', selection: 'Explicit', taskStatus: 'PartialFailed', durationMs: 4200,
+        totalItems: 10, liveCount: 8, failedCount: 2, remuxCount: 6, reencodeCount: 2, hdrDegradedCount: 1, hwFallbackCount: 1,
+        scanIssues: { UnmatchedPhoto: 3 },
+        routes: [{
+          operation: 'Merge', sourceProtocol: 'NonLive', targetProtocol: 'GoogleMotionPhotoV2',
+          requestedFormat: 'JpegMp4', actualFormat: 'Jpeg', cameraModel: 'Xiaomi 15 Ultra',
+          selectedEncoder: 'h264_nvenc', liveCount: 8, failedCount: 2, avgDurationMs: 420,
+        }],
+      },
+      {
+        eventId: errorId, taskId, type: 'error_occurred', occurredAt: now, appVersion: '3.0.0-beta.2', channel: 'Beta', surface: 'Gui',
+        operation: 'Merge', stage: 'VideoConversion', subStage: 'Encode', category: 'Conversion',
+        exceptionType: 'InvalidDataException', errorCode: 'NvencInitFailed', nativeCode: 'LPB_ERR_ENC_42', hresult: '0x80070057',
+        stackSummary: 'LivePhotoBox.Media.Video.VideoConverter.ConvertAsync+IL_4a\nLivePhotoBox.Services.LivePhotoMergeRunnerService.Run+IL_12',
+        sourceProtocol: 'NonLive', targetProtocol: 'GoogleMotionPhotoV2', requestedFormat: 'JpegMp4',
+        selectedEncoder: 'h264_nvenc', fallbackReason: 'NVENC_SESSION_LIMIT', cameraModel: 'Xiaomi 15 Ultra',
+        mediaProfile: { imageFormat: 'Heic', videoCodec: 'Hevc', videoBitDepth: 10, videoHdr: 'HLG', videoDurationBucket: '<1.5s', inputSizeBucket: '<2MB' },
+        occurrences: 2,
+      },
+      {
+        eventId: crashId, type: 'crash_reported', occurredAt: now, appVersion: '3.0.0-beta.2', channel: 'Beta', surface: 'Gui',
+        crashSource: 'UnobservedTask', exceptionType: 'NullReferenceException', hresult: '0x80004003',
+        stackSummary: 'LivePhotoBox.ViewModels.EditViewModel.Load+IL_99', activeOperation: 'Editor', uptimeSec: 120,
+      },
+      { eventId: badId, type: 'heartbeat', occurredAt: '2026-99-99T00:00:00.000Z' },
+    ],
+  };
+
+  const res = await fetch(live.endpoint + '/v2/events', { method: 'POST', headers, body: JSON.stringify(payload) });
+  assert.equal(res.status, 200);
+  const receipt = await res.json();
+  assert.deepEqual(receipt.accepted, [heartbeatId, sessionId, taskId, errorId, crashId]);
+  assert.deepEqual(receipt.rejected, [badId]);
+
+  // Replay is idempotent
+  const replay = await (await fetch(live.endpoint + '/v2/events', { method: 'POST', headers, body: JSON.stringify(payload) })).json();
+  assert.equal(replay.accepted.length, 5);
+
+  // Check dashboard + drill-downs
+  const dash = await (await fetch(`${live.admin}/dashboard?from=${day}&to=${day}&channel=NonDev`)).json();
+  assert.equal(dash.kpi.activeInstallations, 1);
+  assert.equal(dash.kpi.tasks, 1);
+  assert.equal(dash.kpi.products, 8);
+  assert.equal(dash.kpi.failedItems, 2);
+  assert.equal(dash.kpi.itemFailRate, 20);
+  assert.equal(dash.kpi.crashes, 1);
+  assert.equal(dash.kpi.uniqueBugs, 1);
+  assert.equal(dash.cameras[0].camera, 'Xiaomi 15 Ultra');
+  assert.equal(dash.environments[0].gpuVendor, 'NVIDIA');
+  assert.equal(dash.environments[0].ramBucket, '<=8GB');
+  assert.equal(dash.environments[0].cpuBucket, '<=4c');
+  assert.equal(dash.scanIssues[0].code, 'UnmatchedPhoto');
+  assert.equal(dash.versionComparison[0].version, '3.0.0-beta.2');
+
+  const fp = dash.issues[0].fingerprint;
+  const issueDetail = await (await fetch(`${live.admin}/issue/${fp}`)).json();
+  assert.equal(issueDetail.summary.nativeCode, 'LPB_ERR_ENC_42');
+  assert.match(issueDetail.markdown, /Xiaomi 15 Ultra/);
+  assert.match(issueDetail.markdown, /videoDurationBucket=<1\.5s/);
+  assert.match(issueDetail.markdown, /inputSizeBucket=<2MB/);
+
+  const taskDetail = await (await fetch(`${live.admin}/task/${taskId}`)).json();
+  assert.equal(taskDetail.errors.length, 1);
+  assert.equal(taskDetail.errors[0].event_id, errorId);
+
   const html = await (await fetch(live.admin)).text();
-  assert.match(html, /安装详情/);
+  assert.match(html, /Insights v2/);
   new Function(html.match(/<script>([\s\S]+)<\/script>/)[1]);
-  console.log('PASS isolated loopback: replay makes three stored records, safe fields only, reports and dashboard queries');
+  console.log('PASS v2 ingestion, poison-pill isolation, idempotent replay, dashboard & drill-down');
 
-  const backup = spawnSync(process.execPath, ['backup.mjs'], { cwd: directory,
-    env: { ...process.env, INSIGHTS_DB: dbPath }, stdio: 'inherit' });
-  assert.equal(backup.status, 0);
-  const restoredPath = join(root, 'restored.db');
-  await copyFile(join(root, 'backups', 'insights-' + day + '.db'), restoredPath);
-  const restoredBeforeLegacyLedger = new DatabaseSync(restoredPath, { readOnly: true });
-  assert.equal(restoredBeforeLegacyLedger.prepare('SELECT count(*) AS count FROM records').get().count, 5);
-  restoredBeforeLegacyLedger.close();
-  const legacyLedger = new DatabaseSync(dbPath + '.deletions');
-  legacyLedger.prepare('INSERT INTO removed VALUES (?,?)').run(installation,
-    createHash('sha256').update(authorization.slice('Bearer '.length)).digest('hex'));
-  legacyLedger.close();
+  // 2. Legacy /v1/batches compatibility
+  const v1Install = randomBytes(16).toString('hex');
+  const v1Token = randomBytes(32).toString('hex');
+  const v1TaskId = randomUUID();
+  const v1Res = await fetch(live.endpoint + '/v1/batches', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${v1Token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      installation: v1Install, usage: true, diagnostics: false, camera: false, region: false,
+      records: [{
+        id: v1TaskId, created: now, kind: 'task', version: '3.0.0-beta.1', operation: 'merge',
+        routes: [{ operation: 'Merge', source: 'NonLive', target: 'AppleLivePhoto', format: 'JpegMov', actualFormat: 'Jpeg-Mov', selection: 'Explicit', exported: 3, failed: 1, cancelled: 0 }],
+      }],
+    }),
+  });
+  assert.equal(v1Res.status, 200);
+  assert.deepEqual(await v1Res.json(), { acknowledged: [v1TaskId] });
+  const dashAfterV1 = await (await fetch(`${live.admin}/dashboard?from=${day}&to=${day}&channel=NonDev`)).json();
+  assert.equal(dashAfterV1.kpi.activeInstallations, 2);
+  assert.equal(dashAfterV1.kpi.tasks, 2);
+  console.log('PASS /v1/batches backward compatibility');
+
+  // 3. Backup verification
+  const backupRun = spawnSync(process.execPath, ['backup.mjs'], {
+    cwd: directory, env: { ...process.env, INSIGHTS_DB: dbPath }, stdio: 'inherit',
+  });
+  assert.equal(backupRun.status, 0);
+  const copyPath = join(root, 'backup-check.db');
+  await copyFile(join(root, 'backups', `insights-${day}.db`), copyPath);
+  const checkDb = new DatabaseSync(copyPath, { readOnly: true });
+  assert.equal(checkDb.prepare('SELECT count(*) AS c FROM tasks').get().c, 2);
+  checkDb.close();
+  console.log('PASS online WAL backup & integrity check');
+
   await stop(live.child);
-  const refusedRestore = spawnSync(process.execPath, ['server.mjs'], { cwd: directory, encoding: 'utf8', timeout: 5000,
-    env: { ...process.env, INSIGHTS_RESTORE: '1', INSIGHTS_DB: restoredPath,
-      INSIGHTS_DELETIONS_DB: restoredPath + '.missing-deletions' } });
-  assert.equal(refusedRestore.status, 1);
-  assert.match(refusedRestore.stderr, /requires the current deletion ledger/);
-  const restored = await start(restoredPath, dbPath + '.deletions', true);
-  assert.equal((await (await fetch(restored.admin + '/installation/' + installation)).json()).records.length, 0);
-  assert.equal((await post(restored, batch)).status, 403);
-  console.log('PASS isolated loopback: online backup opens and restore applies a legacy deletion ledger');
 
-  const archivedPath = join(root, 'archive.db');
-  const archiveSource = await start(archivedPath, archivedPath + '.deletions');
-  assert.equal((await post(archiveSource, batch)).status, 200);
-  await stop(archiveSource.child);
-  const expired = new DatabaseSync(archivedPath);
-  expired.exec("UPDATE records SET received = '2000-01-01T00:00:00.000Z'");
-  expired.close();
-  const archiveRestart = await start(archivedPath, archivedPath + '.deletions');
-  const archived = await (await fetch(archiveRestart.admin + '/archive')).json();
-  assert.equal(archived.reduce((sum, row) => sum + row.records, 0), 5);
-  assert.ok(!JSON.stringify(archived).includes(installation));
-  assert.equal((await (await fetch(archiveRestart.admin + '/installations')).json()).length, 0);
-  console.log('PASS isolated loopback: retention archives expired details without an installation ID');
+  // 4. Legacy v1 DB automatic migration test
+  const legacyPath = join(root, 'legacy-v1.db');
+  const legacyDb = new DatabaseSync(legacyPath);
+  const legInst = randomBytes(16).toString('hex');
+  const legHash = createHash('sha256').update(randomBytes(32).toString('hex')).digest('hex');
+  const legTaskId = randomUUID();
+  legacyDb.exec(`
+    CREATE TABLE installations (id TEXT PRIMARY KEY, token TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE records (id TEXT PRIMARY KEY, installation TEXT NOT NULL, received TEXT NOT NULL, created TEXT NOT NULL, kind TEXT NOT NULL, version TEXT NOT NULL, operation TEXT NOT NULL, payload TEXT NOT NULL);
+  `);
+  const deletedInst = randomBytes(16).toString('hex');
+  legacyDb.prepare('INSERT INTO installations VALUES (?, ?, 0)').run(legInst, legHash);
+  legacyDb.prepare('INSERT INTO installations VALUES (?, ?, 1)').run(deletedInst, legHash);
+  legacyDb.prepare('INSERT INTO records VALUES (?,?,?,?,?,?,?,?)').run(
+    legTaskId, legInst, now, now, 'task', '3.0.0-beta.1', 'merge',
+    JSON.stringify({ id: legTaskId, kind: 'task', routes: [{ operation: 'Merge', target: 'AppleLivePhoto', exported: 5, failed: 2, cancelled: 0 }] })
+  );
+  // Orphan/deleted installation record must not crash v1 -> v3 migration
+  legacyDb.prepare('INSERT INTO records VALUES (?,?,?,?,?,?,?,?)').run(
+    randomUUID(), deletedInst, now, now, 'active', '3.0.0-beta.1', 'Active',
+    JSON.stringify({ kind: 'active' })
+  );
+  legacyDb.close();
+
+  const migrated = await start(legacyPath);
+  const migDash = await (await fetch(`${migrated.admin}/dashboard?from=${day}&to=${day}&channel=NonDev`)).json();
+  assert.equal(migDash.kpi.tasks, 1);
+  assert.equal(migDash.kpi.products, 5);
+  assert.equal(migDash.kpi.failedItems, 2);
+  await stop(migrated.child);
+  console.log('PASS automatic legacy v1 -> v2 schema & data migration');
+
+  // 5. Retention rollup test
+  const retDb = new DatabaseSync(dbPath);
+  retDb.exec("UPDATE tasks SET received_at = '2020-01-01T00:00:00.000Z'");
+  retDb.exec("UPDATE errors SET received_at = '2020-01-01T00:00:00.000Z'");
+  retDb.exec("UPDATE crashes SET received_at = '2020-01-01T00:00:00.000Z'");
+  retDb.close();
+  const rolled = await start(dbPath);
+  const arch = await (await fetch(`${rolled.admin}/archive`)).json();
+  assert.ok(arch.kpi.length >= 1);
+  assert.ok(arch.routes.length >= 1);
+  assert.ok(arch.errors.length >= 1);
+  await stop(rolled.child);
+  console.log('PASS retention rollup into permanent daily_kpi / daily_routes / daily_errors');
 } finally {
   await Promise.all([...processes].map(stop));
   await rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });

@@ -785,6 +785,7 @@ namespace LivePhotoBox.Cli.Commands
             };
             string scanStatus = discovery.Status.ToString().ToLowerInvariant();
             bool hasScanErrors = discovery.Status == ScanOperationStatus.Failed || discovery.IsPartial || scanDiagnostics.Any(d => d.Severity == ScanDiagnosticSeverity.Error);
+            if (scanDiagnostics.Count > 0) LocalInsights.RecordScanIssues(scanDiagnostics);
 
             if (!json)
             {

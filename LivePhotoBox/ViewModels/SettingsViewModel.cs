@@ -419,6 +419,16 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     [ObservableProperty]
+    private bool _isDetailedInsightsEnabled = true;
+
+    partial void OnIsDetailedInsightsEnabledChanged(bool value)
+    {
+        if (_isInitializing) return;
+        InsightsUpload.SetDetailedEnabled(value);
+        LogService.Info($"Detailed insights reporting set to: {value}", LogSource.Settings);
+    }
+
+    [ObservableProperty]
     private bool _isExperimentalMergeDualFileEnabled;
 
     partial void OnIsExperimentalMergeDualFileEnabledChanged(bool value)
@@ -532,6 +542,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             HeicConcurrency = Math.Clamp(AppSettingsService.GetValue("HeicConcurrency", 8), 1, MaxHeicConcurrency);
             ThumbnailCacheService.Instance.SetStaticConcurrency(HeicConcurrency);
             IsExperimentalMergeDualFileEnabled = AppSettingsService.GetValue(AppSettingsService.KeyEnableExperimentalMergeDualFile, false);
+            IsDetailedInsightsEnabled = InsightsUpload.IsDetailedEnabled;
             IsTestToolsVisible = AppSettingsService.GetValue(nameof(IsTestToolsVisible), false) || LogService.LastSessionCrashed;
         }
         finally
@@ -659,6 +670,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         bool tokenCleared = UpdateService.TrySetApiToken(null);
         AppSettingsService.ClearAll();
         ProcessingBackendSettingsService.Reset();
+        InsightsUpload.SetDetailedEnabled(true);
         LoadSettings();
 
         LocalizationService.Instance.ApplyLanguageIndex(LanguageIndex);

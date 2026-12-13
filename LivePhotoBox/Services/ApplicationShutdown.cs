@@ -112,7 +112,7 @@ internal static class ApplicationShutdown
 
             if (desktop?.Windows.Count == 0)
             {
-                var remaining = TimeSpan.FromMilliseconds(Math.Min(3000, 9500 - elapsed.Elapsed.TotalMilliseconds));
+                var remaining = TimeSpan.FromMilliseconds(Math.Min(6500, 9500 - elapsed.Elapsed.TotalMilliseconds));
                 await InsightsUpload.FinishAsync(remaining).ConfigureAwait(false);
             }
             string[]? reopenArgs;

@@ -1773,6 +1773,8 @@
   "SettingsPage_Restore_Confirm_Title": "恢复默认设置",
   "SettingsPage_SampleContent_CardDesc.Text": "下载或清理用于体验合成、拆分与修复功能的示例素材",
   "SettingsPage_SampleContent_CardHeader.Text": "本地示例照片",
+  "SettingsPage_Insights_Header.Text": "改善产品体验（使用与错误诊断）",
+  "SettingsPage_Insights_Desc.Text": "发送匿名任务统计与错误诊断信息以协助排查问题；关闭后不再上传具体操作与报错记录。",
   "SettingsPage_SampleContent_ClearButtonText.Text": "清空本地示例",
   "SettingsPage_SampleContent_Clear_Confirm_Message": "所有本地缓存的示例照片将被删除，你可以随时重新下载。确定继续？",
   "SettingsPage_SampleContent_Clear_Confirm_Title": "清空本地示例",

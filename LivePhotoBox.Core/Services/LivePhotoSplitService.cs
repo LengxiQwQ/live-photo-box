@@ -126,7 +126,13 @@ namespace LivePhotoBox.Services
                     InsightsCamera = await LocalInsights.ReadCameraAsync(sourcePath, token).ConfigureAwait(false)
                 };
             else
-                outcome = outcome with { SourceActionGuard = null };
+                outcome = outcome with
+                {
+                    SourceActionGuard = null,
+                    InsightsCamera = outcome.Status == ProductOperationStatus.Cancelled
+                        ? null
+                        : await LocalInsights.ReadCameraAsync(sourcePath, token).ConfigureAwait(false)
+                };
             var result = attempt.Result;
             if (result is not null && outcome.CommittedOutputs.Count >= 2)
                 result = new LivePhotoSplitResult { ImageOutputPath = outcome.CommittedOutputs[0].Path,
@@ -243,6 +249,7 @@ namespace LivePhotoBox.Services
                     LogService.Split($"拆分失败 ({Path.GetFileName(sourcePath)}): {splitFailure.Message}", LogLevel.Error, splitFailure);
                     var diagnostic = ProductOutcomeCompletion.Failure(splitFailure, stage);
                     var stopped = Unrecorded(baseline with { CompletedUtc = DateTimeOffset.UtcNow,
+                        SourceProtocol = prepared?.SourceProvenance.Protocol,
                         Status = ProductOutcomeCompletion.Status(splitFailure, diagnostic), Diagnostic = diagnostic,
                         CompletionKind = token.IsCancellationRequested ? ProductCompletionKind.Cancelled : ProductCompletionKind.NoOutput });
                     return new SplitAttempt(stopped, null, splitFailure);
@@ -308,6 +315,8 @@ namespace LivePhotoBox.Services
                 {
 
                     Status = ProductOutcomeCompletion.Status(exception, diagnostic), Diagnostic = diagnostic,
+
+                    SourceProtocol = prepared?.SourceProvenance.Protocol,
 
                     PreparationSemantics = prepared?.Semantics, PreparationExecution = execution
 

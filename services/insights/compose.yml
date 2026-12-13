@@ -4,7 +4,7 @@ services:
     init: true
     restart: unless-stopped
     environment:
-      INSIGHTS_TRUST_CADDY: "${INSIGHTS_TRUST_CADDY:-0}"
+      INSIGHTS_TRUST_CADDY: "${INSIGHTS_TRUST_CADDY:-1}"
       INSIGHTS_ADMIN_SOCKET: /data/admin.sock
     volumes:
       - insights-data:/data

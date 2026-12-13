@@ -125,7 +125,7 @@ internal static class CrashHandler
     private static void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
         Exception ex = e.Exception;
-        InsightsUpload.QueueDiagnostic("Crash", LocalInsights.Describe(ex, "Dispatcher"), crash: true);
+        InsightsUpload.QueueCrashAndTryFlush("Dispatcher", ex);
         LogService.Critical($"Unhandled UI Dispatcher Exception: {ex.Message}", ex, LogSource.System);
         LogService.WriteCrashSection("Avalonia.Dispatcher.UnhandledException", ex,
         [
@@ -141,7 +141,7 @@ internal static class CrashHandler
     private static void OnCurrentDomainUnhandledException(object? sender, UnhandledExceptionEventArgs e)
     {
         var ex = e.ExceptionObject as Exception;
-        if (ex != null) InsightsUpload.QueueDiagnostic("Crash", LocalInsights.Describe(ex, "Runtime"), crash: true);
+        if (ex != null) InsightsUpload.QueueCrashAndTryFlush("Runtime", ex);
         LogService.Critical($"AppDomain Unhandled Exception: {ex?.Message ?? e.ExceptionObject?.ToString()}", ex, LogSource.System);
         LogService.WriteCrashSection("AppDomain.CurrentDomain.UnhandledException", ex,
         [
@@ -157,6 +157,7 @@ internal static class CrashHandler
     private static void OnTaskSchedulerUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
     {
         Exception ex = e.Exception;
+        InsightsUpload.QueueCrashAndTryFlush("UnobservedTask", ex);
         LogService.Error($"Unobserved Task Exception: {ex.Message}", ex, LogSource.System);
         LogService.WriteCrashSection("TaskScheduler.UnobservedTaskException", ex,
         [

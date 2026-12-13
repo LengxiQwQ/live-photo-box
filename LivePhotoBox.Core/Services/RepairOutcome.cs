@@ -64,7 +64,7 @@ public static partial class LivePhotoRepairService
         if (result.Actions.Length == 0)
             result = result with { Actions = ActionResults(options, 0, 0, result.Status == "planned",
                 result.Status is "healthy" or "copied" ? "not_needed" : "not_checked", video) };
-        string? camera = result.Image != null
+        string? camera = result.Status != "cancelled" && !video
             ? await LocalInsights.ReadCameraAsync(source, token).ConfigureAwait(false) : null;
         return EnsureRecorded(source, options, result, camera);
     }
@@ -81,6 +81,17 @@ public static partial class LivePhotoRepairService
                 outputs.Any(output => output.Role == "image") && outputs.Any(output => output.Role == "video"));
             var evidence = result.Limitations.Any(limitation => limitation.ReasonCode == "companion_missing") ?
                 "CompanionMissing" : "ResultFailed";
+            var actionCodes = result.Actions
+                .Where(a => a.State is "completed" or "not_completed")
+                .Select(a => $"RepairAction:{a.Action}:{a.State}");
+            LocalInsights.RecordScanIssueCodes(actionCodes);
+            Dictionary<string, object>? repairProfile = result.Status == "failed"
+                ? new Dictionary<string, object>(StringComparer.Ordinal)
+                {
+                    ["limitations"] = string.Join(",", result.Limitations.Select(l => l.ReasonCode).Distinct()),
+                    ["incompleteActions"] = string.Join(",", result.Actions.Where(a => a.State == "not_completed").Select(a => a.Action))
+                }
+                : null;
             LocalInsights.RecordItem(new("Repair", null, null, live ? 1 : 0, failed ? 1 : 0,
                 result.Status == "cancelled" ? 1 : 0,
                 result.Status == "failed" ? result.InsightsFault ?? new("Repair", "RepairFailed", evidence, "unknown") : null,
@@ -90,7 +101,8 @@ public static partial class LivePhotoRepairService
                 Camera: camera, ActualFormat: LocalInsights.ActualFormat(outputs.Select(output => output.Path)),
                 CameraSource: camera != null ? source : null,
                 Skipped: result.Status == "skipped" ? 1 : 0,
-                NotNeeded: result.Status == "healthy" ? 1 : 0));
+                NotNeeded: result.Status == "healthy" ? 1 : 0,
+                MediaProfile: repairProfile));
             if (result.Limitations.Any(limitation => limitation.ReasonCode == "workspace_cleanup"))
                 LocalInsights.RecordItem(new("Repair", null, null, 0, 0, 0,
                     new("Cleanup", "CleanupFailed", "WorkspaceCleanup", "confirmed", CleanupState: "Incomplete"),

@@ -1119,6 +1119,8 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
             if (!request.IsCurrent) return;
 
             LogService.Split($"Split scan done: rows={Tasks.Count}, diagnostics={ScanDiagnostics.Count}, totalMs={scanTiming.ElapsedMilliseconds}");
+            if (Tasks.Count == 0 && ScanDiagnostics.Count > 0)
+                LocalInsights.RecordScanOnlyBlocked("Split", ScanDiagnostics.Select(d => d.DiagnosticCode), scanTiming.ElapsedMilliseconds);
 
             await ApplyScanResultAsync(() =>
             {
@@ -1250,6 +1252,8 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
     {
         SplitMediaFormat outputFormat;
         using var insights = LocalInsights.Begin("Split", selection: _insightsTargetSelected ? "Explicit" : "Default");
+        if (ScanDiagnostics.Count > 0)
+            LocalInsights.RecordScanIssueCodes(ScanDiagnostics.Select(d => d.DiagnosticCode));
         try
         {
             outputFormat = ProductSelectionAdapter.Split(ProtocolIndex, OutputFormatIndex);

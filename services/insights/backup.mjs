@@ -13,8 +13,6 @@ try {
   await backup(db, temporary);
   const copy = new DatabaseSync(temporary);
   try {
-    // The source uses WAL. A snapshot must be self-contained before we move
-    // it into its dated filename.
     copy.exec('PRAGMA journal_mode = DELETE');
     const result = copy.prepare('PRAGMA integrity_check').get();
     if (result.integrity_check !== 'ok') throw new Error('Insights backup failed integrity check');
@@ -23,7 +21,7 @@ try {
   for (const file of await readdir(directory, { withFileTypes: true })) {
     if (!file.isFile() || !/^insights-\d{4}-\d{2}-\d{2}\.db$/.test(file.name)) continue;
     const path = join(directory, file.name);
-    if ((await stat(path)).mtimeMs < Date.now() - 7 * 86_400_000) await rm(path);
+    if ((await stat(path)).mtimeMs < Date.now() - 14 * 86_400_000) await rm(path);
   }
 } finally {
   db.close();

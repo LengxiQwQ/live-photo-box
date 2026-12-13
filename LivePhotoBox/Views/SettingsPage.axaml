@@ -456,6 +456,21 @@
           </ui:FASettingsExpander>
         </StackPanel>
 
+        <!-- Product Improvement & Diagnostics (Single Toggle) -->
+        <StackPanel Spacing="4">
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_Insights_Header.Text}"
+                                 Description="{loc:Loc SettingsPage_Insights_Desc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="DataTrending" FontSize="16" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <ToggleSwitch IsChecked="{Binding IsDetailedInsightsEnabled, Mode=TwoWay}"
+                            OnContent="{loc:Loc Toggle_OnOff.OnContent}"
+                            OffContent="{loc:Loc Toggle_OnOff.OffContent}" />
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+        </StackPanel>
+
         <!-- ══════════════════════════════════════════════════ -->
         <!-- 4. 调试与诊断工具区                                -->
         <!-- ══════════════════════════════════════════════════ -->

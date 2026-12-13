@@ -442,7 +442,14 @@ namespace LivePhotoBox.Services
                     InsightsCamera = await LocalInsights.ReadCameraAsync(imagePath, token).ConfigureAwait(false)
                 };
             else
-                outcome = outcome with { SourceActionGuard = null };
+                outcome = outcome with
+                {
+                    SourceActionGuard = null,
+                    SourceProtocol = outcome.SourceProtocol ?? (selectionIntent == SelectionIntent.UserComposition ? SourceProtocol.NonLive : null),
+                    InsightsCamera = outcome.Status == ProductOperationStatus.Cancelled
+                        ? null
+                        : await LocalInsights.ReadCameraAsync(imagePath, token).ConfigureAwait(false)
+                };
 
             return ProductOutcomeCompletion.Record(outcome with { CompletedUtc = DateTimeOffset.UtcNow });
 
@@ -617,17 +624,13 @@ namespace LivePhotoBox.Services
                     int code = !imageLease.Succeeded ? imageLease.Error : videoLease!.Error;
 
                     return Unrecorded(baseline with
-
                     {
-
                         CompletedUtc = DateTimeOffset.UtcNow, Status = ProductOperationStatus.Failed,
-
                         CompletionKind = ProductCompletionKind.NoOutput,
-
+                        SourceProtocol = selectionIntent == SelectionIntent.UserComposition ? SourceProtocol.NonLive : null,
                         Diagnostic = new() { Stage = ProductOperationStage.Inspection, Category = ProductFailureCategory.Io,
-
+                            InsightsFault = LocalInsights.DescribeWin32(code, "Inspection"),
                             Message = $"无法读取或保护来源文件（系统错误 {code}）；未生成输出。" }
-
                     });
 
                 }
@@ -737,15 +740,11 @@ namespace LivePhotoBox.Services
                     var diagnostic = ProductOutcomeCompletion.Failure(coverFailure, ProductOperationStage.Selection);
 
                     return Unrecorded(baseline with
-
                     {
-
                         CompletedUtc = DateTimeOffset.UtcNow,
-
                         Status = token.IsCancellationRequested ? ProductOperationStatus.Cancelled : ProductOperationStatus.Failed,
-
                         CompletionKind = token.IsCancellationRequested ? ProductCompletionKind.Cancelled : ProductCompletionKind.NoOutput,
-
+                        SourceProtocol = bundle.SourceProvenance.Protocol,
                         PreparationSemantics = bundle.Semantics,
 
                         PreparationManifest = bundle.Manifest,
@@ -803,6 +802,7 @@ namespace LivePhotoBox.Services
                 if (MatchesOriginalSourceInput(requestedOutputPath, imagePath, imageLease, videoPath, videoLease))
                     return Unrecorded(baseline with { CompletedUtc = DateTimeOffset.UtcNow,
                         Status = ProductOperationStatus.Failed, CompletionKind = ProductCompletionKind.NoOutput,
+                        SourceProtocol = bundle.SourceProvenance.Protocol,
                         CommittedOutputs = [],
                         Diagnostic = new() { Stage = ProductOperationStage.Publication, Category = ProductFailureCategory.Io,
                             Message = "Target publication cannot overwrite an original input." } });
@@ -813,6 +813,7 @@ namespace LivePhotoBox.Services
                     if (OutputDirectoryAttempt.Ensure(Path.GetDirectoryName(finalOutputPath)!) is { } directoryFailure)
                         return Unrecorded(baseline with { CompletedUtc = DateTimeOffset.UtcNow,
                             Status = ProductOperationStatus.Failed, CompletionKind = ProductCompletionKind.NoOutput,
+                            SourceProtocol = bundle.SourceProvenance.Protocol,
                             PreparationExecution = prepared?.PreparationExecution,
                             Diagnostic = ProductOutcomeCompletion.Failure(directoryFailure, ProductOperationStage.Publication) });
                 }
@@ -822,6 +823,7 @@ namespace LivePhotoBox.Services
                     if (OutputDirectoryAttempt.Ensure(outputDirectory) is { } directoryFailure)
                         return Unrecorded(baseline with { CompletedUtc = DateTimeOffset.UtcNow,
                             Status = ProductOperationStatus.Failed, CompletionKind = ProductCompletionKind.NoOutput,
+                            SourceProtocol = bundle.SourceProvenance.Protocol,
                             PreparationExecution = prepared?.PreparationExecution,
                             Diagnostic = ProductOutcomeCompletion.Failure(directoryFailure, ProductOperationStage.Publication) });
 
@@ -837,6 +839,7 @@ namespace LivePhotoBox.Services
                 if (MatchesOriginalSourceInput(finalOutputPath, imagePath, imageLease, videoPath, videoLease))
                     return Unrecorded(baseline with { CompletedUtc = DateTimeOffset.UtcNow,
                         Status = ProductOperationStatus.Failed, CompletionKind = ProductCompletionKind.NoOutput,
+                        SourceProtocol = bundle.SourceProvenance.Protocol,
                         CommittedOutputs = [],
                         Diagnostic = new() { Stage = ProductOperationStage.Publication, Category = ProductFailureCategory.Io,
                             Message = "Target publication cannot overwrite an original input." } });
@@ -869,6 +872,7 @@ namespace LivePhotoBox.Services
                         CompletedUtc = DateTimeOffset.UtcNow,
                         Status = token.IsCancellationRequested ? ProductOperationStatus.Cancelled : ProductOperationStatus.Failed,
                         CompletionKind = token.IsCancellationRequested ? ProductCompletionKind.Cancelled : ProductCompletionKind.NoOutput,
+                        SourceProtocol = bundle.SourceProvenance.Protocol,
                         PreparationSemantics = bundle.Semantics,
                         PreparationManifest = bundle.Manifest,
                         PreparationExecution = bundle.PreparationExecution,
@@ -944,6 +948,8 @@ namespace LivePhotoBox.Services
                 {
 
                     Status = ProductOutcomeCompletion.Status(ex, diagnostic),
+
+                    SourceProtocol = prepared?.SourceProvenance.Protocol ?? SourceProtocol.NonLive,
 
                     PreparationSemantics = prepared?.Semantics,
 
