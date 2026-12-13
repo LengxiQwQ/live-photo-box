@@ -5,7 +5,7 @@
     <AssemblyName>livephotobox-boot</AssemblyName>
 
     <!-- CLI aliases: these names all invoke the same tool -->
-    <_CliAliases>livebox;lpb;livephoto</_CliAliases>
+    <_CliAliases>livephotobox;livebox;lpb;livephoto</_CliAliases>
     <LangVersion>13.0</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
@@ -41,6 +41,8 @@
     </PropertyGroup>
     <ItemGroup>
       <_CliAliasItem Include="$(_CliAliases)" />
+      <!-- The apphost loads livephotobox-boot.dll. Avoid colliding with the desktop LivePhotoBox.* files on Windows. -->
+      <_AliasWithSidecars Include="@(_CliAliasItem)" Exclude="livephotobox" />
     </ItemGroup>
     <Message Importance="high" Text="[CLI] Creating aliases in $(_AliasDestDir): @(_CliAliasItem, ', ')" />
     <Copy SourceFiles="$(_AliasDestDir)$(AssemblyName).exe"
@@ -48,15 +50,15 @@
           SkipUnchangedFiles="true" />
     <!-- 单文件发布没有独立的 runtimeconfig.json / deps.json（已内嵌到 exe），加 Exists 防 MSB3030 -->
     <Copy SourceFiles="$(_AliasDestDir)$(AssemblyName).runtimeconfig.json"
-          DestinationFiles="$(_AliasDestDir)%(_CliAliasItem.Identity).runtimeconfig.json"
+          DestinationFiles="$(_AliasDestDir)%(_AliasWithSidecars.Identity).runtimeconfig.json"
           SkipUnchangedFiles="true"
           Condition="Exists('$(_AliasDestDir)$(AssemblyName).runtimeconfig.json')" />
     <Copy SourceFiles="$(_AliasDestDir)$(AssemblyName).deps.json"
-          DestinationFiles="$(_AliasDestDir)%(_CliAliasItem.Identity).deps.json"
+          DestinationFiles="$(_AliasDestDir)%(_AliasWithSidecars.Identity).deps.json"
           SkipUnchangedFiles="true"
           Condition="Exists('$(_AliasDestDir)$(AssemblyName).deps.json')" />
     <Copy SourceFiles="$(_AliasDestDir)$(AssemblyName).pdb"
-          DestinationFiles="$(_AliasDestDir)%(_CliAliasItem.Identity).pdb"
+          DestinationFiles="$(_AliasDestDir)%(_AliasWithSidecars.Identity).pdb"
           SkipUnchangedFiles="true"
           Condition="Exists('$(_AliasDestDir)$(AssemblyName).pdb')" />
   </Target>

@@ -103,7 +103,6 @@
   "AboutPage_PrivacyTitle.Text": "Privacy Policy",
   "AboutPage_Privacy_Local.Text": "Local Processing: All photo processing is performed entirely on your device. No image data is uploaded to any server.",
   "AboutPage_Privacy_NoCollect.Text": "When location lookup is enabled, Geoapify checks the network country or region, and Amap or Geoapify receives the photo coordinates to resolve an address. You can turn this off in Settings.",
-  "AboutPage_Privacy_UsageStats.Text": "Usage reporting is on by default. A random installation ID links reports. Diagnostics, camera model and network region are off initially. Use lpb insights status or lpb insights disable usage to check or turn off usage reporting. Photos, filenames and paths are not sent.",
   "AboutPage_RateButton.Content": "Rate & Review",
   "AboutPage_SendEmail.Text": "Send Email",
   "AboutPage_SourceLabel.Text": "Repository :",

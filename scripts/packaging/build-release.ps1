@@ -228,14 +228,13 @@ if (Test-Path (Join-Path $cliSingleDir 'livephotobox-boot.exe')) {
     Copy-Item 'THIRD-PARTY-NOTICES.md' "$cliDir\THIRD-PARTY-NOTICES.md" -Force
     Copy-Item 'docs\CLI-User-Guide.zh-CN.md' "$cliDir\CLI-User-Guide.zh-CN.md" -Force
     Copy-Item 'docs\CLI-User-Guide.en.md'    "$cliDir\CLI-User-Guide.en.md"    -Force
-    Copy-Item 'docs\Insights-Privacy.md'    "$cliDir\Insights-Privacy.md"    -Force
     Copy-Item 'scripts\packaging\add-to-path.cmd'      "$cliDir\add-to-path.cmd"      -Force
     Copy-Item 'scripts\packaging\remove-from-path.cmd' "$cliDir\remove-from-path.cmd" -Force
     Write-Host '       Docs + licenses + PATH helper scripts copied' -ForegroundColor Green
 
     $cliZipName = "Live-Photo-Box-v$version-x64-cli.zip"
     $cliZipPath = Join-Path $publishRoot $cliZipName
-    Invoke-ReliableZip -SourceDir $cliDir -ZipPath $cliZipPath -RequiredNames @('livephotobox-boot.exe','LivePhotoBox.Native.dll','LivePhotoBox.Video.Libav.dll','FFmpeg-COPYING.GPLv3','x264-copyright.txt','x265-copyright.txt','THIRD-PARTY-NOTICES.md','README.md','README.en.md','LICENSE','CLI-User-Guide.zh-CN.md','CLI-User-Guide.en.md','Insights-Privacy.md','add-to-path.cmd','remove-from-path.cmd') -CI:$CI
+    Invoke-ReliableZip -SourceDir $cliDir -ZipPath $cliZipPath -RequiredNames @('livephotobox-boot.exe','livephotobox.exe','livebox.exe','lpb.exe','livephoto.exe','LivePhotoBox.Native.dll','LivePhotoBox.Video.Libav.dll','FFmpeg-COPYING.GPLv3','x264-copyright.txt','x265-copyright.txt','THIRD-PARTY-NOTICES.md','README.md','README.en.md','LICENSE','CLI-User-Guide.zh-CN.md','CLI-User-Guide.en.md','add-to-path.cmd','remove-from-path.cmd') -CI:$CI
     $cliZipSize = '{0:N1} MB' -f ((Get-Item $cliZipPath).Length / 1MB)
     Write-Host "       $cliZipName  ($cliZipSize)" -ForegroundColor Green
 
@@ -274,7 +273,6 @@ Copy-Item 'LICENSE' "$outDir\LICENSE" -Force
 Copy-Item 'THIRD-PARTY-NOTICES.md' "$outDir\THIRD-PARTY-NOTICES.md" -Force
 Copy-Item 'docs\CLI-User-Guide.zh-CN.md' "$outDir\CLI-User-Guide.zh-CN.md" -Force
 Copy-Item 'docs\CLI-User-Guide.en.md'    "$outDir\CLI-User-Guide.en.md"    -Force
-Copy-Item 'docs\Insights-Privacy.md'    "$outDir\Insights-Privacy.md"    -Force
 Copy-Item 'scripts\packaging\add-to-path.cmd'      "$outDir\add-to-path.cmd"      -Force
 Copy-Item 'scripts\packaging\remove-from-path.cmd' "$outDir\remove-from-path.cmd" -Force
 
@@ -289,7 +287,7 @@ Write-Host '[5/7] Creating portable zip...' -ForegroundColor Yellow
 
 $zipName = "Live-Photo-Box-v$version-x64-portable.zip"
 $zipPath = Join-Path $publishRoot $zipName
-Invoke-ReliableZip -SourceDir $outDir -ZipPath $zipPath -RequiredNames @('Live Photo Box.exe','livephotobox-boot.exe','LivePhotoBox.Native.dll','LivePhotoBox.Video.Libav.dll','FFmpeg-COPYING.GPLv3','x264-copyright.txt','x265-copyright.txt','THIRD-PARTY-NOTICES.md','README.md','README.en.md','LICENSE','CLI-User-Guide.zh-CN.md','CLI-User-Guide.en.md','Insights-Privacy.md','add-to-path.cmd','remove-from-path.cmd') -CI:$CI
+Invoke-ReliableZip -SourceDir $outDir -ZipPath $zipPath -RequiredNames @('Live Photo Box.exe','livephotobox-boot.exe','livephotobox.exe','livebox.exe','lpb.exe','livephoto.exe','LivePhotoBox.Native.dll','LivePhotoBox.Video.Libav.dll','FFmpeg-COPYING.GPLv3','x264-copyright.txt','x265-copyright.txt','THIRD-PARTY-NOTICES.md','README.md','README.en.md','LICENSE','CLI-User-Guide.zh-CN.md','CLI-User-Guide.en.md','add-to-path.cmd','remove-from-path.cmd') -CI:$CI
 $zipSize = '{0:N1} MB' -f ((Get-Item $zipPath).Length / 1MB)
 Write-Host "       $zipName  ($zipSize)" -ForegroundColor Green
 

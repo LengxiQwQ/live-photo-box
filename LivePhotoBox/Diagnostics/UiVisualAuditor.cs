@@ -46,7 +46,7 @@ internal static class UiVisualAuditor
         Program.BuildAvaloniaApp().SetupWithoutStarting();
 
         var report = new StringBuilder();
-        report.AppendLine("# Avalonia UI Visual & Layout Audit Report");
+        report.AppendLine("# Live Photo Box UI Visual & Layout Audit Report");
         report.AppendLine();
         report.AppendLine($"- Timestamp: `{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}`");
         report.AppendLine($"- Output directory: `{outDir}`");

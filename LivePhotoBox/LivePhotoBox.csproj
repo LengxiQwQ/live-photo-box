@@ -21,6 +21,7 @@
     <Authors>LengxiQwQ</Authors>
     <Company>LengxiQwQ</Company>
     <Product>Live Photo Box</Product>
+    <AssemblyTitle>$(Product)</AssemblyTitle>
     <Copyright>Copyright © 2026 LengxiQwQ. Licensed under GPL v3.0</Copyright>
     <NoWarn>$(NoWarn);MVVMTK0045</NoWarn>
   </PropertyGroup>

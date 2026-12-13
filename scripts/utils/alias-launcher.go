@@ -1,11 +1,11 @@
-// Alias launcher for Live Photo Box CLI — resolves symlinks then execs livephotobox.exe.
+// Alias launcher for Live Photo Box CLI — resolves symlinks then execs livephotobox-boot.exe.
 //
 // winget creates symlinks in %LOCALAPPDATA%\Microsoft\WinGet\Links\ for each
 // PortableCommandAlias. The .NET apphost (GetModuleFileNameW) does NOT resolve
-// symlinks, so it looks for livephotobox.dll in Links/ instead of the real
+// symlinks, so it looks for livephotobox-boot.dll in Links/ instead of the real
 // Packages/ directory → "application to execute does not exist".
 //
-// This Go shim resolves the symlink to the real path, locates livephotobox.exe
+// This Go shim resolves the symlink to the real path, locates livephotobox-boot.exe
 // in the same directory, and spawns it with full argument/stdin/stdout/stderr
 // passthrough.
 //
@@ -50,7 +50,7 @@ func main() {
 				os.Exit(status.ExitStatus())
 			}
 		}
-		fmt.Fprintf(os.Stderr, "alias-launcher: cannot exec livephotobox.exe: %v\r\n", err)
+		fmt.Fprintf(os.Stderr, "alias-launcher: cannot exec livephotobox-boot.exe: %v\r\n", err)
 		os.Exit(1)
 	}
 }

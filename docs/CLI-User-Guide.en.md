@@ -36,7 +36,7 @@ Four install options are available on the [Releases page](https://github.com/len
 | Portable | Extract `*-x64-portable.zip` | GUI + CLI | Add manually |
 | CLI-only | Extract `*-x64-cli.zip` | CLI only | Add manually |
 
-All packages include the same `livephotobox.exe` and its four aliases. WinGet and installer copies get PATH set up during install — only the portable and CLI-only zips need manual PATH (see below). WinGet-managed copies are updated and uninstalled via WinGet — not `lpb update` (see Updating below).
+All packages include `livephotobox-boot.exe` and support four commands: `livephotobox`, `livebox`, `lpb`, and `livephoto`. WinGet and installer copies get PATH set up during install — only the portable and CLI-only zips need manual PATH (see below). WinGet-managed copies are updated and uninstalled via WinGet — not `lpb update` (see Updating below).
 
 ---
 

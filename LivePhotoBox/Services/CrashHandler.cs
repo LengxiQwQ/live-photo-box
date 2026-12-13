@@ -132,7 +132,7 @@ internal static class CrashHandler
             ("Handled", e.Handled.ToString(CultureInfo.InvariantCulture)),
             ("Build", AppInfo.DisplayVersionWithRevision)
         ]);
-        TryWriteCrashDumpOnce("Avalonia-UI-UnhandledException");
+        TryWriteCrashDumpOnce("UI-UnhandledException");
         AppSettingsService.Flush();
         LogService.ForceFlush();
         Environment.ExitCode = CrashExitCode;

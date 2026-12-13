@@ -103,7 +103,6 @@
   "AboutPage_PrivacyTitle.Text": "隐私政策",
   "AboutPage_Privacy_Local.Text": "本地处理：所有照片处理均在您的设备本地完成，不会上传任何图像数据至服务器。",
   "AboutPage_Privacy_NoCollect.Text": "开启位置查询后，应用通过 Geoapify 判断网络所在国家或地区，并将照片经纬度发送给高德或 Geoapify 查询地址。可以随时在设置中关闭。",
-  "AboutPage_Privacy_UsageStats.Text": "使用统计默认开启，报告通过随机安装编号关联。错误诊断、机型和网络地区初始关闭。可用 lpb insights status 查看设置，用 lpb insights disable usage 关闭使用统计。照片、文件名和路径不会随报告发送。",
   "AboutPage_RateButton.Content": "评论和评分",
   "AboutPage_SendEmail.Text": "发送邮件",
   "AboutPage_SourceLabel.Text": "仓库地址 :",

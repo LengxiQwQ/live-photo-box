@@ -39,7 +39,7 @@ Live Photo Box 同时提供图形界面与命令行两种形态。命令行入�
 | 便携版 | 解压 `*-x64-portable.zip` | GUI + CLI | 需手动添加 |
 | 纯 CLI | 解压 `*-x64-cli.zip` | 仅 CLI | 需手动添加 |
 
-所有包均包含相同的 `livephotobox.exe` 及四个别名。WinGet 与安装版在安装时自动配置 PATH，无需手动添加；仅便携版与纯 CLI 包需手动添加（见下文）。WinGet 安装的副本由 WinGet 负责更新/卸载，不使用内置更新（见下文「更新」）。
+所有包均包含命令行主程序 `livephotobox-boot.exe`，支持 `livephotobox`、`livebox`、`lpb` 和 `livephoto` 四个命令。WinGet 与安装版在安装时自动配置 PATH，无需手动添加；仅便携版与纯 CLI 包需手动添加（见下文）。WinGet 安装的副本由 WinGet 负责更新/卸载，不使用内置更新（见下文「更新」）。
 
 ---
 
