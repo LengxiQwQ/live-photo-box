@@ -48,7 +48,7 @@ namespace LivePhotoBox.Cli.Infrastructure
                 return CliInstallChannel.InnoSetup;
 
             // GUI 便携包：GUI 主程序与 CLI 同目录
-            if (File.Exists(Path.Combine(dir, "Live Photo Box.exe")))
+            if (IsGuiCoLocated(dir))
                 return CliInstallChannel.PortableBundle;
 
             return CliInstallChannel.PortableCli;
@@ -109,7 +109,8 @@ namespace LivePhotoBox.Cli.Infrastructure
         }
 
         // GUI 主程序是否与 CLI 同目录（用于区分 便携/Scoop 包内含 GUI 与否）
-        private static bool IsGuiCoLocated(string dir) =>
-            File.Exists(Path.Combine(dir, "Live Photo Box.exe"));
+        internal static bool IsGuiCoLocated(string dir) =>
+            File.Exists(Path.Combine(dir, "Live Photo Box.exe")) ||
+            File.Exists(Path.Combine(dir, "LivePhotoBox.Avalonia.exe"));
     }
 }

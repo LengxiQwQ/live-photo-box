@@ -1,0 +1,13 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sty="using:FluentAvalonia.Styling"
+             x:Class="LivePhotoBox.App"
+             RequestedThemeVariant="Default">
+  <Application.Styles>
+    <sty:FluentAvaloniaTheme UseSystemFontOnWindows="False"
+                             PreferSystemTheme="True"
+                             PreferUserAccentColor="True" />
+    <StyleInclude Source="/Styles/DesignTokens.axaml" />
+    <StyleInclude Source="/Styles/CommonControls.axaml" />
+  </Application.Styles>
+</Application>

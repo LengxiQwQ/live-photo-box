@@ -15,7 +15,7 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LivePhotoBox.Core.Tests", "
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LivePhotoBox.CLI.Tests", "tests\LivePhotoBox.CLI.Tests\LivePhotoBox.CLI.Tests.csproj", "{0E5B6FA8-3BD7-46B8-8337-ED57D32D2822}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LivePhotoBox.Avalonia", "LivePhotoBox.Avalonia\LivePhotoBox.Avalonia.csproj", "{AAE96AE4-76E2-416E-BBDA-AC4B8BC49B8C}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LivePhotoBox", "LivePhotoBox\LivePhotoBox.csproj", "{AAE96AE4-76E2-416E-BBDA-AC4B8BC49B8C}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

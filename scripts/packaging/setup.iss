@@ -1,13 +1,13 @@
 ; ============================================
 ; Live Photo Box Inno Setup 安装包脚本
 ; 配合 build-release.ps1 使用
-; 包含 GUI + CLI（livephotobox.exe 及别名）
+; 包含 GUI + CLI（livephotobox-boot.exe 及别名）
 ; ============================================
 
 #define AppName "Live Photo Box"
 #define AppPublisher "LengxiQwQ"
 #define AppURL "https://github.com/LengxiQwQ/live-photo-box"
-#define AppExeName "LivePhotoBox.Avalonia.exe"
+#define AppExeName "Live Photo Box.exe"
 #ifndef SOURCE_DIR
   #define SourceDir "..\..\publish\portable_x64"
 #else
@@ -18,7 +18,7 @@
 #else
   #define OutputDir OUTPUT_DIR
 #endif
-#define IconFile "..\..\LivePhotoBox.Avalonia\Assets\Icons\AppIcon.ico"
+#define IconFile "..\..\LivePhotoBox\Assets\Icons\AppIcon.ico"
 
 ; VERSION 是 Windows 文件版本，VERSION_SHORT 是公开发布版本。
 #ifndef VERSION
@@ -76,6 +76,14 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 ; CLI 添加到 PATH（默认勾选；不用 checkedonce → 升级时沿用上次勾选状态，而不是强制不勾）
 Name: "addpath"; Description: "Add Live Photo Box to system PATH (allows livephotobox / lpb from any terminal)"; GroupDescription: "CLI tools:"
+
+[InstallDelete]
+; Retire only the previous Beta desktop launcher and its own runtime files.
+Type: files; Name: "{app}\LivePhotoBox.Avalonia.exe"
+Type: files; Name: "{app}\LivePhotoBox.Avalonia.dll"
+Type: files; Name: "{app}\LivePhotoBox.Avalonia.deps.json"
+Type: files; Name: "{app}\LivePhotoBox.Avalonia.runtimeconfig.json"
+Type: files; Name: "{app}\LivePhotoBox.Avalonia.pdb"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

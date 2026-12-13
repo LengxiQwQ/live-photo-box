@@ -1606,8 +1606,8 @@ public sealed class SourceInspectorRoutingRegressionTests
     [Fact]
     public void P0PreviewAndExport_HaveOneProtocolAuthority_AndGuardBeforePublication()
     {
-        string resolver = ReadProductionSource("LivePhotoBox.Avalonia", "Media", "LiveMediaSourceResolver.cs");
-        string decoder = ReadProductionSource("LivePhotoBox.Avalonia", "Media", "MediaImageDecoder.cs");
+        string resolver = ReadProductionSource("LivePhotoBox", "Media", "LiveMediaSourceResolver.cs");
+        string decoder = ReadProductionSource("LivePhotoBox", "Media", "MediaImageDecoder.cs");
         string split = ReadProductionSource("LivePhotoBox.Core", "Services", "LivePhotoSplitService.cs");
         foreach (string source in new[] { resolver, decoder, split })
         {
@@ -1624,14 +1624,14 @@ public sealed class SourceInspectorRoutingRegressionTests
         Assert.Contains("CoverChangeService.ExtractEmbeddedVideoForPreviewAsync", resolver, StringComparison.Ordinal);
         Assert.DoesNotContain("catch { videoLen", resolver, StringComparison.Ordinal);
 
-        string preview = ReadProductionSource("LivePhotoBox.Avalonia", "Controls", "LightboxPreview.axaml.cs");
+        string preview = ReadProductionSource("LivePhotoBox", "Controls", "LightboxPreview.axaml.cs");
         Assert.Contains("LiveMediaSourceResolver", preview, StringComparison.Ordinal);
         Assert.Contains("Lightbox_VideoOpenFailed", preview, StringComparison.Ordinal);
         Assert.DoesNotContain("探测失败静默", preview, StringComparison.Ordinal);
         foreach (string pageName in new[] { "RepairPage.axaml.cs", "SplitPage.axaml.cs", "MergePage.axaml.cs" })
-            Assert.Contains("RequestOpenLightbox", ReadProductionSource("LivePhotoBox.Avalonia", "Views", pageName), StringComparison.Ordinal);
+            Assert.Contains("RequestOpenLightbox", ReadProductionSource("LivePhotoBox", "Views", pageName), StringComparison.Ordinal);
 
-        string export = ReadProductionSource("LivePhotoBox.Avalonia", "Services", "AvaloniaEditExportService.cs");
+        string export = ReadProductionSource("LivePhotoBox", "Services", "EditExportService.cs");
         Assert.DoesNotContain("RunExifToolAsync", export, StringComparison.Ordinal);
         Assert.DoesNotContain("CopyExifForExportAsync", export, StringComparison.Ordinal);
         Assert.Contains("SourceFileOverwriteGuard.FindConflictingSourcePath(targetPath, doc, draft, playableVideoPath)",
@@ -1643,8 +1643,8 @@ public sealed class SourceInspectorRoutingRegressionTests
     [Fact]
     public void EditStillRouting_UsesNativeFacts_AndHasNoManagedRangeScanner()
     {
-        string source = ReadProductionSource("LivePhotoBox.Avalonia", "ViewModels", "EditViewModel.cs");
-        string exportSource = ReadProductionSource("LivePhotoBox.Avalonia", "Services", "AvaloniaEditExportService.cs");
+        string source = ReadProductionSource("LivePhotoBox", "ViewModels", "EditViewModel.cs");
+        string exportSource = ReadProductionSource("LivePhotoBox", "Services", "EditExportService.cs");
         string openPipelineSource = ReadProductionSource("LivePhotoBox.Core", "Services", "EditOpenPipeline.cs");
 
         foreach (string s in new[] { source, exportSource, openPipelineSource })
@@ -1745,12 +1745,12 @@ public sealed class SourceInspectorRoutingRegressionTests
         Assert.DoesNotContain("LivePhotoProtocolDetector", resolver, StringComparison.Ordinal);
         Assert.DoesNotContain("catch\n", resolver, StringComparison.Ordinal);
 
-        string split = ReadProductionSource("LivePhotoBox.Avalonia", "ViewModels", "SplitViewModel.cs");
+        string split = ReadProductionSource("LivePhotoBox", "ViewModels", "SplitViewModel.cs");
         Assert.Contains("LivePhotoDiscoveryService.ScanFilesAsync", split, StringComparison.Ordinal);
         Assert.Contains("result.Diagnostics", split, StringComparison.Ordinal);
         Assert.DoesNotContain("new SourceInspector()", split, StringComparison.Ordinal);
 
-        string merge = ReadProductionSource("LivePhotoBox.Avalonia", "ViewModels", "MergeViewModel.cs");
+        string merge = ReadProductionSource("LivePhotoBox", "ViewModels", "MergeViewModel.cs");
         Assert.Contains("LivePhotoMergeScanService.ScanAsync", merge, StringComparison.Ordinal);
         Assert.Contains("result.Diagnostics", merge, StringComparison.Ordinal);
         Assert.DoesNotContain("LivePhotoDiscoveryService.ScanAsync", merge, StringComparison.Ordinal);

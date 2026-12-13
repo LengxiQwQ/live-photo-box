@@ -1,35 +1,112 @@
-/*
- * HomeViewModel.cs
- *
- * HomePage（首页）的视图模型，负责功能入口的导航跳转。
- *
- *   - 为首页功能提供教程区域导航
- *   - 通过 RequestNavigateToPage 事件请求页面跳转
- */
-
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using LivePhotoBox.Models;
 using LivePhotoBox.Services;
-using System;
-using LogSource = LivePhotoBox.Models.LogSource;
 
-namespace LivePhotoBox.ViewModels
+namespace LivePhotoBox.ViewModels;
+
+public sealed partial class HomeViewModel : ObservableObject
 {
-    public partial class HomeViewModel : ViewModelBase
+    public event EventHandler<string>? RequestNavigateToTag;
+
+    [ObservableProperty]
+    private Bitmap? _bannerImage;
+
+    [ObservableProperty] private int _periodIndex;
+    [ObservableProperty] private int _exported;
+    [ObservableProperty] private int _failed;
+    [ObservableProperty] private int _tasks;
+    [ObservableProperty] private bool _isEmpty = true;
+    [ObservableProperty] private HomeStatBar[] _chart = [];
+    [ObservableProperty] private HomeStatRow[] _recent = [];
+    private int _refreshGeneration;
+
+    public HomeViewModel()
     {
-        // <inheritdoc/>
-        public override string? PageStatusTag => null;
+        BannerImage = SettingsViewModel.Instance.GetHomeBannerBitmap();
+        SettingsViewModel.Instance.BannerImageChanged += (_, bmp) => BannerImage = bmp;
+    }
 
-        // 请求导航到指定页面的事件。
-        public event EventHandler<string>? RequestNavigateToPage;
+    partial void OnPeriodIndexChanged(int value) => Refresh();
 
-        // 导航到首页上指定功能的教程区域。
-        [RelayCommand]
-        private void GoToTutorial(string feature)
+    public void Refresh() => _ = RefreshAsync();
+
+    private async Task RefreshAsync()
+    {
+        int generation = ++_refreshGeneration;
+        int days = PeriodIndex == 1 ? 30 : 7;
+        var summary = await Task.Run(() => LocalInsights.GetSummary(days));
+        await Dispatcher.UIThread.InvokeAsync(() =>
         {
-            LogService.Info($"GoToTutorial: {feature}", LogSource.UI);
-            RequestNavigateToPage?.Invoke(this, $"Home_{feature}");
-        }
+            if (generation != _refreshGeneration) return;
+            Exported = summary.Days.Sum(day => day.Exported);
+            Failed = summary.Days.Sum(day => day.Failed);
+            Tasks = summary.Days.Sum(day => day.Tasks);
+            IsEmpty = Tasks == 0;
+            double peak = Math.Max(1, summary.Days.Max(day => day.Exported));
+            Chart = summary.Days.Select(day => new HomeStatBar(day.Date.ToString("M/d"), day.Exported,
+                Math.Max(2, day.Exported / peak * 48))).ToArray();
+            Recent = summary.Recent.Select(task =>
+            {
+                string label = task.Operation.ToLowerInvariant() switch
+                {
+                    "merge" => ResourceService.GetString("HomePage_MergeTitle.Text"),
+                    "split" => ResourceService.GetString("HomePage_SplitTitle.Text"),
+                    "repair" or "quickrepair" => ResourceService.GetString("HomePage_RepairTitle.Text"),
+                    "convert" => ResourceService.GetString("HomeStats_Convert"),
+                    "cover" => ResourceService.GetString("HomeStats_Cover"),
+                    "editsave" => ResourceService.GetString("HomeStats_EditSave"),
+                    "exportframe" or "exportframes" => ResourceService.GetString("HomeStats_ExportFrames"),
+                    "exportvideo" => ResourceService.GetString("HomeStats_ExportVideo"),
+                    _ => task.Operation
+                };
+                var targets = task.Routes.Where(route => route.Target != null)
+                    .Select(route => route.Source == null ? ProtocolLabel(route.Target) :
+                        $"{ProtocolLabel(route.Source)} → {ProtocolLabel(route.Target)}")
+                    .Distinct().ToArray();
+                int pictures = task.Routes.Sum(route => route.Images);
+                int videos = task.Routes.Sum(route => route.Videos);
+                int errors = task.Routes.Sum(route => route.Failed);
+                int livePhotos = task.Routes.Sum(route => route.Exported);
+                int cancelled = task.Routes.Sum(route => route.Cancelled);
+                string verdict = (pictures != 0 || videos != 0, livePhotos != 0) switch
+                {
+                    (true, true) => ResourceService.Format("HomeStats_MixedResult", livePhotos, pictures, videos, errors),
+                    (true, false) => ResourceService.Format("HomeStats_LooseResult", pictures, videos, errors),
+                    _ => ResourceService.Format("HomeStats_Result", livePhotos, errors)
+                };
+                if (cancelled > 0) verdict += " · " + ResourceService.Format("HomeStats_CancelledResult", cancelled);
+                return new HomeStatRow(targets.Length == 0 ? label : $"{label} · {string.Join(", ", targets)}",
+                    task.Completed.LocalDateTime.ToString("g"), verdict);
+            }).ToArray();
+        });
+    }
+
+    private static string? ProtocolLabel(string? value) => value switch
+    {
+        "AppleLivePhoto" => "Apple",
+        "OppoLivePhoto" => "OPPO",
+        "SamsungMotionPhoto" or "SamsungMotionPhotoHeic" or "SamsungMotionPhotoJpeg" => "Samsung",
+        "HuaweiMovingPhoto" => "HUAWEI",
+        "HonorMovingPhoto" => "HONOR",
+        "VivoLivePhoto" => "vivo",
+        "VivoLegacyDualFile" => "vivo (2 files)",
+        "GoogleMicroVideoV1" => "Google v1",
+        "GoogleMotionPhotoV2" => "Google v2",
+        _ => value
+    };
+
+    [RelayCommand]
+    private void NavigateTo(string tag)
+    {
+        if (!string.IsNullOrWhiteSpace(tag))
+            RequestNavigateToTag?.Invoke(this, tag);
     }
 }
+
+public sealed record HomeStatBar(string Date, int Count, double Height);
+public sealed record HomeStatRow(string Operation, string Timestamp, string Outcome);

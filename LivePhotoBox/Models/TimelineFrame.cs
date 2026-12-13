@@ -1,164 +1,59 @@
-/*
- * TimelineFrame.cs
- *
- * EditPage（原 KeyPhoto）时间轴中每一帧的数据模型。
- * 每个条目代表时间轴中的一帧：视频帧显示数字序号，照片帧显示星标。
- * 帧序号、时间戳、缩略图 + 照片帧标记，
- * 为后续"选择某帧作为新封面"编辑功能做准备。
- *
- * 继承 ObservableObject，支持 MVVM 属性变更通知。
- * 缩略图懒加载：先创建占位 FrameInfo（显示序号/星标），
- * 后台 Native 解码提取完成后回填 Thumbnail。
- *
- * IsSelected 属性由 EditViewModel 在选中帧变更时批量同步，
- * 供 XAML DataTemplate 内绑定或代码后置视觉刷新使用。
- */
-
-using CommunityToolkit.Mvvm.ComponentModel;
-using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Media;
 using System;
+using CommunityToolkit.Mvvm.ComponentModel;
 
-namespace LivePhotoBox.Models
+namespace LivePhotoBox.Models;
+
+public enum TimelineState
 {
-    public partial class TimelineFrame : ObservableObject
-    {
-        /// <summary>0-based 帧序号</summary>
-        public int FrameIndex { get; init; }
+    NotLoaded = 0,
+    Loading = 1,
+    Ready = 2,
+    Failed = 3
+}
 
-        /// <summary>视频内时间位置</summary>
-        public TimeSpan Timestamp { get; init; }
+/// <summary>
+/// 轻量时间轴帧元数据模型（不直接持有位图，位图生命周期交由第 2 层有界缓存统一管理）。
+/// </summary>
+public sealed partial class TimelineFrame : ObservableObject
+{
+    public int FrameIndex { get; init; }
+    public long TimestampUs { get; init; }
+    public TimeSpan Timestamp => TimeSpan.FromTicks(Math.Max(0L, TimestampUs) * 10L);
 
-        /// <summary>时间戳显示文本，如 "0:00.033"</summary>
-        public string TimestampDisplay => Timestamp.ToString(@"s\.fff");
+    /// <summary>是否为视频流关键帧（IDR / I-Frame）</summary>
+    public bool IsKeyframe { get; init; }
 
-        /// <summary>是否为当前草稿/文档的封面帧（显示星标）</summary>
-        [ObservableProperty]
-        private bool _isStillPhoto;
+    /// <summary>是否对应源实况照片的静态主图所在位置</summary>
+    public bool IsSourceStillFrame { get; init; }
 
-        /// <summary>是否为打开文件时原本对应静态封面的帧索引</summary>
-        public bool IsSourceStillFrame { get; set; }
+    /// <summary>是否对应 OPPO 原始静态照片基准位置</summary>
+    public bool IsOriginalPhoto { get; init; }
 
-        /// <summary>是否为原始封面帧（换封面之前的旧高清大图位置），显示 🖼 标记。OPPO/VIVO 均支持</summary>
-        [ObservableProperty]
-        private bool _isOriginalPhoto;
+    /// <summary>当前帧是否为草稿中的生效封面帧</summary>
+    [ObservableProperty]
+    private bool _isStillPhoto;
 
-        partial void OnIsStillPhotoChanged(bool value)
-        {
-            OnPropertyChanged(nameof(FrameBadgeText));
-            OnPropertyChanged(nameof(FrameBadgeBackground));
-        }
+    /// <summary>当前帧是否处于选中状态</summary>
+    [ObservableProperty]
+    private bool _isSelected;
 
-        partial void OnIsOriginalPhotoChanged(bool value)
-        {
-            OnPropertyChanged(nameof(FrameBadgeText));
-            OnPropertyChanged(nameof(FrameBadgeBackground));
-        }
+    /// <summary>是否位于裁剪区间之外</summary>
+    [ObservableProperty]
+    private bool _isTrimmedOut;
 
-        /// <summary>角标显示文本：原始封面=🖼，照片帧=⭐，视频帧=数字（从1开始）</summary>
-        public string FrameBadgeText => IsOriginalPhoto ? "🖼" : (IsStillPhoto ? "⭐" : $"{FrameIndex + 1}");
+    /// <summary>是否被标记为删除帧</summary>
+    [ObservableProperty]
+    private bool _isMarkedDeleted;
 
-        /// <summary>角标背景色：原始封面=暗紫，照片帧=暗金，视频帧=半透明黑</summary>
-        public SolidColorBrush FrameBadgeBackground => IsOriginalPhoto
-            ? _originalPhotoBadgeBg
-            : (IsStillPhoto
-                ? _stillPhotoBadgeBg
-                : _videoFrameBadgeBg);
+    /// <summary>此帧之后插入的定格/外部图片数量</summary>
+    [ObservableProperty]
+    private int _insertedAfterCount;
 
-        private static readonly SolidColorBrush _stillPhotoBadgeBg = new(
-            Windows.UI.Color.FromArgb(0xDD, 0xD4, 0x8B, 0x00)); // 暗金
-        private static readonly SolidColorBrush _originalPhotoBadgeBg = new(
-            Windows.UI.Color.FromArgb(0xEE, 0xA7, 0x6C, 0xF5)); // 亮紫，与暗金对比明显
-        private static readonly SolidColorBrush _videoFrameBadgeBg = new(
-            Windows.UI.Color.FromArgb(0x80, 0x00, 0x00, 0x00)); // 半透明黑
+    /// <summary>此帧之后插入帧累计时长（微秒）</summary>
+    [ObservableProperty]
+    private long _insertedAfterDurationUs;
 
-        /// <summary>全分辨率帧 JPEG 文件路径，供 PhotoViewer 加载大图预览。照片帧为 null</summary>
-        public string? FullFramePath { get; set; }
-
-        /// <summary>帧缩略图（后台 Native 解码提取后回填，照片帧复用 SelectedFileThumbnail）</summary>
-        [ObservableProperty]
-        private ImageSource? _thumbnail;
-
-        partial void OnThumbnailChanged(ImageSource? value)
-        {
-            OnPropertyChanged(nameof(DisplayThumbnail));
-            OnPropertyChanged(nameof(ThumbnailPlaceholderVisibility));
-        }
-
-        /// <summary>单帧外部编辑后覆盖显示的缩略图</summary>
-        [ObservableProperty]
-        private ImageSource? _editedThumbnail;
-
-        partial void OnEditedThumbnailChanged(ImageSource? value)
-        {
-            OnPropertyChanged(nameof(DisplayThumbnail));
-            OnPropertyChanged(nameof(ThumbnailPlaceholderVisibility));
-        }
-
-        /// <summary>最终渲染到时间轴卡片上的缩略图（优先展示外部编辑后的图像）</summary>
-        public ImageSource? DisplayThumbnail => EditedThumbnail ?? Thumbnail;
-
-        /// <summary>缩略图加载中显示 FontIcon 占位，加载完成后隐藏</summary>
-        public Visibility ThumbnailPlaceholderVisibility =>
-            DisplayThumbnail == null ? Visibility.Visible : Visibility.Collapsed;
-
-        /// <summary>
-        /// 是否为当前选中帧。
-        /// 经典模式：同步 ListView.SelectedItem → 驱动卡片 Border 选中态视觉。
-        /// 胶片模式：由吸附逻辑同步，配合固定选中框覆盖确认数据一致。
-        /// </summary>
-        [ObservableProperty]
-        private bool _isSelected;
-
-        /// <summary>是否处于裁切区间之外（时间轴缩略图半透明淡出提示）</summary>
-        [ObservableProperty]
-        private bool _isTrimmedOut;
-
-        partial void OnIsTrimmedOutChanged(bool value)
-        {
-            OnPropertyChanged(nameof(FrameOpacity));
-        }
-
-        /// <summary>是否在草稿中标记为删除</summary>
-        [ObservableProperty]
-        private bool _isMarkedDeleted;
-
-        partial void OnIsMarkedDeletedChanged(bool value)
-        {
-            OnPropertyChanged(nameof(FrameOpacity));
-            OnPropertyChanged(nameof(DeletedOverlayVisibility));
-        }
-
-        /// <summary>是否在草稿中经过单帧外部编辑</summary>
-        [ObservableProperty]
-        private bool _isExternallyEditedFrame;
-
-        partial void OnIsExternallyEditedFrameChanged(bool value)
-        {
-            OnPropertyChanged(nameof(EditedBadgeVisibility));
-        }
-
-        /// <summary>该帧之后插入的定格/外部图片帧数量</summary>
-        [ObservableProperty]
-        private int _insertedAfterCount;
-
-        partial void OnInsertedAfterCountChanged(int value)
-        {
-            OnPropertyChanged(nameof(InsertedBadgeVisibility));
-            OnPropertyChanged(nameof(InsertedBadgeText));
-        }
-
-        public double FrameOpacity => (IsTrimmedOut || IsMarkedDeleted) ? 0.35 : 1.0;
-
-        public Visibility DeletedOverlayVisibility =>
-            IsMarkedDeleted ? Visibility.Visible : Visibility.Collapsed;
-
-        public Visibility EditedBadgeVisibility =>
-            IsExternallyEditedFrame ? Visibility.Visible : Visibility.Collapsed;
-
-        public Visibility InsertedBadgeVisibility =>
-            InsertedAfterCount > 0 ? Visibility.Visible : Visibility.Collapsed;
-
-        public string InsertedBadgeText => $"+{InsertedAfterCount}";
-    }
+    /// <summary>是否被外部应用编辑替换</summary>
+    [ObservableProperty]
+    private bool _isExternallyEditedFrame;
 }

@@ -67,10 +67,7 @@
       <_Parameter1>LivePhotoBox.CLI.Tests</_Parameter1>
     </AssemblyAttribute>
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
-      <_Parameter1>Live Photo Box</_Parameter1>
-    </AssemblyAttribute>
-    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
-      <_Parameter1>LivePhotoBox.Avalonia</_Parameter1>
+      <_Parameter1>LivePhotoBox</_Parameter1>
     </AssemblyAttribute>
   </ItemGroup>
 
@@ -79,7 +76,6 @@
     <PackageReference Include="System.Management" Version="8.0.0" />
   </ItemGroup>
 
-  <!-- 编译时从 Package.appxmanifest 自动同步版本号，�?GUI 保持一�?-->
   <!-- Version is inherited from Directory.Build.props (LivePhotoBoxVersion) -->
 </Project>
 

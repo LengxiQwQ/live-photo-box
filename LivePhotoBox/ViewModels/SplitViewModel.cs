@@ -1,1800 +1,1828 @@
-﻿/*
- * SplitViewModel.cs
- *
- * SplitPage（拆分页面）的视图模型，负责将单文件实况照片拆分为图片与视频。
- *
- *   - 扫描输入目录中的单文件实况照片（JPEG）
- *   - 选择输出协议（无协议/Apple/vivo）与输出格式
- *   - 将图片与视频分别写入输出目录并统计耗时
- */
-
-using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.Input;
-using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
-using LivePhotoBox.Collections;
-using System.Collections.ObjectModel;
-using LivePhotoBox.Helpers;
-using LivePhotoBox.Media.Inspection;
-using LivePhotoBox.Media.Models;
-using LivePhotoBox.Models;
-using LivePhotoBox.Services;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using FluentIcons.Common;
+using LivePhotoBox.Media;
+using LivePhotoBox.Models;
+using LivePhotoBox.Services;
+using LivePhotoBox.Collections;
+using LivePhotoBox.Helpers;
+using LivePhotoBox.Media.Models;
 using LogLevel = LivePhotoBox.Models.LogLevel;
 
-namespace LivePhotoBox.ViewModels
+namespace LivePhotoBox.ViewModels;
+
+/// <summary>
+/// Zero-WinUI ViewModel for SplitPage.
+/// Supports single-file Live Photo discovery, protocol filtering, target protocol/format remuxing,
+/// custom naming templates, concurrent split execution with pause/cancel/post-processing, and diagnostics.
+/// </summary>
+public sealed partial class SplitViewModel : BatchWorkViewModelBase
 {
-    public partial class SplitViewModel : WorkViewModelBase
+    private static readonly string[] SeparatorChars = ["_", "-", " ", "+", ""];
+
+    private static readonly Dictionary<string, string> PresetTemplates = new(StringComparer.Ordinal)
     {
-        private MergeScanOptions? _lastScanScope;
-        // 用于统计拆分耗时的计时器。
-        private Stopwatch _stopwatch = new();
+        ["Default"] = "{name}",
+        ["LivePhoto"] = "LivePhoto{date}{counter:D3}",
+        ["Timestamp"] = "{date}_{time}_{counter:D3}",
+        ["Full"] = "{name}_{date}_{time}",
+    };
 
-        // 拆分是否被用户手动停止。
-        private bool _splitStoppedByUser;
+    private MergeScanOptions? _lastScanScope;
+    private Stopwatch _stopwatch = new();
+    private bool _splitStoppedByUser;
+    private bool _splitDone;
+    private bool _splitOperationFailed;
 
-        // 所有拆分任务是否已完成（成功/失败都算）。
-        private bool _splitDone;
-                private bool _splitOperationFailed;
+    private int _splitLocalScanTotal;
+    private int _splitLocalScanProcessed;
+    private volatile int _completedTasksCount;
+    private int _lastUiProgressCompleted = -1;
+    private int _lastReportedElapsedSecond = -1;
+    private bool _originalDirectoryUserSet;
+    private bool _suppressInputDirectoryAutoScan;
 
-        // 扫描进度本地计数器（基类的 _scanTotal/_scanProcessed 是 private，子类不可访问）。
-        private int _splitLocalScanTotal;
-        private int _splitLocalScanProcessed;
+    private readonly DispatcherTimer _uiUpdateTimer;
+    private CollectionViewUpdater<SplitTaskItem>? _displayUpdater;
+    private CollectionViewUpdater<ScanDiagnosticItem>? _diagnosticsUpdater;
 
-        // UI 更新计时器（约 60ms 间隔），用于在拆分过程中刷新进度条和进度文本。
-        private readonly DispatcherTimer _uiUpdateTimer;
+    private IAsyncRelayCommand? _openSplitInputFolderCommand;
+    private IAsyncRelayCommand? _openSplitOutputFolderCommand;
+    private IAsyncRelayCommand? _openSplitOriginalDirCommand;
 
-        // 当前已完成的拆分任务数（线程安全，使用 volatile）。
-        private volatile int _completedTasksCount;
+    public SplitViewModel(
+        IUiDispatcher? uiDispatcher = null,
+        IDialogService? dialogService = null,
+        INotificationService? notificationService = null,
+        IFilePickerService? filePickerService = null)
+        : base(uiDispatcher, dialogService, notificationService, filePickerService)
+    {
+        SetStatus("SplitPage_Status_Ready");
+        RebuildOptionLists();
+        RefreshAvailableOutputFormats(ProtocolIndex);
+        LoadSegmentsFromTemplate();
 
-        // 原始文件移动目录是否已由用户手动设置（系统自动填充时不覆盖用户手动填写的值）。
-        private bool _originalDirectoryUserSet;
+        _uiUpdateTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
+        _uiUpdateTimer.Tick += UiUpdateTimer_Tick;
 
-        // 返回空字符串以隐藏全局 PageStatusBar，SplitPage 使用自己的底部状态栏。
-        public override string PageStatusTag => string.Empty;
+        ScanDiagnostics.CollectionChanged += OnScanDiagnosticsCollectionChanged;
+        Tasks.CollectionChanged += OnTasksCollectionChanged;
 
-        // <inheritdoc/>
-        protected override string ProcessingStatusKey => "SplitPage_Status_Running";
+        AppSettingsService.SettingsCleared += OnSettingsCleared;
+        LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
+    }
 
-        // Actual backend is reported by the terminal outcome, not hardware discovery.
-        protected override string ProcessingStatusText =>
-            ResourceService.Format("SplitPage_Status_Running");
+    public event EventHandler<SplitTaskItem>? TaskStartedForScroll;
+    public event EventHandler? ProcessingCompletedForScroll;
 
-        #region Observable Properties
+    protected override string ProcessingStatusKey => "SplitPage_Status_Running";
+    protected override string ProcessingStatusText => ResourceService.Format("SplitPage_Status_Running");
 
-        // 输入文件夹路径（用户选择的待扫描目录）。
-        [ObservableProperty]
-        private string _inputDirectory = string.Empty;
+    // ── Collections ───────────────────────────────────────────────
 
-        partial void OnInputDirectoryChanged(string value)
+    public BulkObservableCollection<SplitTaskItem> Tasks { get; } = [];
+    public BulkObservableCollection<SplitTaskItem> DisplayTasks { get; } = [];
+    public BulkObservableCollection<ScanDiagnosticItem> ScanDiagnostics { get; } = [];
+    public BulkObservableCollection<NamingSegment> NamingSegments { get; } = [];
+
+    public ObservableCollection<BatchSelectOption> MatchProtocolOptions { get; } = [];
+    public ObservableCollection<BatchSelectOption> ProtocolOptions { get; } = [];
+    public ObservableCollection<BatchSelectOption> AvailableOutputFormats { get; } = [];
+    public ObservableCollection<BatchSelectOption> SeparatorOptions { get; } = [];
+    public ObservableCollection<BatchSelectOption> AfterCompletionOptions { get; } = [];
+    public ObservableCollection<BatchSelectOption> SortOptions { get; } = [];
+
+    // ── Directory & Counts ────────────────────────────────────────
+
+    [ObservableProperty]
+    private string _inputDirectory = string.Empty;
+
+    partial void OnInputDirectoryChanged(string value)
+    {
+        _openSplitInputFolderCommand?.NotifyCanExecuteChanged();
+        if (_suppressInputDirectoryAutoScan) return;
+
+        OutputDirectory = string.Empty;
+        if (!string.IsNullOrWhiteSpace(value) && !IsProcessing)
+            _ = ScanChangedDirectoryAsync(value);
+    }
+
+    [ObservableProperty]
+    private string _outputDirectory = string.Empty;
+
+    partial void OnOutputDirectoryChanged(string value) =>
+        _openSplitOutputFolderCommand?.NotifyCanExecuteChanged();
+
+    [ObservableProperty]
+    private int _totalCount;
+
+    [ObservableProperty]
+    private int _recognizedCount;
+
+    [ObservableProperty]
+    private int _skippedCount;
+
+    [ObservableProperty]
+    private double _splitProgress;
+
+    [ObservableProperty]
+    private bool _isDiagnosticsExpanded;
+
+    // ── Search / Sort / Filter ────────────────────────────────────
+
+    [ObservableProperty]
+    private string _searchFilterText = string.Empty;
+
+    partial void OnSearchFilterTextChanged(string value) => RefreshTaskView();
+
+    [ObservableProperty]
+    private int _sortIndex;
+
+    partial void OnSortIndexChanged(int value) => RefreshTaskView();
+
+    [ObservableProperty]
+    private bool _sortDescending;
+
+    partial void OnSortDescendingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(SortDirectionSymbol));
+        RefreshTaskView();
+    }
+
+    public Symbol SortDirectionSymbol => SortDescending ? Symbol.ArrowSortDown : Symbol.ArrowSortUp;
+
+    [RelayCommand]
+    private void ToggleSortDirection() => SortDescending = !SortDescending;
+
+    [ObservableProperty]
+    private ProcessStatus? _filterStatus;
+
+    partial void OnFilterStatusChanged(ProcessStatus? value)
+    {
+        OnPropertyChanged(nameof(IsFilterActive));
+        OnPropertyChanged(nameof(FilterBadgeText));
+        RefreshTaskView();
+    }
+
+    public bool IsFilterActive => FilterStatus.HasValue;
+
+    public string FilterBadgeText => FilterStatus switch
+    {
+        ProcessStatus.Pending => ResourceService.GetString("SplitPage_Filter_Pending.Text"),
+        ProcessStatus.Success => ResourceService.GetString("SplitPage_Filter_Success.Text"),
+        ProcessStatus.Failed => ResourceService.GetString("SplitPage_Filter_Failed.Text"),
+        _ => ResourceService.GetString("SplitPage_Filter_All.Text")
+    };
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowProblematicItemsAction))]
+    private bool _hasProblematicItems;
+
+    public bool ShowProblematicItemsAction => HasProblematicItems && !IsProcessing;
+
+    [RelayCommand]
+    public void ViewProblematicItems()
+    {
+        SearchFilterText = string.Empty;
+        FilterStatus = ProcessStatus.Failed;
+    }
+
+    // ── Match / Output Protocol / Format ──────────────────────────
+
+    public int MatchProtocolIndex
+    {
+        get
         {
-            _openSplitInputFolderCommand?.NotifyCanExecuteChanged();
-            OutputDirectory = string.Empty;
-
-            if (!string.IsNullOrWhiteSpace(value) && !IsProcessing)
-                _ = ScanChangedDirectoryAsync(value);
-
+            int value = ScanSettingsMigration.SplitChoice();
+            return value == 1 || value is < 0 or > 7 ? 0 : value;
         }
-
-        private async Task ScanChangedDirectoryAsync(string directory)
+        set
         {
-            try
+            if (value is < 0 or > 7) return;
+            AppSettingsService.SetValue("SplitMatchProtocolIndex", value);
+            LogService.Split($"Split match protocol changed to index: {value}");
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SelectedMatchProtocolOption));
+        }
+    }
+
+    public BatchSelectOption? SelectedMatchProtocolOption
+    {
+        get => MatchProtocolOptions.FirstOrDefault(o => o.Id == MatchProtocolIndex) ?? MatchProtocolOptions.FirstOrDefault();
+        set
+        {
+            if (value != null && value.Id != MatchProtocolIndex)
+                MatchProtocolIndex = value.Id;
+        }
+    }
+
+    public int ProtocolIndex
+    {
+        get => Math.Clamp(AppSettingsService.GetValue("SplitProtocolIndex", 0), 0, 2);
+        set
+        {
+            int clamped = Math.Clamp(value, 0, 2);
+            AppSettingsService.SetValue("SplitProtocolIndex", clamped);
+            LogService.Split($"Split protocol changed to index: {clamped}");
+            RefreshAvailableOutputFormats(clamped);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SelectedProtocolOption));
+        }
+    }
+
+    public BatchSelectOption? SelectedProtocolOption
+    {
+        get => ProtocolOptions.FirstOrDefault(o => o.Id == ProtocolIndex) ?? ProtocolOptions.FirstOrDefault();
+        set
+        {
+            if (value != null && value.Id != ProtocolIndex)
             {
-                OutputDirectory = Path.Combine(directory, ResourceService.GetString("OutputDir_SplitPhotos"));
-                AutoFillOriginalDirectory();
-                await ScanInputsAsync(new[] { directory }, Array.Empty<string>(), replace: true, clearExisting: true);
-            }
-            catch (Exception error) when (LivePhotoScanSupport.CanReportOperationFailure(error))
-            {
-                ReportImportFailure(error, directory);
-            }
-        }
-
-        // 输出文件夹路径（拆分后的照片/视频存放目录）。默认在输入目录下创建子目录。
-        [ObservableProperty]
-        private string _outputDirectory = string.Empty;
-
-        partial void OnOutputDirectoryChanged(string value) => _openSplitOutputFolderCommand?.NotifyCanExecuteChanged();
-
-        // 扫描到的有效单文件实况照片总数。
-        [ObservableProperty]
-        private int _totalCount = 0;
-
-        // 扫描识别的实况照片文件数（与 TotalCount 一致，语义上供统计展示）。
-        [ObservableProperty]
-        private int _recognizedCount = 0;
-
-        // 扫描中跳过的文件数（非实况照片格式等）。
-        [ObservableProperty]
-        private int _skippedCount = 0;
-
-        // 扫描诊断条目集合（独立于 Tasks，不可被 Runner 执行）
-        public BulkObservableCollection<ScanDiagnosticDisplayItem> ScanDiagnostics { get; } = [];
-
-        private CollectionViewUpdater<ScanDiagnosticDisplayItem>? _diagnosticsUpdater;
-
-        private void ClearVisibleScanLists()
-        {
-            if (_displayUpdater != null) _displayUpdater.ClearImmediately();
-            else DisplayTasks.Clear();
-            if (_diagnosticsUpdater != null) _diagnosticsUpdater.ClearImmediately();
-            else ScanDiagnostics.Clear();
-        }
-
-
-        private void UpdateScanDiagnostics(IEnumerable<ScanDiagnosticDisplayItem> items)
-        {
-            var existing = ScanDiagnostics.ToLookup(d => (d.PrimaryPath, d.DiagnosticCode, d.GroupKey));
-            var snapshot = items.Select(row => existing[(row.PrimaryPath, row.DiagnosticCode, row.GroupKey)]
-                .FirstOrDefault(old => old.HasSameContent(row)) ?? row).ToArray();
-            _diagnosticsUpdater ??= new(ScanDiagnostics, action =>
-            {
-                var dispatcher = App.MainWindow?.DispatcherQueue;
-                if (dispatcher == null) { action(); return true; }
-                return dispatcher.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => action());
-            });
-            _diagnosticsUpdater.Request(() => snapshot, publishAtomically: IsScanning);
-        }
-
-
-        public int ScanDiagnosticsCount => ScanDiagnostics.Count;
-        public bool HasScanDiagnostics => ScanDiagnostics.Count > 0;
-
-        // 目录选择面板是否展开显示。
-        [ObservableProperty]
-        private bool _isDirectoryPanelOpen = true;
-
-        // 拆分进度百分比（0~100）。
-        [ObservableProperty]
-        private double _splitProgress = 0;
-
-        #endregion
-
-        #region Statistics (computed properties)
-
-        public int PendingCount => Tasks.Count(t => t.Status == ProcessStatus.Pending);
-        public int ProcessingCount => Tasks.Count(t => t.Status == ProcessStatus.Processing);
-        public int SuccessCount => Tasks.Count(t => t.Status == ProcessStatus.Success);
-        public int FailedCount => Tasks.Count(t => t.Status == ProcessStatus.Failed);
-        // 已取消 = 尚未开始即被取消（Cancelled 状态）+ 处理中被打断被取消（IsCancelled 标记，
-        // 保留 Processing 状态显示、颜色中性）。
-        public int CancelledCount => Tasks.Count(t => t.Status == ProcessStatus.Cancelled || t.IsCancelled);
-
-        public string ActiveTaskCountText => IsProcessing
-            ? ResourceService.Format("SplitPage_StatusProcessing", ProcessingCount)
-            : TotalCount > 0
-                ? ResourceService.Format("SplitPage_StatusTotal", TotalCount)
-                : string.Empty;
-
-        // Match the two visible lists: executable task rows and unselected rows.
-        public string ScanStatsText => Tasks.Count > 0 || ScanDiagnostics.Count > 0
-            ? $"{ResourceService.Format("QueueStats_Tasks", Tasks.Count)}  •  {ResourceService.Format("QueueStats_Unselected", ScanDiagnostics.Count)}"
-            : string.Empty;
-
-        // 底部状态栏耗时：扫描阶段显示扫描用时（扫描结束后冻结），
-        // 用户点击处理开始后切换为处理用时（重新从 0 计时）。
-        public string ElapsedTimeText
-        {
-            get
-            {
-                // 处理中/处理结束（含取消）后始终显示处理用时
-                if (IsProcessing || _stopwatch.Elapsed.TotalSeconds > 0)
-                    return ResourceService.Format("SplitPage_StatusElapsed", _stopwatch.Elapsed.ToString(@"mm\:ss"));
-                // 扫描中或扫描结束但尚未开始处理：显示扫描用时（扫描结束后冻结）
-                if (IsScanning || ScanStopwatch.Elapsed.TotalSeconds > 0)
-                    return ResourceService.Format("SplitPage_StatusScanElapsed", ScanStopwatch.Elapsed.ToString(@"mm\:ss"));
-                return ResourceService.GetString("SplitPage_StatusElapsedIdle");
-            }
-        }
-
-        // ── 底部栏统一属性 ──
-
-        /// <summary>底部栏进度条数值（0~100），综合扫描和处理进度。</summary>
-        public double FooterProgressValue
-        {
-            get
-            {
-                if (IsScanning)
-                    return _splitLocalScanTotal > 0 ? (_splitLocalScanProcessed * 100.0 / _splitLocalScanTotal) : 0;
-                if (_splitLocalScanTotal > 0 && !IsProcessing && !_splitDone)
-                    return 100.0; // 扫描刚完成，进度条滚到头
-                return SplitProgress;
-            }
-        }
-
-        /// <summary>
-        /// 底部栏左侧状态文字，覆盖所有生命周期：
-        /// 空闲 → Status；扫描中 → 扫描进度；处理中 → ProcessingStatusText；
-        /// 暂停 → "已暂停"；停止 → "已停止"；完成 → "处理完成"。
-        /// </summary>
-        public string FooterStatusText
-        {
-            get
-            {
-                if (IsScanning)
-                {
-                    // 扫描取消中：优先显示"正在停止扫描..."
-                    if (_scanCancelledByUser)
-                        return ResourceService.GetString("SplitPage_Status_ScanCancelling");
-                    return ScanProgressStatusText;
-                }
-                if (IsProcessing)
-                {
-                    // 停止中（用户点了停止，等待任务中断）
-                    if (_cancelledByUser)
-                        return ResourceService.GetString("Status_Stopping");
-                    // 已暂停（暂停完成，等待用户点击继续）
-                    if (IsPaused)
-                        return ResourceService.GetString("Status_Paused");
-                    // 暂停中（等待当前任务结束再进入暂停）
-                    if (_isPausing)
-                        return ResourceService.GetString("Status_Pausing");
-                    return ProcessingStatusText;
-                }
-                if (_splitStoppedByUser)
-                    return ResourceService.GetString("Status_StoppedSimple");
-                if (_splitDone && Progress >= 100)
-                    return ResourceService.GetString("Status_DoneSimple");
-                // Idle / Ready — 使用 SetStatus 设置的文字
-                return Status;
-            }
-        }
-
-        // ── 统计项可见性（零值自动隐藏） ──
-
-        public Visibility FooterTotalVisible => TotalCount > 0 ? Visibility.Visible : Visibility.Collapsed;
-        public Visibility FooterSuccessVisible => SuccessCount > 0 ? Visibility.Visible : Visibility.Collapsed;
-        public Visibility FooterFailedVisible => FailedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
-        public Visibility FooterUnprocessedVisible => (!_splitStoppedByUser && PendingCount > 0) ? Visibility.Visible : Visibility.Collapsed;
-        public Visibility FooterCancelledVisible => (_splitStoppedByUser && CancelledCount > 0) ? Visibility.Visible : Visibility.Collapsed;
-
-        private void NotifyStatsChanged()
-        {
-            OnPropertyChanged(nameof(PendingCount));
-            OnPropertyChanged(nameof(ProcessingCount));
-            OnPropertyChanged(nameof(SuccessCount));
-            OnPropertyChanged(nameof(FailedCount));
-            OnPropertyChanged(nameof(CancelledCount));
-            OnPropertyChanged(nameof(ActiveTaskCountText));
-            OnPropertyChanged(nameof(ElapsedTimeText));
-            OnPropertyChanged(nameof(ScanStatsText));
-            // 底部栏统一属性
-            OnPropertyChanged(nameof(FooterProgressValue));
-            OnPropertyChanged(nameof(FooterStatusText));
-            OnPropertyChanged(nameof(FooterTotalVisible));
-            OnPropertyChanged(nameof(FooterSuccessVisible));
-            OnPropertyChanged(nameof(FooterFailedVisible));
-            OnPropertyChanged(nameof(FooterUnprocessedVisible));
-            OnPropertyChanged(nameof(FooterCancelledVisible));
-        }
-
-        #endregion
-
-        #region Properties
-
-        // 扫描按钮的文本，扫描中显示"取消"，其余显示"扫描"。
-        public string ScanButtonText => IsScanning
-            ? ResourceService.GetString("SplitPage_DynamicCancelText")
-            : ResourceService.GetString("SplitPage_DynamicScanText");
-
-        // 拆分任务列表（Observable 集合，支持高性能批量更新）。
-        public BulkObservableCollection<SplitTask> Tasks { get; } = [];
-
-        // 当前选中的输出协议索引（0=无协议 / 1=Apple / 2=vivo），持久化存储到设置中。
-        public int ProtocolIndex
-        {
-            get => AppSettingsService.GetValue("SplitProtocolIndex", 0);
-            set
-            {
-                AppSettingsService.SetValue("SplitProtocolIndex", value);
-                LogService.Split($"Split protocol changed to index: {value}");
-                RefreshAvailableOutputFormats(value);
-                OnPropertyChanged();
+                _insightsTargetSelected = true;
+                ProtocolIndex = value.Id;
             }
         }
+    }
 
-        // 匹配方式索引：0=所有单文件实况照片 / 2=MicroVideo V1 / 3=MotionPhoto V2
-        //                / 4=OPPO O-Live Photo / 5=vivo Live Photo / 6=Samsung Motion Photo / 7=HUAWEI Moving Photo（1=Fusion 已隐藏并回退为 0）。
-        // 扫描时按此协议过滤单文件实况照片（复用 Core 的 LivePhotoProtocolDetector）。
-        public int MatchProtocolIndex
+    private bool _insightsTargetSelected;
+
+    [ObservableProperty]
+    private BatchSelectOption? _selectedOutputFormat;
+
+    partial void OnSelectedOutputFormatChanged(BatchSelectOption? value)
+    {
+        if (value != null && value.Id != OutputFormatIndex)
         {
-            get
-            {
-                int value = ScanSettingsMigration.SplitChoice();
-                // Fusion 已隐藏（index 1），若历史设置仍为 1，则回退到“所有单文件”。
-                return value == 1 || value is < 0 or > 7 ? 0 : value;
-            }
-            set
-            {
-                if (value is < 0 or > 7) return;
-                AppSettingsService.SetValue("SplitMatchProtocolIndex", value);
-                LogService.Split($"Split match protocol changed to index: {value}");
-                OnPropertyChanged();
-            }
+            _insightsTargetSelected = true;
+            OutputFormatIndex = value.Id;
         }
+    }
 
-        // 匹配方式索引 → 目标协议类型（null 表示"所有实况照片"，不过滤）。
-        private LivePhotoProtocolType? MatchProtocolType => MatchProtocolIndex switch
+    public int OutputFormatIndex
+    {
+        get => AppSettingsService.GetValue("SplitOutputFormatIndex", 0);
+        set
         {
-            1 => LivePhotoProtocolType.Fusion,
-            2 => LivePhotoProtocolType.GoogleV1,
-            3 => LivePhotoProtocolType.GoogleV2,
-            4 => LivePhotoProtocolType.OPPO,
-            5 => LivePhotoProtocolType.Vivo,
-            6 => LivePhotoProtocolType.Samsung,
-            7 => LivePhotoProtocolType.Huawei,
-            8 => LivePhotoProtocolType.Apple,
-            _ => null
-        };
-
-        private static LivePhotoProtocolType MapNativeProtocol(SourceProtocol protocol) => protocol switch
-        {
-            SourceProtocol.AppleLivePhoto => LivePhotoProtocolType.Apple,
-            SourceProtocol.GoogleMicroVideoV1 => LivePhotoProtocolType.GoogleV1,
-            SourceProtocol.GoogleMotionPhotoV2 => LivePhotoProtocolType.GoogleV2,
-            SourceProtocol.OppoLivePhoto => LivePhotoProtocolType.OPPO,
-            SourceProtocol.VivoLivePhoto or SourceProtocol.VivoLegacyDualFile => LivePhotoProtocolType.Vivo,
-            SourceProtocol.SamsungMotionPhotoJpeg or SourceProtocol.SamsungMotionPhotoHeic => LivePhotoProtocolType.Samsung,
-            SourceProtocol.HuaweiMovingPhoto or SourceProtocol.HonorMovingPhoto => LivePhotoProtocolType.Huawei,
-            _ => LivePhotoProtocolType.Unknown
-        };
-
-        // ── 搜索 / 排序 / 筛选 ──
-
-        [ObservableProperty]
-        private string _searchFilterText = string.Empty;
-
-        // 排序：0=文件名，1=大小，2=拍摄日期
-        [ObservableProperty]
-        private int _sortIndex;
-
-        [ObservableProperty]
-        private bool _sortDescending;
-
-        partial void OnSortDescendingChanged(bool value)
-        {
-            OnPropertyChanged(nameof(SortDirectionGlyph));
-            RefreshTaskView();
+            AppSettingsService.SetValue("SplitOutputFormatIndex", value);
+            LogService.Split($"Output format changed to index: {value}");
+            if (SelectedOutputFormat?.Id != value)
+                SelectedOutputFormat = AvailableOutputFormats.FirstOrDefault(f => f.Id == value);
+            OnPropertyChanged();
         }
+    }
 
-        public string SortDirectionGlyph => _sortDescending ? "" : "";
+    private LivePhotoProtocolType? MatchProtocolType => MatchProtocolIndex switch
+    {
+        1 => LivePhotoProtocolType.Fusion,
+        2 => LivePhotoProtocolType.GoogleV1,
+        3 => LivePhotoProtocolType.GoogleV2,
+        4 => LivePhotoProtocolType.OPPO,
+        5 => LivePhotoProtocolType.Vivo,
+        6 => LivePhotoProtocolType.Samsung,
+        7 => LivePhotoProtocolType.Huawei,
+        8 => LivePhotoProtocolType.Apple,
+        _ => null
+    };
 
-        [RelayCommand]
-        private void ToggleSortDirection()
+    private static LivePhotoProtocolType MapNativeProtocol(SourceProtocol protocol) => protocol switch
+    {
+        SourceProtocol.AppleLivePhoto => LivePhotoProtocolType.Apple,
+        SourceProtocol.GoogleMicroVideoV1 => LivePhotoProtocolType.GoogleV1,
+        SourceProtocol.GoogleMotionPhotoV2 => LivePhotoProtocolType.GoogleV2,
+        SourceProtocol.OppoLivePhoto => LivePhotoProtocolType.OPPO,
+        SourceProtocol.VivoLivePhoto or SourceProtocol.VivoLegacyDualFile => LivePhotoProtocolType.Vivo,
+        SourceProtocol.SamsungMotionPhotoJpeg or SourceProtocol.SamsungMotionPhotoHeic => LivePhotoProtocolType.Samsung,
+        SourceProtocol.HuaweiMovingPhoto or SourceProtocol.HonorMovingPhoto => LivePhotoProtocolType.Huawei,
+        _ => LivePhotoProtocolType.Unknown
+    };
+
+    // ── Naming Template ───────────────────────────────────────────
+
+    public string CustomNamingPattern
+    {
+        get => AppSettingsService.GetValue("SplitCustomNamingPattern", "{name}");
+        set
         {
-            SortDescending = !SortDescending;
-            OnPropertyChanged(nameof(SortDirectionGlyph));
-        }
-
-        // 筛选：null=全部
-        [ObservableProperty]
-        private ProcessStatus? _filterStatus;
-
-        // 批次完成时是否存在失败项
-        [ObservableProperty]
-        private bool _hasProblematicItems;
-
-        public Visibility ProblematicItemsActionVisible =>
-            HasProblematicItems && !IsProcessing ? Visibility.Visible : Visibility.Collapsed;
-
-        [RelayCommand]
-        public void ViewProblematicItems()
-        {
-            SearchFilterText = string.Empty;
-            FilterStatus = ProcessStatus.Failed;
-        }
-
-        partial void OnSearchFilterTextChanged(string value) => RefreshTaskView();
-        partial void OnSortIndexChanged(int value) => RefreshTaskView();
-        partial void OnFilterStatusChanged(ProcessStatus? value) => RefreshTaskView();
-
-        public BulkObservableCollection<SplitTask> DisplayTasks { get; } = [];
-
-        private CollectionViewUpdater<SplitTask>? _displayUpdater;
-
-        private async Task AwaitDisplayRefreshAsync()
-        {
-            Task? current;
-            Task? diagnostics;
-            do
-            {
-                current = _displayUpdater?.Completion;
-                diagnostics = _diagnosticsUpdater?.Completion;
-                if (current != null) await current.ConfigureAwait(true);
-                if (diagnostics != null) await diagnostics.ConfigureAwait(true);
-            } while (current != _displayUpdater?.Completion || diagnostics != _diagnosticsUpdater?.Completion);
-        }
-
-        private void RefreshTaskView(bool final = false)
-        {
-            _displayUpdater ??= new(DisplayTasks, action =>
-            {
-                var dispatcher = App.MainWindow?.DispatcherQueue;
-                if (dispatcher == null) { action(); return true; }
-                return dispatcher.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => action());
-            });
-            _displayUpdater.Request(() => BuildTaskView(sort: final || !IsScanning), publishAtomically: IsScanning);
-        }
-
-        private IReadOnlyList<SplitTask> BuildTaskView(bool sort)
-        {
-            // 提前物化源数据，避免 LINQ 延迟执行与 ReplaceRange Clear() 的竞态
-            var source = Tasks.ToList();
-
-            IEnumerable<SplitTask> query = source;
-
-            if (!string.IsNullOrWhiteSpace(SearchFilterText))
-            {
-                var s = SearchFilterText.Trim();
-                query = query.Where(t =>
-                    t.SourceFileName.Contains(s, StringComparison.OrdinalIgnoreCase));
-            }
-
-            if (FilterStatus.HasValue)
-                query = query.Where(t => t.Status == FilterStatus.Value);
-
-            query = !sort ? query : SortIndex switch
-            {
-                0 => SortDescending
-                    ? query.OrderByDescending(t => t.SourceFileName, StringComparer.OrdinalIgnoreCase)
-                    : query.OrderBy(t => t.SourceFileName, StringComparer.OrdinalIgnoreCase),
-                1 => SortDescending
-                    ? query.OrderByDescending(t => t.FileSizeBytes)
-                    : query.OrderBy(t => t.FileSizeBytes),
-                2 => SortDescending
-                    ? query.OrderByDescending(t => t.DateTaken)
-                    : query.OrderBy(t => t.DateTaken),
-                _ => query
-            };
-
-            return query.ToList();
-        }
-
-        private IAsyncRelayCommand? _openSplitInputFolderCommand;
-        private IAsyncRelayCommand? _openSplitOutputFolderCommand;
-        private IAsyncRelayCommand? _openSplitOriginalDirCommand;
-
-        // 在文件资源管理器中打开输入文件夹的命令（仅路径存在时启用）。
-        public IAsyncRelayCommand OpenSplitInputFolderCommand => _openSplitInputFolderCommand ??= new AsyncRelayCommand(OpenSplitInputFolderAsync, () => DirectoryHelper.CanOpenFolder(InputDirectory));
-
-        // 在文件资源管理器中打开输出文件夹的命令（非空即可，打开时自动建目录）。
-        public IAsyncRelayCommand OpenSplitOutputFolderCommand => _openSplitOutputFolderCommand ??= new AsyncRelayCommand(OpenSplitOutputFolderAsync, () => !string.IsNullOrWhiteSpace(OutputDirectory));
-
-        // 在文件资源管理器中打开原始文件存放目录的命令（非空即可，打开时自动建目录）。
-        public IAsyncRelayCommand OpenSplitOriginalDirCommand => _openSplitOriginalDirCommand ??= new AsyncRelayCommand(OpenSplitOriginalDirAsync, () => !string.IsNullOrWhiteSpace(OriginalDirectory));
-
-        // ── 转换设置 ──
-
-        // 可用的输出格式列表（由当前协议动态决定，仅包含当前协议支持的项）。
-        public ObservableCollection<OutputFormatOptionItem> AvailableOutputFormats { get; } = [];
-
-        [ObservableProperty]
-        private OutputFormatOptionItem? _selectedOutputFormat;
-
-        partial void OnSelectedOutputFormatChanged(OutputFormatOptionItem? value)
-        {
-            if (value is not null && value.Id != OutputFormatIndex)
-            {
-                OutputFormatIndex = value.Id;
-            }
-        }
-
-        // 输出格式索引（全局：0=默认原样 / 1=JPG+MOV(H265) / 2=HEIC+MOV(H265) / 3=JPG+MP4(H264)）。
-        public int OutputFormatIndex
-        {
-            get => AppSettingsService.GetValue("SplitOutputFormatIndex", 0);
-            set
-            {
-                AppSettingsService.SetValue("SplitOutputFormatIndex", value);
-                LogService.Split($"Output format changed to index: {value}");
-                if (SelectedOutputFormat?.Id != value)
-                {
-                    SelectedOutputFormat = AvailableOutputFormats.FirstOrDefault(f => f.Id == value);
-                }
-                OnPropertyChanged();
-            }
-        }
-
-        public void RefreshAvailableOutputFormats(int protocolIndex)
-        {
-            int[] available = ProtocolFormatMatrix.GetAvailableSplitFormats(protocolIndex);
-            AvailableOutputFormats.Clear();
-            foreach (int formatIndex in available)
-            {
-                AvailableOutputFormats.Add(CreateSplitFormatOption(formatIndex));
-            }
-
-            int targetFormat = available.Contains(OutputFormatIndex)
-                ? OutputFormatIndex
-                : ProtocolFormatMatrix.GetDefaultSplitFormat(protocolIndex);
-
-            if (targetFormat != OutputFormatIndex)
-            {
-                OutputFormatIndex = targetFormat;
-            }
-            else
-            {
-                SelectedOutputFormat = AvailableOutputFormats.FirstOrDefault(f => f.Id == targetFormat);
-            }
-            OnPropertyChanged(nameof(OutputFormatIndex));
-        }
-
-        private static OutputFormatOptionItem CreateSplitFormatOption(int formatIndex)
-        {
-            string nameKey = formatIndex switch
-            {
-                ProtocolFormatMatrix.SplitFormatKeep => "SplitPage_OutputFormat_Default.Content",
-                ProtocolFormatMatrix.SplitFormatJpgMov => "SplitPage_OutputFormat_JpgMov.Content",
-                ProtocolFormatMatrix.SplitFormatHeicMov => "SplitPage_OutputFormat_HeicMov.Content",
-                ProtocolFormatMatrix.SplitFormatJpgMp4 => "SplitPage_OutputFormat_JpgMp4.Content",
-                _ => string.Empty
-            };
-
-            string hintKey = formatIndex switch
-            {
-                ProtocolFormatMatrix.SplitFormatKeep => "SplitPage_FormatHint_Default",
-                ProtocolFormatMatrix.SplitFormatJpgMov => "SplitPage_FormatHint_JpgMov",
-                ProtocolFormatMatrix.SplitFormatHeicMov => "SplitPage_FormatHint_HeicMov",
-                ProtocolFormatMatrix.SplitFormatJpgMp4 => "SplitPage_FormatHint_JpgMp4",
-                _ => string.Empty
-            };
-
-            string fallbackName = formatIndex switch
-            {
-                ProtocolFormatMatrix.SplitFormatKeep => "默认（原样拆分）",
-                ProtocolFormatMatrix.SplitFormatJpgMov => "JPG + MOV (H.265)",
-                ProtocolFormatMatrix.SplitFormatHeicMov => "HEIC + MOV (H.265)",
-                ProtocolFormatMatrix.SplitFormatJpgMp4 => "JPG + MP4 (H.264)",
-                _ => string.Empty
-            };
-
-            string name = ResourceService.GetString(nameKey);
-            if (string.IsNullOrWhiteSpace(name) || name == nameKey)
-                name = fallbackName;
-
-            return new OutputFormatOptionItem
-            {
-                Id = formatIndex,
-                DisplayName = name,
-                Hint = ResourceService.GetString(hintKey)
-            };
-        }
-
-        // 命名规则：始终使用自定义模板模式（不再提供选择）。
-        public int NamingRuleIndex => 2;
-
-        // ── 自定义命名模板 ──
-
-        // 名片段编辑集合（用户在 ListView 中拖拽编辑的片段列表）。
-        public BulkObservableCollection<NamingSegment> NamingSegments { get; } = [];
-
-        // 自定义命名模板字符串（持久化到设置）。
-        public string CustomNamingPattern
-        {
-            get => AppSettingsService.GetValue("SplitCustomNamingPattern", "{name}");
-            set
-            {
-                AppSettingsService.SetValue("SplitCustomNamingPattern", value);
-                OnPropertyChanged();
-                RefreshNamingPreview();
-            }
-        }
-
-        // ── 分段分隔符 ──
-
-        // 命名片段之间的分隔符（_ / - / 空格 / + / 无）。
-        public int NamingSeparatorIndex
-        {
-            get => AppSettingsService.GetValue("SplitNamingSeparatorIndex", 0);
-            set
-            {
-                AppSettingsService.SetValue("SplitNamingSeparatorIndex", value);
-                OnPropertyChanged();
-                SyncSegmentsToTemplate();
-            }
-        }
-
-        // 分隔符索引 → 实际字符映射。
-        private static readonly string[] SeparatorChars = ["_", "-", " ", "+", ""];
-
-        // 当前分隔符字符串（用于模板生成）。
-        public string NamingSeparator => SeparatorChars[Math.Clamp(NamingSeparatorIndex, 0, SeparatorChars.Length - 1)];
-
-        // 命名片段列表是否为空（用于显示空状态引导提示）。
-        public bool IsNamingEmpty => NamingSegments.Count == 0;
-
-        // 命名预览文本（取占位名渲染模板）。
-        private string _namingPreviewText = string.Empty;
-        public string NamingPreviewText
-        {
-            get => _namingPreviewText;
-            set
-            {
-                if (_namingPreviewText != value)
-                {
-                    _namingPreviewText = value;
-                    OnPropertyChanged();
-                }
-            }
-        }
-
-        // 从 CustomNamingPattern 字符串解析填充 Segments 集合。
-        public void LoadSegmentsFromTemplate()
-        {
-            NamingSegments.Clear();
-            if (string.IsNullOrWhiteSpace(CustomNamingPattern))
-            {
-                CustomNamingPattern = "{name}";
-            }
-            var segments = LivePhotoMergeService.ParseNamingPattern(CustomNamingPattern);
-            // 跳过分隔符 literal 片段（它们由 NamingSeparator 统一管理）
-            var separatorChars = new HashSet<char> { '_', '-', ' ', '+' };
-            foreach (var seg in segments)
-            {
-                // 跳过所有形式的冗余分隔符 literal（单字符 + 多字符组合）
-                if (seg.Type == NamingSegmentType.Literal && !string.IsNullOrEmpty(seg.Format)
-                    && seg.Format.All(c => separatorChars.Contains(c)))
-                    continue;
-                NamingSegments.Add(seg);
-            }
-            SyncSegmentsToTemplate();
-        }
-
-        // 从 NamingSegments 集合同步回 CustomNamingPattern 字符串。
-        public void SyncSegmentsToTemplate()
-        {
-            // 过滤掉产生空字符串的片段（防御：防止 string.Join 在开头/结尾插入多余分隔符）
-            var parts = NamingSegments
-                .Select(s => s.ToTemplateString())
-                .Where(p => !string.IsNullOrWhiteSpace(p))
-                .ToList();
-            var template = string.Join(NamingSeparator, parts);
-            AppSettingsService.SetValue("SplitCustomNamingPattern", template);
-            OnPropertyChanged(nameof(CustomNamingPattern));
-            OnPropertyChanged(nameof(IsNamingEmpty));
+            AppSettingsService.SetValue("SplitCustomNamingPattern", value);
+            OnPropertyChanged();
             RefreshNamingPreview();
         }
+    }
 
-        // 刷新命名预览文本。
-        public void RefreshNamingPreview()
+    public int NamingSeparatorIndex
+    {
+        get => Math.Clamp(AppSettingsService.GetValue("SplitNamingSeparatorIndex", 0), 0, SeparatorChars.Length - 1);
+        set
         {
-            try
+            int clamped = Math.Clamp(value, 0, SeparatorChars.Length - 1);
+            AppSettingsService.SetValue("SplitNamingSeparatorIndex", clamped);
+            OnPropertyChanged();
+            SyncSegmentsToTemplate();
+        }
+    }
+
+    public string NamingSeparator => SeparatorChars[NamingSeparatorIndex];
+    public bool IsNamingEmpty => NamingSegments.Count == 0;
+
+    [ObservableProperty]
+    private string _namingPreviewText = string.Empty;
+
+    [ObservableProperty]
+    private bool _hasInvalidNamingPreview;
+
+    public void LoadSegmentsFromTemplate()
+    {
+        NamingSegments.Clear();
+        if (string.IsNullOrWhiteSpace(CustomNamingPattern))
+            CustomNamingPattern = "{name}";
+
+        var segments = LivePhotoMergeService.ParseNamingPattern(CustomNamingPattern);
+        var sepSet = new HashSet<char> { '_', '-', ' ', '+' };
+        foreach (var seg in segments)
+        {
+            if (seg.Type == NamingSegmentType.Literal &&
+                !string.IsNullOrEmpty(seg.Format) &&
+                seg.Format.All(c => sepSet.Contains(c)))
             {
-                string sampleBaseName = ResourceService.GetString("NamingPreview_PlaceholderName");
-                string preview = LivePhotoMergeService.RenderNamingTemplate(
-                    CustomNamingPattern, sampleBaseName, ProtocolIndex, 1);
-                NamingPreviewText = preview;
+                continue;
             }
-            catch
+            NamingSegments.Add(seg);
+        }
+        SyncSegmentsToTemplate();
+    }
+
+    public void SyncSegmentsToTemplate()
+    {
+        var parts = NamingSegments
+            .Select(s => s.ToTemplateString())
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .ToList();
+        string template = string.Join(NamingSeparator, parts);
+        AppSettingsService.SetValue("SplitCustomNamingPattern", template);
+        OnPropertyChanged(nameof(CustomNamingPattern));
+        OnPropertyChanged(nameof(IsNamingEmpty));
+        RefreshNamingPreview();
+    }
+
+    public void RefreshNamingPreview()
+    {
+        try
+        {
+            HasInvalidNamingPreview = false;
+            string sampleBaseName = ResourceService.GetString("NamingPreview_PlaceholderName");
+            NamingPreviewText = LivePhotoMergeService.RenderNamingTemplate(
+                CustomNamingPattern, sampleBaseName, ProtocolIndex, 1);
+        }
+        catch
+        {
+            HasInvalidNamingPreview = true;
+            NamingPreviewText = ResourceService.GetString("NamingPreview_InvalidTemplate");
+        }
+    }
+
+    public void AddNamingSegment(NamingSegmentType type, string format = "")
+    {
+        if (!CanEditSelectedMode) return;
+        NamingSegments.Add(new NamingSegment(type, format));
+        SyncSegmentsToTemplate();
+    }
+
+    public void RemoveNamingSegment(NamingSegment segment)
+    {
+        if (!CanEditSelectedMode) return;
+        if (NamingSegments.Remove(segment))
+            SyncSegmentsToTemplate();
+    }
+
+    public void MoveNamingSegment(NamingSegment segment, int delta)
+    {
+        if (!CanEditSelectedMode) return;
+        int idx = NamingSegments.IndexOf(segment);
+        int target = idx + delta;
+        if (idx < 0 || target < 0 || target >= NamingSegments.Count) return;
+        NamingSegments.Move(idx, target);
+        SyncSegmentsToTemplate();
+    }
+
+    public void MoveNamingSegmentTo(int oldIndex, int newIndex)
+    {
+        if (!CanEditSelectedMode) return;
+        if (oldIndex < 0 || oldIndex >= NamingSegments.Count ||
+            newIndex < 0 || newIndex >= NamingSegments.Count ||
+            oldIndex == newIndex)
+            return;
+        NamingSegments.Move(oldIndex, newIndex);
+        SyncSegmentsToTemplate();
+    }
+
+    public void ApplyNamingPreset(string key)
+    {
+        if (!CanEditSelectedMode) return;
+        if (!PresetTemplates.TryGetValue(key, out string? template)) return;
+        CustomNamingPattern = template;
+        LoadSegmentsFromTemplate();
+    }
+
+    public void ClearNamingSegments()
+    {
+        if (!CanEditSelectedMode) return;
+        NamingSegments.Clear();
+        SyncSegmentsToTemplate();
+    }
+
+    public void ResetNamingSegments()
+    {
+        if (!CanEditSelectedMode) return;
+        CustomNamingPattern = "{name}";
+        LoadSegmentsFromTemplate();
+    }
+
+    // ── Overwrite & Post-Completion ───────────────────────────────
+
+    public bool OverwriteExisting
+    {
+        get => AppSettingsService.GetValue("SplitOverwriteExisting", false);
+        set
+        {
+            AppSettingsService.SetValue("SplitOverwriteExisting", value);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(OverwriteStatusText));
+        }
+    }
+
+    public string OverwriteStatusText => OverwriteExisting
+        ? ResourceService.GetString("SplitPage_ToggleOn")
+        : ResourceService.GetString("SplitPage_ToggleOff");
+
+    public int AfterCompletionActionIndex
+    {
+        get => Math.Clamp(AppSettingsService.GetValue("SplitAfterCompletionActionIndex", 0), 0, 2);
+        set
+        {
+            int clamped = Math.Clamp(value, 0, 2);
+            AppSettingsService.SetValue("SplitAfterCompletionActionIndex", clamped);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsOriginalDirSectionVisible));
+        }
+    }
+
+    public bool IsOriginalDirSectionVisible => AfterCompletionActionIndex == 1;
+
+    public string OriginalDirectory
+    {
+        get => AppSettingsService.GetValue("SplitOriginalDirectory", string.Empty);
+        set
+        {
+            AppSettingsService.SetValue("SplitOriginalDirectory", value);
+            OnPropertyChanged();
+            _openSplitOriginalDirCommand?.NotifyCanExecuteChanged();
+        }
+    }
+
+    public void MarkOriginalDirectoryUserSet() => _originalDirectoryUserSet = true;
+
+    public void AutoFillOriginalDirectory()
+    {
+        if (_originalDirectoryUserSet) return;
+        if (string.IsNullOrWhiteSpace(OutputDirectory)) return;
+        OriginalDirectory = Path.Combine(OutputDirectory, ResourceService.GetString("OriginalDir_SubfolderName"));
+    }
+
+    // ── Computed Statistics & Footer Properties ───────────────────
+
+    public int PendingCount => Tasks.Count(t => t.Status == ProcessStatus.Pending);
+    public int ProcessingCount => Tasks.Count(t => t.Status == ProcessStatus.Processing);
+    public int SuccessCount => Tasks.Count(t => t.Status == ProcessStatus.Success);
+    public int FailedCount => Tasks.Count(t => t.Status == ProcessStatus.Failed);
+    public int CancelledCount => Tasks.Count(t => t.Status == ProcessStatus.Cancelled || t.IsCancelled);
+    public int ScanDiagnosticsCount => ScanDiagnostics.Count;
+    public bool HasScanDiagnostics => ScanDiagnostics.Count > 0;
+
+    public string ScanStatsText => Tasks.Count > 0 || ScanDiagnostics.Count > 0
+        ? $"{ResourceService.Format("QueueStats_Tasks", Tasks.Count)}  |  {ResourceService.Format("QueueStats_Unselected", ScanDiagnostics.Count)}"
+        : string.Empty;
+
+    public string ElapsedTimeText
+    {
+        get
+        {
+            if (IsProcessing || _stopwatch.Elapsed.TotalSeconds > 0)
+                return ResourceService.Format("SplitPage_StatusElapsed", _stopwatch.Elapsed.ToString(@"mm\:ss"));
+            if (IsScanning || ScanStopwatch.Elapsed.TotalSeconds > 0)
+                return ResourceService.Format("SplitPage_StatusScanElapsed", ScanStopwatch.Elapsed.ToString(@"mm\:ss"));
+            return ResourceService.GetString("SplitPage_StatusElapsedIdle");
+        }
+    }
+
+    public double FooterProgressValue
+    {
+        get
+        {
+            if (IsScanning)
+                return _splitLocalScanTotal > 0 ? (_splitLocalScanProcessed * 100.0 / _splitLocalScanTotal) : 0;
+            if (_splitLocalScanTotal > 0 && !IsProcessing && !_splitDone)
+                return 100.0;
+            return SplitProgress;
+        }
+    }
+
+    public string FooterStatusText
+    {
+        get
+        {
+            if (IsScanning)
+                return _scanCancelledByUser
+                    ? ResourceService.GetString("SplitPage_Status_ScanCancelling")
+                    : ScanProgressStatusText;
+
+            if (IsProcessing)
             {
-                NamingPreviewText = "⚠ Invalid template";
+                if (_cancelledByUser) return ResourceService.GetString("Status_Stopping");
+                if (IsPaused) return ResourceService.GetString("Status_Paused");
+                if (_isPausing) return ResourceService.GetString("Status_Pausing");
+                return ProcessingStatusText;
             }
+
+            if (_splitStoppedByUser) return ResourceService.GetString("Status_StoppedSimple");
+            if (_splitDone && Progress >= 100) return ResourceService.GetString("Status_DoneSimple");
+            return Status;
+        }
+    }
+
+    public bool ShowFooterTotal => TotalCount > 0;
+    public bool ShowFooterSuccess => SuccessCount > 0;
+    public bool ShowFooterFailed => FailedCount > 0;
+    public bool ShowFooterUnprocessed => !_splitStoppedByUser && PendingCount > 0;
+    public bool ShowFooterCancelled => _splitStoppedByUser && CancelledCount > 0;
+
+    public string ScanButtonText => IsScanning
+        ? ResourceService.GetString("SplitPage_DynamicCancelText")
+        : ResourceService.GetString("SplitPage_DynamicScanText");
+
+    public override string ActionBtnText
+    {
+        get
+        {
+            if (IsProcessing)
+                return _cancelledByUser
+                    ? ResourceService.GetString("Btn_Stopping")
+                    : ResourceService.GetString("Btn_Stop");
+            return ResourceService.GetString("Btn_StartSplit");
+        }
+    }
+
+    public Symbol ActionBtnSymbol => IsProcessing ? Symbol.Stop : Symbol.Play;
+    public override bool IsProcessingAllowed => !IsScanning && Tasks.Count > 0;
+    public bool CanEditSelectedMode => !IsProcessing;
+    public override bool CanEditOutputConfiguration => !IsProcessing;
+
+    public IAsyncRelayCommand OpenSplitInputFolderCommand =>
+        _openSplitInputFolderCommand ??= new AsyncRelayCommand(OpenSplitInputFolderAsync, () => DirectoryHelper.CanOpenFolder(InputDirectory));
+
+    public IAsyncRelayCommand OpenSplitOutputFolderCommand =>
+        _openSplitOutputFolderCommand ??= new AsyncRelayCommand(OpenSplitOutputFolderAsync, () => !string.IsNullOrWhiteSpace(OutputDirectory));
+
+    public IAsyncRelayCommand OpenSplitOriginalDirCommand =>
+        _openSplitOriginalDirCommand ??= new AsyncRelayCommand(OpenSplitOriginalDirAsync, () => !string.IsNullOrWhiteSpace(OriginalDirectory));
+
+    protected override void OnPropertyChanged(PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.PropertyName == nameof(IsProcessing))
+        {
+            OnPropertyChanged(nameof(CanEditSelectedMode));
+            OnPropertyChanged(nameof(ActionBtnSymbol));
+            OnPropertyChanged(nameof(ShowProblematicItemsAction));
+        }
+    }
+
+    // ── Option Builders & Localization Sync ───────────────────────
+
+    private void RebuildOptionLists()
+    {
+        MatchProtocolOptions.Clear();
+        (int Id, string NameKey, string HintKey)[] matchSpecs =
+        [
+            (0, "SplitPage_Match_All.Content", "SplitPage_Match_All_Hint"),
+            (2, "SplitPage_Match_V1.Content", "SplitPage_Match_V1_Hint"),
+            (3, "SplitPage_Match_V2.Content", "SplitPage_Match_V2_Hint"),
+            (4, "SplitPage_Match_Oppo.Content", "SplitPage_Match_Oppo_Hint"),
+            (5, "SplitPage_Match_Vivo.Content", "SplitPage_Match_Vivo_Hint"),
+            (6, "SplitPage_Match_Samsung.Content", "SplitPage_Match_Samsung_Hint"),
+            (7, "SplitPage_Match_Huawei.Content", "SplitPage_Match_Huawei_Hint"),
+        ];
+        foreach (var (id, nameKey, hintKey) in matchSpecs)
+        {
+            MatchProtocolOptions.Add(new BatchSelectOption
+            {
+                Id = id,
+                DisplayName = ResourceService.GetString(nameKey),
+                Hint = ResolveHint(hintKey),
+                HasWarning = nameKey == "SplitPage_Match_Vivo.Content"
+            });
         }
 
-        // 是否覆盖已存在的输出文件。
-        public bool OverwriteExisting
+        ProtocolOptions.Clear();
+        (int Id, string NameKey, string HintKey)[] protoSpecs =
+        [
+            (0, "SplitPage_Protocol_None.Content", "SplitPage_Protocol_None_Hint"),
+            (1, "SplitPage_Protocol_Apple.Content", "SplitPage_Protocol_Apple_Hint"),
+            (2, "SplitPage_Protocol_Vivo.Content", "SplitPage_Protocol_Vivo_Hint"),
+        ];
+        foreach (var (id, nameKey, hintKey) in protoSpecs)
         {
-            get => AppSettingsService.GetValue("SplitOverwriteExisting", false);
-            set
+            ProtocolOptions.Add(new BatchSelectOption
             {
-                AppSettingsService.SetValue("SplitOverwriteExisting", value);
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(OverwriteStatusText));
-            }
+                Id = id,
+                DisplayName = ResourceService.GetString(nameKey),
+                Hint = ResolveHint(hintKey)
+            });
         }
 
-        // 覆盖开关右侧的状态文字（"开"/"关"）。
-        public string OverwriteStatusText => OverwriteExisting
-            ? ResourceService.GetString("SplitPage_ToggleOn")
-            : ResourceService.GetString("SplitPage_ToggleOff");
+        SeparatorOptions.Clear();
+        string[] sepKeys =
+        [
+            "SplitPage_NamingTemplate_Separator_Underscore.Content",
+            "SplitPage_NamingTemplate_Separator_Dash.Content",
+            "SplitPage_NamingTemplate_Separator_Space.Content",
+            "SplitPage_NamingTemplate_Separator_Plus.Content",
+            "SplitPage_NamingTemplate_Separator_None.Content"
+        ];
+        for (int i = 0; i < sepKeys.Length; i++)
+            SeparatorOptions.Add(new BatchSelectOption { Id = i, DisplayName = ResourceService.GetString(sepKeys[i]) });
 
-        // 完成后操作索引（0=无操作, 1=移动到指定目录, 2=回收站）。
-        public int AfterCompletionActionIndex
+        AfterCompletionOptions.Clear();
+        string[] afterKeys =
+        [
+            "SplitPage_AfterCompletion_NoAction.Content",
+            "SplitPage_AfterCompletion_MoveToDir.Content",
+            "SplitPage_AfterCompletion_RecycleBin.Content"
+        ];
+        for (int i = 0; i < afterKeys.Length; i++)
+            AfterCompletionOptions.Add(new BatchSelectOption { Id = i, DisplayName = ResourceService.GetString(afterKeys[i]) });
+
+        SortOptions.Clear();
+        string[] sortKeys =
+        [
+            "SplitPage_Sort_Name.Content",
+            "SplitPage_Sort_Size.Content",
+            "SplitPage_Sort_Date.Content"
+        ];
+        for (int i = 0; i < sortKeys.Length; i++)
+            SortOptions.Add(new BatchSelectOption { Id = i, DisplayName = ResourceService.GetString(sortKeys[i]) });
+
+        OnPropertyChanged(nameof(SelectedMatchProtocolOption));
+        OnPropertyChanged(nameof(SelectedProtocolOption));
+    }
+
+    public void RefreshAvailableOutputFormats(int protocolIndex)
+    {
+        int[] available = ProtocolFormatMatrix.GetAvailableSplitFormats(protocolIndex);
+        AvailableOutputFormats.Clear();
+        foreach (int formatIndex in available)
+            AvailableOutputFormats.Add(CreateSplitFormatOption(formatIndex));
+
+        int targetFormat = available.Contains(OutputFormatIndex)
+            ? OutputFormatIndex
+            : ProtocolFormatMatrix.GetDefaultSplitFormat(protocolIndex);
+
+        if (targetFormat != OutputFormatIndex)
+            OutputFormatIndex = targetFormat;
+        else
+            SelectedOutputFormat = AvailableOutputFormats.FirstOrDefault(f => f.Id == targetFormat);
+
+        OnPropertyChanged(nameof(OutputFormatIndex));
+    }
+
+    private static BatchSelectOption CreateSplitFormatOption(int formatIndex)
+    {
+        string nameKey = formatIndex switch
         {
-            get => AppSettingsService.GetValue("SplitAfterCompletionActionIndex", 0);
-            set
-            {
-                AppSettingsService.SetValue("SplitAfterCompletionActionIndex", value);
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(IsOriginalDirSectionVisible));
-            }
-        }
+            ProtocolFormatMatrix.SplitFormatKeep => "SplitPage_OutputFormat_Default.Content",
+            ProtocolFormatMatrix.SplitFormatJpgMov => "SplitPage_OutputFormat_JpgMov.Content",
+            ProtocolFormatMatrix.SplitFormatHeicMov => "SplitPage_OutputFormat_HeicMov.Content",
+            ProtocolFormatMatrix.SplitFormatJpgMp4 => "SplitPage_OutputFormat_JpgMp4.Content",
+            _ => string.Empty
+        };
 
-        // 完成后操作选中"移动到指定目录"时显示原始文件目录选择区域。
-        public bool IsOriginalDirSectionVisible => AfterCompletionActionIndex == 1;
-
-        // 原始文件移动目标目录。
-        public string OriginalDirectory
+        string hintKey = formatIndex switch
         {
-            get => AppSettingsService.GetValue("SplitOriginalDirectory", string.Empty);
-            set
-            {
-                AppSettingsService.SetValue("SplitOriginalDirectory", value);
-                OnPropertyChanged();
-                _openSplitOriginalDirCommand?.NotifyCanExecuteChanged();
-            }
-        }
+            ProtocolFormatMatrix.SplitFormatKeep => "SplitPage_FormatHint_Default",
+            ProtocolFormatMatrix.SplitFormatJpgMov => "SplitPage_FormatHint_JpgMov",
+            ProtocolFormatMatrix.SplitFormatHeicMov => "SplitPage_FormatHint_HeicMov",
+            ProtocolFormatMatrix.SplitFormatJpgMp4 => "SplitPage_FormatHint_JpgMp4",
+            _ => string.Empty
+        };
 
-        // 标记用户已手动设置原始文件移动目录（后续自动填充不再覆盖）。
-        public void MarkOriginalDirectoryUserSet() => _originalDirectoryUserSet = true;
-
-        // 自动填充原始文件移动目录，仅在用户未手动设置过时生效。
-        public void AutoFillOriginalDirectory()
+        string fallbackName = formatIndex switch
         {
-            if (_originalDirectoryUserSet) return;
-            if (string.IsNullOrWhiteSpace(OutputDirectory)) return;
-            OriginalDirectory = Path.Combine(OutputDirectory, ResourceService.GetString("OriginalDir_SubfolderName"));
-        }
+            ProtocolFormatMatrix.SplitFormatKeep => "默认（原样拆分）",
+            ProtocolFormatMatrix.SplitFormatJpgMov => "JPG + MOV (H.265)",
+            ProtocolFormatMatrix.SplitFormatHeicMov => "HEIC + MOV (H.265)",
+            ProtocolFormatMatrix.SplitFormatJpgMp4 => "JPG + MP4 (H.264)",
+            _ => string.Empty
+        };
 
-        #endregion
+        string name = ResourceService.GetString(nameKey);
+        if (string.IsNullOrWhiteSpace(name) || name == nameKey)
+            name = fallbackName;
 
-        #region Constructor
-
-        public SplitViewModel()
+        return new BatchSelectOption
         {
-            SetStatus("SplitPage_Status_Ready");
+            Id = formatIndex,
+            DisplayName = name,
+            Hint = ResolveHint(hintKey)
+        };
+    }
+
+    private static string ResolveHint(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return string.Empty;
+        string val = ResourceService.GetString(key);
+        return val == key ? string.Empty : val;
+    }
+
+    private void OnLanguageChanged(object? sender, string _)
+    {
+        UiDispatcher.Post(() =>
+        {
+            RebuildOptionLists();
             RefreshAvailableOutputFormats(ProtocolIndex);
-            _uiUpdateTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
-            _uiUpdateTimer.Tick += UiUpdateTimer_Tick;
-
-            ScanDiagnostics.CollectionChanged += (_, change) =>
-            {
-                int first = Math.Max(0, change.NewStartingIndex >= 0 ? change.NewStartingIndex : change.OldStartingIndex);
-                int end = change.Action is System.Collections.Specialized.NotifyCollectionChangedAction.Add or System.Collections.Specialized.NotifyCollectionChangedAction.Replace
-                    ? Math.Min(ScanDiagnostics.Count, first + (change.NewItems?.Count ?? 0)) : ScanDiagnostics.Count;
-                for (int i = first; i < end; i++) ScanDiagnostics[i].Index = i + 1;
-                OnPropertyChanged(nameof(HasScanDiagnostics));
-                OnPropertyChanged(nameof(ScanDiagnosticsCount));
-                OnPropertyChanged(nameof(ScanStatsText));
-                UpdateIsQueueEmpty(Tasks.Count + ScanDiagnostics.Count);
-            };
-
-            // 扫描添加任务时自动同步到显示列表
-            Tasks.CollectionChanged += (_, change) =>
-            {
-                OnPropertyChanged(nameof(ScanStatsText));
-                // A previous terminal summary must not hide newly appended work.
-                // Existing successes stay successful and are skipped by the runner.
-                if (!IsProcessing && !IsScanning && change.NewItems is not null &&
-                    change.NewItems.OfType<SplitTask>().Any(task => task.Status == ProcessStatus.Pending))
-                {
-                    _splitDone = false;
-                    _splitStoppedByUser = false;
-                    SetStatus("SplitPage_Status_Ready");
-                    OnPropertyChanged(nameof(ActionBtnText));
-                    NotifyStatsChanged();
-                }
-                RefreshTaskView();
-                UpdateIsQueueEmpty(Tasks.Count + ScanDiagnostics.Count);
-            };
-
-            // 响应全局设置清除：刷新所有持久化属性 + 清空命名片段
-            AppSettingsService.SettingsCleared += () =>
-            {
-                OnPropertyChanged(nameof(ProtocolIndex));
-                RefreshAvailableOutputFormats(ProtocolIndex);
-                OnPropertyChanged(nameof(MatchProtocolIndex));
-                OnPropertyChanged(nameof(OutputFormatIndex));
-                OnPropertyChanged(nameof(NamingRuleIndex));
-                OnPropertyChanged(nameof(CustomNamingPattern));
-                OnPropertyChanged(nameof(NamingSeparatorIndex));
-                OnPropertyChanged(nameof(OverwriteExisting));
-                OnPropertyChanged(nameof(OverwriteStatusText));
-                OnPropertyChanged(nameof(AfterCompletionActionIndex));
-                OnPropertyChanged(nameof(IsOriginalDirSectionVisible));
-                OnPropertyChanged(nameof(OriginalDirectory));
-                NamingSegments.Clear();
-                RefreshNamingPreview();
-            };
-        }
-
-        #endregion
-
-        #region Command-Related Properties
-
-        // 主操作按钮（开始/停止拆分）的文本。
-        public override string ActionBtnText
-        {
-            get
-            {
-                if (IsProcessing)
-                {
-                    if (_cancelledByUser) return ResourceService.GetString("Btn_Stopping");
-                    return ResourceService.GetString("Btn_Stop");
-                }
-                return ResourceService.GetString("Btn_StartSplit");
-            }
-        }
-
-        // 主操作按钮图标：开始▶ / 停止■
-        public string ActionBtnGlyph => IsProcessing
-            ? ""                           // Stop ■
-            : "";                          // Play ▶
-
-        // 当前是否允许开始处理（扫描中不允许）。
-        public override bool IsProcessingAllowed => !IsScanning && Tasks.Count > 0;
-
-        // 当前是否可以编辑拆分配置（仅处理中不可编辑，扫描时允许边扫边配）。
-        public bool CanEditSelectedMode => !IsProcessing;
-
-        // 拆分页输出目录：仅处理中锁定，扫描中可切换输出目录（扫描只影响输入目录）。
-        public override bool CanEditOutputConfiguration => !IsProcessing;
-
-        // IsProcessing 变更时级联通知派生类计算属性
-        protected override void OnPropertyChanged(PropertyChangedEventArgs e)
-        {
-            base.OnPropertyChanged(e);
-            if (e.PropertyName == nameof(IsProcessing))
-            {
-                base.OnPropertyChanged(new PropertyChangedEventArgs(nameof(CanEditSelectedMode)));
-                base.OnPropertyChanged(new PropertyChangedEventArgs(nameof(ActionBtnGlyph)));
-            }
-        }
-
-        #endregion
-
-        #region WorkViewModelBase Overrides
-
-        // <inheritdoc/>
-        protected override void OnScanStateChanged(bool isScanning)
-        {
+            RefreshNamingPreview();
             OnPropertyChanged(nameof(ScanButtonText));
-            // IsScanning 变化时底部栏状态文字/进度需重新求值：
-            // 扫描结束（true→false）后要从扫描进度文案切换到扫描完成文案。
-            OnPropertyChanged(nameof(FooterStatusText));
-            OnPropertyChanged(nameof(FooterProgressValue));
-        }
-
-        // <inheritdoc/>
-        protected override void OnBeginScanSession()
-        {
-            _splitLocalScanTotal = 0;
-            _splitLocalScanProcessed = 0;
-            AppViewModel.Instance.BeginSplitScanSession();
-            OnPropertyChanged(nameof(ElapsedTimeText));
-            OnPropertyChanged(nameof(FooterProgressValue));
-            OnPropertyChanged(nameof(FooterStatusText));
-        }
-
-        // <inheritdoc/>
-        protected override void OnApplyScanProgress(WorkProgressSnapshot snapshot)
-        {
-            _splitLocalScanTotal = snapshot.Total;
-            _splitLocalScanProcessed = snapshot.Completed;
-            AppViewModel.Instance.ApplySplitScanProgress(snapshot);
-            OnPropertyChanged(nameof(FooterProgressValue));
-            OnPropertyChanged(nameof(FooterStatusText));
-        }
-
-        // <inheritdoc/>
-        protected override void OnCompleteScanSnapshot()
-        {
-            _splitLocalScanProcessed = _splitLocalScanTotal;
-            AppViewModel.Instance.CompleteFooterWorkSnapshot();
-            OnPropertyChanged(nameof(FooterProgressValue));
-            OnPropertyChanged(nameof(FooterStatusText));
-        }
-
-        // <inheritdoc/>
-        protected override void OnInitializeRunState()
-        {
-            _splitOperationFailed = false;
-            _splitStoppedByUser = false;
-            _splitDone = false;
-            _completedTasksCount = 0;
-            SplitProgress = 0;
-            Progress = 0;
-            ProgressText = $"0/{TotalCount}";
-            SetDirectStatus(ProcessingStatusText);
+            OnPropertyChanged(nameof(ActionBtnText));
+            OnPropertyChanged(nameof(SecondaryBtnText));
+            OnPropertyChanged(nameof(OverwriteStatusText));
+            OnPropertyChanged(nameof(FilterBadgeText));
             NotifyStatsChanged();
+        });
+    }
+
+    private void OnSettingsCleared()
+    {
+        UiDispatcher.Post(() =>
+        {
+            OnPropertyChanged(nameof(ProtocolIndex));
+            OnPropertyChanged(nameof(SelectedProtocolOption));
+            RefreshAvailableOutputFormats(ProtocolIndex);
+            OnPropertyChanged(nameof(MatchProtocolIndex));
+            OnPropertyChanged(nameof(SelectedMatchProtocolOption));
+            OnPropertyChanged(nameof(OutputFormatIndex));
+            OnPropertyChanged(nameof(CustomNamingPattern));
+            OnPropertyChanged(nameof(NamingSeparatorIndex));
+            OnPropertyChanged(nameof(OverwriteExisting));
+            OnPropertyChanged(nameof(OverwriteStatusText));
+            OnPropertyChanged(nameof(AfterCompletionActionIndex));
+            OnPropertyChanged(nameof(IsOriginalDirSectionVisible));
+            OnPropertyChanged(nameof(OriginalDirectory));
+            LoadSegmentsFromTemplate();
+        });
+    }
+
+    // ── Collection Handlers & View Projection ─────────────────────
+
+    private void OnScanDiagnosticsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs change)
+    {
+        int first = Math.Max(0, change.NewStartingIndex >= 0 ? change.NewStartingIndex : change.OldStartingIndex);
+        int end = change.Action is NotifyCollectionChangedAction.Add or NotifyCollectionChangedAction.Replace
+            ? Math.Min(ScanDiagnostics.Count, first + (change.NewItems?.Count ?? 0))
+            : ScanDiagnostics.Count;
+        for (int i = first; i < end; i++)
+            ScanDiagnostics[i].Index = i + 1;
+
+        OnPropertyChanged(nameof(HasScanDiagnostics));
+        OnPropertyChanged(nameof(ScanDiagnosticsCount));
+        OnPropertyChanged(nameof(ScanStatsText));
+        UpdateIsQueueEmpty(Tasks.Count + ScanDiagnostics.Count);
+    }
+
+    private void OnTasksCollectionChanged(object? sender, NotifyCollectionChangedEventArgs change)
+    {
+        OnPropertyChanged(nameof(ScanStatsText));
+        if (!IsProcessing && !IsScanning && change.NewItems is not null &&
+            change.NewItems.OfType<SplitTaskItem>().Any(t => t.Status == ProcessStatus.Pending))
+        {
+            _splitDone = false;
+            _splitStoppedByUser = false;
+            SetStatus("SplitPage_Status_Ready");
             OnPropertyChanged(nameof(ActionBtnText));
-            _uiUpdateTimer.Start();
+            NotifyStatsChanged();
+        }
+        RefreshTaskView();
+        UpdateIsQueueEmpty(Tasks.Count + ScanDiagnostics.Count);
+    }
+
+    private void ClearVisibleScanLists()
+    {
+        if (_displayUpdater != null) _displayUpdater.ClearImmediately();
+        else DisplayTasks.Clear();
+        if (_diagnosticsUpdater != null) _diagnosticsUpdater.ClearImmediately();
+        else ScanDiagnostics.Clear();
+    }
+
+    private void UpdateScanDiagnostics(IEnumerable<ScanDiagnosticItem> items)
+    {
+        var existing = ScanDiagnostics.ToLookup(d => (d.PrimaryPath, d.DiagnosticCode, d.GroupKey));
+        var snapshot = items.Select(row => existing[(row.PrimaryPath, row.DiagnosticCode, row.GroupKey)]
+            .FirstOrDefault(old => old.HasSameContent(row)) ?? row).ToArray();
+        _diagnosticsUpdater ??= new CollectionViewUpdater<ScanDiagnosticItem>(ScanDiagnostics, action =>
+        {
+            UiDispatcher.Post(action);
+            return true;
+        });
+        _diagnosticsUpdater.Request(() => snapshot, publishAtomically: IsScanning);
+    }
+
+    private void RefreshTaskView(bool final = false)
+    {
+        _displayUpdater ??= new CollectionViewUpdater<SplitTaskItem>(DisplayTasks, action =>
+        {
+            UiDispatcher.Post(action);
+            return true;
+        });
+        _displayUpdater.Request(() => BuildTaskView(sort: final || !IsScanning), publishAtomically: IsScanning);
+    }
+
+    private async Task AwaitDisplayRefreshAsync()
+    {
+        Task? current;
+        Task? diagnostics;
+        do
+        {
+            current = _displayUpdater?.Completion;
+            diagnostics = _diagnosticsUpdater?.Completion;
+            if (current != null) await current.ConfigureAwait(true);
+            if (diagnostics != null) await diagnostics.ConfigureAwait(true);
+        } while (current != _displayUpdater?.Completion || diagnostics != _diagnosticsUpdater?.Completion);
+    }
+
+    private IReadOnlyList<SplitTaskItem> BuildTaskView(bool sort)
+    {
+        var source = Tasks.ToList();
+        IEnumerable<SplitTaskItem> query = source;
+
+        if (!string.IsNullOrWhiteSpace(SearchFilterText))
+        {
+            string s = SearchFilterText.Trim();
+            query = query.Where(t => t.SourceFileName.Contains(s, StringComparison.OrdinalIgnoreCase));
         }
 
-        // <inheritdoc/>
-        protected override void OnFinalizeRunState()
+        if (FilterStatus.HasValue)
+            query = query.Where(t => t.Status == FilterStatus.Value);
+
+        query = !sort ? query : SortIndex switch
         {
-            if (_isCleaningUp) return;
-            _uiUpdateTimer.Stop();
+            0 => SortDescending
+                ? query.OrderByDescending(t => t.SourceFileName, StringComparer.OrdinalIgnoreCase)
+                : query.OrderBy(t => t.SourceFileName, StringComparer.OrdinalIgnoreCase),
+            1 => SortDescending
+                ? query.OrderByDescending(t => t.FileSizeBytes)
+                : query.OrderBy(t => t.FileSizeBytes),
+            2 => SortDescending
+                ? query.OrderByDescending(t => t.DateTaken)
+                : query.OrderBy(t => t.DateTaken),
+            _ => query
+        };
 
-            if (_cancelledByUser)
-            {
-                _splitStoppedByUser = true;
-                // 将剩余等待中的任务标为"已取消"
-                var cancelledText = ResourceService.GetString("Task_Cancelled");
-                foreach (var task in Tasks)
-                {
-                    if (task.Status == ProcessStatus.Pending)
-                    {
-                        task.Status = ProcessStatus.Cancelled;
-                        task.Details = cancelledText;
-                    }
-                }
-                NotifyStatsChanged();
-            }
-            else if (!_splitOperationFailed)
-            {
-                _splitDone = true;
+        return query.ToList();
+    }
 
-                if (TotalCount > 0)
-                {
-                    SplitProgress = (_completedTasksCount * 100.0) / TotalCount;
-                    Progress = SplitProgress;
-                    ProgressText = $"{_completedTasksCount}/{TotalCount}";
-                }
+    private void NotifyStatsChanged()
+    {
+        OnPropertyChanged(nameof(PendingCount));
+        OnPropertyChanged(nameof(ProcessingCount));
+        OnPropertyChanged(nameof(SuccessCount));
+        OnPropertyChanged(nameof(FailedCount));
+        OnPropertyChanged(nameof(CancelledCount));
+        OnPropertyChanged(nameof(ElapsedTimeText));
+        OnPropertyChanged(nameof(ScanStatsText));
+        OnPropertyChanged(nameof(FooterProgressValue));
+        OnPropertyChanged(nameof(FooterStatusText));
+        OnPropertyChanged(nameof(ShowFooterTotal));
+        OnPropertyChanged(nameof(ShowFooterSuccess));
+        OnPropertyChanged(nameof(ShowFooterFailed));
+        OnPropertyChanged(nameof(ShowFooterUnprocessed));
+        OnPropertyChanged(nameof(ShowFooterCancelled));
+        OnPropertyChanged(nameof(ShowProblematicItemsAction));
+    }
 
-                if (SplitProgress >= 100)
-                {
-                    ProgressBarState = Models.ProgressBarState.Success;
-                    CompleteScanSnapshot();
+    // ── Scan Pipeline ─────────────────────────────────────────────
 
-                    int total = Tasks.Count;
-                    int succeeded = Tasks.Count(t => t.Status == ProcessStatus.Success);
-                    int failed = Tasks.Count(t => t.Status == ProcessStatus.Failed);
-                    double elapsed = _stopwatch.Elapsed.TotalSeconds;
-
-                    SetStatus("Status_SplitCompletedSummary", total, elapsed, succeeded, failed);
-                    LogService.Split($"Split completed: {succeeded} succeeded, {failed} failed in {elapsed:F1}s");
-
-                    // 批量处理完成 → 弹系统通知（便携/注册失败渠道静默跳过）
-                    NotificationService.ShowBatchCompleted(
-                        ResourceService.GetString("Notif_Feature_Split"), succeeded, failed, elapsed, OutputDirectory);
-                }
-                HasProblematicItems = Tasks.Any(t => t.Status == ProcessStatus.Failed);
-                OnPropertyChanged(nameof(ProblematicItemsActionVisible));
-            }
-            OnPropertyChanged(nameof(ActionBtnText));
-            IsDirectoryPanelOpen = true;
+    public void SetInputDirectoryWithoutScan(string directory)
+    {
+        _suppressInputDirectoryAutoScan = true;
+        try
+        {
+            InputDirectory = directory;
         }
-
-        /// <summary>从队列中移除指定任务（不删除源文件）</summary>
-        public void RemoveTask(SplitTask task)
+        finally
         {
-            if (task == null || IsScanning || IsProcessing) return;
-            Tasks.Remove(task);
-            TotalCount = Tasks.Count;
-            UpdateIsQueueEmpty(Tasks.Count + ScanDiagnostics.Count);
+            _suppressInputDirectoryAutoScan = false;
+        }
+    }
 
-            // 删除到最后一行 = 视为清空列表：与"清空列表"按钮走同一套完整重置逻辑，
-            // 否则用户逐行删完还得再点一次"清空列表"才是真清空。
-            if (Tasks.Count == 0 && ScanDiagnostics.Count == 0 && !IsProcessing && !IsScanning)
+    private async Task ScanChangedDirectoryAsync(string directory)
+    {
+        try
+        {
+            OutputDirectory = Path.Combine(directory, ResourceService.GetString("OutputDir_SplitPhotos"));
+            AutoFillOriginalDirectory();
+            await ScanInputsAsync([directory], Array.Empty<string>(), replace: true, clearExisting: true);
+        }
+        catch (Exception error) when (LivePhotoScanSupport.CanReportOperationFailure(error))
+        {
+            ReportImportFailure(error, directory);
+        }
+    }
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task ScanDirectoryAsync()
+    {
+        if (!TryGuardScanClick() || IsProcessing) return;
+        if (IsScanning)
+        {
+            CancelScanning();
+            SetStatus("SplitPage_Status_ScanCancelling");
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(InputDirectory))
+        {
+            await ShowNoInputDirectoryDialogAsync("Split");
+            return;
+        }
+        if (!Directory.Exists(InputDirectory))
+        {
+            await ShowInvalidInputDirectoryDialogAsync();
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(OutputDirectory))
+            OutputDirectory = Path.Combine(InputDirectory, ResourceService.GetString("OutputDir_SplitPhotos"));
+        AutoFillOriginalDirectory();
+        await ScanInputsAsync([InputDirectory], Array.Empty<string>(), replace: true);
+    }
+
+    public Task ImportStorageItemsAsync(IReadOnlyList<string> folderPaths, IReadOnlyList<string> filePaths, bool replace = false)
+        => ScanInputsAsync(folderPaths, filePaths, replace, clearExisting: replace);
+
+    public void ReportImportFailure(Exception error, string path = "")
+    {
+        LogService.Split($"Import failed: {error}", LogLevel.Error, error);
+        ScanDiagnostics.Add(ScanDiagnosticItem.FromDiagnostic(
+            LivePhotoScanSupport.Failure(path, error, "ScanOperationFailed", stage: ScanDiagnosticStage.Capability)));
+        SetStatus("ScanStatus_Failed");
+    }
+
+    private Task ScanInputsAsync(IReadOnlyList<string> folderPaths, IReadOnlyList<string> filePaths, bool replace, bool clearExisting = false)
+    {
+        string[] directories = folderPaths.ToArray();
+        string[] files = filePaths.ToArray();
+        if (directories.Length == 0 && files.Length == 0) return Task.CompletedTask;
+
+        LogService.Split($"Split scan request: replace={replace}, previousRows={Tasks.Count}, directory={directories.FirstOrDefault()}, explicitFiles={files.Length}");
+        return RunScanRequestAsync(replace, request => ExecuteScanInputsAsync(directories, files, replace, request), clearExisting);
+    }
+
+    private async Task ExecuteScanInputsAsync(
+        IReadOnlyList<string> folderPaths,
+        IReadOnlyList<string> filePaths,
+        bool replace,
+        ScanRequestQueue.Request request)
+    {
+        if (BatchWorkCoordinator.Instance.IsClosing || IsProcessing || _isCleaningUp || !request.IsCurrent) return;
+
+        var scanTiming = Stopwatch.StartNew();
+        var oldTasks = Tasks.ToList();
+        var targetProtocol = MatchProtocolType;
+
+        string[] retainedFiles = replace
+            ? Array.Empty<string>()
+            : LivePhotoScanSupport.RetainSelections(
+                (_lastScanScope?.ExplicitFiles ?? Array.Empty<string>())
+                .Concat(oldTasks
+                    .Where(t => t.Status != ProcessStatus.Success)
+                    .SelectMany(t => new[] { t.SourcePath, t.SecondaryPath })
+                    .Where(p => p != null)
+                    .Select(p => p!))
+                .Concat(ScanDiagnostics
+                    .Where(d => d.IsImage || d.IsVideo)
+                    .SelectMany(d => d.RelatedPaths.Prepend(d.PrimaryPath))))
+            .ToArray();
+
+        var options = new MergeScanOptions
+        {
+            InputDirectories = folderPaths
+                .Concat(!replace ? _lastScanScope?.InputDirectories ?? Array.Empty<string>() : Array.Empty<string>())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray(),
+            ExplicitFiles = filePaths.Concat(retainedFiles).ToArray(),
+            Recursive = AppSettingsService.GetValue("IsRecursiveScanEnabled", false)
+        };
+        _lastScanScope = options;
+
+        IsScanning = true;
+        CancellationToken token = GetScanningToken(request.Token);
+        BeginScanSession();
+        SetStatus("SplitPage_Status_Scanning");
+
+        try
+        {
+            ThumbnailCacheService.Instance.AdvanceGeneration();
+            var reporter = CreateScanProgressReporter();
+            var result = await Task.Run(
+                () => LivePhotoDiscoveryService.ScanFilesAsync(options, DiscoveryScanMode.SplitOnly, token, reporter),
+                token);
+
+            if (!request.IsCurrent) return;
+            if (result.Status == ScanOperationStatus.Cancelled || token.IsCancellationRequested)
             {
-                ClearState();
+                ClearCancelledScanResults();
                 return;
             }
-            NotifyStatsChanged();
-        }
 
-        // <inheritdoc/>
-        protected override void OnClearState()
-        {
-            ResetScanResults();
-            ThumbnailService.ClearCache();
-            _filterStatus = null;
-            _hasProblematicItems = false;
-            OnPropertyChanged(nameof(FilterStatus));
-            OnPropertyChanged(nameof(HasProblematicItems));
-            OnPropertyChanged(nameof(ProblematicItemsActionVisible));
-            SetStatus("SplitPage_Status_Cleared");
-            IsDirectoryPanelOpen = true;
-        }
-
-        protected override void ResetScanResults()
-        {
-            _lastScanScope = null;
-            Tasks.ReplaceRangeIfChanged([]);
-            ClearVisibleScanLists();
-            UpdateIsQueueEmpty(0);
-            TotalCount = 0;
-            RecognizedCount = 0;
-            SkippedCount = 0;
-            _completedTasksCount = 0;
-            SplitProgress = 0;
-            Progress = 0;
-            ProgressText = "0/0";
-            _splitStoppedByUser = false;
-            _splitDone = false;
-            _splitLocalScanTotal = 0;
-            _splitLocalScanProcessed = 0;
-            _stopwatch.Reset();
-            NotifyStatsChanged();
-            OnPropertyChanged(nameof(ActionBtnText));
-        }
-
-        // <inheritdoc/>
-        protected override void OnCleanup()
-        {
-            _uiUpdateTimer.Stop();
-            _uiUpdateTimer.Tick -= UiUpdateTimer_Tick;
-            Tasks.ReplaceRange([]);
-            ClearVisibleScanLists();
-            UpdateIsQueueEmpty(0);
-            ThumbnailService.ClearCache();
-        }
-
-        // <inheritdoc/>
-        protected override void OnScanningEnded()
-        {
-            if (ApplicationShutdown.IsClosing) return;
-            base.OnScanningEnded();
-            _scanCancellationTokenSource?.Dispose();
-            _scanCancellationTokenSource = null;
-        }
-
-        #endregion
-
-        #region UI Update Timer
-
-        // UI 更新定时器回调，定期刷新拆分进度和进度文本。
-        private int _lastUiProgressCompleted = -1;
-        private int _lastReportedElapsedSecond = -1;
-
-        // UI 更新定时器回调，定期刷新拆分进度和进度文本。
-        private void UiUpdateTimer_Tick(object? sender, object e)
-        {
-            if (TotalCount == 0) return;
-            int currentCompleted = _completedTasksCount;
-            if (currentCompleted != _lastUiProgressCompleted)
-            {
-                _lastUiProgressCompleted = currentCompleted;
-                SplitProgress = (currentCompleted * 100.0) / TotalCount;
-                Progress = SplitProgress;
-                ProgressText = $"{currentCompleted}/{TotalCount}";
-                OnPropertyChanged(nameof(FooterProgressValue));
-                OnPropertyChanged(nameof(FooterStatusText));
-            }
-            CheckAndApplyPendingState();
-            // 暂停时冻结计时，恢复时继续
-            if (IsPaused && _stopwatch.IsRunning)
-                _stopwatch.Stop();
-            else if (!IsPaused && !_stopwatch.IsRunning && !_splitStoppedByUser && !_splitDone)
-                _stopwatch.Start();
-
-            int currentSecond = (int)_stopwatch.Elapsed.TotalSeconds;
-            if (currentSecond != _lastReportedElapsedSecond)
-            {
-                _lastReportedElapsedSecond = currentSecond;
-                OnPropertyChanged(nameof(ElapsedTimeText));
-            }
-        }
-
-        #endregion
-
-        #region Scan Command
-
-        [RelayCommand(AllowConcurrentExecutions = true)]
-        private async Task ScanDirectoryAsync()
-        {
-            if (!TryGuardScanClick() || IsProcessing) return;
-            if (IsScanning) { CancelScanning(); SetStatus("SplitPage_Status_ScanCancelling"); return; }
-            if (string.IsNullOrWhiteSpace(InputDirectory)) { await ShowNoInputDirectoryDialogAsync("Split"); return; }
-            if (string.IsNullOrWhiteSpace(OutputDirectory))
-                OutputDirectory = Path.Combine(InputDirectory, ResourceService.GetString("OutputDir_SplitPhotos"));
-            AutoFillOriginalDirectory();
-            await ScanInputsAsync(new[] { InputDirectory }, Array.Empty<string>(), replace: true);
-        }
-
-        public Task AddFilesToQueueAsync(List<string> filePaths) => ImportStorageItemsAsync(Array.Empty<string>(), filePaths);
-        public Task AddFolderToQueueAsync(string folderPath) => ImportStorageItemsAsync(new[] { folderPath }, Array.Empty<string>());
-        public Task ImportStorageItemsAsync(IReadOnlyList<string> folderPaths, IReadOnlyList<string> filePaths)
-            => ScanInputsAsync(folderPaths, filePaths, replace: false);
-
-        public void ReportImportFailure(Exception error, string path = "")
-        {
-            LogService.Split($"Import failed: {error}", LogLevel.Error, error);
-            ScanDiagnostics.Add(ScanDiagnosticDisplayItem.FromDiagnostic(
-                LivePhotoScanSupport.Failure(path, error, "ScanOperationFailed", stage: ScanDiagnosticStage.Capability)));
-            SetStatus("ScanStatus_Failed");
-        }
-
-        private Task ScanInputsAsync(IReadOnlyList<string> folderPaths, IReadOnlyList<string> filePaths, bool replace, bool clearExisting = false)
-        {
-            var directories = folderPaths.ToArray();
-            var files = filePaths.ToArray();
-            if (directories.Length == 0 && files.Length == 0) return Task.CompletedTask;
-            LogService.Split($"Scan request: replace={replace}, previousRows={Tasks.Count}, directory={directories.FirstOrDefault()}, explicitFiles={files.Length}");
-            return RunScanRequestAsync(replace, request => ExecuteScanInputsAsync(directories, files, replace, request), clearExisting);
-        }
-
-        private async Task ExecuteScanInputsAsync(IReadOnlyList<string> folderPaths, IReadOnlyList<string> filePaths, bool replace, ScanRequestQueue.Request request)
-        {
-            if (ApplicationShutdown.IsClosing || IsProcessing || _isCleaningUp || !request.IsCurrent) return;
-            var scanTiming = Stopwatch.StartNew();
-            var oldTasks = Tasks.ToList();
-            var targetProtocol = MatchProtocolType;
-            var discoveryMode = DiscoveryScanMode.SplitOnly;
-            var retainedFiles = replace ? Array.Empty<string>() : LivePhotoScanSupport.RetainSelections(
-                (_lastScanScope?.ExplicitFiles ?? Array.Empty<string>()).Concat(oldTasks.Where(t => t.Status != ProcessStatus.Success)
-                    .SelectMany(t => new[] {t.SourcePath,t.SecondaryPath}).Where(p=>p!=null).Select(p=>p!))
-                    .Concat(ScanDiagnostics.Where(d=>d.IsImage||d.IsVideo).SelectMany(d=>d.RelatedPaths.Prepend(d.PrimaryPath)))).ToArray();
-            var options = new MergeScanOptions
-            {
-                InputDirectories = folderPaths.Concat(!replace ? _lastScanScope?.InputDirectories ?? Array.Empty<string>() : Array.Empty<string>())
-                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
-                ExplicitFiles = filePaths.Concat(retainedFiles).ToArray(),
-                Recursive = AppSettingsService.GetValue("IsRecursiveScanEnabled", false)
-            };
-            _lastScanScope = options;
-            IsScanning = true;
-            var token = GetScanningToken(request.Token);
-            BeginScanSession();
-            SetStatus("SplitPage_Status_Scanning");
-            IsDirectoryPanelOpen = false;
-            try
-            {
-                var reporter = CreateScanProgressReporter();
-                // No candidate callback: only publish the completed scan.
-                var result = await Task.Run(() => LivePhotoDiscoveryService.ScanFilesAsync(options, discoveryMode, token, reporter), token);
-                if (!request.IsCurrent) return;
-                if (result.Status == ScanOperationStatus.Cancelled || token.IsCancellationRequested)
-                {
-                    ClearCancelledScanResults();
-                    return;
-                }
-                var stagedTasks = await Task.Run(() => result.Items
-                    .Where(item => item.LivePhotoType is LivePhotoType.SingleFileJpeg or LivePhotoType.SingleFileHeic)
-                    .Where(item => targetProtocol == null || MapNativeProtocol(item.Protocol) == targetProtocol.Value)
-                    .ToDictionary(item =>
+            var stagedTasks = await Task.Run(() => result.Items
+                .Where(item => item.LivePhotoType is LivePhotoType.SingleFileJpeg or LivePhotoType.SingleFileHeic)
+                .Where(item => targetProtocol == null || MapNativeProtocol(item.Protocol) == targetProtocol.Value)
+                .ToDictionary(item =>
                 {
                     if (!request.IsCurrent) throw new OperationCanceledException();
                     return item.FilePath;
                 }, CreateScanTask, StringComparer.OrdinalIgnoreCase), CancellationToken.None);
 
-                long discoveryAndBatchesMs = scanTiming.ElapsedMilliseconds;
-                if (!request.IsCurrent) return;
-                BeginScanPresentation();
-                await ApplyScanResultAsync(() =>
+            if (!request.IsCurrent) return;
+
+            BeginScanPresentation();
+            CancellationToken commitToken = result.Status == ScanOperationStatus.Cancelled ? CancellationToken.None : token;
+
+            await ApplyScanResultAsync(() =>
+            {
+                var diagnostics = result.Diagnostics.ToList();
+                var selected = result.Items
+                    .Where(i => i.LivePhotoType is LivePhotoType.SingleFileJpeg or LivePhotoType.SingleFileHeic)
+                    .ToList();
+
+                foreach (var item in selected.Where(i => targetProtocol != null && MapNativeProtocol(i.Protocol) != targetProtocol.Value))
+                    diagnostics.Add(LivePhotoScanSupport.Info(item.FilePath, "ProtocolFiltered", "This source protocol is not selected."));
+
+                selected.RemoveAll(i => targetProtocol != null && MapNativeProtocol(i.Protocol) != targetProtocol.Value);
+
+                var updated = replace
+                    ? new List<SplitTaskItem>()
+                    : oldTasks.Where(t => t.Status == ProcessStatus.Success).ToList();
+
+                var includedPaths = updated.Select(t => t.SourcePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var item in selected)
                 {
-                    var diagnostics = result.Diagnostics.ToList();
-                    var selected = result.Items.Where(i => i.LivePhotoType is LivePhotoType.SingleFileJpeg or LivePhotoType.SingleFileHeic).ToList();
-                    foreach (var item in selected.Where(i => targetProtocol != null && MapNativeProtocol(i.Protocol) != targetProtocol.Value))
-                        diagnostics.Add(LivePhotoScanSupport.Info(item.FilePath, "ProtocolFiltered", "This source protocol is not selected."));
-                    selected.RemoveAll(i => targetProtocol != null && MapNativeProtocol(i.Protocol) != targetProtocol.Value);
-                    var updated = replace ? new List<SplitTask>() : oldTasks.Where(t => t.Status == ProcessStatus.Success).ToList();
-                    var includedPaths = updated.Select(t => t.SourcePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                    foreach (var item in selected)
-                    {
-                        if (!includedPaths.Add(item.FilePath)) continue;
-                        updated.Add(stagedTasks.TryGetValue(item.FilePath, out var staged) ? staged : CreateScanTask(item));
-                    }
-                    var touched = options.ExplicitFiles!.Concat(result.Items.Select(i => i.FilePath))
-                        .Concat(diagnostics.Select(d => d.PrimaryPath)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                    var retained = replace ? new List<ScanDiagnosticDisplayItem>() : ScanDiagnostics.Where(d => !touched.Contains(d.PrimaryPath)).ToList();
-                    retained.AddRange(diagnostics.Select(ScanDiagnosticDisplayItem.FromDiagnostic));
-                    UpdateScanDiagnostics(retained);
-                    for (int i = 0; i < updated.Count; i++) updated[i].Index = i + 1;
-                    Tasks.ReplaceRangeIfChanged(updated);
-                    RefreshTaskView(final: true);
-                    TotalCount = RecognizedCount = Tasks.Count;
-                    SkippedCount = retained.Count;
-                    _splitDone = false;
-                    _splitStoppedByUser = false;
-                    SplitProgress = Progress = 0;
-                    ProgressText = $"0/{TotalCount}";
-                    FlushPendingScanProgress();
-                    NotifyStatsChanged();
-                }, result.Status == ScanOperationStatus.Cancelled ? CancellationToken.None : token, () => request.IsCurrent);
-                await AwaitScanPresentationAsync(AwaitDisplayRefreshAsync, result.Status == ScanOperationStatus.Cancelled ? CancellationToken.None : token);
-                if (!request.IsCurrent) return;
-                LogService.Split($"Scan timing: thumbnailsEnabled={ThumbnailService.IsLoadingEnabled}, request={request.Generation}, mode={targetProtocol?.ToString() ?? "all"}, replace={replace}, previousRows={oldTasks.Count}, currentRows={Tasks.Count}, discoveryAndBatchesMs={discoveryAndBatchesMs}, finalListMs={scanTiming.ElapsedMilliseconds - discoveryAndBatchesMs}, totalMs={scanTiming.ElapsedMilliseconds}");
-                await ApplyScanResultAsync(() =>
-                {
-                    if (result.Status == ScanOperationStatus.Completed) CompleteScanSnapshot();
-                    SetStatus(result.Status == ScanOperationStatus.Failed ? "ScanStatus_Failed" : "SplitPage_Status_ScanDone", TotalCount);
-                }, result.Status == ScanOperationStatus.Cancelled ? CancellationToken.None : token, () => request.IsCurrent);
-            }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    if (!includedPaths.Add(item.FilePath)) continue;
+                    updated.Add(stagedTasks.TryGetValue(item.FilePath, out var staged) ? staged : CreateScanTask(item));
+                }
+
+                var touched = options.ExplicitFiles!
+                    .Concat(result.Items.Select(i => i.FilePath))
+                    .Concat(diagnostics.Select(d => d.PrimaryPath))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                var retained = replace
+                    ? new List<ScanDiagnosticItem>()
+                    : ScanDiagnostics.Where(d => !touched.Contains(d.PrimaryPath)).ToList();
+
+                retained.AddRange(diagnostics.Select(ScanDiagnosticItem.FromDiagnostic));
+                UpdateScanDiagnostics(retained);
+
+                for (int i = 0; i < updated.Count; i++)
+                    updated[i].Index = i + 1;
+
+                Tasks.ReplaceRangeIfChanged(updated);
+                RefreshTaskView(final: true);
+
+                TotalCount = RecognizedCount = Tasks.Count;
+                SkippedCount = retained.Count;
+                _splitDone = false;
+                _splitStoppedByUser = false;
+                SplitProgress = Progress = 0;
+                ProgressText = $"0/{TotalCount}";
+                FlushPendingScanProgress();
+                NotifyStatsChanged();
+            }, commitToken, () => request.IsCurrent);
+
+            await AwaitScanPresentationAsync(AwaitDisplayRefreshAsync, commitToken);
+            if (!request.IsCurrent) return;
+
+            LogService.Split($"Split scan done: rows={Tasks.Count}, diagnostics={ScanDiagnostics.Count}, totalMs={scanTiming.ElapsedMilliseconds}");
+
+            await ApplyScanResultAsync(() =>
             {
-                if (request.IsCurrent && !_isCleaningUp) ClearCancelledScanResults();
-            }
-            catch (Exception ex) when (LivePhotoScanSupport.CanReportOperationFailure(ex))
-            {
-                if (request.IsCurrent && !_isCleaningUp) ReportImportFailure(ex, options.InputDirectories?.FirstOrDefault() ?? options.ExplicitFiles?.FirstOrDefault() ?? "");
-            }
-            finally
-            {
-                OnScanningEnded();
-                if (request.IsCurrent && !_isCleaningUp) NotifyStatusChanged();
-            }
+                if (result.Status == ScanOperationStatus.Completed)
+                    CompleteScanSnapshot();
+                SetStatus(result.Status == ScanOperationStatus.Failed ? "ScanStatus_Failed" : "SplitPage_Status_ScanDone", TotalCount);
+            }, commitToken, () => request.IsCurrent);
         }
-        private static SplitTask CreateScanTask(LivePhotoDiscoveryItem item) => new()
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            SourceFileName = Path.GetFileName(item.FilePath), SourcePath = item.FilePath, SecondaryPath = item.PairedVideoPath,
-            FileSize = FileSizeFormatter.Format(item.FileSizeBytes), FileSizeBytes = item.FileSizeBytes,
-            DateTaken = item.LastWriteTime, BaseName = Path.GetFileNameWithoutExtension(item.FilePath),
-            AppendedVideoLength = item.AppendedVideoLength, Status = ProcessStatus.Pending,
-            Details = ResourceService.GetString("SplitPage_Task_Pending")
-        };
-
-        #endregion
-
-        #region Helpers
-
-        // 按命名模板渲染输出基本名（图片/视频共用，扩展名由 Core 追加），并消毒非法字符。
-        private string ComputeOutputBaseName(SplitTask task)
+            if (request.IsCurrent && !_isCleaningUp)
+                ClearCancelledScanResults();
+        }
+        catch (Exception ex) when (LivePhotoScanSupport.CanReportOperationFailure(ex))
         {
-            string baseName = Path.GetFileNameWithoutExtension(task.SourcePath);
-            string rendered = LivePhotoMergeService.RenderNamingTemplate(
-                CustomNamingPattern, baseName, ProtocolIndex, task.Index, task.SourcePath);
-            var invalid = Path.GetInvalidFileNameChars();
-            var cleaned = new string(rendered.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
-            return cleaned.Trim('_', '-', ' ', '+');
+            if (request.IsCurrent && !_isCleaningUp)
+                ReportImportFailure(ex, options.InputDirectories?.FirstOrDefault() ?? options.ExplicitFiles?.FirstOrDefault() ?? "");
+        }
+        finally
+        {
+            OnScanningEnded();
+            if (request.IsCurrent && !_isCleaningUp)
+                NotifyStatusChanged();
+        }
+    }
+
+    private static SplitTaskItem CreateScanTask(LivePhotoDiscoveryItem item) => new()
+    {
+        SourceFileName = Path.GetFileName(item.FilePath),
+        SourcePath = item.FilePath,
+        SecondaryPath = item.PairedVideoPath,
+        FileSize = FileSizeFormatter.Format(item.FileSizeBytes),
+        FileSizeBytes = item.FileSizeBytes,
+        DateTaken = item.LastWriteTime,
+        BaseName = Path.GetFileNameWithoutExtension(item.FilePath),
+        AppendedVideoLength = item.AppendedVideoLength,
+        DetectedProtocol = item.Protocol,
+        Status = ProcessStatus.Pending,
+        Details = ResourceService.GetString("SplitPage_Task_Pending")
+    };
+
+    // ── Secondary & Primary Actions ───────────────────────────────
+
+    public void RemoveTask(SplitTaskItem task)
+    {
+        if (task == null || IsScanning || IsProcessing) return;
+        Tasks.Remove(task);
+        for (int i = 0; i < Tasks.Count; i++)
+            Tasks[i].Index = i + 1;
+        TotalCount = Tasks.Count;
+        UpdateIsQueueEmpty(Tasks.Count + ScanDiagnostics.Count);
+
+        if (Tasks.Count == 0 && ScanDiagnostics.Count == 0 && !IsProcessing && !IsScanning)
+        {
+            ClearState();
+            return;
+        }
+        NotifyStatsChanged();
+    }
+
+    [RelayCommand]
+    private void ToggleSecondaryAction()
+    {
+        if (IsScanning)
+        {
+            CancelScanning();
+            return;
         }
 
-        #endregion
+        if (!IsProcessing)
+            ClearState();
+        else
+            TogglePause();
+    }
 
-        #region Secondary / Toggle Commands
-
-        // 切换次要操作：未处理时清除状态，处理中则切换暂停/继续。
-        [RelayCommand]
-        private void ToggleSecondaryAction()
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    public async Task ToggleProcessAsync()
+    {
+        if (BatchWorkCoordinator.Instance.IsClosing || IsScanning) return;
+        if (IsProcessing)
         {
-            if (IsScanning) { CancelScanning(); return; }
-            if (!IsProcessing)
-            {
-                ClearState();
-            }
+            SetStatus("Status_Stopping");
+            CancelProcessing();
+            OnPropertyChanged(nameof(ActionBtnText));
+            return;
+        }
+
+        if (_splitStoppedByUser || _splitDone)
+        {
+            if (_splitStoppedByUser)
+                await ShowSplitCancelledDialogAsync();
             else
-            {
-                TogglePause();
-            }
+                await ShowSplitAlreadyDoneDialogAsync();
+            return;
         }
 
-        // 切换拆分处理状态：开始拆分或停止拆分。
-        [RelayCommand(AllowConcurrentExecutions = true)]
-        private async Task ToggleProcessAsync()
+        if (Tasks.Count == 0)
         {
-            if (ApplicationShutdown.IsClosing) return;
-            if (IsScanning) return;
-            if (IsProcessing)
-            {
-                SetStatus("Status_Stopping");
-                CancelProcessing();
-                IsDirectoryPanelOpen = true;
-                OnPropertyChanged(nameof(ActionBtnText));
-                return;
-            }
-
-            if (_splitStoppedByUser || _splitDone)
-            {
-                if (_splitStoppedByUser)
-                    await ShowSplitCancelledDialogAsync();
-                else
-                    await ShowSplitAlreadyDoneDialogAsync();
-                return;
-            }
-
-            if (Tasks.Count == 0)
-            {
-                await ShowEmptyQueueDialogAsync("Split");
-                return;
-            }
-
-            if (string.IsNullOrWhiteSpace(OutputDirectory))
-            {
-                await ShowNoOutputDirectoryDialogAsync("Split");
-                return;
-            }
-
-            // 检查其他页面是否正在处理中（优先级最低，在所有其他验证之后）
-            if (AppViewModel.Instance.IsAnyWorkPageProcessing)
-            {
-                await ShowOtherPageProcessingDialogAsync();
-                return;
-            }
-
-            // 开始拆分前：强制归位排序和筛选到默认值
-            _sortIndex = 0;
-            OnPropertyChanged(nameof(SortIndex));
-            _sortDescending = false;
-            OnPropertyChanged(nameof(SortDescending));
-            OnPropertyChanged(nameof(SortDirectionGlyph));
-            _filterStatus = null;
-            OnPropertyChanged(nameof(FilterStatus));
-            _searchFilterText = string.Empty;
-            OnPropertyChanged(nameof(SearchFilterText));
-            RefreshTaskView();
-
-            IsDirectoryPanelOpen = false;
-            try
-            {
-                await RunTasksAsync();
-            }
-            catch (RebuiltPipelineNotReadyException exception)
-            {
-                await ProcessingNotReadyDialogService.ShowAsync(exception.Operation);
-            }
+            await ShowEmptyQueueDialogAsync("Split");
+            return;
         }
 
-        #endregion
-
-        #region Result Dialogs
-
-        // 显示拆分已完成对话框，可打开输出文件夹。
-        private async Task ShowSplitAlreadyDoneDialogAsync()
+        if (string.IsNullOrWhiteSpace(OutputDirectory))
         {
-            if (App.MainWindow?.Content?.XamlRoot != null)
-            {
-                int total = Tasks.Count;
-                int succeeded = Tasks.Count(t => t.Status == ProcessStatus.Success);
-                int failed = Tasks.Count(t => t.Status == ProcessStatus.Failed);
-
-                var stack = new StackPanel { Spacing = 12 };
-                stack.Children.Add(new TextBlock
-                {
-                    Text = ResourceService.Format("Msg_SplitCompletedSummary", total, succeeded, failed),
-                    FontSize = 16,
-                    TextWrapping = TextWrapping.Wrap
-                });
-                stack.Children.Add(new TextBlock
-                {
-                    Text = ResourceService.GetString("Msg_SplitCompletedDescription"),
-                    FontSize = 14,
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, 12, 0, 0),
-                    Opacity = 0.85
-                });
-
-                var chosenPrimary = await DialogService.ShowDualAsync(
-                    App.MainWindow.Content.XamlRoot,
-                    ResourceService.GetString("Msg_SplitCompletedTitle"),
-                    stack,
-                    primaryText: ResourceService.GetString("Msg_OpenOutputFolder"),
-                    closeText: ResourceService.GetString("Msg_GotIt"));
-                if (chosenPrimary)
-                    await OpenSplitOutputFolderAsync();
-            }
+            await ShowNoOutputDirectoryDialogAsync("Split");
+            return;
         }
 
-        // 显示拆分已被用户取消的结果对话框，汇总成功/失败/未处理数量。
-        private async Task ShowSplitCancelledDialogAsync()
+        if (BatchWorkCoordinator.Instance.IsAnyOtherWorkbenchProcessing(this))
         {
-            if (App.MainWindow?.Content?.XamlRoot != null)
-            {
-                int total = Tasks.Count;
-                int succeeded = Tasks.Count(t => t.Status == ProcessStatus.Success);
-                int failed = Tasks.Count(t => t.Status == ProcessStatus.Failed);
-                int unprocessed = total - succeeded - failed;
-
-                var stack = new StackPanel { Spacing = 12 };
-                stack.Children.Add(new TextBlock
-                {
-                    Text = ResourceService.Format("Msg_SplitCancelledSummary", total, succeeded, failed, unprocessed),
-                    FontSize = 16,
-                    TextWrapping = TextWrapping.Wrap
-                });
-                stack.Children.Add(new TextBlock
-                {
-                    Text = ResourceService.GetString("Msg_SplitCompletedDescription"),
-                    FontSize = 14,
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, 12, 0, 0),
-                    Opacity = 0.85
-                });
-
-                var chosenPrimary = await DialogService.ShowDualAsync(
-                    App.MainWindow.Content.XamlRoot,
-                    ResourceService.GetString("Msg_TaskCancelledTitle"),
-                    stack,
-                    primaryText: ResourceService.GetString("Msg_OpenOutputFolder"),
-                    closeText: ResourceService.GetString("Msg_GotIt"));
-                if (chosenPrimary)
-                    await OpenSplitOutputFolderAsync();
-            }
+            await ShowOtherPageProcessingDialogAsync();
+            return;
         }
 
-        #endregion
+        // Reset sort & filter before execution so user watches queue progress in order
+        SortIndex = 0;
+        SortDescending = false;
+        FilterStatus = null;
+        SearchFilterText = string.Empty;
+        RefreshTaskView();
 
-        #region Task Execution
+        await RunSplitTasksAsync(showCompletionDialog: true);
+    }
 
-        // 执行所有拆分任务的异步核心方法。
-        private Task RunTasksAsync()
+    /// <summary>
+    /// Executes the split pipeline directly (also callable by headless end-to-end verification tests).
+    /// </summary>
+    public async Task RunSplitTasksAsync(bool showCompletionDialog = true)
+    {
+        SplitMediaFormat outputFormat;
+        using var insights = LocalInsights.Begin("Split", selection: _insightsTargetSelected ? "Explicit" : "Default");
+        try
         {
-            return RunSplitTasksAsync();
+            outputFormat = ProductSelectionAdapter.Split(ProtocolIndex, OutputFormatIndex);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+        {
+            LocalInsights.SetTaskStatus("PreparationFailed");
+            SetStatus("Status_Error", ex.Message);
+            return;
         }
 
-        private async Task RunSplitTasksAsync()
-        {
-            SplitMediaFormat outputFormat;
-            try
-            {
-                outputFormat = ProductSelectionAdapter.Split(ProtocolIndex, OutputFormatIndex);
-            }
-            catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
-            {
-                SetStatus("Status_Error", ex.Message);
-                IsDirectoryPanelOpen = true;
-                return;
-            }
-            InitializeRunState();
-            _stopwatch = Stopwatch.StartNew();
-            OnPropertyChanged(nameof(ElapsedTimeText));
+        InitializeRunState();
+        _stopwatch = Stopwatch.StartNew();
+        OnPropertyChanged(nameof(ElapsedTimeText));
 
-            var token = GetProcessingToken();
-            string outputDir = OutputDirectory;
-            bool overwriteExisting = OverwriteExisting;
-            bool keepVideoStabilizationEdges = AppSettingsService.GetValue("KeepVideoStabilizationEdges", false);
-            string? inputDirectory = AppSettingsService.GetValue("IsOutputPreserveSubfolderStructure", false)
-                ? InputDirectory : null;
-            int sourceAction = AfterCompletionActionIndex;
-            string sourceArchive = OriginalDirectory;
-            var succeededThisRun = new System.Collections.Concurrent.ConcurrentBag<SplitTask>();
-            string capabilityDiagnostic = string.Empty;
-            try
+        CancellationToken token = GetProcessingToken();
+        string outputDir = OutputDirectory;
+        bool overwriteExisting = OverwriteExisting;
+        bool keepVideoStabilizationEdges = AppSettingsService.GetValue("KeepVideoStabilizationEdges", false);
+        string? inputDirectory = AppSettingsService.GetValue("IsOutputPreserveSubfolderStructure", true)
+            ? InputDirectory
+            : null;
+        int sourceAction = AfterCompletionActionIndex;
+        string sourceArchive = OriginalDirectory;
+        var succeededThisRun = new ConcurrentBag<SplitTaskItem>();
+        string capabilityDiagnostic = string.Empty;
+
+        try
+        {
+            Directory.CreateDirectory(outputDir);
+            await Task.Run(async () =>
             {
-                Directory.CreateDirectory(outputDir);
-                await Task.Run(async () =>
+                capabilityDiagnostic = ProductOutcomePresentation.CapabilityDiagnostic(() => ProductCapabilityQuery.Query(outputFormat));
+                var tasksToProcess = Tasks.Where(t => t.Status != ProcessStatus.Success).ToList();
+                using var originals = new SourceInputProtection(Tasks.SelectMany(t => new[] { t.SourcePath, t.SecondaryPath }));
+                if (!originals.IsComplete)
                 {
-                    capabilityDiagnostic = ProductOutcomePresentation.CapabilityDiagnostic(() => ProductCapabilityQuery.Query(outputFormat));
-                    var tasksToProcess = Tasks.Where(t => t.Status != ProcessStatus.Success).ToList();
-                    using var originals = new SourceInputProtection(Tasks.SelectMany(t => new[] { t.SourcePath, t.SecondaryPath }));
-                    if (!originals.IsComplete)
+                    string diag = originals.Diagnostic ?? "来源保护未完成，未生成输出。";
+                    UiDispatcher.Post(() =>
                     {
-                        string diag = originals.Diagnostic ?? "来源保护未完成，未生成输出。";
-                        App.MainWindow?.DispatcherQueue.TryEnqueue(() =>
+                        if (BatchWorkCoordinator.Instance.IsClosing || _isCleaningUp) return;
+                        foreach (var task in tasksToProcess)
                         {
-                            if (ApplicationShutdown.IsClosing || _isCleaningUp) return;
-                            foreach (var task in tasksToProcess)
-                            {
-                                task.Details = diag;
-                                task.Status = ProcessStatus.Failed;
-                            }
-                            NotifyStatsChanged();
-                        });
-                        return;
-                    }
+                            task.Details = diag;
+                            task.Status = ProcessStatus.Failed;
+                        }
+                        NotifyStatsChanged();
+                    });
+                    return;
+                }
 
-                    int maxParallel = Math.Clamp(AppSettingsService.GetValue("SplitThreadCount", 4), 1, 8);
+                bool involvesTranscode = outputFormat != SplitMediaFormat.KeepSource || keepVideoStabilizationEdges;
+                int maxParallel = BatchConcurrencyPolicy.ResolveSplitParallelism(
+                    involvesTranscode,
+                    HardwareService.ShouldPreferHardwareAcceleration());
+                using var semaphore = new SemaphoreSlim(maxParallel, maxParallel);
+                var pendingTasks = new List<Task>();
+                int localCompletedCount = Tasks.Count(t => t.Status == ProcessStatus.Success);
+                _completedTasksCount = localCompletedCount;
+                object lockObj = new();
 
-                    var semaphore = new SemaphoreSlim(maxParallel, maxParallel);
-                    var pendingTasks = new List<Task>();
-                    int localCompletedCount = Tasks.Count(t => t.Status == ProcessStatus.Success);
-                    _completedTasksCount = localCompletedCount;
-                    var lockObj = new object();
-
-                    async Task ProcessTask(SplitTask task)
+                async Task ProcessTaskAsync(SplitTaskItem task)
+                {
+                    await semaphore.WaitAsync(token);
+                    bool activeCounted = false;
+                    try
                     {
-                        await semaphore.WaitAsync(token);
+                        PauseEvent.Wait(token);
+                        Interlocked.Increment(ref _activeWorkerCount);
+                        activeCounted = true;
+                        token.ThrowIfCancellationRequested();
 
-                        bool activeCounted = false;
+                        UiDispatcher.Post(() =>
+                        {
+                            if (!BatchWorkCoordinator.Instance.IsClosing && !_isCleaningUp)
+                                UpdateTaskStarted(task);
+                        });
+
+                        bool isSuccess = false;
+                        string detailMessage = string.Empty;
+                        bool isCanceled = false;
+                        string outputImagePath = string.Empty;
+                        string outputVideoPath = string.Empty;
+                        ProductOperationOutcome? outcome = null;
+
                         try
                         {
-                            PauseEvent.Wait(token);
-                            Interlocked.Increment(ref _activeWorkerCount);
-                            activeCounted = true;
+                            string outputBaseName = ComputeOutputBaseName(task);
+                            outcome = await LivePhotoSplitService.SplitWithOutcomeAsync(
+                                task.SourcePath,
+                                outputDir,
+                                outputFormat,
+                                token,
+                                inputDirectory,
+                                outputBaseName,
+                                overwriteExisting,
+                                task.SecondaryPath,
+                                keepVideoStabilizationEdges: keepVideoStabilizationEdges);
+
+                            isSuccess = outcome.IsSuccess;
+                            isCanceled = outcome.Status == ProductOperationStatus.Cancelled;
+                            outputImagePath = outcome.CommittedOutputs.FirstOrDefault(o => o.Role == "PrimaryImage")?.Path ?? string.Empty;
+                            outputVideoPath = outcome.CommittedOutputs.FirstOrDefault(o => o.Role == "MotionVideo")?.Path ?? string.Empty;
+                            if (isSuccess) succeededThisRun.Add(task);
+                            detailMessage = ProductOutcomePresentation.Status(outcome);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            isCanceled = true;
+                            detailMessage = ResourceService.GetString("Task_Cancelled");
+                        }
+                        catch (Exception ex)
+                        {
                             if (token.IsCancellationRequested)
-                            {
-                                throw new OperationCanceledException();
-                            }
-
-                            App.MainWindow?.DispatcherQueue.TryEnqueue(() => { if (!ApplicationShutdown.IsClosing && !_isCleaningUp) UpdateTaskStarted(task); });
-
-                            bool isSuccess = false;
-                            string detailMessage = string.Empty;
-                            bool isCanceled = false;
-                            string outputImagePath = string.Empty;
-                            string outputVideoPath = string.Empty;
-                            ProductOperationOutcome? outcome = null;
-
-                            try
-                            {
-                                string outputBaseName = ComputeOutputBaseName(task);
-                                outcome = await LivePhotoSplitService.SplitWithOutcomeAsync(
-                                    task.SourcePath, outputDir, outputFormat, token,
-                                    inputDirectory, outputBaseName, overwriteExisting, task.SecondaryPath,
-                                    keepVideoStabilizationEdges: keepVideoStabilizationEdges);
-                                isSuccess = outcome.IsSuccess;
-                                isCanceled = outcome.Status == ProductOperationStatus.Cancelled;
-                                outputImagePath = outcome.CommittedOutputs.FirstOrDefault(output => output.Role == "PrimaryImage")?.Path ?? string.Empty;
-                                outputVideoPath = outcome.CommittedOutputs.FirstOrDefault(output => output.Role == "MotionVideo")?.Path ?? string.Empty;
-                                if (isSuccess) succeededThisRun.Add(task);
-                                detailMessage = ProductOutcomePresentation.Status(outcome);
-                            }
-                            catch (OperationCanceledException)
                             {
                                 isCanceled = true;
                                 detailMessage = ResourceService.GetString("Task_Cancelled");
                             }
-                            catch (Exception ex)
+                            else
                             {
-                                if (token.IsCancellationRequested)
-                                {
-                                    // 取消引发的异常——按取消处理，不展示错误详情。
-                                    isCanceled = true;
-                                    detailMessage = ResourceService.GetString("Task_Cancelled");
-                                }
-                                else
-                                {
-                                    isSuccess = false;
-                                    detailMessage = ResourceService.Format("Task_Error", ex.Message);
-                                    LogService.Split($"Split failed for {task.SourcePath}: {ex.Message}", LogLevel.Error, ex);
-                                }
+                                isSuccess = false;
+                                detailMessage = ResourceService.Format("Task_Error", ex.Message);
+                                LogService.Split($"Split failed for {task.SourcePath}: {ex.Message}", LogLevel.Error, ex);
                             }
+                        }
 
-                            int currentCompleted = 0;
-                            if (!isCanceled)
+                        int currentCompleted = 0;
+                        if (!isCanceled)
+                        {
+                            lock (lockObj)
                             {
-                                lock (lockObj)
-                                {
-                                    localCompletedCount++;
-                                    currentCompleted = localCompletedCount;
-                                    _completedTasksCount = currentCompleted;
-                                }
+                                localCompletedCount++;
+                                currentCompleted = localCompletedCount;
+                                _completedTasksCount = currentCompleted;
                             }
+                        }
 
-                            App.MainWindow?.DispatcherQueue.TryEnqueue(() =>
-                            {
-                                if (ApplicationShutdown.IsClosing || _isCleaningUp) return;
-                                task.LastOutcome = outcome;
-                                task.OutcomeSummary = outcome is null ? detailMessage : ProductOutcomePresentation.Describe(outcome, capabilityDiagnostic);
-                                task.OutputImagePath = outcome?.HasUsableOutputs == true ? outputImagePath : string.Empty;
-                                task.OutputVideoPath = outcome?.HasUsableOutputs == true ? outputVideoPath : string.Empty;
-                                if (isCanceled)
-                                    UpdateTaskCancelled(task, detailMessage);
-                                else
-                                {
-                                    UpdateTaskCompleted(task, isSuccess, detailMessage, currentCompleted);
-                                }
-                            });
+                        await UiDispatcher.InvokeAsync(() =>
+                        {
+                            if (BatchWorkCoordinator.Instance.IsClosing || _isCleaningUp) return;
+                            task.LastOutcome = outcome;
+                            task.OutcomeSummary = outcome is null
+                                ? detailMessage
+                                : ProductOutcomePresentation.Describe(outcome, capabilityDiagnostic);
+                            task.OutputImagePath = outcome?.HasUsableOutputs == true ? outputImagePath : string.Empty;
+                            task.OutputVideoPath = outcome?.HasUsableOutputs == true ? outputVideoPath : string.Empty;
 
                             if (isCanceled)
-                            {
-                                throw new OperationCanceledException();
-                            }
-                        }
-                        finally
-                        {
-                            if (activeCounted)
-                                Interlocked.Decrement(ref _activeWorkerCount);
-                            try { semaphore.Release(); }
-                            catch (ObjectDisposedException) { }
-                        }
-                    }
+                                UpdateTaskCancelled(task, detailMessage);
+                            else
+                                UpdateTaskCompleted(task, isSuccess, detailMessage, currentCompleted);
+                        });
 
-                    try
-                    {
-                        foreach (var task in tasksToProcess)
-                        {
-                            if (token.IsCancellationRequested)
-                            {
-                                break;
-                            }
-
-                            pendingTasks.Add(ProcessTask(task));
-
-                            if (pendingTasks.Count >= maxParallel)
-                            {
-                                var completedTask = await Task.WhenAny(pendingTasks);
-                                pendingTasks.Remove(completedTask);
-
-                                try
-                                {
-                                    await completedTask;
-                                }
-                                catch (OperationCanceledException)
-                                {
-                                    break;
-                                }
-                            }
-                        }
-
-                        if (!token.IsCancellationRequested)
-                        {
-                            await Task.WhenAll(pendingTasks);
-                        }
-
-                        if (token.IsCancellationRequested)
-                        {
-                            token.ThrowIfCancellationRequested();
-                        }
+                        if (isCanceled)
+                            throw new OperationCanceledException();
                     }
                     finally
                     {
-                        try { await Task.WhenAll(pendingTasks); } catch { }
-                        semaphore.Dispose();
+                        if (activeCounted)
+                            Interlocked.Decrement(ref _activeWorkerCount);
+                        try { semaphore.Release(); } catch (ObjectDisposedException) { }
                     }
-                }, token);
-            }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
+                }
+
+                try
+                {
+                    foreach (var task in tasksToProcess)
+                    {
+                        if (token.IsCancellationRequested) break;
+                        pendingTasks.Add(ProcessTaskAsync(task));
+
+                        if (pendingTasks.Count >= maxParallel)
+                        {
+                            Task completed = await Task.WhenAny(pendingTasks);
+                            pendingTasks.Remove(completed);
+                            try { await completed; }
+                            catch (OperationCanceledException) { break; }
+                        }
+                    }
+
+                    if (!token.IsCancellationRequested)
+                        await Task.WhenAll(pendingTasks);
+
+                    token.ThrowIfCancellationRequested();
+                }
+                finally
+                {
+                    try { await Task.WhenAll(pendingTasks); } catch { }
+                }
+            }, token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            int total = Tasks.Count;
+            int succeeded = Tasks.Count(t => t.Status == ProcessStatus.Success);
+            int failed = Tasks.Count(t => t.Status == ProcessStatus.Failed);
+            int unprocessed = total - succeeded - failed;
+            double elapsed = _stopwatch.Elapsed.TotalSeconds;
+            LogService.Split($"Split cancelled by user after {elapsed:F1}s, completed {_completedTasksCount}/{TotalCount}");
+            SetStatus("Status_SplitStoppedSummary", total, elapsed, succeeded, failed, unprocessed);
+        }
+        catch (Exception ex) when (LivePhotoScanSupport.CanReportOperationFailure(ex))
+        {
+            _splitOperationFailed = true;
+            ReportImportFailure(ex, OutputDirectory);
+        }
+        finally
+        {
+            _stopwatch.Stop();
+            bool wasCancelled = _cancelledByUser;
+
+            // Source post-processing (only for tasks that succeeded in this run; never overwrites originals)
+            if (!wasCancelled && !_splitOperationFailed && sourceAction is 1 or 2)
             {
+                foreach (var task in succeededThisRun)
+                {
+                    if (token.IsCancellationRequested || BatchWorkCoordinator.Instance.IsClosing) break;
+                    try
+                    {
+                        var outcome = task.LastOutcome ?? throw new IOException("Missing completion receipt.");
+                        string[] paths = new[] { task.SourcePath, task.SecondaryPath }
+                            .Where(p => !string.IsNullOrWhiteSpace(p))
+                            .Select(p => p!)
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .ToArray();
+                        string? moveDir = sourceAction == 1 ? sourceArchive : null;
+                        var processing = await ProductSourcePostProcessor.ProcessAsync(
+                            outcome, paths, sourceAction == 1, moveDir, token);
+                        task.LastOutcome = ProductOutcomeCompletion.Record(outcome with { SourcePostProcessing = processing });
+                        task.OutcomeSummary = ProductOutcomePresentation.Describe(task.LastOutcome, capabilityDiagnostic);
+                        if (processing.Status != "completed")
+                        {
+                            task.Details = ResourceService.GetString("ProductWarning_SourceAction") + ": " + processing.Reason;
+                            NotifyStatsChanged();
+                            if (processing.Status == "cancelled") break;
+                        }
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        if (task.LastOutcome is { } completed)
+                        {
+                            task.LastOutcome = ProductOutcomeCompletion.Record(completed with
+                            {
+                                SourcePostProcessing = new(
+                                    sourceAction == 1 ? "move" : "recycle",
+                                    "cancelled",
+                                    "Cancelled by user.",
+                                    sourceAction == 1 ? sourceArchive : null)
+                            });
+                            task.OutcomeSummary = ProductOutcomePresentation.Describe(task.LastOutcome, capabilityDiagnostic);
+                        }
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        if (task.LastOutcome is { } completed)
+                        {
+                            task.LastOutcome = ProductOutcomeCompletion.Record(completed with
+                            {
+                                SourcePostProcessing = new(
+                                    sourceAction == 1 ? "move" : "recycle",
+                                    "failed",
+                                    ex.Message,
+                                    sourceAction == 1 ? sourceArchive : null)
+                            });
+                        }
+                        task.OutcomeSummary += Environment.NewLine + ResourceService.GetString("ProductWarning_SourceAction") + ": " + ex.Message;
+                        task.Details = ResourceService.GetString("ProductWarning_SourceAction") + ": " + ex.Message;
+                        NotifyStatsChanged();
+                        LogService.Split("Source post-processing failed: " + ex.Message, LogLevel.Warning, ex);
+                    }
+                }
+            }
+
+            wasCancelled = _cancelledByUser;
+            FinalizeRunState();
+
+            if (showCompletionDialog && Tasks.Count > 0 && !_isCleaningUp && !_splitOperationFailed)
+            {
+                if (wasCancelled)
+                    await ShowSplitCancelledDialogAsync();
+                else
+                    await ShowSplitAlreadyDoneDialogAsync();
+            }
+        }
+    }
+
+    private string ComputeOutputBaseName(SplitTaskItem task)
+    {
+        string baseName = Path.GetFileNameWithoutExtension(task.SourcePath);
+        string rendered = LivePhotoMergeService.RenderNamingTemplate(
+            CustomNamingPattern, baseName, ProtocolIndex, task.Index, task.SourcePath);
+        char[] invalid = Path.GetInvalidFileNameChars();
+        string cleaned = new(rendered.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
+        return cleaned.Trim('_', '-', ' ', '+');
+    }
+
+    private void UpdateTaskStarted(SplitTaskItem task)
+    {
+        task.LastOutcome = null;
+        task.OutcomeSummary = string.Empty;
+        task.IsCancelled = false;
+        task.OutputImagePath = string.Empty;
+        task.OutputVideoPath = string.Empty;
+        task.Status = ProcessStatus.Processing;
+        task.ProgressText = "0%";
+        task.Details = ResourceService.GetString("SplitPage_Task_Processing");
+        NotifyStatsChanged();
+        TaskStartedForScroll?.Invoke(this, task);
+    }
+
+    private void UpdateTaskCancelled(SplitTaskItem task, string detailMessage)
+    {
+        task.IsCancelled = true;
+        task.Status = ProcessStatus.Cancelled;
+        task.ProgressText = "0%";
+        task.Details = detailMessage;
+        NotifyStatsChanged();
+    }
+
+    private void UpdateTaskCompleted(SplitTaskItem task, bool isSuccess, string detailMessage, int completedCount)
+    {
+        task.Status = isSuccess ? ProcessStatus.Success : ProcessStatus.Failed;
+        task.ProgressText = isSuccess ? "100%" : "0%";
+        task.Details = detailMessage;
+        NotifyStatsChanged();
+
+        if (completedCount >= Tasks.Count && Tasks.Count > 0)
+            ProcessingCompletedForScroll?.Invoke(this, EventArgs.Empty);
+    }
+
+    private async Task ShowSplitAlreadyDoneDialogAsync()
+    {
+        int total = Tasks.Count;
+        int succeeded = Tasks.Count(t => t.Status == ProcessStatus.Success);
+        int failed = Tasks.Count(t => t.Status == ProcessStatus.Failed);
+
+        string message =
+            ResourceService.Format("Msg_SplitCompletedSummary", total, succeeded, failed) +
+            Environment.NewLine + Environment.NewLine +
+            ResourceService.GetString("Msg_SplitCompletedDescription");
+
+        bool openOutput = await DialogService.ShowConfirmAsync(
+            ResourceService.GetString("Msg_SplitCompletedTitle"),
+            message,
+            primaryText: ResourceService.GetString("Msg_OpenOutputFolder"),
+            closeText: ResourceService.GetString("Msg_GotIt"));
+
+        if (openOutput)
+            await OpenSplitOutputFolderAsync();
+    }
+
+    private async Task ShowSplitCancelledDialogAsync()
+    {
+        int total = Tasks.Count;
+        int succeeded = Tasks.Count(t => t.Status == ProcessStatus.Success);
+        int failed = Tasks.Count(t => t.Status == ProcessStatus.Failed);
+        int unprocessed = total - succeeded - failed;
+
+        string message =
+            ResourceService.Format("Msg_SplitCancelledSummary", total, succeeded, failed, unprocessed) +
+            Environment.NewLine + Environment.NewLine +
+            ResourceService.GetString("Msg_SplitCompletedDescription");
+
+        bool openOutput = await DialogService.ShowConfirmAsync(
+            ResourceService.GetString("Msg_TaskCancelledTitle"),
+            message,
+            primaryText: ResourceService.GetString("Msg_OpenOutputFolder"),
+            closeText: ResourceService.GetString("Msg_GotIt"));
+
+        if (openOutput)
+            await OpenSplitOutputFolderAsync();
+    }
+
+    // ── Base Class Overrides ──────────────────────────────────────
+
+    protected override void OnScanStateChanged(bool isScanning)
+    {
+        OnPropertyChanged(nameof(ScanButtonText));
+        OnPropertyChanged(nameof(FooterStatusText));
+        OnPropertyChanged(nameof(FooterProgressValue));
+    }
+
+    protected override void OnBeginScanSession()
+    {
+        _splitLocalScanTotal = 0;
+        _splitLocalScanProcessed = 0;
+        OnPropertyChanged(nameof(ElapsedTimeText));
+        OnPropertyChanged(nameof(FooterProgressValue));
+        OnPropertyChanged(nameof(FooterStatusText));
+    }
+
+    protected override void OnApplyScanProgress(WorkProgressSnapshot snapshot)
+    {
+        _splitLocalScanTotal = snapshot.Total;
+        _splitLocalScanProcessed = snapshot.Completed;
+        OnPropertyChanged(nameof(FooterProgressValue));
+        OnPropertyChanged(nameof(FooterStatusText));
+    }
+
+    protected override void OnCompleteScanSnapshot()
+    {
+        _splitLocalScanProcessed = _splitLocalScanTotal;
+        OnPropertyChanged(nameof(FooterProgressValue));
+        OnPropertyChanged(nameof(FooterStatusText));
+    }
+
+    protected override void OnInitializeRunState()
+    {
+        _splitOperationFailed = false;
+        _splitStoppedByUser = false;
+        _splitDone = false;
+        _completedTasksCount = 0;
+        _lastUiProgressCompleted = -1;
+        _lastReportedElapsedSecond = -1;
+        SplitProgress = 0;
+        Progress = 0;
+        ProgressText = $"0/{TotalCount}";
+        SetDirectStatus(ProcessingStatusText);
+        NotifyStatsChanged();
+        OnPropertyChanged(nameof(ActionBtnText));
+        _uiUpdateTimer.Start();
+    }
+
+    protected override void OnFinalizeRunState()
+    {
+        if (_isCleaningUp) return;
+        _uiUpdateTimer.Stop();
+
+        if (_cancelledByUser)
+        {
+            _splitStoppedByUser = true;
+            string cancelledText = ResourceService.GetString("Task_Cancelled");
+            foreach (var task in Tasks)
+            {
+                if (task.Status == ProcessStatus.Pending)
+                {
+                    task.Status = ProcessStatus.Cancelled;
+                    task.Details = cancelledText;
+                }
+            }
+            NotifyStatsChanged();
+        }
+        else if (!_splitOperationFailed)
+        {
+            _splitDone = true;
+            if (TotalCount > 0)
+            {
+                SplitProgress = (_completedTasksCount * 100.0) / TotalCount;
+                Progress = SplitProgress;
+                ProgressText = $"{_completedTasksCount}/{TotalCount}";
+            }
+
+            if (SplitProgress >= 100)
+            {
+                ProgressBarState = ProgressBarState.Success;
+                CompleteScanSnapshot();
+
                 int total = Tasks.Count;
                 int succeeded = Tasks.Count(t => t.Status == ProcessStatus.Success);
                 int failed = Tasks.Count(t => t.Status == ProcessStatus.Failed);
-                int unprocessed = total - succeeded - failed;
                 double elapsed = _stopwatch.Elapsed.TotalSeconds;
-                LogService.Split($"Processing cancelled by user after {elapsed:F1}s, completed {_completedTasksCount}/{TotalCount}");
-                SetStatus("Status_SplitStoppedSummary", total, elapsed, succeeded, failed, unprocessed);
-            }
-            catch (Exception ex) when (LivePhotoScanSupport.CanReportOperationFailure(ex))
-            {
-                _splitOperationFailed = true;
-                ReportImportFailure(ex, OutputDirectory);
-            }
-            finally
-            {
-                _stopwatch.Stop();
-                bool wasCancelled = _cancelledByUser;
 
-                // ── 完成后处理原始文件 ──
-                if (!wasCancelled && !_splitOperationFailed)
-                {
-                    if (sourceAction is 1 or 2)
-                        foreach (var task in succeededThisRun)
-                        {
-                            if (token.IsCancellationRequested) break;
-                            try
-                            {
-                                var outcome = task.LastOutcome ?? throw new IOException("Missing completion receipt.");
-                                var paths = new[] { task.SourcePath, task.SecondaryPath }.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p!).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-                                string? moveDir = sourceAction == 1 ? sourceArchive : null;
-                                if (ApplicationShutdown.IsClosing) break;
-                                var processing = await ProductSourcePostProcessor.ProcessAsync(outcome, paths,
-                                    sourceAction == 1, moveDir, token);
-                                task.LastOutcome = ProductOutcomeCompletion.Record(outcome with { SourcePostProcessing = processing });
-                                task.OutcomeSummary = ProductOutcomePresentation.Describe(task.LastOutcome, capabilityDiagnostic);
-                                if (processing.Status != "completed")
-                                {
-                                    task.Details = ResourceService.GetString("ProductWarning_SourceAction") + ": " + processing.Reason;
-                                    // 保持主产出状态不变；来源后处理失败仅写入详情通知，不改写主状态
-                                    NotifyStatsChanged();
-                                    if (processing.Status == "cancelled") break;
-                                }
-                            }
-                            catch (OperationCanceledException) when (token.IsCancellationRequested)
-                            {
-                                if (task.LastOutcome is { } completed)
-                                {
-                                    task.LastOutcome = ProductOutcomeCompletion.Record(completed with
-                                    { SourcePostProcessing = new(sourceAction == 1 ? "move" : "recycle", "cancelled", "Cancelled by user.",
-                                        sourceAction == 1 ? sourceArchive : null) });
-                                    task.OutcomeSummary = ProductOutcomePresentation.Describe(task.LastOutcome, capabilityDiagnostic);
-                                }
-                                break;
-                            }
-                            catch (Exception ex)
-                            {
-                                if (task.LastOutcome is { } completed)
-                                    task.LastOutcome = ProductOutcomeCompletion.Record(completed with
-                                    { SourcePostProcessing = new(sourceAction == 1 ? "move" : "recycle", "failed", ex.Message,
-                                        sourceAction == 1 ? sourceArchive : null) });
-                                task.OutcomeSummary += Environment.NewLine + ResourceService.GetString("ProductWarning_SourceAction") + ": " + ex.Message;
-                                task.Details = ResourceService.GetString("ProductWarning_SourceAction") + ": " + ex.Message;
-                                // 保持主产出状态不变；来源后处理失败仅写入详情通知，不改写主状态
-                                NotifyStatsChanged();
-                                LogService.Split("Source post-processing failed: " + ex.Message, LogLevel.Warning, ex);
-                            }
-                        }
-                }
-
-                // 关闭中不弹对话框，避免在窗口销毁期间操作 XamlRoot。
-                wasCancelled = _cancelledByUser;
-                FinalizeRunState();
-
-                if (Tasks.Count > 0 && !_isCleaningUp && !_splitOperationFailed)
-                {
-                    try
-                    {
-                        if (wasCancelled)
-                            await ShowSplitCancelledDialogAsync();
-                        else
-                            await ShowSplitAlreadyDoneDialogAsync();
-                    }
-                    catch (System.Runtime.InteropServices.COMException ex)
-                    {
-                        LogService.Debug($"Completion dialog skipped (another dialog already open): {ex.Message}", LogSource.UI);
-                    }
-                }
+                SetStatus("Status_SplitCompletedSummary", total, elapsed, succeeded, failed);
+                LogService.Split($"Split completed: {succeeded} succeeded, {failed} failed in {elapsed:F1}s");
+                NotificationService.ShowBatchCompleted(
+                    ResourceService.GetString("Notif_Feature_Split"),
+                    succeeded,
+                    failed,
+                    elapsed,
+                    OutputDirectory);
             }
+
+            HasProblematicItems = Tasks.Any(t => t.Status == ProcessStatus.Failed);
+            OnPropertyChanged(nameof(ShowProblematicItemsAction));
         }
 
-        #endregion
+        OnPropertyChanged(nameof(ActionBtnText));
+    }
 
-        #region Task Status Events
+    protected override void OnClearState()
+    {
+        ResetScanResults();
+        ThumbnailCacheService.Instance.AdvanceGeneration();
+        FilterStatus = null;
+        HasProblematicItems = false;
+        SetStatus("SplitPage_Status_Cleared");
+    }
 
-        // 当某个拆分任务开始时触发，可用于自动滚动到当前处理的任务。
-        public event EventHandler<SplitTask>? TaskStartedForScroll;
+    protected override void ResetScanResults()
+    {
+        _lastScanScope = null;
+        Tasks.ReplaceRangeIfChanged([]);
+        ClearVisibleScanLists();
+        UpdateIsQueueEmpty(0);
+        TotalCount = 0;
+        RecognizedCount = 0;
+        SkippedCount = 0;
+        _completedTasksCount = 0;
+        SplitProgress = 0;
+        Progress = 0;
+        ProgressText = "0/0";
+        _splitStoppedByUser = false;
+        _splitDone = false;
+        _splitLocalScanTotal = 0;
+        _splitLocalScanProcessed = 0;
+        _stopwatch.Reset();
+        NotifyStatsChanged();
+        OnPropertyChanged(nameof(ActionBtnText));
+    }
 
-        // 当所有拆分任务处理完毕（全部完成或停止）时触发，可用于滚动到列表顶部。
-        public event EventHandler? ProcessingCompletedForScroll;
+    protected override void OnScanningEnded()
+    {
+        if (BatchWorkCoordinator.Instance.IsClosing) return;
+        base.OnScanningEnded();
+        _scanCancellationTokenSource?.Dispose();
+        _scanCancellationTokenSource = null;
+    }
 
-        // 标记任务开始处理（设置为 Processing 状态）。
-        private void UpdateTaskStarted(SplitTask task)
+    private void UiUpdateTimer_Tick(object? sender, EventArgs e)
+    {
+        if (TotalCount == 0) return;
+
+        int currentCompleted = _completedTasksCount;
+        if (currentCompleted != _lastUiProgressCompleted)
         {
-            task.LastOutcome = null;
-            task.OutcomeSummary = string.Empty;
-            task.IsCancelled = false;
-            task.OutputImagePath = string.Empty;
-            task.OutputVideoPath = string.Empty;
-            task.Status = ProcessStatus.Processing;
-            task.ProgressText = "0%";
-            task.Details = ResourceService.GetString("SplitPage_Task_Processing");
-            NotifyStatsChanged();
-            TaskStartedForScroll?.Invoke(this, task);
+            _lastUiProgressCompleted = currentCompleted;
+            SplitProgress = (currentCompleted * 100.0) / TotalCount;
+            Progress = SplitProgress;
+            ProgressText = $"{currentCompleted}/{TotalCount}";
+            OnPropertyChanged(nameof(FooterProgressValue));
+            OnPropertyChanged(nameof(FooterStatusText));
         }
 
-        // 标记任务被用户取消：设为 Cancelled 状态并标记 IsCancelled，计入底部"已取消"统计，不标为 Failed。
-        private void UpdateTaskCancelled(SplitTask task, string detailMessage)
+        CheckAndApplyPendingState();
+
+        if (IsPaused && _stopwatch.IsRunning)
+            _stopwatch.Stop();
+        else if (!IsPaused && !_stopwatch.IsRunning && !_splitStoppedByUser && !_splitDone)
+            _stopwatch.Start();
+
+        int currentSecond = (int)_stopwatch.Elapsed.TotalSeconds;
+        if (currentSecond != _lastReportedElapsedSecond)
         {
-            task.IsCancelled = true;
-            task.Status = ProcessStatus.Cancelled;
-            task.ProgressText = "0%";
-            task.Details = detailMessage;
-            NotifyStatsChanged();
+            _lastReportedElapsedSecond = currentSecond;
+            OnPropertyChanged(nameof(ElapsedTimeText));
         }
+    }
 
-        // 更新任务完成状态（成功/失败），如果所有任务完成则触发 ProcessingCompletedForScroll 事件。
-        private void UpdateTaskCompleted(SplitTask task, bool isSuccess, string detailMessage, int completedCount)
+    // ── Folder Commands ───────────────────────────────────────────
+
+    private async Task OpenSplitInputFolderAsync()
+    {
+        if (string.IsNullOrWhiteSpace(InputDirectory)) return;
+        if (!Directory.Exists(InputDirectory))
         {
-            task.Status = isSuccess ? ProcessStatus.Success : ProcessStatus.Failed;
-            task.ProgressText = isSuccess ? "100%" : "0%";
-            task.Details = detailMessage;
-            NotifyStatsChanged();
-
-            if (completedCount >= Tasks.Count && Tasks.Count > 0)
-            {
-                ProcessingCompletedForScroll?.Invoke(this, EventArgs.Empty);
-            }
+            await ShowInvalidInputDirectoryDialogAsync();
+            return;
         }
+        FilePickerService.OpenFolderInExplorer(InputDirectory);
+    }
 
-        #endregion
+    private Task OpenSplitOutputFolderAsync()
+    {
+        if (!string.IsNullOrWhiteSpace(OutputDirectory))
+            FilePickerService.OpenFolderInExplorer(OutputDirectory);
+        return Task.CompletedTask;
+    }
 
-        #region Folder Commands
-
-        // 在文件资源管理器中打开输入文件夹。
-        private async Task OpenSplitInputFolderAsync()
-        {
-            try
-            {
-                if (string.IsNullOrWhiteSpace(InputDirectory)) return;
-                if (!Directory.Exists(InputDirectory))
-                {
-                    await ShowInvalidInputDirectoryDialogAsync();
-                    return;
-                }
-                FilePickerService.OpenFolderInExplorer(InputDirectory);
-            }
-            catch (Exception ex) { LogService.Split($"OpenSplitInput error: {ex.Message}", LogLevel.Error, ex); }
-        }
-
-        // 在文件资源管理器中打开输出文件夹（不存在则自动创建）。
-        private async Task OpenSplitOutputFolderAsync()
-        {
-            try
-            {
-                if (string.IsNullOrWhiteSpace(OutputDirectory)) return;
-                if (!Directory.Exists(OutputDirectory))
-                    Directory.CreateDirectory(OutputDirectory);
-                FilePickerService.OpenFolderInExplorer(OutputDirectory);
-            }
-            catch (Exception ex) { LogService.Split($"OpenSplitOutput error: {ex.Message}", LogLevel.Error, ex); }
-        }
-
-        // 在文件资源管理器中打开原始文件存放目录。
-        private Task OpenSplitOriginalDirAsync()
-        {
-            try
-            {
-                string path = OriginalDirectory;
-                if (!string.IsNullOrWhiteSpace(path))
-                {
-                    if (!Directory.Exists(path))
-                        Directory.CreateDirectory(path);
-                    FilePickerService.OpenFolderInExplorer(path);
-                }
-            }
-            catch (Exception ex) { LogService.Split($"OpenSplitOriginalDir error: {ex.Message}", LogLevel.Error, ex); }
-            return Task.CompletedTask;
-        }
-
-        #endregion
-
+    private Task OpenSplitOriginalDirAsync()
+    {
+        if (!string.IsNullOrWhiteSpace(OriginalDirectory))
+            FilePickerService.OpenFolderInExplorer(OriginalDirectory);
+        return Task.CompletedTask;
     }
 }

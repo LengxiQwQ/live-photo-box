@@ -1,7 +1,7 @@
 Add-Type -AssemblyName System.Drawing
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$sourcePath = Join-Path $repoRoot "LivePhotoBox.Avalonia\Assets\Icons\AppIcon.png"
+$sourcePath = Join-Path $repoRoot "LivePhotoBox\Assets\Icons\AppIcon.png"
 $assetsPath = Join-Path $repoRoot "packaging\msix\Assets"
 
 if (-not (Test-Path $sourcePath)) {

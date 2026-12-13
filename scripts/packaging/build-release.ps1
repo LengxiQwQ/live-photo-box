@@ -107,7 +107,7 @@ if ($env:LPB_RELEASE_TAG -and $env:LPB_RELEASE_TAG -cne "v$version") {
 
 
 Write-Host '============================================' -ForegroundColor Cyan
-Write-Host "  Live Photo Box (Avalonia) Release Build v$version" -ForegroundColor Cyan
+Write-Host "  Live Photo Box Release Build v$version" -ForegroundColor Cyan
 Write-Host '============================================' -ForegroundColor Cyan
 Write-Host ''
 
@@ -117,14 +117,14 @@ New-Item -ItemType Directory -Force -Path $publishRoot | Out-Null
 $publishRoot = (Resolve-Path -LiteralPath $publishRoot).Path
 
 # ═══════════════════════════════════════════════════════════════
-# [1/7] Build Avalonia GUI x64 (SelfContained, .NET 10 LTS)
+# [1/7] Build GUI x64 (SelfContained, .NET 10 LTS)
 # ═══════════════════════════════════════════════════════════════
-Write-Host '[1/7] Building Avalonia GUI x64 (SelfContained)...' -ForegroundColor Yellow
+Write-Host '[1/7] Building GUI x64 (SelfContained)...' -ForegroundColor Yellow
 
 $outDir = Join-Path $publishRoot 'portable_x64'
 $guiBuildBin = Join-Path $publishRoot '_gui_build_bin'
 $publishArgs = @(
-    'publish', 'LivePhotoBox.Avalonia\LivePhotoBox.Avalonia.csproj',
+    'publish', 'LivePhotoBox\LivePhotoBox.csproj',
     '-c', 'Release',
     '-r', 'win-x64',
     '--self-contained', 'true',
@@ -141,8 +141,8 @@ if ($guiPublishExit -ne 0) {
     throw "GUI dotnet publish failed with exit code $guiPublishExit."
 }
 
-if (-not (Test-Path "$outDir\LivePhotoBox.Avalonia.exe")) {
-    Write-Host 'BUILD FAILED - LivePhotoBox.Avalonia.exe not found in output' -ForegroundColor Red
+if (-not (Test-Path "$outDir\Live Photo Box.exe")) {
+    Write-Host 'BUILD FAILED - Live Photo Box.exe not found in output' -ForegroundColor Red
     if (-not $CI) { pause }
     exit 1
 }
@@ -156,7 +156,7 @@ if (-not (Test-Path "$outDir\LivePhotoBox.Video.Libav.dll")) {
     if (-not $CI) { pause }
     exit 1
 }
-Write-Host '       Avalonia GUI build OK' -ForegroundColor Green
+Write-Host '       GUI build OK' -ForegroundColor Green
 
 # ═══════════════════════════════════════════════════════════════
 # [2/7] Build CLI（多文件）→ merge into portable dir
@@ -289,7 +289,7 @@ Write-Host '[5/7] Creating portable zip...' -ForegroundColor Yellow
 
 $zipName = "Live-Photo-Box-v$version-x64-portable.zip"
 $zipPath = Join-Path $publishRoot $zipName
-Invoke-ReliableZip -SourceDir $outDir -ZipPath $zipPath -RequiredNames @('LivePhotoBox.Avalonia.exe','livephotobox-boot.exe','LivePhotoBox.Native.dll','LivePhotoBox.Video.Libav.dll','FFmpeg-COPYING.GPLv3','x264-copyright.txt','x265-copyright.txt','THIRD-PARTY-NOTICES.md','README.md','README.en.md','LICENSE','CLI-User-Guide.zh-CN.md','CLI-User-Guide.en.md','Insights-Privacy.md','add-to-path.cmd','remove-from-path.cmd') -CI:$CI
+Invoke-ReliableZip -SourceDir $outDir -ZipPath $zipPath -RequiredNames @('Live Photo Box.exe','livephotobox-boot.exe','LivePhotoBox.Native.dll','LivePhotoBox.Video.Libav.dll','FFmpeg-COPYING.GPLv3','x264-copyright.txt','x265-copyright.txt','THIRD-PARTY-NOTICES.md','README.md','README.en.md','LICENSE','CLI-User-Guide.zh-CN.md','CLI-User-Guide.en.md','Insights-Privacy.md','add-to-path.cmd','remove-from-path.cmd') -CI:$CI
 $zipSize = '{0:N1} MB' -f ((Get-Item $zipPath).Length / 1MB)
 Write-Host "       $zipName  ($zipSize)" -ForegroundColor Green
 

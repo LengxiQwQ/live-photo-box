@@ -26,7 +26,7 @@
   </Resources>
   <Applications>
     <Application Id="App"
-                 Executable="LivePhotoBox.Avalonia.exe"
+                 Executable="Live Photo Box.exe"
                  EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements DisplayName="Live Photo Box"
                           BackgroundColor="transparent"
@@ -42,7 +42,7 @@
         </desktop:Extension>
         <com:Extension Category="windows.comServer">
           <com:ComServer>
-            <com:ExeServer Executable="LivePhotoBox.Avalonia.exe"
+            <com:ExeServer Executable="Live Photo Box.exe"
                            DisplayName="Live Photo Box"
                            Arguments="----AppNotificationActivated:">
               <com:Class Id="5E58A18E-F241-4099-BC6D-388A398E9CCB" DisplayName="Live Photo Box" />

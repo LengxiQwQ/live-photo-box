@@ -36,7 +36,7 @@ Write-Host 'Building Release x64 (SelfContained)...' -ForegroundColor Yellow
 $outDir = 'publish\portable_x64'
 $guiBuildBin = Join-Path (Resolve-Path 'publish').Path '_gui_build_bin'
 $publishArgs = @(
-    'publish', 'LivePhotoBox.Avalonia\LivePhotoBox.Avalonia.csproj',
+    'publish', 'LivePhotoBox\LivePhotoBox.csproj',
     '-c', 'Release',
     '-r', 'win-x64',
     '--self-contained', 'true',
@@ -53,8 +53,8 @@ if ($guiPublishExit -ne 0) {
     throw "GUI dotnet publish failed with exit code $guiPublishExit."
 }
 
-if (-not (Test-Path "$outDir\LivePhotoBox.Avalonia.exe")) {
-    Write-Host "BUILD FAILED - LivePhotoBox.Avalonia.exe not found in $outDir" -ForegroundColor Red
+if (-not (Test-Path "$outDir\Live Photo Box.exe")) {
+    Write-Host "BUILD FAILED - Live Photo Box.exe not found in $outDir" -ForegroundColor Red
     if (-not $CI) { pause }
     exit 1
 }
@@ -154,7 +154,7 @@ Write-Host "       Removed $removed locale folders" -ForegroundColor Gray
 
 Write-Host ''
 Write-Host "Output:" -ForegroundColor Green
-Write-Host "  GUI + CLI : $outDir\LivePhotoBox.Avalonia.exe" -ForegroundColor Green
+Write-Host "  GUI + CLI : $outDir\Live Photo Box.exe" -ForegroundColor Green
 Write-Host "  CLI only  : publish\cli_standalone\livephotobox-boot.exe  (aliases: livebox, lpb, livephoto, livephotobox)" -ForegroundColor Green
 Write-Host ''
 if (-not $CI) { pause }

@@ -175,15 +175,11 @@ namespace LivePhotoBox.Cli.Infrastructure
         }
 
         // 安装类型展示：纯 CLI / GUI + CLI 便携包 / 安装版
-        private static bool HasDesktopApp(string baseDir) =>
-            File.Exists(Path.Combine(baseDir, "LivePhotoBox.Avalonia.exe")) ||
-            File.Exists(Path.Combine(baseDir, "Live Photo Box.exe"));
-
         private static string DescribeInstallType(string baseDir)
         {
             if (File.Exists(Path.Combine(baseDir, "unins000.exe")))
                 return "Installer (Inno Setup, GUI + CLI)";
-            if (HasDesktopApp(baseDir))
+            if (InstallChannelDetector.IsGuiCoLocated(baseDir))
                 return "Portable bundle (GUI + CLI)";
             return "Portable CLI-only";
         }
@@ -194,7 +190,7 @@ namespace LivePhotoBox.Cli.Infrastructure
         {
             var suffix = File.Exists(Path.Combine(baseDir, "unins000.exe"))
                 ? "-setup.exe"
-                : HasDesktopApp(baseDir)
+                : InstallChannelDetector.IsGuiCoLocated(baseDir)
                     ? "-portable.zip"
                     : "-cli.zip";
 
@@ -505,6 +501,13 @@ namespace LivePhotoBox.Cli.Infrastructure
             sb.AppendLine("  }");
             sb.AppendLine("  Get-ChildItem -LiteralPath $extractDir -Force | ForEach-Object {");
             sb.AppendLine("    Copy-Item -LiteralPath $_.FullName -Destination $appDir -Recurse -Force");
+            sb.AppendLine("  }");
+            // Only retire the Beta launcher after the new desktop bundle has been copied.
+            sb.AppendLine("  if (Test-Path -LiteralPath (Join-Path $extractDir 'Live Photo Box.exe') -PathType Leaf) {");
+            sb.AppendLine("    foreach ($suffix in 'exe','dll','deps.json','runtimeconfig.json','pdb') {");
+            sb.AppendLine("      $old = Join-Path $appDir ('LivePhotoBox.Avalonia.' + $suffix)");
+            sb.AppendLine("      if (Test-Path -LiteralPath $old -PathType Leaf) { Remove-Item -LiteralPath $old -Force }");
+            sb.AppendLine("    }");
             sb.AppendLine("  }");
             sb.AppendLine("  Add-Content -LiteralPath $logPath -Value 'replacement OK'");
             sb.AppendLine("  $ok = $true");

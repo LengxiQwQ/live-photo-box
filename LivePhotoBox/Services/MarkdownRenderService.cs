@@ -1,159 +1,431 @@
-/*
- * MarkdownRenderService.cs
- *
- * 将 Markdown 文本渲染为带样式的 HTML，供 WebView2 展示。
- * 使用 Markdig 库解析 Markdown → HTML，再包裹进包含 CSS 样式的完整 HTML 文档。
- *
- * 样式适配应用的亮/暗主题，通过 CSS 变量实现主题切换。
- * 用 WebView2.NavigateToString() 直接加载即可，无需启动本地服务器。
- */
-
-using Markdig;
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Documents;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using LivePhotoBox.Controls;
+using Markdig;
+using Markdig.Extensions.Tables;
+using Markdig.Syntax;
+using Markdig.Syntax.Inlines;
 
-namespace LivePhotoBox.Services
+namespace LivePhotoBox.Services;
+
+/// <summary>
+/// Markdig-powered native Avalonia Markdown renderer (zero WebView2 dependency).
+/// Renders headings, paragraphs, bold/italic, inline code, fenced code blocks, lists,
+/// blockquotes, horizontal rules, tables, and clickable links directly into themed Avalonia controls.
+/// </summary>
+public static class MarkdownRenderService
 {
-    /// <summary>
-    /// Markdown 渲染服务。将 GitHub 风格的 Markdown 转换为可在 WebView2 中美观展示的 HTML。
-    /// </summary>
-    public static class MarkdownRenderService
+    private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
+        .UseAdvancedExtensions()
+        .UseEmojiAndSmiley()
+        .UseSoftlineBreakAsHardlineBreak()
+        .Build();
+
+    public static string RenderToHtml(string markdown)
     {
-        // Markdig 解析管线（复用，避免每次创建）
-        private static readonly MarkdownPipeline _pipeline = new MarkdownPipelineBuilder()
-            .UseAdvancedExtensions()   // 表格、脚注、数学公式、任务列表等
-            .UseEmojiAndSmiley()       // :smile: → 😄
-            .UseSoftlineBreakAsHardlineBreak()  // 单换行也换行（GitHub 风格）
-            .Build();
+        return string.IsNullOrWhiteSpace(markdown)
+            ? string.Empty
+            : Markdown.ToHtml(markdown, Pipeline);
+    }
 
-        /// <summary>
-        /// 将 Markdown 字符串渲染为独立 HTML 文档（包含完整 CSS）。
-        /// 可通过 WebView2.NavigateToString() 直接加载。
-        /// </summary>
-        /// <param name="markdown">Markdown 源文本</param>
-        /// <param name="isDarkTheme">是否使用暗色主题</param>
-        /// <param name="baseUrl">相对链接的基准 URL（如 https://github.com/user/repo/blob/v1.0/）</param>
-        /// <returns>完整的 HTML 文档字符串</returns>
-        public static string RenderToHtml(string markdown, bool isDarkTheme = false, string? baseUrl = null)
+    public static Control RenderToControl(string markdown, string? baseUrl = null)
+    {
+        var panel = new StackPanel
         {
-            if (string.IsNullOrWhiteSpace(markdown))
-                return WrapHtml("<p style='color:#888;text-align:center;padding:20px;'>(No release notes)</p>", isDarkTheme, baseUrl);
+            Spacing = 10,
+            Margin = new Thickness(2, 4, 10, 8),
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
 
-            // Markdig 解析 Markdown → HTML
-            var bodyHtml = Markdown.ToHtml(markdown, _pipeline);
+        if (string.IsNullOrWhiteSpace(markdown))
+        {
+            var emptyText = new TextBlock
+            {
+                Text = "(No content)",
+                FontSize = 13,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 24)
+            };
+            BindResourceBrush(emptyText, TextBlock.ForegroundProperty, "LpbText3Brush");
+            panel.Children.Add(emptyText);
+        }
+        else
+        {
+            MarkdownDocument doc = Markdown.Parse(markdown, Pipeline);
+            bool lastHadBottomRule = false;
+            foreach (Block block in doc)
+            {
+                if (block is ThematicBreakBlock && lastHadBottomRule)
+                    continue;
 
-            return WrapHtml(bodyHtml, isDarkTheme, baseUrl);
+                Control? ctrl = RenderBlock(block, baseUrl);
+                if (ctrl != null)
+                {
+                    panel.Children.Add(ctrl);
+                    lastHadBottomRule = block is ThematicBreakBlock ||
+                                        (block is HeadingBlock hb && hb.Level <= 2);
+                }
+            }
         }
 
-        /// <summary>
-        /// 将 body 内容包裹进带 CSS 样式的完整 HTML 文档。
-        /// CSS 参考 GitHub 的 markdown 渲染风格，适配亮/暗主题。
-        /// </summary>
-        private static string WrapHtml(string bodyHtml, bool isDark, string? baseUrl = null)
+        return new ScrollViewer
         {
-            // 主题色变量
-            var bg = isDark ? "#1e1e1e" : "#ffffff";
-            var fg = isDark ? "#d4d4d4" : "#1e1e1e";
-            var codeBg = isDark ? "#2d2d2d" : "#f5f5f5";
-            var border = isDark ? "#404040" : "#d0d7de";
-            var link = isDark ? "#6cb6ff" : "#0969da";
-            var muted = isDark ? "#8b949e" : "#656d76";
-            var headingFg = isDark ? "#e6e6e6" : "#1f2328";
-            var blockquoteBorder = isDark ? "#444c56" : "#d0d7de";
-            var blockquoteBg = isDark ? "#262626" : "#f6f8fa";
+            Content = panel,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+    }
 
-            return $@"<!DOCTYPE html>
-<html>
-<head>
-<meta charset='utf-8'>
-<meta name='viewport' content='width=device-width, initial-scale=1.0'>
-{(string.IsNullOrEmpty(baseUrl) ? "" : $"<base href='{baseUrl}'>")}
-<style>
-  * {{ margin:0; padding:0; box-sizing:border-box; }}
-  body {{
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
-    font-size: 13px;
-    line-height: 1.6;
-    color: {fg};
-    background: {bg};
-    padding: 8px 4px;
-    word-wrap: break-word;
-    overflow-wrap: break-word;
-  }}
-  h1, h2, h3, h4, h5, h6 {{
-    margin-top: 16px;
-    margin-bottom: 8px;
-    font-weight: 600;
-    line-height: 1.35;
-    color: {headingFg};
-  }}
-  h1 {{ font-size: 1.4em; border-bottom: 1px solid {border}; padding-bottom: 6px; }}
-  h2 {{ font-size: 1.2em; border-bottom: 1px solid {border}; padding-bottom: 5px; }}
-  h3 {{ font-size: 1.05em; }}
-  p {{ margin-bottom: 8px; }}
-  ul, ol {{ padding-left: 24px; margin-bottom: 8px; }}
-  li {{ margin-bottom: 2px; }}
-  li > p {{ margin-bottom: 0; }}
-  code {{
-    font-family: 'Cascadia Code', 'Consolas', 'Courier New', monospace;
-    font-size: 0.9em;
-    background: {codeBg};
-    padding: 1px 5px;
-    border-radius: 4px;
-    border: 1px solid {border};
-  }}
-  pre {{
-    background: {codeBg};
-    border: 1px solid {border};
-    border-radius: 6px;
-    padding: 12px;
-    margin-bottom: 8px;
-    overflow-x: auto;
-    line-height: 1.45;
-  }}
-  pre > code {{
-    background: none;
-    border: none;
-    padding: 0;
-    font-size: 0.85em;
-  }}
-  blockquote {{
-    border-left: 3px solid {blockquoteBorder};
-    background: {blockquoteBg};
-    padding: 6px 12px;
-    margin-bottom: 8px;
-    color: {muted};
-  }}
-  blockquote > :last-child {{ margin-bottom:0; }}
-  a {{ color: {link}; text-decoration: none; }}
-  a:hover {{ text-decoration: underline; }}
-  table {{
-    border-collapse: collapse;
-    width: 100%;
-    margin-bottom: 8px;
-  }}
-  th, td {{
-    border: 1px solid {border};
-    padding: 6px 10px;
-    text-align: left;
-  }}
-  th {{ background: {codeBg}; font-weight: 600; }}
-  img {{ max-width: 100%; height: auto; border-radius: 4px; }}
-  hr {{
-    border: none;
-    border-top: 1px solid {border};
-    margin: 12px 0;
-  }}
-  strong {{ font-weight: 600; }}
-  /* 任务列表 */
-  .task-list-item {{ list-style: none; }}
-  .task-list-item input {{ margin-right: 6px; }}
-  /* 首尾去多余间距 */
-  body > :first-child {{ margin-top: 0 !important; }}
-  body > :last-child {{ margin-bottom: 0 !important; }}
-</style>
-</head>
-<body>{bodyHtml}</body>
-</html>";
+    private static Control? RenderBlock(Block block, string? baseUrl)
+    {
+        return block switch
+        {
+            HeadingBlock heading => RenderHeading(heading, baseUrl),
+            ParagraphBlock paragraph => RenderParagraph(paragraph, baseUrl),
+            FencedCodeBlock fenced => RenderCodeBlock(fenced.Lines.ToString()),
+            CodeBlock code => RenderCodeBlock(code.Lines.ToString()),
+            QuoteBlock quote => RenderQuote(quote, baseUrl),
+            ListBlock list => RenderList(list, baseUrl),
+            ThematicBreakBlock => CreateDivider(new Thickness(0, 6)),
+            Table table => RenderTable(table, baseUrl),
+            _ => null
+        };
+    }
+
+    private static Control RenderHeading(HeadingBlock heading, string? baseUrl)
+    {
+        double fontSize = heading.Level switch
+        {
+            1 => 19,
+            2 => 16,
+            3 => 14,
+            _ => 13
+        };
+
+        var tb = CreateRichTextBlock(heading.Inline, baseUrl, fontSize, FontWeight.SemiBold);
+        if (heading.Level <= 2)
+        {
+            var stack = new StackPanel { Spacing = 5, Margin = new Thickness(0, 8, 0, 2) };
+            stack.Children.Add(tb);
+            stack.Children.Add(CreateDivider(default));
+            return stack;
         }
+
+        tb.Margin = new Thickness(0, 4, 0, 0);
+        return tb;
+    }
+
+    private static Control RenderParagraph(ParagraphBlock paragraph, string? baseUrl)
+    {
+        return CreateRichTextBlock(paragraph.Inline, baseUrl, 13, FontWeight.Normal);
+    }
+
+    private static Control RenderCodeBlock(string codeText)
+    {
+        var codeTb = new SelectableTextBlock
+        {
+            Text = codeText.TrimEnd('\r', '\n'),
+            FontFamily = LpbTypography.MonospaceFontFamily,
+            FontSize = 12,
+            LineHeight = 18
+        };
+        BindResourceBrush(codeTb, TextBlock.ForegroundProperty, "LpbTextBrush");
+
+        var border = new Border
+        {
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(12, 9),
+            Child = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = codeTb
+            }
+        };
+        BindResourceBrush(border, Border.BackgroundProperty, "LpbSurfaceBrush");
+        BindResourceBrush(border, Border.BorderBrushProperty, "LpbBorderBrush");
+        return border;
+    }
+
+    private static Control RenderQuote(QuoteBlock quote, string? baseUrl)
+    {
+        var inner = new StackPanel { Spacing = 4 };
+        foreach (Block child in quote)
+        {
+            if (RenderBlock(child, baseUrl) is { } ctrl)
+                inner.Children.Add(ctrl);
+        }
+
+        var border = new Border
+        {
+            BorderThickness = new Thickness(3, 0, 0, 0),
+            CornerRadius = new CornerRadius(0, 4, 4, 0),
+            Padding = new Thickness(12, 7),
+            Child = inner
+        };
+        BindResourceBrush(border, Border.BorderBrushProperty, "LpbAccentBrush");
+        BindResourceBrush(border, Border.BackgroundProperty, "LpbSurfaceBrush");
+        return border;
+    }
+
+    private static Control RenderList(ListBlock list, string? baseUrl)
+    {
+        var stack = new StackPanel { Spacing = 4, Margin = new Thickness(4, 0, 0, 0) };
+        int index = 1;
+        if (list.IsOrdered && int.TryParse(list.OrderedStart, out int start))
+            index = start;
+
+        foreach (Block itemObj in list)
+        {
+            if (itemObj is not ListItemBlock item)
+                continue;
+
+            var row = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("Auto,*"),
+                ColumnSpacing = 8
+            };
+
+            string bullet = list.IsOrdered ? $"{index++}." : "•";
+            var bulletText = new TextBlock
+            {
+                Text = bullet,
+                FontSize = 13,
+                LineHeight = 20,
+                VerticalAlignment = VerticalAlignment.Top,
+                MinWidth = list.IsOrdered ? 20 : 12
+            };
+            BindResourceBrush(bulletText, TextBlock.ForegroundProperty, "LpbText2Brush");
+            Grid.SetColumn(bulletText, 0);
+            row.Children.Add(bulletText);
+
+            var contentStack = new StackPanel { Spacing = 4 };
+            foreach (Block sub in item)
+            {
+                if (RenderBlock(sub, baseUrl) is { } subCtrl)
+                    contentStack.Children.Add(subCtrl);
+            }
+            Grid.SetColumn(contentStack, 1);
+            row.Children.Add(contentStack);
+
+            stack.Children.Add(row);
+        }
+
+        return stack;
+    }
+
+    private static Control RenderTable(Table table, string? baseUrl)
+    {
+        var rows = table.OfType<TableRow>().ToList();
+        if (rows.Count == 0)
+            return new Border();
+
+        int colCount = rows.Max(r => r.Count);
+        var grid = new Grid();
+        for (int c = 0; c < colCount; c++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+        for (int r = 0; r < rows.Count; r++)
+            grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+
+        for (int r = 0; r < rows.Count; r++)
+        {
+            var row = rows[r];
+            for (int c = 0; c < row.Count && c < colCount; c++)
+            {
+                if (row[c] is not TableCell cell) continue;
+
+                var cellStack = new StackPanel { Spacing = 2 };
+                foreach (Block b in cell)
+                {
+                    if (RenderBlock(b, baseUrl) is { } ctrl)
+                        cellStack.Children.Add(ctrl);
+                }
+
+                var cellBorder = new Border
+                {
+                    BorderThickness = new Thickness(c == 0 ? 0 : 1, r == 0 ? 0 : 1, 0, 0),
+                    Padding = new Thickness(9, 6),
+                    Child = cellStack
+                };
+                BindResourceBrush(cellBorder, Border.BorderBrushProperty, "LpbBorderBrush");
+                if (row.IsHeader)
+                    BindResourceBrush(cellBorder, Border.BackgroundProperty, "LpbSurfaceBrush");
+                else
+                    cellBorder.Background = Brushes.Transparent;
+
+                Grid.SetRow(cellBorder, r);
+                Grid.SetColumn(cellBorder, c);
+                grid.Children.Add(cellBorder);
+            }
+        }
+
+        var tableFrame = new Border
+        {
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            ClipToBounds = true,
+            Child = grid
+        };
+        BindResourceBrush(tableFrame, Border.BorderBrushProperty, "LpbBorderBrush");
+        return tableFrame;
+    }
+
+    private static SelectableTextBlock CreateRichTextBlock(ContainerInline? inline, string? baseUrl, double fontSize, FontWeight weight)
+    {
+        var tb = new SelectableTextBlock
+        {
+            FontSize = fontSize,
+            FontWeight = weight,
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = Math.Round(fontSize * 1.54)
+        };
+        BindResourceBrush(tb, TextBlock.ForegroundProperty, "LpbTextBrush");
+
+        if (inline != null && tb.Inlines != null)
+            AppendInlines(tb.Inlines, inline, baseUrl, weight, FontStyle.Normal);
+
+        return tb;
+    }
+
+    private static void AppendInlines(
+        InlineCollection target,
+        ContainerInline container,
+        string? baseUrl,
+        FontWeight weight,
+        FontStyle style)
+    {
+        for (Markdig.Syntax.Inlines.Inline? current = container.FirstChild; current != null; current = current.NextSibling)
+        {
+            switch (current)
+            {
+                case LiteralInline lit:
+                    target.Add(new Run(lit.Content.ToString())
+                    {
+                        FontWeight = weight,
+                        FontStyle = style
+                    });
+                    break;
+
+                case LineBreakInline:
+                    target.Add(new LineBreak());
+                    break;
+
+                case CodeInline code:
+                    target.Add(new Run($" {code.Content} ")
+                    {
+                        FontFamily = LpbTypography.MonospaceFontFamily,
+                        Background = GetBrush("LpbSurfaceSubtleBrush", Brushes.Transparent),
+                        FontSize = 12
+                    });
+                    break;
+
+                case EmphasisInline em:
+                    FontWeight nextW = em.DelimiterCount >= 2 ? FontWeight.SemiBold : weight;
+                    FontStyle nextS = em.DelimiterCount is 1 or 3 ? FontStyle.Italic : style;
+                    AppendInlines(target, em, baseUrl, nextW, nextS);
+                    break;
+
+                case LinkInline link:
+                    string linkText = ExtractPlainText(link);
+                    if (string.IsNullOrEmpty(linkText))
+                        linkText = link.Url ?? string.Empty;
+
+                    string? resolvedUrl = ResolveUrl(link.Url, baseUrl);
+                    if (!string.IsNullOrEmpty(resolvedUrl))
+                    {
+                        var linkBtn = new Button
+                        {
+                            Classes = { "lpb-btn-text", "accent" },
+                            Content = new TextBlock
+                            {
+                                Text = linkText,
+                                TextDecorations = TextDecorations.Underline,
+                                FontSize = 13
+                            },
+                            Padding = new Thickness(0),
+                            MinHeight = 0,
+                            VerticalAlignment = VerticalAlignment.Bottom
+                        };
+                        string captured = resolvedUrl;
+                        linkBtn.Click += (_, _) => _ = FilePickerService.Instance.OpenUriAsync(captured);
+                        target.Add(new InlineUIContainer(linkBtn));
+                    }
+                    else
+                    {
+                        target.Add(new Run(linkText));
+                    }
+                    break;
+
+                case ContainerInline nested:
+                    AppendInlines(target, nested, baseUrl, weight, style);
+                    break;
+            }
+        }
+    }
+
+    private static string ExtractPlainText(ContainerInline container)
+    {
+        var sb = new StringBuilder();
+        for (Markdig.Syntax.Inlines.Inline? cur = container.FirstChild; cur != null; cur = cur.NextSibling)
+        {
+            if (cur is LiteralInline lit)
+                sb.Append(lit.Content.ToString());
+            else if (cur is CodeInline code)
+                sb.Append(code.Content);
+            else if (cur is ContainerInline child)
+                sb.Append(ExtractPlainText(child));
+        }
+        return sb.ToString();
+    }
+
+    private static string? ResolveUrl(string? raw, string? baseUrl)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        if (raw.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+            raw.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            return raw;
+
+        if (!string.IsNullOrWhiteSpace(baseUrl) && Uri.TryCreate(new Uri(baseUrl), raw, out Uri? combined))
+            return combined.ToString();
+
+        return null;
+    }
+
+    private static Border CreateDivider(Thickness margin)
+    {
+        var divider = new Border
+        {
+            Height = 1,
+            Margin = margin
+        };
+        BindResourceBrush(divider, Border.BackgroundProperty, "LpbDividerBrush");
+        return divider;
+    }
+
+    private static void BindResourceBrush(StyledElement target, AvaloniaProperty property, string resourceKey)
+    {
+        target.Bind(property, target.GetResourceObservable(resourceKey));
+    }
+
+    private static IBrush GetBrush(string resourceKey, IBrush fallback)
+    {
+        if (Application.Current != null &&
+            Application.Current.TryGetResource(resourceKey, Application.Current.ActualThemeVariant, out object? res) &&
+            res is IBrush brush)
+        {
+            return brush;
+        }
+        return fallback;
     }
 }

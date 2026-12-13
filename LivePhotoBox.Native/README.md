@@ -42,7 +42,7 @@ Build the `LivePhotoBox.Native` project in Visual Studio, build the full solutio
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/native/build-native.ps1 -Configuration Debug -Architecture x64 -RunTests
 ```
 
-The project uses MSVC directly. Visual Studio 2026 selects `v145`; Visual Studio 2022 and current CI images select `v143`. The product version is generated from `LivePhotoBox/Package.appxmanifest`, and ignored outputs are written to:
+The project uses MSVC directly. Visual Studio 2026 selects `v145`; Visual Studio 2022 and current CI images select `v143`. The product version is generated from `Directory.Build.props`, and ignored outputs are written to:
 
 ```text
 artifacts/native/{Configuration}/win-x64/

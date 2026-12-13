@@ -1,4 +1,4 @@
-# Builds a Microsoft Store-compatible MSIX package for LivePhotoBox.Avalonia (x64)
+# Builds a Microsoft Store-compatible MSIX package for LivePhotoBox (x64)
 # preserving the registered Store identity (LengxiQwQ.58702A0DB398F).
 param(
     [Parameter(Mandatory)]
@@ -47,7 +47,7 @@ $stagingDir = Join-Path ([System.IO.Path]::GetTempPath()) ('lpb-msix-staging-' +
 New-Item -ItemType Directory -Force -Path $stagingDir | Out-Null
 
 try {
-    # 1. Copy Release Avalonia + CLI payload
+    # 1. Copy Release GUI + CLI payload
     Copy-Item -Path (Join-Path $PayloadDir '*') -Destination $stagingDir -Recurse -Force
 
     # 2. Copy MSIX Store visual assets
@@ -61,7 +61,7 @@ try {
     [System.IO.File]::WriteAllText((Join-Path $stagingDir 'AppxManifest.xml'), $manifestContent, [System.Text.UTF8Encoding]::new($false))
 
     # 4. Sanity-check required Store payload files
-    foreach ($req in @('AppxManifest.xml', 'LivePhotoBox.Avalonia.exe', 'LivePhotoBox.Native.dll', 'LivePhotoBox.Video.Libav.dll', 'THIRD-PARTY-NOTICES.md')) {
+    foreach ($req in @('AppxManifest.xml', 'Live Photo Box.exe', 'LivePhotoBox.Native.dll', 'LivePhotoBox.Video.Libav.dll', 'THIRD-PARTY-NOTICES.md')) {
         if (-not (Test-Path -LiteralPath (Join-Path $stagingDir $req) -PathType Leaf)) {
             throw "MSIX staging directory missing required file: $req"
         }

@@ -1,0 +1,267 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ctrl="using:LivePhotoBox.Controls"
+             xmlns:ic="using:FluentIcons.Avalonia.Fluent"
+             xmlns:loc="using:LivePhotoBox.Services"
+             xmlns:vm="using:LivePhotoBox.ViewModels"
+             x:Class="LivePhotoBox.Views.HomePage"
+             x:DataType="vm:HomeViewModel">
+
+  <ScrollViewer x:Name="RootScrollViewer" Padding="28,16,28,28">
+    <StackPanel Spacing="18" MaxWidth="1280" HorizontalAlignment="Stretch">
+
+      <!-- Hero Banner -->
+      <Border CornerRadius="12"
+              Height="276"
+              ClipToBounds="True"
+              BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+              BorderThickness="1"
+              Background="{DynamicResource LpbCanvasBgBrush}">
+        <Grid>
+          <Image Source="{Binding BannerImage}"
+                 Stretch="UniformToFill"
+                 HorizontalAlignment="Center"
+                 VerticalAlignment="Center" />
+          <Border VerticalAlignment="Bottom"
+                  Padding="24,44,24,18">
+            <Border.Background>
+              <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                <GradientStop Offset="0.0" Color="#000B1018" />
+                <GradientStop Offset="0.42" Color="#550B1018" />
+                <GradientStop Offset="1.0" Color="#D90B1018" />
+              </LinearGradientBrush>
+            </Border.Background>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+              <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Bottom">
+                <TextBlock Text="{loc:Loc HomePage_WelcomeTitle.Text}"
+                           FontSize="20"
+                           FontWeight="SemiBold"
+                           Foreground="#FFFFFF"
+                           TextWrapping="Wrap" />
+              </StackPanel>
+            </Grid>
+          </Border>
+        </Grid>
+      </Border>
+
+      <!-- Quick Launch Strip -->
+      <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="10">
+        <Button Grid.Column="0"
+                Classes="lpb-card-btn"
+                MinHeight="104"
+                Padding="14,13"
+                VerticalContentAlignment="Top"
+                Command="{Binding NavigateToCommand}"
+                CommandParameter="Edit">
+          <Grid RowDefinitions="Auto,Auto,Auto">
+            <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto">
+              <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" Background="{DynamicResource LpbAccentSoftBrush}">
+                <ic:SymbolIcon Symbol="Edit" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <ic:SymbolIcon Grid.Column="2" Symbol="ChevronRight" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
+            </Grid>
+            <TextBlock Grid.Row="1"
+                       Margin="0,10,0,4"
+                       Text="{loc:Loc Nav_KeyPhoto.Content}"
+                       FontSize="14"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource LpbTextBrush}"
+                       TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Row="2"
+                       Text="{loc:Loc AboutPage_FeatureEditDesc.Text}"
+                       FontSize="12"
+                       LineHeight="17"
+                       Foreground="{DynamicResource LpbText2Brush}"
+                       TextWrapping="Wrap"
+                       MaxLines="2"
+                       TextTrimming="CharacterEllipsis" />
+          </Grid>
+        </Button>
+
+        <Button Grid.Column="1"
+                Classes="lpb-card-btn"
+                MinHeight="104"
+                Padding="14,13"
+                VerticalContentAlignment="Top"
+                Command="{Binding NavigateToCommand}"
+                CommandParameter="Merge">
+          <Grid RowDefinitions="Auto,Auto,Auto">
+            <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto">
+              <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" Background="{DynamicResource LpbAccentSoftBrush}">
+                <ic:SymbolIcon Symbol="{x:Static ctrl:LpbIcons.Merge}" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <ic:SymbolIcon Grid.Column="2" Symbol="ChevronRight" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
+            </Grid>
+            <TextBlock Grid.Row="1"
+                       Margin="0,10,0,4"
+                       Text="{loc:Loc Nav_Merge.Content}"
+                       FontSize="14"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource LpbTextBrush}"
+                       TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Row="2"
+                       Text="{loc:Loc AboutPage_FeatureMergeDesc.Text}"
+                       FontSize="12"
+                       LineHeight="17"
+                       Foreground="{DynamicResource LpbText2Brush}"
+                       TextWrapping="Wrap"
+                       MaxLines="2"
+                       TextTrimming="CharacterEllipsis" />
+          </Grid>
+        </Button>
+
+        <Button Grid.Column="2"
+                Classes="lpb-card-btn"
+                MinHeight="104"
+                Padding="14,13"
+                VerticalContentAlignment="Top"
+                Command="{Binding NavigateToCommand}"
+                CommandParameter="Split">
+          <Grid RowDefinitions="Auto,Auto,Auto">
+            <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto">
+              <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" Background="{DynamicResource LpbAccentSoftBrush}">
+                <ic:SymbolIcon Symbol="{x:Static ctrl:LpbIcons.Split}" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <ic:SymbolIcon Grid.Column="2" Symbol="ChevronRight" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
+            </Grid>
+            <TextBlock Grid.Row="1"
+                       Margin="0,10,0,4"
+                       Text="{loc:Loc Nav_Split.Content}"
+                       FontSize="14"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource LpbTextBrush}"
+                       TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Row="2"
+                       Text="{loc:Loc AboutPage_FeatureSplitDesc.Text}"
+                       FontSize="12"
+                       LineHeight="17"
+                       Foreground="{DynamicResource LpbText2Brush}"
+                       TextWrapping="Wrap"
+                       MaxLines="2"
+                       TextTrimming="CharacterEllipsis" />
+          </Grid>
+        </Button>
+
+        <Button Grid.Column="3"
+                Classes="lpb-card-btn"
+                MinHeight="104"
+                Padding="14,13"
+                VerticalContentAlignment="Top"
+                Command="{Binding NavigateToCommand}"
+                CommandParameter="Repair">
+          <Grid RowDefinitions="Auto,Auto,Auto">
+            <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto">
+              <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" Background="{DynamicResource LpbAccentSoftBrush}">
+                <ic:SymbolIcon Symbol="Wrench" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <ic:SymbolIcon Grid.Column="2" Symbol="ChevronRight" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
+            </Grid>
+            <TextBlock Grid.Row="1"
+                       Margin="0,10,0,4"
+                       Text="{loc:Loc Nav_Repair.Content}"
+                       FontSize="14"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource LpbTextBrush}"
+                       TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Row="2"
+                       Text="{loc:Loc AboutPage_FeatureRepairDesc.Text}"
+                       FontSize="12"
+                       LineHeight="17"
+                       Foreground="{DynamicResource LpbText2Brush}"
+                       TextWrapping="Wrap"
+                       MaxLines="2"
+                       TextTrimming="CharacterEllipsis" />
+          </Grid>
+        </Button>
+      </Grid>
+
+      <!-- Welcome Intro -->
+      <Border Classes="lpb-card" Padding="22,18">
+        <StackPanel Spacing="12">
+          <TextBlock Text="{loc:Loc HomePage_Intro1.Text}"
+                     TextWrapping="Wrap"
+                     LineHeight="22"
+                     FontSize="13"
+                     Foreground="{DynamicResource LpbText2Brush}" />
+          <TextBlock Text="{loc:Loc HomePage_Intro2.Text}"
+                     TextWrapping="Wrap"
+                     LineHeight="22"
+                     FontSize="13"
+                     Foreground="{DynamicResource LpbText2Brush}" />
+        </StackPanel>
+      </Border>
+
+      <StackPanel Spacing="12">
+        <DockPanel>
+          <ComboBox DockPanel.Dock="Right" SelectedIndex="{Binding PeriodIndex}" MinWidth="120">
+            <ComboBoxItem Content="{loc:Loc HomeStats_Week}" />
+            <ComboBoxItem Content="{loc:Loc HomeStats_Month}" />
+          </ComboBox>
+          <TextBlock Classes="lpb-section-title" Text="{loc:Loc HomeStats_Title}" VerticalAlignment="Center" />
+        </DockPanel>
+
+        <Border Classes="lpb-card" Padding="18">
+          <StackPanel Spacing="18">
+            <WrapPanel Orientation="Horizontal" ItemWidth="155">
+              <StackPanel Margin="0,0,12,10">
+                <TextBlock Classes="lpb-caption" Text="{loc:Loc HomeStats_Exported}" />
+                <TextBlock FontSize="28" FontWeight="SemiBold" Text="{Binding Exported}" />
+              </StackPanel>
+              <StackPanel Margin="0,0,12,10">
+                <TextBlock Classes="lpb-caption" Text="{loc:Loc HomeStats_Failed}" />
+                <TextBlock FontSize="28" FontWeight="SemiBold" Text="{Binding Failed}" />
+              </StackPanel>
+              <StackPanel Margin="0,0,12,10">
+                <TextBlock Classes="lpb-caption" Text="{loc:Loc HomeStats_Tasks}" />
+                <TextBlock FontSize="28" FontWeight="SemiBold" Text="{Binding Tasks}" />
+              </StackPanel>
+            </WrapPanel>
+            <TextBlock Classes="lpb-caption" IsVisible="{Binding IsEmpty}" TextWrapping="Wrap"
+                       Text="{loc:Loc HomeStats_Empty}" />
+            <StackPanel IsVisible="{Binding !IsEmpty}" Spacing="12">
+              <TextBlock FontWeight="SemiBold" Text="{loc:Loc HomeStats_Trend}" />
+              <ItemsControl ItemsSource="{Binding Chart}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:HomeStatBar">
+                    <StackPanel Width="39" Spacing="3" Margin="0,0,4,8">
+                      <TextBlock Text="{Binding Count}" HorizontalAlignment="Center" Classes="lpb-caption" />
+                      <Grid Height="48">
+                        <Border Margin="7,0" VerticalAlignment="Bottom" Height="{Binding Height}" CornerRadius="3,3,0,0"
+                                Background="{DynamicResource AccentFillColorDefaultBrush}" />
+                      </Grid>
+                      <TextBlock Text="{Binding Date}" HorizontalAlignment="Center" FontSize="10" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="{loc:Loc HomeStats_History}"
+                        Command="{Binding NavigateToCommand}" CommandParameter="History" />
+                <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Text="{loc:Loc HomeStats_Recent}" />
+              </DockPanel>
+              <ItemsControl ItemsSource="{Binding Recent}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:HomeStatRow">
+                    <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" Padding="0,9">
+                      <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Classes="lpb-caption" Text="{Binding Outcome}" />
+                        <StackPanel Spacing="3" Margin="0,0,12,0">
+                          <TextBlock Text="{Binding Operation}" TextWrapping="Wrap" />
+                          <TextBlock Text="{Binding Timestamp}" Classes="lpb-caption" />
+                        </StackPanel>
+                      </DockPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+            <TextBlock Classes="lpb-caption" Text="{loc:Loc HomeStats_Local}" />
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

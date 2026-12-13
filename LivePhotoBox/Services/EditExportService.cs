@@ -1,1355 +1,980 @@
-﻿/*
- * EditExportService.cs
- *
- * Edit Page 的专用媒体导出服务（UI-only Export Service）。
- * 剥离并封装单帧导出、多帧批量导出、视频导出与 GIF 导出等所有导出业务逻辑。
- *
- * 核心架构原则：
- * 1. 彻底解耦 ViewModel：ViewModel 仅负责维持进度条/状态机属性，不直接接触导出细节、格式转换或外部工具。
- * 2. 严密的生命周期与临时文件管理：临时切片文件、转换输出、工作空间资源在完成、失败、取消或服务释放时绝不泄漏。
- * 3. 严格的并发与取消控制：内置 CancellationTokenSource 管理与原子计数，支持多任务优雅取消。
- * 4. 进度与状态解耦：通过 IEditExportProgressNotifier 向上层通知导出进度、结果与守卫状态。
- */
-
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using FluentAvalonia.UI.Controls;
+using LivePhotoBox.Media;
+using LivePhotoBox.Models;
 using LivePhotoBox.Helpers;
 using LivePhotoBox.Interop;
-using LivePhotoBox.Media;
-using LivePhotoBox.Media.Inspection;
 using LivePhotoBox.Media.Models;
 using LivePhotoBox.Media.Video;
 using LivePhotoBox.Media.Workspace;
-using LivePhotoBox.Models;
-using LivePhotoBox.Protocols.Cleaning;
-using LivePhotoBox.Services.Protocols;
-using Microsoft.UI.Text;
-using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
-using Windows.Storage;
-using Windows.Storage.Pickers;
-using Windows.UI;
+using LivePhotoBox.Services;
 
 namespace LivePhotoBox.Services;
 
-/// <summary>
-/// 导出进度与状态通知接口（上层 ViewModel 实现，用于驱动 UI 状态机）。
-/// </summary>
 public interface IEditExportProgressNotifier
 {
-    /// <summary>开始导出：清空旧状态，显示进度面板，设置初始文字</summary>
     void NotifyBegin(string progressText, string? progressPrefix = null);
-
-    /// <summary>更新导出进度百分比与文本（如多帧导出 12/80）</summary>
     void NotifyProgress(int completed, int total);
-
-    /// <summary>导出完成：显示成功图标与完成文本，记录输出目录</summary>
     void NotifyComplete(string completionText, string? outputDir);
-
-    /// <summary>导出失败：显示错误图标与失败文本，记录错误详情与输出目录</summary>
     void NotifyFailure(string failureText, string errorMessage, string? outputDir = null);
-
-    /// <summary>导出有清理限制时显示警告和实际输出位置。</summary>
     void NotifyWarning(string message, string? outputDir);
-
-    /// <summary>导出守卫拦截：显示警告说明文本</summary>
     void NotifyGuardError(string errorText);
-
-    /// <summary>导出流程结束（finally 清理）</summary>
     void NotifyFinalize();
 }
 
 /// <summary>
-/// 编辑页媒体导出服务，封装单帧、多帧、视频与动图的导出管线。
+/// 零旧壳依赖的编辑页导出服务：
+/// - 单帧导出：静态图走 Neutral/ImageFormatService；视频帧直接走 LivePhotoBox.Native 原画质单帧提取；
+/// - 全部帧导出：FAContentDialog 配置目录/文件夹名/格式/EXIF 后按帧提取并输出（绝不覆写原文件）；
+/// - 导出视频：支持 MP4 (H.264) / MOV (H.265) 经 Native VideoConverter 转换并安全落盘；
+/// - 导出 GIF：展示 Rebuilt 友好说明。
 /// </summary>
 public sealed class EditExportService : IDisposable
 {
-    private static readonly ConcurrentDictionary<string, byte> s_batchExportCandidates =
-        new(StringComparer.OrdinalIgnoreCase);
-
-    private CancellationTokenSource? _activeExportCts;
-    private IMediaWorkspace? _exportMediaWorkspace;
+    private CancellationTokenSource? _activeCts;
     private bool _disposed;
 
-    private static readonly AsyncLocal<ConcurrentBag<string>?> s_exportWarnings = new();
-
-    public Task ExportCurrentFrameAsync(TimelineFrame? frame, bool isSelectedLivePhoto,
-        bool isSelectedFileVideo, string? primaryPhotoPath, IEditExportProgressNotifier progress,
-        CancellationToken cancellationToken = default) =>
-        RunWithCleanupReportingAsync(progress, new[] { primaryPhotoPath, frame?.FullFramePath }.Where(x => !string.IsNullOrEmpty(x)).Select(x => x!).ToArray(),
-            p => ExportCurrentFrameAsyncCore(frame, isSelectedLivePhoto, isSelectedFileVideo, primaryPhotoPath, p, cancellationToken));
-
-    public Task ExportPhotoAsSingleFrameAsync(string? photoPath, IEditExportProgressNotifier progress,
-        CancellationToken cancellationToken = default) =>
-        RunWithCleanupReportingAsync(progress, photoPath == null ? [] : [photoPath],
-            p => ExportPhotoAsSingleFrameAsyncCore(photoPath, p, cancellationToken));
-
-    public Task ExportAllFramesAsync(IReadOnlyList<TimelineFrame> frames, string? photoPath,
-        IEditExportProgressNotifier progress, CancellationToken cancellationToken = default) =>
-        RunWithCleanupReportingAsync(progress, frames.Select(x => x.FullFramePath).Append(photoPath).Where(x => !string.IsNullOrEmpty(x)).Select(x => x!).ToArray(),
-            p => ExportAllFramesAsyncCore(frames, photoPath, p, cancellationToken));
-
-    public Task ExportVideoAsync(bool isLivePhoto, string? primaryPath, LivePhotoType livePhotoType,
-        string? pairedVideoPath, IEditExportProgressNotifier progress, CancellationToken cancellationToken = default) =>
-        RunWithCleanupReportingAsync(progress, new[] { primaryPath, pairedVideoPath }.Where(x => x != null).Select(x => x!).ToArray(),
-            p => ExportVideoAsyncCore(isLivePhoto, primaryPath, livePhotoType, pairedVideoPath, p, cancellationToken));
-
-    private static async Task RunWithCleanupReportingAsync(IEditExportProgressNotifier progress,
-        IReadOnlyList<string> inputs, Func<IEditExportProgressNotifier, Task> operation)
+    private static void RecordExportFailure(string operation, Exception error)
     {
-        var buffered = new CleanupProgress(progress);
-        var previousWarnings = s_exportWarnings.Value;
-        var warnings = new ConcurrentBag<string>();
-        s_exportWarnings.Value = warnings;
-        using var scope = WorkspaceCleanupScope.Begin();
-        Exception? failure = null;
-        try { await operation(buffered); }
-        catch (Exception ex) { failure = ex; }
-        finally { s_exportWarnings.Value = previousWarnings; }
-
-        // 清理失败或非阻塞提示只写日志，不再把已成功导出的成品迁入隔离目录或降级为警告。
-        var allNotices = scope.Failures.Concat(warnings).Distinct().ToList();
-        if (buffered.WarningMessage is { } bufferedWarning) allNotices.Add(bufferedWarning);
-        string? outputDirectory = buffered.OutputDirectory;
-        var outputs = scope.PublishedOutputs.ToArray();
-        outputDirectory ??= outputs.Length > 0 ? Path.GetDirectoryName(outputs[0].Path) : null;
-        if (allNotices.Count > 0)
-        {
-            LogService.Warn($"编辑导出非阻塞提示（成品保留在原输出目录）：{string.Join(" | ", allNotices)}");
-        }
-        scope.Dispose();
-        if (failure != null)
-            progress.NotifyFailure(ResourceService.GetString("EditPage_ExportCurrentFrameFailed"), failure.Message, outputDirectory);
-        else
-            buffered.Flush();
-        progress.NotifyFinalize();
+        bool cancelled = error is OperationCanceledException;
+        LocalInsights.RecordItem(new(operation, null, null, 0, cancelled ? 0 : 1, cancelled ? 1 : 0,
+            cancelled ? null : LocalInsights.Describe(error, operation)));
     }
 
-    private sealed class CleanupProgress(IEditExportProgressNotifier inner) : IEditExportProgressNotifier
-    {
-        private string? _completion;
-        private string? _failureTitle;
-        private string? _guard;
-        public string? FailureMessage { get; private set; }
-        public string? WarningMessage { get; private set; }
-        public string? OutputDirectory { get; private set; }
-        public void NotifyBegin(string text, string? prefix = null) => inner.NotifyBegin(text, prefix);
-        public void NotifyProgress(int completed, int total) => inner.NotifyProgress(completed, total);
-        public void NotifyComplete(string text, string? outputDir) { _completion = text; OutputDirectory = outputDir; }
-        public void NotifyFailure(string text, string error, string? outputDir = null) { _failureTitle = text; FailureMessage = error; OutputDirectory = outputDir; }
-        public void NotifyWarning(string message, string? outputDir) { WarningMessage = message; OutputDirectory = outputDir; }
-        public void NotifyGuardError(string text) => _guard = text;
-        public void NotifyFinalize() { }
-        public void Flush()
-        {
-            if (_failureTitle != null) inner.NotifyFailure(_failureTitle, FailureMessage!, OutputDirectory);
-            else if (WarningMessage != null) inner.NotifyWarning(WarningMessage, OutputDirectory);
-            else if (_guard != null) inner.NotifyGuardError(_guard);
-            else if (_completion != null) inner.NotifyComplete(_completion, OutputDirectory);
-        }
-    }
-
-    // ══════════════════════════════════════════════════════════════
-    //  单帧导出
-    // ══════════════════════════════════════════════════════════════
-
-    /// <summary>
-    /// 导出当前帧：弹出多格式另存为窗口，用户选格式后按需转换。
-    /// 支持 JPEG / WebP / BMP / TIFF / HEIC。
-    /// </summary>
-    private async Task ExportCurrentFrameAsyncCore(
+    public async Task ExportCurrentFrameAsync(
+        EditDocument? doc,
+        EditDraftState draft,
         TimelineFrame? frame,
-        bool isSelectedLivePhoto,
-        bool isSelectedFileVideo,
-        string? primaryPhotoPath,
+        string? playableVideoPath,
         IEditExportProgressNotifier progress,
-        CancellationToken cancellationToken = default)
+        string? explicitTargetPath = null,
+        CancellationToken cancellationToken = default,
+        TimelinePositionMapping? positionMapping = null)
     {
-        // 不完整实况（仅照片，无时间轴）：直接导出照片文件本身
-        if (frame == null && isSelectedLivePhoto && !isSelectedFileVideo)
-        {
-            await ExportPhotoAsSingleFrameAsyncCore(primaryPhotoPath, progress, cancellationToken);
-            return;
-        }
-
-        if (frame == null) return;
-
-        WindowsOwnedTemporaryArtifact? preparedSourceArtifact = null;
-        Exception? originalFailure = null;
-        string sourcePath;
-
-        try
-        {
-            // 1. 确定源文件路径
-            if (frame.IsStillPhoto || frame.IsOriginalPhoto)
-            {
-                if (frame.IsOriginalPhoto)
-                {
-                    if (string.IsNullOrEmpty(frame.FullFramePath) || !File.Exists(frame.FullFramePath))
-                    {
-                        if (string.IsNullOrEmpty(primaryPhotoPath) || !File.Exists(primaryPhotoPath)) return;
-                        var originalPhoto = await EditTimingService.TryReadOriginalPhotoBytesAsync(primaryPhotoPath, cancellationToken);
-                        foreach (var warning in originalPhoto.Warnings) s_exportWarnings.Value?.Add(warning);
-                        if (originalPhoto.Failure is { } originalReadFailure)
-                        {
-                            originalFailure = originalReadFailure;
-                            if (originalReadFailure is not OperationCanceledException)
-                                progress.NotifyFailure(ResourceService.GetString("EditPage_ExportCurrentFrameFailed"), originalReadFailure.Message);
-                            return;
-                        }
-                        byte[]? origBytes = originalPhoto.Bytes;
-                        if (origBytes == null || origBytes.Length == 0) return;
-                        preparedSourceArtifact = await ExportSourcePreparation.PrepareOriginalBytesAsync(
-                            origBytes,
-                            cancellationToken);
-                        sourcePath = preparedSourceArtifact.Path;
-                    }
-                    else
-                    {
-                        sourcePath = frame.FullFramePath;
-                    }
-                }
-                else
-                {
-                    if (string.IsNullOrEmpty(primaryPhotoPath) || !File.Exists(primaryPhotoPath)) return;
-                    sourcePath = primaryPhotoPath;
-                }
-            }
-            else
-            {
-                if (string.IsNullOrEmpty(frame.FullFramePath) || !File.Exists(frame.FullFramePath))
-                    return;
-                sourcePath = frame.FullFramePath;
-            }
-
-            // 2. 生成建议文件名
-            var photoBaseName = Path.GetFileNameWithoutExtension(primaryPhotoPath ?? "photo");
-            var suggestedName = frame.IsStillPhoto
-                ? photoBaseName
-                : frame.IsOriginalPhoto
-                    ? $"{photoBaseName}_原始帧"
-                    : $"{photoBaseName}_帧{frame.FrameIndex + 1}";
-
-            // 3. 弹出多格式另存为窗口
-            var targetFile = await FilePickerService.PickSaveFileForExportMultiFormatAsync(suggestedName);
-            if (targetFile == null) return;
-
-            // 4. 显示进度
-            string targetPath = targetFile.Path;
-            progress.NotifyBegin(ResourceService.GetString("EditPage_ExportCurrentFrameInProgress"));
-
-            try
-            {
-                // 5. 根据用户选择的格式执行导出
-                // Still photos always pass through NeutralMediaService (via ImageFormatService.TryConvertImageAsync)
-                // so same-format exports also strip live-photo bindings without pixel re-encoding.
-                string targetExt = Path.GetExtension(targetPath);
-                bool requiresNeutralExport = frame.IsStillPhoto || ImageFormatService.NeedsConversion(sourcePath, targetExt);
-
-                if (requiresNeutralExport)
-                {
-                    if (await ImageFormatService.TryConvertImageAsync(sourcePath, targetPath, quality: 80, token: cancellationToken) is { } conversionFailure)
-                    {
-                        originalFailure = conversionFailure;
-                        if (conversionFailure is not OperationCanceledException)
-                            progress.NotifyFailure(ResourceService.GetString("EditPage_ExportCurrentFrameFailed"),
-                                conversionFailure.Message, Path.GetDirectoryName(targetPath));
-                        return;
-                    }
-                }
-                else
-                {
-                    if (await TryPublishExportCopyAsync(sourcePath, targetPath, MediaArtifactKind.PrimaryImage, true, cancellationToken) is { } copyFailure)
-                    {
-                        originalFailure = copyFailure;
-                        if (copyFailure is not OperationCanceledException) progress.NotifyFailure(ResourceService.GetString("EditPage_ExportCurrentFrameFailed"), copyFailure.Message, Path.GetDirectoryName(targetPath));
-                        return;
-                    }
-                }
-
-                LogService.FileOp(
-                    $"ExportCurrentFrame: {Path.GetFileName(sourcePath)} -> {targetPath}",
-                    LogLevel.Info);
-
-                // The transaction's final write already supplies the current write time.
-
-                ExportSourcePreparation.DisposePreparedSource(ref preparedSourceArtifact);
-
-                // 7. 完成状态
-                progress.NotifyComplete(
-                    ResourceService.GetString("EditPage_ExportCurrentFrameComplete"),
-                    Path.GetDirectoryName(targetPath));
-            }
-            catch (Exception ex)
-            {
-                originalFailure = ex;
-                LogService.FileOp(
-                    $"ExportCurrentFrame failed: {ex.Message}", LogLevel.Error, ex);
-                progress.NotifyFailure(
-                    ResourceService.GetString("EditPage_ExportCurrentFrameFailed"),
-                    ex.Message, Path.GetDirectoryName(targetPath));
-            }
-            finally
-            {
-                progress.NotifyFinalize();
-            }
-        }
-        catch (Exception ex)
-        {
-            if (originalFailure == null)
-            {
-                originalFailure = ex;
-            }
-            else if (!ReferenceEquals(originalFailure, ex))
-            {
-                originalFailure = new AggregateException(
-                    "ExportCurrentFrame failed during export and failure notification/finalization.",
-                    originalFailure,
-                    ex);
-                throw originalFailure;
-            }
-
-            throw;
-        }
-        finally
-        {
-            try
-            {
-                ExportSourcePreparation.DisposePreparedSource(ref preparedSourceArtifact, originalFailure);
-            }
-            catch (Exception cleanupFailure)
-            {
-                try
-                {
-                    LogService.FileOp(
-                        $"ExportCurrentFrame: prepared source cleanup failed: {cleanupFailure.Message}",
-                        LogLevel.Error,
-                        cleanupFailure);
-                }
-                catch
-                {
-                    // Preserve and propagate the cleanup failure even if logging is unavailable.
-                }
-                throw;
-            }
-        }
-    }
-
-    /// <summary>
-    /// 不完整实况（仅照片，无时间轴）：直接将照片文件作为单帧导出。
-    /// </summary>
-    private async Task ExportPhotoAsSingleFrameAsyncCore(
-        string? photoPath,
-        IEditExportProgressNotifier progress,
-        CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrEmpty(photoPath) || !File.Exists(photoPath)) return;
-
-        var photoBaseName = Path.GetFileNameWithoutExtension(photoPath);
-        var targetFile = await FilePickerService.PickSaveFileForExportMultiFormatAsync(photoBaseName);
-        if (targetFile == null) return;
-
-        string targetPath = targetFile.Path;
-        progress.NotifyBegin(ResourceService.GetString("EditPage_ExportCurrentFrameInProgress"));
-
-        try
-        {
-            // Still photo export always passes through NeutralMediaService so same-format exports
-            // also strip source live-photo bindings without pixel re-encoding.
-            if (await ImageFormatService.TryConvertImageAsync(photoPath, targetPath, quality: 80, token: cancellationToken) is { } conversionFailure)
-            {
-                if (conversionFailure is not OperationCanceledException) progress.NotifyFailure(ResourceService.GetString("EditPage_ExportCurrentFrameFailed"), conversionFailure.Message, Path.GetDirectoryName(targetPath));
-                return;
-            }
-            LogService.FileOp($"ExportPhotoAsSingleFrame: {Path.GetFileName(photoPath)} -> {targetPath}", LogLevel.Info);
-            progress.NotifyComplete(
-                ResourceService.GetString("EditPage_ExportCurrentFrameComplete"),
-                Path.GetDirectoryName(targetPath));
-        }
-        catch (Exception ex)
-        {
-            LogService.FileOp($"ExportPhotoAsSingleFrame failed: {ex.Message}", LogLevel.Error, ex);
-            progress.NotifyFailure(
-                ResourceService.GetString("EditPage_ExportCurrentFrameFailed"),
-                ex.Message, Path.GetDirectoryName(targetPath));
-        }
-        finally
-        {
-            progress.NotifyFinalize();
-        }
-    }
-
-    // ══════════════════════════════════════════════════════════════
-    //  多帧批量导出
-    // ══════════════════════════════════════════════════════════════
-
-    /// <summary>
-    /// 导出所有帧：先弹出选项对话框 → 文件夹选择器 → 多线程并行导出所有帧，
-    /// 更新进度 UI，导出完成后显示汇总结果。
-    /// </summary>
-    private async Task ExportAllFramesAsyncCore(
-        IReadOnlyList<TimelineFrame> frames,
-        string? photoPath,
-        IEditExportProgressNotifier progress,
-        CancellationToken cancellationToken = default)
-    {
-        if (frames == null || frames.Count == 0)
-        {
-            LogService.FileOp("ExportAllFrames: no frames to export", LogLevel.Warning);
-            return;
-        }
-
-        if (string.IsNullOrEmpty(photoPath) || !File.Exists(photoPath))
-        {
-            LogService.FileOp("ExportAllFrames: no file selected or file not found", LogLevel.Warning);
-            return;
-        }
-
-        var photoBaseName = Path.GetFileNameWithoutExtension(photoPath);
-        var defaultDir = Path.GetDirectoryName(photoPath) ?? Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
-
-        var options = await ShowExportOptionsDialogAsync(photoBaseName, defaultDir);
-        if (options == null)
-        {
-            LogService.FileOp("ExportAllFrames cancelled by user (options dialog)", LogLevel.Info);
-            return;
-        }
-
-        if (EditExportMetadataPolicy.RequestFailure(options.CopyExif, cancellationToken) is { } requestFailure)
-        {
-            if (requestFailure is not OperationCanceledException)
-                progress.NotifyFailure(ResourceService.GetString("EditPage_ExportAllFramesFailed"), requestFailure.Message);
-            return;
-        }
-
-        var exportDir = GetUniqueFolderPath(options.ExportPath, options.FolderName);
-        if (OutputDirectoryAttempt.Ensure(exportDir) is { } directoryFailure)
-        {
-            progress.NotifyFailure(ResourceService.GetString("EditPage_ExportAllFramesFailed"), directoryFailure.Message);
-            return;
-        }
-
-        LogService.FileOp(
-            $"ExportAllFrames started: {frames.Count} frames -> '{exportDir}'",
-            LogLevel.Info);
-
-        CancelActiveExport();
-        _activeExportCts = new CancellationTokenSource();
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(_activeExportCts.Token, cancellationToken);
-        var token = linkedCts.Token;
-
-        progress.NotifyBegin($"0/{frames.Count}",
-            ResourceService.GetString("EditPage_ExportAllFramesInProgress"));
-
-        using var semaphore = new SemaphoreSlim(8, 8);
-        var tasks = new List<Task>();
-        var counters = new ExportCounters();
-
-        try
-        {
-            foreach (var frame in frames)
-            {
-                if (!await ResultCancellation.EnterAsync(semaphore, token)) break;
-
-                tasks.Add(ExportOneFrameAsync(
-                    frame, photoPath, photoBaseName, exportDir,
-                    options.CopyExif, options.FormatExtension, options.Quality,
-                    token, semaphore, frames.Count, counters, progress));
-            }
-
-            await Task.WhenAll(tasks);
-            if (token.IsCancellationRequested)
-            {
-                progress.NotifyFailure(ResourceService.GetString("EditPage_ExportAllFramesFailed"), "Operation was cancelled", exportDir);
-                return;
-            }
-            if (EditExportMetadataPolicy.IncompleteFailure(frames.Count, counters.Success, counters.Fail) is { } incomplete)
-            {
-                progress.NotifyFailure(ResourceService.GetString("EditPage_ExportAllFramesFailed"),
-                    incomplete.Message + (counters.FirstFailure == null ? "" : Environment.NewLine + counters.FirstFailure), exportDir);
-                return;
-            }
-
-            LogService.FileOp(
-                $"ExportAllFrames completed: {counters.Success} succeeded, {counters.Fail} failed -> '{exportDir}'",
-                counters.Fail > 0 ? LogLevel.Warning : LogLevel.Info);
-
-            if (!token.IsCancellationRequested)
-            {
-                progress.NotifyComplete(
-                    ResourceService.GetString("EditPage_ExportAllFramesComplete"),
-                    exportDir);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            LogService.FileOp("ExportAllFrames cancelled mid-operation", LogLevel.Warning);
-            progress.NotifyFailure(
-                ResourceService.GetString("EditPage_ExportAllFramesFailed"),
-                "Operation was cancelled",
-                exportDir);
-        }
-        catch (Exception ex)
-        {
-            LogService.FileOp($"ExportAllFrames fatal error: {ex.Message}", LogLevel.Error, ex);
-            progress.NotifyFailure(
-                ResourceService.GetString("EditPage_ExportAllFramesFailed"),
-                ex.Message, exportDir);
-        }
-        finally
-        {
-            progress.NotifyFinalize();
-            CancelActiveExport();
-        }
-    }
-
-    private async Task ExportOneFrameAsync(
-        TimelineFrame frame, string photoPath, string photoBaseName,
-        string exportDir, bool copyExif, string formatExtension, int quality,
-        CancellationToken token, SemaphoreSlim semaphore, int totalFrames,
-        ExportCounters counters, IEditExportProgressNotifier progress)
-    {
-        WindowsOwnedTemporaryArtifact? preparedSourceArtifact = null;
-        string? candidateReservationKey = null;
-        Exception? originalFailure = null;
-        try
-        {
-            if (EditExportMetadataPolicy.RequestFailure(copyExif, token) is { } requestFailure)
-            {
-                originalFailure = requestFailure;
-                if (requestFailure is not OperationCanceledException) counters.RecordFailure(requestFailure.Message);
-                return;
-            }
-
-            string sourcePath;
-            if (frame.IsStillPhoto || frame.IsOriginalPhoto)
-            {
-                if (frame.IsOriginalPhoto)
-                {
-                    if (string.IsNullOrEmpty(frame.FullFramePath) || !File.Exists(frame.FullFramePath))
-                    {
-                        var originalPhoto = await EditTimingService.TryReadOriginalPhotoBytesAsync(photoPath, token);
-                        foreach (var warning in originalPhoto.Warnings) s_exportWarnings.Value?.Add(warning);
-                        if (originalPhoto.Failure is { } originalReadFailure)
-                        {
-                            originalFailure = originalReadFailure;
-                            if (originalReadFailure is not OperationCanceledException) counters.RecordFailure(originalReadFailure.Message);
-                            return;
-                        }
-                        byte[]? origBytes = originalPhoto.Bytes;
-                        if (origBytes == null || origBytes.Length == 0)
-                        {
-                            counters.RecordFailure(originalFailure?.Message);
-                            LogService.FileOp(
-                                "ExportAllFrames: 🖼 original photo bytes unavailable",
-                                LogLevel.Warning);
-                            return;
-                        }
-                        preparedSourceArtifact = await ExportSourcePreparation.PrepareOriginalBytesAsync(
-                            origBytes,
-                            token);
-                        sourcePath = preparedSourceArtifact.Path;
-                    }
-                    else
-                    {
-                        sourcePath = frame.FullFramePath;
-                    }
-                }
-                else
-                {
-                    sourcePath = photoPath;
-                }
-            }
-            else
-            {
-                if (string.IsNullOrEmpty(frame.FullFramePath) || !File.Exists(frame.FullFramePath))
-                {
-                    counters.RecordFailure(originalFailure?.Message);
-                    LogService.FileOp(
-                        $"ExportAllFrames: frame path missing — isStillPhoto=false, path='{frame.FullFramePath ?? "null"}'",
-                        LogLevel.Warning);
-                    return;
-                }
-                sourcePath = frame.FullFramePath;
-            }
-
-            var fileName = frame.IsStillPhoto
-                ? $"{photoBaseName}{formatExtension}"
-                : frame.IsOriginalPhoto
-                    ? $"{photoBaseName}_原始帧{formatExtension}"
-                    : $"{photoBaseName}_帧{frame.FrameIndex + 1}{formatExtension}";
-
-            var finalTargetCandidate = AllocateUniqueBatchExportCandidate(exportDir, fileName);
-            string finalTargetPath = finalTargetCandidate.CandidatePath;
-            candidateReservationKey = finalTargetCandidate.ReservationKey;
-            var workspaceAttempt = MediaWorkspace.TryCreate(token);
-            if (workspaceAttempt.Failure is { } workspaceFailure)
-            {
-                originalFailure = workspaceFailure;
-                if (workspaceFailure is not OperationCanceledException) counters.RecordFailure(workspaceFailure.Message);
-                return;
-            }
-            using var preparedOutput = workspaceAttempt.Workspace!;
-            string targetPath = preparedOutput.AllocateFilePath("prepared-export", formatExtension);
-
-            if (frame.IsStillPhoto || ImageFormatService.NeedsConversion(sourcePath, formatExtension))
-            {
-                if (await ImageFormatService.TryConvertImageAsync(sourcePath, targetPath, quality, token) is { } conversionFailure)
-                {
-                    originalFailure = conversionFailure;
-                    if (conversionFailure is not OperationCanceledException)
-                    {
-                        counters.RecordFailure(originalFailure?.Message);
-                        LogService.FileOp("ExportAllFrames: image conversion incomplete: " + conversionFailure.Message, LogLevel.Warning);
-                    }
-                    return;
-                }
-            }
-            else
-            {
-                if (await TryPublishExportCopyAsync(sourcePath, targetPath, MediaArtifactKind.PrimaryImage, false, token) is { } copyFailure)
-                {
-                    originalFailure = copyFailure;
-                    if (copyFailure is not OperationCanceledException) counters.RecordFailure(originalFailure?.Message);
-                    return;
-                }
-            }
-
-            try { File.SetLastWriteTime(targetPath, DateTime.Now); } catch { }
-
-            if (await TryPublishExportCopyAsync(targetPath, finalTargetPath, MediaArtifactKind.PrimaryImage, false, token) is { } publicationFailure)
-            {
-                originalFailure = publicationFailure;
-                if (publicationFailure is not OperationCanceledException) counters.RecordFailure(originalFailure?.Message);
-                return;
-            }
-
-            ExportSourcePreparation.DisposePreparedSource(ref preparedSourceArtifact);
-
-            Interlocked.Increment(ref counters.Success);
-        }
-        catch (OperationCanceledException ex)
-        {
-            originalFailure = ex;
-            return;
-        }
-        catch (Exception ex)
-        {
-            originalFailure = ex;
-            counters.RecordFailure(originalFailure?.Message);
-            LogService.FileOp(
-                $"ExportAllFrames: frame {(frame.IsOriginalPhoto ? "🖼" : frame.IsStillPhoto ? "⭐" : $"#{frame.FrameIndex + 1}")} FAILED: {ex.Message}",
-                LogLevel.Error, ex);
-        }
-        finally
-        {
-            Exception? finalizationFailure = null;
-            try
-            {
-                ExportSourcePreparation.DisposePreparedSource(ref preparedSourceArtifact, originalFailure);
-            }
-            catch (Exception cleanupFailure)
-            {
-                finalizationFailure = cleanupFailure;
-                try
-                {
-                    LogService.FileOp(
-                        $"ExportOneFrame: prepared source cleanup failed: {cleanupFailure.Message}",
-                        LogLevel.Error,
-                        cleanupFailure);
-                }
-                catch (Exception loggingFailure)
-                {
-                    finalizationFailure = new AggregateException(
-                        "Prepared source cleanup and cleanup logging both failed.",
-                        finalizationFailure,
-                        loggingFailure);
-                }
-            }
-            finally
-            {
-                try
-                {
-                    if (candidateReservationKey != null)
-                        s_batchExportCandidates.TryRemove(candidateReservationKey, out _);
-                }
-                catch (Exception reservationFailure)
-                {
-                    finalizationFailure = CombineFinalizationFailures(
-                        finalizationFailure, reservationFailure, originalFailure);
-                }
-                finally
-                {
-                    try
-                    {
-                        int done = Interlocked.Increment(ref counters.Completed);
-                        progress.NotifyProgress(done, totalFrames);
-                    }
-                    catch (Exception progressFailure)
-                    {
-                        finalizationFailure = CombineFinalizationFailures(
-                            finalizationFailure, progressFailure, originalFailure);
-                    }
-                    finally
-                    {
-                        try
-                        {
-                            semaphore.Release();
-                        }
-                        catch (Exception releaseFailure)
-                        {
-                            finalizationFailure = CombineFinalizationFailures(
-                                finalizationFailure, releaseFailure, originalFailure);
-                        }
-                    }
-                }
-            }
-
-            if (finalizationFailure != null)
-                throw finalizationFailure;
-        }
-    }
-
-    // Select a candidate without leaving an empty placeholder at the final path.
-    // PublishExportCopyAsync owns the no-replace operation; a file created by an
-    // external process after this check remains protected by that transaction.
-    private static (string CandidatePath, string ReservationKey) AllocateUniqueBatchExportCandidate(
-        string directory,
-        string fileName)
-    {
-        string nameWithoutExtension = Path.GetFileNameWithoutExtension(fileName);
-        string extension = Path.GetExtension(fileName);
-        for (int ordinal = 1; ordinal < 999; ordinal++)
-        {
-            string candidateName = ordinal == 1
-                ? fileName
-                : $"{nameWithoutExtension} ({ordinal}){extension}";
-            string candidate = Path.Combine(directory, candidateName);
-            if (TryReserveBatchExportCandidate(candidate, out string? reservationKey))
-                return (candidate, reservationKey!);
-        }
-
-        while (true)
-        {
-            string candidate = Path.Combine(
-                directory,
-                $"{nameWithoutExtension} ({Guid.NewGuid():N}){extension}");
-            if (TryReserveBatchExportCandidate(candidate, out string? reservationKey))
-                return (candidate, reservationKey!);
-        }
-    }
-
-    private static bool TryReserveBatchExportCandidate(string candidate, out string? reservationKey)
-    {
-        string fullPath = Path.GetFullPath(candidate);
-        reservationKey = null;
-        if (File.Exists(fullPath) || Directory.Exists(fullPath))
-            return false;
-        if (!s_batchExportCandidates.TryAdd(fullPath, 0))
-            return false;
-
-        if (File.Exists(fullPath) || Directory.Exists(fullPath))
-        {
-            s_batchExportCandidates.TryRemove(fullPath, out _);
-            return false;
-        }
-
-        reservationKey = fullPath;
-        return true;
-    }
-
-    // ══════════════════════════════════════════════════════════════
-    //  视频导出
-    // ══════════════════════════════════════════════════════════════
-
-    /// <summary>导出为视频 — 打开保存对话框，在文件类型中选择 MP4 或 MOV</summary>
-    private async Task ExportVideoAsyncCore(
-        bool isLivePhoto,
-        string? primaryPath,
-        LivePhotoType livePhotoType,
-        string? pairedVideoPath,
-        IEditExportProgressNotifier progress,
-        CancellationToken cancellationToken = default)
-    {
-        if (!isLivePhoto || string.IsNullOrEmpty(primaryPath))
+        if (doc == null)
         {
             progress.NotifyGuardError(ResourceService.GetString("EditPage_GuardNotLivePhoto"));
             return;
         }
 
-        var videoSource = await ProcessingPipelineRouter.RunRebuiltAsync(
-            "edit.video-export",
-            () => ResolveVideoPathForRebuiltExportAsync(primaryPath, livePhotoType, pairedVideoPath, cancellationToken));
-        if (videoSource.Failure is { } sourceFailure)
+        string? primaryPath = doc.PrimaryPath;
+        bool isVideoDoc = doc.MediaKind == EditMediaKind.Video;
+        string baseName = Path.GetFileNameWithoutExtension(primaryPath ?? "photo");
+
+        string suggestedName;
+        if (frame == null || frame.IsStillPhoto)
+            suggestedName = baseName;
+        else if (frame.IsOriginalPhoto)
+            suggestedName = $"{baseName}_original";
+        else
+            suggestedName = $"{baseName}_frame{frame.FrameIndex + 1}";
+
+        string? targetPath = explicitTargetPath;
+        if (string.IsNullOrWhiteSpace(targetPath))
         {
-            if (sourceFailure is not OperationCanceledException)
-                progress.NotifyFailure(ResourceService.GetString("EditPage_ExportVideoFailed"), sourceFailure.Message);
+            targetPath = await FilePickerService.Instance.SaveFileAsync(
+                suggestedName + ".jpg",
+                ResourceService.GetString("EditPage_ExportFrame.Text"),
+                [
+                    new FilePickerFileType("JPEG Image") { Patterns = ["*.jpg", "*.jpeg"] },
+                    new FilePickerFileType("HEIC Image") { Patterns = ["*.heic"] }
+                ]);
+        }
+
+        if (string.IsNullOrWhiteSpace(targetPath))
+            return;
+
+        // Guard against overwriting any source, replacement, externally edited, or inserted input file (including hard links)
+        if (SourceFileOverwriteGuard.FindConflictingSourcePath(targetPath, doc, draft, playableVideoPath) != null)
+        {
+            progress.NotifyGuardError("Cannot overwrite original or replacement source file.");
             return;
         }
-        string? videoPath = videoSource.Path;
-        if (string.IsNullOrEmpty(videoPath) || !File.Exists(videoPath))
+
+        using var insights = LocalInsights.Begin("ExportFrame");
+        progress.NotifyBegin(ResourceService.GetString("EditPage_ExportCurrentFrameInProgress"));
+        string? outputDir = Path.GetDirectoryName(targetPath);
+
+        try
+        {
+            string targetExt = Path.GetExtension(targetPath);
+            if (string.IsNullOrWhiteSpace(targetExt))
+                targetExt = ".jpg";
+            ImageContainer targetContainer = targetExt.Equals(".heic", StringComparison.OrdinalIgnoreCase)
+                ? ImageContainer.Heic
+                : ImageContainer.Jpeg;
+
+            // Case 0: External image or external video clip at playhead
+            if (positionMapping?.Clip.DisplayImagePath is { Length: > 0 } frameImagePath)
+            {
+                await ExportStaticImageWithDraftTransformsAsync(frameImagePath, targetPath, doc, draft, cancellationToken);
+            }
+            else if (positionMapping is { Clip.Kind: TimelineClipKind.ExternalVideo } extVidMap &&
+                     !string.IsNullOrWhiteSpace(extVidMap.Clip.AssetPath) && File.Exists(extVidMap.Clip.AssetPath))
+            {
+                string? metadataSource = !isVideoDoc && File.Exists(primaryPath!) ? primaryPath : null;
+                using var workspace = MediaWorkspace.TryCreate(cancellationToken).Workspace
+                    ?? throw new IOException("Cannot create temporary export workspace.");
+                string stagedPath = workspace.AllocateFilePath("native-ext-frame", targetExt);
+
+                var attempt = await NativeMediaService.TryExtractVideoFrameAsync(
+                    extVidMap.Clip.AssetPath,
+                    stagedPath,
+                    targetContainer,
+                    targetPtsUs: Math.Max(0L, extVidMap.SourceUs),
+                    targetFrameIndex: -1,
+                    metadataSourceImagePath: metadataSource,
+                    maxDimension: 0,
+                    quality: 95,
+                    token: cancellationToken).ConfigureAwait(false);
+
+                if (!attempt.Succeeded)
+                    throw attempt.Failure ?? new InvalidOperationException(attempt.Diagnostic ?? "External video frame extraction failed.");
+
+                string publishSource = await ApplyDraftImageEditsIfNeededAsync(stagedPath, doc, draft, workspace, cancellationToken).ConfigureAwait(false);
+                await PublishCopySafeAsync(publishSource, targetPath, MediaArtifactKind.PrimaryImage, overwrite: true, cancellationToken);
+            }
+            // Case 1: Externally edited frame override
+            else if (frame != null &&
+                draft.ExternallyEditedFrames.TryGetValue(frame.FrameIndex, out string? extFramePath) &&
+                !string.IsNullOrWhiteSpace(extFramePath) && File.Exists(extFramePath))
+            {
+                await ExportStaticImageWithDraftTransformsAsync(extFramePath, targetPath, doc, draft, cancellationToken);
+            }
+            // Case 2: Replaced cover image override
+            else if ((frame == null || frame.IsStillPhoto) &&
+                !string.IsNullOrWhiteSpace(draft.ReplacedCoverPath) && File.Exists(draft.ReplacedCoverPath))
+            {
+                await ExportStaticImageWithDraftTransformsAsync(draft.ReplacedCoverPath, targetPath, doc, draft, cancellationToken);
+            }
+            // Case 3: OPPO Original still photo
+            else if (frame is { IsOriginalPhoto: true } && !string.IsNullOrWhiteSpace(primaryPath) && File.Exists(primaryPath))
+            {
+                var orig = await EditTimingService.TryReadOriginalPhotoBytesAsync(primaryPath, cancellationToken);
+                if (orig.Failure != null)
+                    throw orig.Failure;
+                if (orig.Bytes is not { Length: > 0 })
+                    throw new InvalidDataException("Original image bytes are unavailable.");
+                using var prepared = await ExportSourcePreparation.PrepareOriginalBytesAsync(orig.Bytes, cancellationToken);
+                await ExportStaticImageWithDraftTransformsAsync(prepared.Path, targetPath, doc, draft, cancellationToken);
+            }
+            // Case 4: Source still frame (unchanged cover on photo/live photo)
+            else if (!isVideoDoc && (frame == null || (frame.IsSourceStillFrame && !draft.SelectedCoverFrameIndex.HasValue)))
+            {
+                await ExportStaticImageWithDraftTransformsAsync(primaryPath!, targetPath, doc, draft, cancellationToken);
+            }
+            // Case 5: Video frame -> Native full-resolution single-frame extraction (Layer 3 exact fidelity + draft transforms)
+            else
+            {
+                if (string.IsNullOrWhiteSpace(playableVideoPath) || !File.Exists(playableVideoPath))
+                    throw new FileNotFoundException("Playable motion video source was not found.");
+
+                string? metadataSource = !isVideoDoc && File.Exists(primaryPath!) ? primaryPath : null;
+                long ptsUs = frame?.TimestampUs ?? 0L;
+                int frameIdx = frame?.FrameIndex ?? 0;
+
+                using var workspace = MediaWorkspace.TryCreate(cancellationToken).Workspace
+                    ?? throw new IOException("Cannot create temporary export workspace.");
+                string stagedPath = workspace.AllocateFilePath("native-frame", targetExt);
+
+                var attempt = await NativeMediaService.TryExtractVideoFrameAsync(
+                    playableVideoPath,
+                    stagedPath,
+                    targetContainer,
+                    targetPtsUs: ptsUs,
+                    targetFrameIndex: frameIdx,
+                    metadataSourceImagePath: metadataSource,
+                    maxDimension: 0,
+                    quality: 95,
+                    token: cancellationToken).ConfigureAwait(false);
+
+                if (!attempt.Succeeded)
+                    throw attempt.Failure ?? new InvalidOperationException(attempt.Diagnostic ?? "Native frame extraction failed.");
+
+                string publishSource = await ApplyDraftImageEditsIfNeededAsync(stagedPath, doc, draft, workspace, cancellationToken).ConfigureAwait(false);
+                await PublishCopySafeAsync(publishSource, targetPath, MediaArtifactKind.PrimaryImage, overwrite: true, cancellationToken);
+            }
+
+            LocalInsights.RecordItem(new("ExportFrame", null, null, 0, 0, 0, Images: 1));
+            LogService.FileOp($"ExportCurrentFrame -> '{targetPath}'", LogLevel.Info);
+            progress.NotifyComplete(ResourceService.GetString("EditPage_ExportCurrentFrameComplete"), outputDir);
+        }
+        catch (OperationCanceledException)
+        {
+            progress.NotifyFailure(ResourceService.GetString("EditPage_ExportCurrentFrameFailed"), "Operation cancelled", outputDir);
+        }
+        catch (Exception ex)
+        {
+            RecordExportFailure("ExportFrame", ex);
+            LogService.FileOp($"ExportCurrentFrame failed: {ex.Message}", LogLevel.Error, ex);
+            progress.NotifyFailure(ResourceService.GetString("EditPage_ExportCurrentFrameFailed"), ex.Message, outputDir);
+        }
+        finally
+        {
+            progress.NotifyFinalize();
+        }
+    }
+
+    public async Task ExportAllFramesAsync(
+        EditDocument? doc,
+        EditDraftState draft,
+        IReadOnlyList<TimelineFrame> frames,
+        string? playableVideoPath,
+        IEditExportProgressNotifier progress,
+        string? explicitExportDir = null,
+        string explicitFormatExt = ".jpg",
+        CancellationToken cancellationToken = default,
+        IReadOnlySet<int>? selectedFrameIndices = null)
+    {
+        if (doc == null || frames.Count == 0 || string.IsNullOrWhiteSpace(playableVideoPath) || !File.Exists(playableVideoPath))
         {
             progress.NotifyGuardError(ResourceService.GetString("EditPage_GuardNoVideoSource"));
             return;
         }
 
-        var savePicker = new FileSavePicker
+        string baseName = Path.GetFileNameWithoutExtension(doc.PrimaryPath ?? "livephoto");
+        string defaultParent = Path.GetDirectoryName(doc.PrimaryPath ?? string.Empty)
+            ?? Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+
+        string exportDir;
+        string formatExt;
+        BatchExportFrameScope scope = BatchExportFrameScope.ActiveEditedFrames;
+        if (!string.IsNullOrWhiteSpace(explicitExportDir))
         {
-            SuggestedStartLocation = PickerLocationId.VideosLibrary,
-            SuggestedFileName = Path.GetFileNameWithoutExtension(primaryPath),
-        };
-        savePicker.FileTypeChoices.Add("MP4 (H.264 + AAC)", new List<string> { ".mp4" });
-        savePicker.FileTypeChoices.Add("MOV (H.265 QuickTime + AAC)", new List<string> { ".mov" });
-        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow);
-        WinRT.Interop.InitializeWithWindow.Initialize(savePicker, hwnd);
-        var targetFile = await savePicker.PickSaveFileAsync();
-        if (targetFile == null)
+            exportDir = explicitExportDir;
+            formatExt = explicitFormatExt;
+        }
+        else
         {
-            CleanupExportTempVideo();
-            return;
+            int selCount = selectedFrameIndices?.Count ?? 0;
+            var opts = await ShowExportAllFramesDialogAsync(baseName, defaultParent, frames.Count, selCount);
+            if (opts == null)
+                return;
+
+            exportDir = GetUniqueFolderPath(opts.ParentDirectory, opts.FolderName);
+            formatExt = opts.FormatExtension;
+            scope = opts.Scope;
         }
 
-        progress.NotifyBegin(ResourceService.GetString("EditPage_ExportVideoInProgress"));
+        List<BatchFrameExportItem> exportItems = BuildBatchExportItems(
+            doc, frames, draft, scope, selectedFrameIndices, baseName, formatExt);
+        if (exportItems.Count == 0)
+        {
+            exportItems = frames.Select(f => new BatchFrameExportItem(
+                Kind: BatchFrameExportItemKind.SourceVideoFrame,
+                FileName: f.IsStillPhoto ? $"{baseName}{formatExt}" : $"{baseName}_frame_{f.FrameIndex + 1:D3}{formatExt}",
+                SourceFrame: f,
+                AssetPath: null,
+                TargetPtsUs: f.TimestampUs,
+                TargetFrameIndex: f.FrameIndex)).ToList();
+        }
+
+        Directory.CreateDirectory(exportDir);
+
+        CancelCurrentExport();
+        _activeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        CancellationToken token = _activeCts.Token;
+
+        using var insights = LocalInsights.Begin("ExportFrames");
+        progress.NotifyBegin($"0/{exportItems.Count}", ResourceService.GetString("EditPage_ExportAllFramesInProgress"));
 
         try
         {
-            using var timeoutCts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
-            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(timeoutCts.Token, cancellationToken);
-            var (success, errorMessage) = await ProcessingPipelineRouter.RunRebuiltAsync(
-                "edit.video-export",
-                () => ExportVideoWithNativeAsync(videoPath, targetFile.Path, linkedCts.Token));
+            ImageContainer container = formatExt.Equals(".heic", StringComparison.OrdinalIgnoreCase)
+                ? ImageContainer.Heic
+                : ImageContainer.Jpeg;
+            string? metadataSource = doc.MediaKind != EditMediaKind.Video && File.Exists(doc.PrimaryPath)
+                ? doc.PrimaryPath
+                : null;
 
-            if (success)
+            int completed = 0;
+            int succeeded = 0;
+            string? firstError = null;
+
+            using var workspace = MediaWorkspace.TryCreate(token).Workspace
+                ?? throw new IOException("Cannot create temporary export workspace.");
+
+            using var semaphore = new SemaphoreSlim(Math.Clamp(Environment.ProcessorCount / 2, 2, 4));
+            var tasks = exportItems.Select(async (item, seqIdx) =>
             {
-                progress.NotifyComplete(
-                    ResourceService.GetString("EditPage_ExportVideoComplete"),
-                    Path.GetDirectoryName(targetFile.Path));
+                await semaphore.WaitAsync(token).ConfigureAwait(false);
+                try
+                {
+                    token.ThrowIfCancellationRequested();
+                    string finalPath = PathHelper.FindAvailableFilePath(exportDir, item.FileName);
+
+                    if (item.Kind == BatchFrameExportItemKind.StaticImage &&
+                        !string.IsNullOrWhiteSpace(item.AssetPath) && File.Exists(item.AssetPath))
+                    {
+                        await ExportStaticImageWithDraftTransformsAsync(item.AssetPath, finalPath, doc, draft, token).ConfigureAwait(false);
+                    }
+                    else if (item.Kind == BatchFrameExportItemKind.ExternalVideoFrame &&
+                             !string.IsNullOrWhiteSpace(item.AssetPath) && File.Exists(item.AssetPath))
+                    {
+                        string staged = workspace.AllocateFilePath($"extf{seqIdx}", formatExt);
+                        var attempt = await NativeMediaService.TryExtractVideoFrameAsync(
+                            item.AssetPath,
+                            staged,
+                            container,
+                            targetPtsUs: item.TargetPtsUs,
+                            targetFrameIndex: item.TargetFrameIndex,
+                            metadataSourceImagePath: metadataSource,
+                            maxDimension: 0,
+                            quality: 90,
+                            token: token).ConfigureAwait(false);
+
+                        if (!attempt.Succeeded)
+                            throw attempt.Failure ?? new InvalidOperationException(attempt.Diagnostic ?? "External frame extract failed.");
+
+                        string publishSource = await ApplyDraftImageEditsIfNeededAsync(staged, doc, draft, workspace, token).ConfigureAwait(false);
+                        await PublishCopySafeAsync(publishSource, finalPath, MediaArtifactKind.PrimaryImage, overwrite: false, token).ConfigureAwait(false);
+                    }
+                    else if (item.SourceFrame is { } frame)
+                    {
+                        if (draft.ExternallyEditedFrames.TryGetValue(frame.FrameIndex, out string? editedPath) &&
+                            !string.IsNullOrWhiteSpace(editedPath) && File.Exists(editedPath))
+                        {
+                            await ExportStaticImageWithDraftTransformsAsync(editedPath, finalPath, doc, draft, token).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            string staged = workspace.AllocateFilePath($"f{seqIdx}_{frame.FrameIndex}", formatExt);
+                            var attempt = await NativeMediaService.TryExtractVideoFrameAsync(
+                                playableVideoPath,
+                                staged,
+                                container,
+                                targetPtsUs: frame.TimestampUs,
+                                targetFrameIndex: frame.FrameIndex,
+                                metadataSourceImagePath: metadataSource,
+                                maxDimension: 0,
+                                quality: 90,
+                                token: token).ConfigureAwait(false);
+
+                            if (!attempt.Succeeded)
+                                throw attempt.Failure ?? new InvalidOperationException(attempt.Diagnostic ?? "Frame extract failed.");
+
+                            string publishSource = await ApplyDraftImageEditsIfNeededAsync(staged, doc, draft, workspace, token).ConfigureAwait(false);
+                            await PublishCopySafeAsync(publishSource, finalPath, MediaArtifactKind.PrimaryImage, overwrite: false, token).ConfigureAwait(false);
+                        }
+                    }
+
+                    LocalInsights.RecordItem(new("ExportFrames", null, null, 0, 0, 0, Images: 1));
+                    Interlocked.Increment(ref succeeded);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    RecordExportFailure("ExportFrames", ex);
+                    Interlocked.CompareExchange(ref firstError, ex.Message, null);
+                }
+                finally
+                {
+                    int done = Interlocked.Increment(ref completed);
+                    progress.NotifyProgress(done, exportItems.Count);
+                    semaphore.Release();
+                }
+            }).ToArray();
+
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+
+            if (succeeded < exportItems.Count)
+            {
+                progress.NotifyFailure(
+                    ResourceService.GetString("EditPage_ExportAllFramesFailed"),
+                    firstError ?? $"Exported {succeeded}/{exportItems.Count} frames.",
+                    exportDir);
             }
             else
             {
-                progress.NotifyFailure(
-                    ResourceService.GetString("EditPage_ExportVideoFailed"),
-                    errorMessage ?? ResourceService.GetString("EditPage_UnknownError"),
-                    Path.GetDirectoryName(targetFile.Path));
+                progress.NotifyComplete(ResourceService.GetString("EditPage_ExportAllFramesComplete"), exportDir);
             }
+        }
+        catch (OperationCanceledException)
+        {
+            progress.NotifyFailure(ResourceService.GetString("EditPage_ExportAllFramesFailed"), "Operation cancelled", exportDir);
         }
         catch (Exception ex)
         {
-            LogService.FileOp($"ExportVideoAsyncCore failed: {ex.Message}", LogLevel.Error, ex);
-            progress.NotifyFailure(
-                ResourceService.GetString("EditPage_ExportVideoFailed"),
-                ex.Message, Path.GetDirectoryName(targetFile.Path));
+            RecordExportFailure("ExportFrames", ex);
+            progress.NotifyFailure(ResourceService.GetString("EditPage_ExportAllFramesFailed"), ex.Message, exportDir);
         }
         finally
         {
-            CleanupExportTempVideo();
             progress.NotifyFinalize();
         }
     }
 
-    private static async Task<(bool Success, string? ErrorMessage)> ExportVideoWithNativeAsync(
-        string inputPath, string outputPath, CancellationToken token)
+    public async Task ExportVideoAsync(
+        EditDocument? doc,
+        EditDraftState draft,
+        string? playableVideoPath,
+        IEditExportProgressNotifier progress,
+        string? explicitTargetPath = null,
+        CancellationToken cancellationToken = default)
     {
-        bool isMp4 = Path.GetExtension(outputPath).Equals(".mp4", StringComparison.OrdinalIgnoreCase);
-        VideoContainer targetContainer = isMp4 ? VideoContainer.Mp4 : VideoContainer.Mov;
-        VideoCodec targetCodec = isMp4 ? VideoCodec.H264 : VideoCodec.Hevc;
-
-        var workspaceAttempt = MediaWorkspace.TryCreate(token);
-        if (workspaceAttempt.Failure is { } workspaceFailure) return (false, workspaceFailure.Message);
-        using var conversionWorkspace = workspaceAttempt.Workspace!;
-        var converter = new VideoConverter();
-        var probe = await NativeMediaService.TryProbeVideoAsync(inputPath, token).ConfigureAwait(false);
-        if (!probe.Succeeded) return (false, probe.Diagnostic ?? "Video inspection did not complete.");
-        VideoFacts facts = probe.Facts!;
-        using var source = SourceReadAttempt.Open(inputPath);
-        if (!source.Succeeded) return (false, $"Cannot read video export source (system error {source.Error}).");
-        if (!source.TryGetLength(out long sourceLength, out int lengthError)) return (false, $"Cannot inspect video export length (system error {lengthError}).");
-        var result = await converter.TryConvertAsync(new VideoConversionRequest
+        if (doc == null || string.IsNullOrWhiteSpace(playableVideoPath) || !File.Exists(playableVideoPath))
         {
-            SourceArtifact = new MediaArtifact
+            progress.NotifyGuardError(ResourceService.GetString("EditPage_GuardNoVideoSource"));
+            return;
+        }
+
+        string baseName = Path.GetFileNameWithoutExtension(doc.PrimaryPath ?? "video");
+        string? targetPath = explicitTargetPath;
+        if (string.IsNullOrWhiteSpace(targetPath))
+        {
+            targetPath = await FilePickerService.Instance.SaveFileAsync(
+                baseName + ".mp4",
+                ResourceService.GetString("EditPage_ExportVideo.Text"),
+                [
+                    new FilePickerFileType("MP4 (H.264 + AAC)") { Patterns = ["*.mp4"] },
+                    new FilePickerFileType("MOV (H.265 QuickTime + AAC)") { Patterns = ["*.mov"] }
+                ]);
+        }
+
+        if (string.IsNullOrWhiteSpace(targetPath))
+            return;
+
+        if (SourceFileOverwriteGuard.FindConflictingSourcePath(targetPath, doc, draft, playableVideoPath) != null)
+        {
+            progress.NotifyGuardError("Cannot overwrite original or replacement source file.");
+            return;
+        }
+
+        using var insights = LocalInsights.Begin("ExportVideo");
+        progress.NotifyBegin(ResourceService.GetString("EditPage_ExportVideoInProgress"));
+        string? outputDir = Path.GetDirectoryName(targetPath);
+
+        try
+        {
+            bool isMp4 = Path.GetExtension(targetPath).Equals(".mp4", StringComparison.OrdinalIgnoreCase);
+            VideoContainer targetContainer = isMp4 ? VideoContainer.Mp4 : VideoContainer.Mov;
+            VideoCodec targetCodec = isMp4 ? VideoCodec.H264 : VideoCodec.Hevc;
+
+            var workspaceAttempt = MediaWorkspace.TryCreate(cancellationToken);
+            if (workspaceAttempt.Failure is { } wsFail)
+                throw wsFail;
+            using var conversionWorkspace = workspaceAttempt.Workspace!;
+
+            var eval = draft.Evaluate(doc);
+            if (eval.HasTrimChange || eval.HasTransformChange || eval.HasAudioChange || eval.HasFrameEdits)
             {
-                Path = inputPath,
-                Kind = MediaArtifactKind.MotionVideo,
-                MimeType = facts.Container == VideoContainer.Mov ? "video/quicktime" : "video/mp4",
-                VideoContainer = facts.Container,
-                VideoCodec = facts.Codec,
-                ByteLength = sourceLength
-            },
-            TargetContainer = targetContainer,
-            TargetCodec = targetCodec,
-            TargetDirectory = conversionWorkspace.RootDirectory,
-            Crf = 23,
-            PreferHardwareAcceleration = HardwareService.ShouldPreferHardwareAcceleration()
-        }, token).ConfigureAwait(false);
+                string editedStagedPath = conversionWorkspace.AllocateFilePath("edited-video-export", isMp4 ? ".mp4" : ".mov");
+                var editOpts = new NativeMediaService.EditVideoOptions
+                {
+                    TargetContainer = targetContainer,
+                    TargetCodec = targetCodec,
+                    Crf = 18,
+                    RotationDegrees = draft.RotationDegrees,
+                    FlipHorizontal = draft.FlipHorizontal,
+                    RemoveAudio = draft.RemoveAudioTrack,
+                    VolumePercent = draft.VolumePercent,
+                    PreferHardware = HardwareService.ShouldPreferHardwareAcceleration(),
+                    TrimStartUs = draft.TrimStartUs ?? 0L,
+                    TrimEndUs = draft.TrimEndUs ?? 0L
+                };
 
-        if (!result.Success || result.OutputArtifact == null)
-            return (false, result.ErrorMessage ?? "Native video conversion failed.");
+                List<NativeMediaService.EditVideoFrameOp>? frameOps =
+                    (eval.HasFrameEdits || (!draft.RemoveAudioTrack && draft.MutedAudioRanges.Count > 0))
+                        ? EditSavePipeline.BuildFrameEditOps(draft)
+                        : null;
 
-        var publication = await WindowsOutputArtifactPublisher.TryPublishCopyAsync(result.OutputArtifact, outputPath, true, token).ConfigureAwait(false);
-        if (publication.Failure is { } publicationFailure) return (false, publicationFailure.Message);
-        return (true, null);
-    }
+                var editAttempt = frameOps is { Count: > 0 }
+                    ? await NativeMediaService.TryEditVideoFramesAsync(
+                        playableVideoPath, editedStagedPath, editOpts, frameOps, cancellationToken).ConfigureAwait(false)
+                    : await NativeMediaService.TryEditVideoAsync(
+                        playableVideoPath, editedStagedPath, editOpts, cancellationToken).ConfigureAwait(false);
 
-    private static async Task<Exception?> TryPublishExportCopyAsync(
-        string sourcePath, string targetPath, MediaArtifactKind kind, bool overwrite, CancellationToken token)
-    {
-        if (token.IsCancellationRequested) return new OperationCanceledException(token);
-        using var source = SourceReadAttempt.Open(sourcePath);
-        if (!source.Succeeded) return new IOException($"Cannot read export source (system error {source.Error}).");
-        if (!source.TryGetLength(out long length, out int error)) return new IOException($"Cannot inspect export source length (system error {error}).");
-        var attempt = await WindowsOutputArtifactPublisher.TryPublishCopyAsync(new MediaArtifact
+                if (!editAttempt.Succeeded)
+                    throw editAttempt.Failure ?? new InvalidOperationException(editAttempt.Diagnostic ?? "Native video edit export failed.");
+
+                await PublishCopySafeAsync(editedStagedPath, targetPath, MediaArtifactKind.MotionVideo, overwrite: true, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                var probe = await NativeMediaService.TryProbeVideoAsync(playableVideoPath, cancellationToken).ConfigureAwait(false);
+                if (!probe.Succeeded || probe.Facts is not { } facts)
+                    throw new InvalidDataException(probe.Diagnostic ?? "Video inspection failed.");
+
+                long sourceLen = new FileInfo(playableVideoPath).Length;
+                var converter = new VideoConverter();
+                var result = await converter.TryConvertAsync(new VideoConversionRequest
+                {
+                    SourceArtifact = new MediaArtifact
+                    {
+                        Path = playableVideoPath,
+                        Kind = MediaArtifactKind.MotionVideo,
+                        MimeType = facts.Container == VideoContainer.Mov ? "video/quicktime" : "video/mp4",
+                        VideoContainer = facts.Container,
+                        VideoCodec = facts.Codec,
+                        ByteLength = sourceLen
+                    },
+                    TargetContainer = targetContainer,
+                    TargetCodec = targetCodec,
+                    TargetDirectory = conversionWorkspace.RootDirectory,
+                    Crf = 23,
+                    KeepVideoStabilizationEdges = AppSettingsService.GetValue("KeepVideoStabilizationEdges", false),
+                    PreferHardwareAcceleration = HardwareService.ShouldPreferHardwareAcceleration()
+                }, cancellationToken).ConfigureAwait(false);
+
+                if (!result.Success || result.OutputArtifact == null)
+                    throw new InvalidOperationException(result.ErrorMessage ?? "Native video conversion failed.");
+
+                var pub = await WindowsOutputArtifactPublisher.TryPublishCopyAsync(
+                    result.OutputArtifact,
+                    targetPath,
+                    true,
+                    cancellationToken).ConfigureAwait(false);
+                if (pub.Failure != null)
+                    throw pub.Failure;
+            }
+
+            LocalInsights.RecordItem(new("ExportVideo", null, null, 0, 0, 0, Videos: 1));
+            LogService.FileOp($"ExportVideo -> '{targetPath}'", LogLevel.Info);
+            progress.NotifyComplete(ResourceService.GetString("EditPage_ExportVideoComplete"), outputDir);
+        }
+        catch (Exception ex)
         {
-            Path = sourcePath, Kind = kind, ByteLength = length
-        }, targetPath, overwrite, token).ConfigureAwait(false);
-        return attempt.Failure;
+            RecordExportFailure("ExportVideo", ex);
+            LogService.FileOp($"ExportVideo failed: {ex.Message}", LogLevel.Error, ex);
+            progress.NotifyFailure(ResourceService.GetString("EditPage_ExportVideoFailed"), ex.Message, outputDir);
+        }
+        finally
+        {
+            progress.NotifyFinalize();
+        }
     }
 
-    // ══════════════════════════════════════════════════════════════
-    //  GIF 导出
-    // ══════════════════════════════════════════════════════════════
-
-    /// <summary>导出 GIF — 当前 Rebuilt 架构下动图导出暂未支持，显示友好说明</summary>
     public Task ExportGifAsync(IEditExportProgressNotifier progress)
     {
         progress.NotifyGuardError(ResourceService.GetString("EditPage_RebuiltGifUnsupported"));
         return Task.CompletedTask;
     }
 
-    // ══════════════════════════════════════════════════════════════
-    //  底层辅助与生命周期方法
-    // ══════════════════════════════════════════════════════════════
-
-    /// <summary>
-    /// 解析 ⭐ 静止封面帧的干净图片源。
-    /// 单文件实况（图+视频拼在同一个容器里）的 photoPath 是整个容器：
-    ///   - HEIC 容器 → 解码到附加内嵌视频尾部时可能解析异常
-    ///   - JPEG 容器 → 直接复制会把视频/尾标一起带出来
-    /// 这里把容器开头的图片部分切片成干净临时文件返回。
-    /// 双文件实况（Apple/vivo ≤X200 图、视频分离）photoPath 本身就是干净图片，原样返回。
-    /// </summary>
-    private static async Task<WindowsOwnedTemporaryArtifact?> ResolveStillPhotoSourceAsync(
-        string photoPath,
-        CancellationToken token)
+    public void CancelCurrentExport()
     {
-        var facts = await new SourceInspector().InspectAsync(photoPath, null, token).ConfigureAwait(false);
-        var video = facts.MotionVideo;
-        if (facts.Protocol is SourceProtocol.NonLive or SourceProtocol.Unknown ||
-            video is not { IsPresent: true } || video.SourceIndex != 0)
-            return null;
-
-        var primary = facts.PrimaryImage;
-        if (!primary.IsPresent || primary.ByteOffset < 0 || primary.ByteLength <= 0 ||
-            video.ByteOffset < 0 || video.ByteLength <= 0)
-            throw new InvalidDataException("Native source inspection returned incomplete primary/video ranges.");
-        if (video.Container is not (VideoContainer.Mp4 or VideoContainer.Mov))
-            throw new InvalidDataException("Native source inspection returned an unsupported embedded video container.");
-
-        long sourceLength = new FileInfo(photoPath).Length;
-        if (primary.ByteOffset > sourceLength || primary.ByteLength > sourceLength - primary.ByteOffset ||
-            video.ByteOffset > sourceLength || video.ByteLength > sourceLength - video.ByteOffset)
-            throw new InvalidDataException("Native source inspection returned an out-of-bounds media range.");
-
-        long primaryLength = primary.ByteLength;
-        long primaryEnd = checked(primary.ByteOffset + primaryLength);
-        long videoEnd = checked(video.ByteOffset + video.ByteLength);
-        if (primary.ByteOffset < videoEnd && video.ByteOffset < primaryEnd)
-            throw new InvalidDataException("Native primary and motion-video ranges overlap; refusing to derive a still boundary.");
-
-        return await ExportSourcePreparation.PrepareStillRangeAsync(
-            photoPath,
-            primary.ByteOffset,
-            primaryLength,
-            token,
-            facts.PrimarySha256).ConfigureAwait(false);
-    }
-
-    private static Exception CombineFinalizationFailures(
-        Exception? currentFailure,
-        Exception additionalFailure,
-        Exception? originalFailure)
-    {
-        if (currentFailure != null)
-        {
-            return new AggregateException(
-                "Export cleanup/finalization encountered multiple failures.",
-                currentFailure,
-                additionalFailure);
-        }
-
-        if (originalFailure != null && !ReferenceEquals(originalFailure, additionalFailure))
-        {
-            return new AggregateException(
-                "The export and its finalization both failed.",
-                originalFailure,
-                additionalFailure);
-        }
-
-        return additionalFailure;
-    }
-
-    /// <summary>
-    /// Resolves the video for Rebuilt export through the Native-backed
-    /// Inspect -> Extract -> Clean pipeline.
-    /// </summary>
-    private async Task<(string? Path, Exception? Failure)> ResolveVideoPathForRebuiltExportAsync(
-        string primaryPath,
-        LivePhotoType livePhotoType,
-        string? pairedVideoPath,
-        CancellationToken cancellationToken = default)
-    {
-        CleanupExportMediaWorkspace();
-
-        if (livePhotoType == LivePhotoType.None &&
-            !string.IsNullOrWhiteSpace(pairedVideoPath) &&
-            File.Exists(pairedVideoPath))
-        {
-            return (pairedVideoPath, null);
-        }
-
-        var workspaceAttempt = MediaWorkspace.TryCreate(cancellationToken);
-        if (workspaceAttempt.Failure is { } workspaceFailure) return (null, workspaceFailure);
-        var workspace = workspaceAttempt.Workspace!;
         try
         {
-            string? secondaryPath = livePhotoType == LivePhotoType.DualFile
-                && !string.IsNullOrWhiteSpace(pairedVideoPath)
-                ? pairedVideoPath
-                : null;
-
-            var preparation = await new NeutralMediaService().TryCreateNeutralBundleAsync(
-                primaryPath,
-                secondaryPath,
-                workspace,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-            if (preparation.Failure is { } preparationFailure)
-            {
-                workspace.Dispose();
-                return (null, preparationFailure);
-            }
-            NeutralMediaBundle bundle = preparation.Bundle!;
-
-            if (bundle.MotionVideo == null || !File.Exists(bundle.MotionVideo.Path))
-            {
-                workspace.Dispose();
-                return (null, null);
-            }
-
-            _exportMediaWorkspace = workspace;
-            return (bundle.MotionVideo.Path, null);
+            _activeCts?.Cancel();
+            _activeCts?.Dispose();
         }
-        catch
+        catch { }
+        finally
         {
-            workspace.Dispose();
-            throw;
+            _activeCts = null;
         }
     }
 
-    /// <summary>
-    /// 弹出导出选项设置对话框：包含文件夹名编辑框、导出位置+浏览按钮、EXIF 勾选框。
-    /// </summary>
-    private async Task<ExportOptions?> ShowExportOptionsDialogAsync(
-        string defaultFolderName, string currentFolderPath)
+    private static async Task ExportStaticImageAsync(string sourcePath, string targetPath, CancellationToken token)
     {
-        if (App.MainWindow?.Content?.XamlRoot is not XamlRoot xamlRoot)
-            return null;
-
-        var panel = new StackPanel { Spacing = 8 };
-
-        panel.Children.Add(new TextBlock
-        {
-            Text = ResourceService.GetString("EditPage_ExportDialog_Description"),
-            FontSize = 14,
-            TextWrapping = TextWrapping.Wrap,
-        });
-
-        panel.Children.Add(new TextBlock
-        {
-            Text = ResourceService.GetString("EditPage_ExportDialog_FolderPathLabel"),
-            FontSize = 13,
-            FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(0, 12, 0, 0),
-        });
-
-        var pathRow = new Grid
-        {
-            ColumnDefinitions =
-            {
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                new ColumnDefinition { Width = GridLength.Auto },
-            },
-        };
-
-        var folderPathBox = new TextBox
-        {
-            Text = currentFolderPath,
-            Header = null,
-        };
-        Grid.SetColumn(folderPathBox, 0);
-        pathRow.Children.Add(folderPathBox);
-
-        var browseButton = new Button
-        {
-            Width = 32,
-            Height = 32,
-            Padding = new Thickness(0),
-            Margin = new Thickness(4, 0, 0, 0),
-            Content = new FontIcon { Glyph = "\uE8B7", FontSize = 14 },
-        };
-        ToolTipService.SetToolTip(browseButton,
-            ResourceService.GetString("EditPage_ExportDialog_BrowseTip"));
-        Grid.SetColumn(browseButton, 1);
-        pathRow.Children.Add(browseButton);
-
-        panel.Children.Add(pathRow);
-
-        var pathErrorText = new TextBlock
-        {
-            Foreground = new SolidColorBrush(Color.FromArgb(255, 220, 78, 78)),
-            FontSize = 12,
-            Visibility = Visibility.Collapsed,
-            Margin = new Thickness(0, 2, 0, 0),
-        };
-        panel.Children.Add(pathErrorText);
-
-        panel.Children.Add(new TextBlock
-        {
-            Text = ResourceService.GetString("EditPage_ExportDialog_FolderNameLabel"),
-            FontSize = 13,
-            FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(0, 14, 0, 0),
-        });
-
-        var nameRow = new Grid
-        {
-            ColumnDefinitions =
-            {
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                new ColumnDefinition { Width = GridLength.Auto },
-            },
-        };
-
-        var folderNameBox = new TextBox
-        {
-            Text = defaultFolderName,
-            PlaceholderText = defaultFolderName,
-        };
-        Grid.SetColumn(folderNameBox, 0);
-        nameRow.Children.Add(folderNameBox);
-
-        var resetNameButton = new Button
-        {
-            Width = 32,
-            Height = 32,
-            Padding = new Thickness(0),
-            Margin = new Thickness(4, 0, 0, 0),
-            Content = new FontIcon { Glyph = "\uE72C", FontSize = 14 },
-        };
-        ToolTipService.SetToolTip(resetNameButton,
-            ResourceService.GetString("EditPage_ExportDialog_ResetTip"));
-        Grid.SetColumn(resetNameButton, 1);
-        nameRow.Children.Add(resetNameButton);
-
-        panel.Children.Add(nameRow);
-
-        panel.Children.Add(new TextBlock
-        {
-            Text = ResourceService.GetString("EditPage_ExportDialog_FormatLabel"),
-            FontSize = 13,
-            FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(0, 14, 0, 0),
-        });
-
-        var formatComboBox = new ComboBox
-        {
-            Items =
-            {
-                new ComboBoxItem { Content = "JPEG (.jpg)", Tag = ".jpg" },
-            },
-            SelectedIndex = 0,
-        };
-        formatComboBox.Items.Add(new ComboBoxItem { Content = "HEIC (.heic)", Tag = ".heic" });
-        panel.Children.Add(formatComboBox);
-
-        var copyExifCheckBox = new CheckBox
-        {
-            Content = ResourceService.GetString("EditPage_ExportDialog_CopyExifLabel"),
-            IsChecked = true,
-        };
-        panel.Children.Add(copyExifCheckBox);
-
-        var dialog = new ContentDialog
-        {
-            Title = ResourceService.GetString("EditPage_ExportDialog_Title"),
-            Content = panel,
-            PrimaryButtonText = ResourceService.GetString("EditPage_ExportDialog_ExportBtn"),
-            CloseButtonText = ResourceService.GetString("Msg_Cancel"),
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = xamlRoot,
-            RequestedTheme = App.CurrentTheme,
-        };
-        dialog.Resources["ContentDialogMaxWidth"] = 440.0;
-        dialog.Resources["ContentDialogMinWidth"] = 440.0;
-
-        var capturedDefaultName = defaultFolderName;
-        resetNameButton.Click += (_, _) =>
-        {
-            folderNameBox.Text = capturedDefaultName;
-        };
-
-        static bool IsPathValid(string path)
-        {
-            if (string.IsNullOrWhiteSpace(path)) return false;
-            try
-            {
-                var invalid = Path.GetInvalidPathChars();
-                if (path.IndexOfAny(invalid) >= 0) return false;
-                if (!Path.IsPathRooted(path)) return false;
-                var full = Path.GetFullPath(path);
-                if (full.Length >= 2 && full[1] == ':')
-                {
-                    var drive = char.ToUpperInvariant(full[0]);
-                    if (drive < 'A' || drive > 'Z') return false;
-                    if (!Directory.Exists($@"{drive}:\")) return false;
-                }
-                return true;
-            }
-            catch { return false; }
-        }
-
-        var errorText = pathErrorText;
-        void UpdatePathState()
-        {
-            currentFolderPath = folderPathBox.Text.Trim();
-            if (IsPathValid(currentFolderPath))
-            {
-                errorText.Visibility = Visibility.Collapsed;
-                dialog.IsPrimaryButtonEnabled = true;
-            }
-            else
-            {
-                errorText.Text = ResourceService.GetString("EditPage_ExportDialog_PathInvalidError");
-                errorText.Visibility = Visibility.Visible;
-                dialog.IsPrimaryButtonEnabled = false;
-            }
-        }
-
-        folderPathBox.Loaded += (_, _) => UpdatePathState();
-        folderPathBox.TextChanged += (_, _) => UpdatePathState();
-
-        browseButton.Click += async (_, _) =>
-        {
-            try
-            {
-                var folder = await FilePickerService.PickFolderAsync();
-                if (folder != null)
-                {
-                    currentFolderPath = folder.Path;
-                    folderPathBox.Text = currentFolderPath;
-                    UpdatePathState();
-                }
-            }
-            catch (Exception ex)
-            {
-                LogService.FileOp($"Browse folder in dialog failed: {ex.Message}", LogLevel.Warning);
-            }
-        };
-
-        dialog.PrimaryButtonClick += (_, args) =>
-        {
-            try
-            {
-                var testPath = folderPathBox.Text.Trim();
-                if (!IsPathValid(testPath))
-                {
-                    errorText.Text = ResourceService.GetString("EditPage_ExportDialog_PathInvalidError");
-                    errorText.Visibility = Visibility.Visible;
-                    args.Cancel = true;
-                    return;
-                }
-                currentFolderPath = testPath;
-                errorText.Visibility = Visibility.Collapsed;
-            }
-            catch
-            {
-                errorText.Text = ResourceService.GetString("EditPage_ExportDialog_PathInvalidError");
-                errorText.Visibility = Visibility.Visible;
-                args.Cancel = true;
-            }
-        };
-
-        var result = await dialog.ShowAsync();
-
-        if (result == ContentDialogResult.Primary)
-        {
-            string folderName = folderNameBox.Text.Trim();
-            if (string.IsNullOrWhiteSpace(folderName))
-                folderName = defaultFolderName;
-            bool copyExif = copyExifCheckBox.IsChecked ?? true;
-            string fmtExt = ((ComboBoxItem)formatComboBox.SelectedItem).Tag as string ?? ".jpg";
-            return new ExportOptions(folderName, copyExif, currentFolderPath, fmtExt, 80);
-        }
-
-        return null;
+        Exception? failure = await ImageFormatService.TryConvertImageAsync(sourcePath, targetPath, quality: 88, token: token)
+            .ConfigureAwait(false);
+        if (failure != null)
+            throw failure;
     }
 
-    /// <summary>
-    /// 在指定父目录下生成不冲突的文件夹路径。
-    /// </summary>
+    private static async Task ExportStaticImageWithDraftTransformsAsync(
+        string sourcePath,
+        string targetPath,
+        EditDocument doc,
+        EditDraftState draft,
+        CancellationToken token)
+    {
+        var eval = draft.Evaluate(doc);
+        if (!eval.HasTransformChange && !eval.HasMetadataChange)
+        {
+            await ExportStaticImageAsync(sourcePath, targetPath, token).ConfigureAwait(false);
+            return;
+        }
+
+        using var workspace = MediaWorkspace.TryCreate(token).Workspace
+            ?? throw new IOException("Cannot create temporary export workspace.");
+        string ext = Path.GetExtension(targetPath);
+        if (string.IsNullOrWhiteSpace(ext)) ext = ".jpg";
+        string convertedPath = workspace.AllocateFilePath("static-conv", ext);
+        await ExportStaticImageAsync(sourcePath, convertedPath, token).ConfigureAwait(false);
+        string transformed = await ApplyDraftImageEditsIfNeededAsync(convertedPath, doc, draft, workspace, token).ConfigureAwait(false);
+        await PublishCopySafeAsync(transformed, targetPath, MediaArtifactKind.PrimaryImage, overwrite: true, token).ConfigureAwait(false);
+    }
+
+    private static Task<string> ApplyDraftImageEditsIfNeededAsync(
+        string stagedImagePath,
+        EditDocument doc,
+        EditDraftState draft,
+        MediaWorkspace workspace,
+        CancellationToken token) =>
+        EditPhotoMetadataService.ApplyAsync(stagedImagePath, doc, draft, workspace, token, transformQuality: 94);
+
+    private enum BatchFrameExportItemKind
+    {
+        SourceVideoFrame,
+        StaticImage,
+        ExternalVideoFrame
+    }
+
+    private sealed record BatchFrameExportItem(
+        BatchFrameExportItemKind Kind,
+        string FileName,
+        TimelineFrame? SourceFrame,
+        string? AssetPath,
+        long TargetPtsUs,
+        int TargetFrameIndex);
+
+    private static List<BatchFrameExportItem> BuildBatchExportItems(
+        EditDocument doc,
+        IReadOnlyList<TimelineFrame> allFrames,
+        EditDraftState draft,
+        BatchExportFrameScope scope,
+        IReadOnlySet<int>? selectedFrameIndices,
+        string baseName,
+        string formatExt)
+    {
+        if (scope == BatchExportFrameScope.ActiveEditedFrames &&
+            draft.HasModifiedTimelineClips(doc) &&
+            draft.VideoClips.Count > 0)
+        {
+            var proj = TimelineProjection.Build(draft.VideoClips, draft.AudioClips);
+            var items = new List<BatchFrameExportItem>();
+            int seq = 0;
+            foreach (var pc in proj.VideoClips)
+            {
+                var vc = pc.Clip;
+                if (vc.DisplayImagePath is { Length: > 0 } imagePath)
+                {
+                    seq++;
+                    items.Add(new BatchFrameExportItem(
+                        BatchFrameExportItemKind.StaticImage,
+                        $"{baseName}_frame_{seq:D3}{formatExt}", null, imagePath, 0L, -1));
+                    continue;
+                }
+                switch (vc.Kind)
+                {
+                    case TimelineClipKind.VideoSource:
+                    {
+                        var matched = allFrames
+                            .Where(f => f.TimestampUs >= vc.SourceStartUs && f.TimestampUs < vc.SourceEndUs)
+                            .ToList();
+                        if (matched.Count == 0 && allFrames.Count > 0)
+                        {
+                            var nearest = allFrames.OrderBy(f => Math.Abs(f.TimestampUs - vc.SourceStartUs)).First();
+                            matched.Add(nearest);
+                        }
+                        foreach (var f in matched)
+                        {
+                            seq++;
+                            items.Add(new BatchFrameExportItem(
+                                BatchFrameExportItemKind.SourceVideoFrame,
+                                $"{baseName}_frame_{seq:D3}{formatExt}",
+                                f,
+                                null,
+                                f.TimestampUs,
+                                f.FrameIndex));
+                        }
+                        break;
+                    }
+                    case TimelineClipKind.FreezeFrame:
+                    {
+                        if (allFrames.Count > 0)
+                        {
+                            int idx = Math.Clamp(vc.FreezeSourceFrameIndex, 0, allFrames.Count - 1);
+                            var f = allFrames[idx];
+                            seq++;
+                            items.Add(new BatchFrameExportItem(
+                                BatchFrameExportItemKind.SourceVideoFrame,
+                                $"{baseName}_frame_{seq:D3}{formatExt}",
+                                f,
+                                null,
+                                f.TimestampUs,
+                                f.FrameIndex));
+                        }
+                        break;
+                    }
+                    case TimelineClipKind.ExternalVideo:
+                    {
+                        if (!string.IsNullOrWhiteSpace(vc.AssetPath) && File.Exists(vc.AssetPath))
+                        {
+                            long stepUs = 33_333L;
+                            long[]? extPts = null;
+                            try
+                            {
+                                using var extSession = NativeVideoFrameSession.TryOpen(vc.AssetPath);
+                                if (extSession != null)
+                                {
+                                    if (extSession.Probe.Fps > 1.0)
+                                        stepUs = Math.Max(16_667L, (long)Math.Round(1_000_000.0 / extSession.Probe.Fps));
+                                    if (extSession.Probe.FramePtsUs is { Length: > 0 })
+                                        extPts = extSession.Probe.FramePtsUs;
+                                }
+                            }
+                            catch { }
+
+                            if (extPts != null)
+                            {
+                                bool anyAdded = false;
+                                for (int i = 0; i < extPts.Length; i++)
+                                {
+                                    if (extPts[i] >= vc.SourceStartUs && extPts[i] < vc.SourceEndUs)
+                                    {
+                                        seq++;
+                                        anyAdded = true;
+                                        items.Add(new BatchFrameExportItem(
+                                            BatchFrameExportItemKind.ExternalVideoFrame,
+                                            $"{baseName}_frame_{seq:D3}{formatExt}",
+                                            null,
+                                            vc.AssetPath,
+                                            extPts[i],
+                                            i));
+                                    }
+                                }
+                                if (!anyAdded)
+                                {
+                                    seq++;
+                                    items.Add(new BatchFrameExportItem(
+                                        BatchFrameExportItemKind.ExternalVideoFrame,
+                                        $"{baseName}_frame_{seq:D3}{formatExt}",
+                                        null,
+                                        vc.AssetPath,
+                                        vc.SourceStartUs,
+                                        -1));
+                                }
+                            }
+                            else
+                            {
+                                for (long t = vc.SourceStartUs; t < vc.SourceEndUs; t += stepUs)
+                                {
+                                    seq++;
+                                    items.Add(new BatchFrameExportItem(
+                                        BatchFrameExportItemKind.ExternalVideoFrame,
+                                        $"{baseName}_frame_{seq:D3}{formatExt}",
+                                        null,
+                                        vc.AssetPath,
+                                        t,
+                                        -1));
+                                }
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+            return items;
+        }
+
+        IReadOnlyList<TimelineFrame> targetFrames = FilterFramesByExportScope(allFrames, draft, scope, selectedFrameIndices);
+        return targetFrames.Select(f => new BatchFrameExportItem(
+            BatchFrameExportItemKind.SourceVideoFrame,
+            f.IsStillPhoto ? $"{baseName}{formatExt}" : $"{baseName}_frame_{f.FrameIndex + 1:D3}{formatExt}",
+            f,
+            null,
+            f.TimestampUs,
+            f.FrameIndex)).ToList();
+    }
+
+    private static IReadOnlyList<TimelineFrame> FilterFramesByExportScope(
+        IReadOnlyList<TimelineFrame> allFrames,
+        EditDraftState draft,
+        BatchExportFrameScope scope,
+        IReadOnlySet<int>? selectedFrameIndices)
+    {
+        if (scope == BatchExportFrameScope.SelectedFramesOnly && selectedFrameIndices is { Count: > 0 })
+        {
+            return allFrames.Where(f => selectedFrameIndices.Contains(f.FrameIndex)).ToList();
+        }
+
+        if (scope == BatchExportFrameScope.ActiveEditedFrames)
+        {
+            return allFrames
+                .Where(f =>
+                    !draft.DeletedFrameIndices.Contains(f.FrameIndex) &&
+                    (!draft.TrimStartUs.HasValue || f.TimestampUs >= draft.TrimStartUs.Value) &&
+                    (!draft.TrimEndUs.HasValue || f.TimestampUs <= draft.TrimEndUs.Value))
+                .ToList();
+        }
+
+        return allFrames;
+    }
+
+    private static async Task PublishCopySafeAsync(
+        string sourcePath,
+        string targetPath,
+        MediaArtifactKind kind,
+        bool overwrite,
+        CancellationToken token)
+    {
+        long len = new FileInfo(sourcePath).Length;
+        var attempt = await WindowsOutputArtifactPublisher.TryPublishCopyAsync(
+            new MediaArtifact { Path = sourcePath, Kind = kind, ByteLength = len },
+            targetPath,
+            overwrite,
+            token).ConfigureAwait(false);
+        if (attempt.Failure != null)
+            throw attempt.Failure;
+    }
+
     private static string GetUniqueFolderPath(string parentDir, string baseName)
     {
-        var candidate = Path.Combine(parentDir, baseName);
+        string candidate = Path.Combine(parentDir, baseName);
         if (!Directory.Exists(candidate))
             return candidate;
-
         for (int i = 2; i < 999; i++)
         {
             candidate = Path.Combine(parentDir, $"{baseName} ({i})");
             if (!Directory.Exists(candidate))
                 return candidate;
         }
-
         return Path.Combine(parentDir, $"{baseName} ({Guid.NewGuid():N})");
     }
 
-    /// <summary>取消当前正在执行的导出任务并清理临时资源</summary>
-    public void CancelCurrentExport()
+    private enum BatchExportFrameScope
     {
-        CancelActiveExport();
-        CleanupExportTempVideo();
+        ActiveEditedFrames = 0,
+        SelectedFramesOnly = 1,
+        AllRawFrames = 2
     }
 
-    private void CancelActiveExport()
-    {
-        try
-        {
-            _activeExportCts?.Cancel();
-            _activeExportCts?.Dispose();
-        }
-        catch { }
-        finally
-        {
-            _activeExportCts = null;
-        }
-    }
+    private sealed record BatchFrameExportOptions(
+        string ParentDirectory,
+        string FolderName,
+        string FormatExtension,
+        BatchExportFrameScope Scope);
 
-    private void CleanupExportTempVideo()
+    private static async Task<BatchFrameExportOptions?> ShowExportAllFramesDialogAsync(
+        string defaultFolderName,
+        string defaultParentDir,
+        int totalFrameCount = 0,
+        int selectedFrameCount = 0)
     {
-        CleanupExportMediaWorkspace();
-    }
-
-    private void CleanupExportMediaWorkspace()
-    {
-        if (_exportMediaWorkspace != null)
+        bool isZh = LocalizationService.Instance.IsChineseUi;
+        var pathBox = new TextBox
         {
-            try { _exportMediaWorkspace.Dispose(); } catch { }
-            _exportMediaWorkspace = null;
+            Text = defaultParentDir,
+            PlaceholderText = defaultParentDir
+        };
+
+        var browseBtn = new Button
+        {
+            Content = "...",
+            Width = 34,
+            Height = 30,
+            Classes = { "lpb-btn" }
+        };
+        browseBtn.Click += async (_, _) =>
+        {
+            string? picked = await FilePickerService.Instance.PickFolderAsync();
+            if (!string.IsNullOrWhiteSpace(picked))
+                pathBox.Text = picked;
+        };
+
+        var pathRow = new Grid
+        {
+            ColumnDefinitions = ColumnDefinitions.Parse("*,Auto"),
+            ColumnSpacing = 6
+        };
+        Grid.SetColumn(pathBox, 0);
+        Grid.SetColumn(browseBtn, 1);
+        pathRow.Children.Add(pathBox);
+        pathRow.Children.Add(browseBtn);
+
+        var folderNameBox = new TextBox
+        {
+            Text = defaultFolderName,
+            PlaceholderText = defaultFolderName
+        };
+
+        var scopeCombo = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        if (selectedFrameCount >= 2)
+        {
+            scopeCombo.Items.Add(new ComboBoxItem
+            {
+                Content = isZh ? $"仅导出当前选中的 {selectedFrameCount} 帧" : $"Selected frames only ({selectedFrameCount})",
+                Tag = BatchExportFrameScope.SelectedFramesOnly
+            });
         }
+        scopeCombo.Items.Add(new ComboBoxItem
+        {
+            Content = isZh ? "导出裁剪区间内有效帧（自动排除已删除帧）" : "Active edited range (exclude deleted frames)",
+            Tag = BatchExportFrameScope.ActiveEditedFrames
+        });
+        scopeCombo.Items.Add(new ComboBoxItem
+        {
+            Content = isZh ? $"导出原始全部帧 ({totalFrameCount})" : $"All original frames ({totalFrameCount})",
+            Tag = BatchExportFrameScope.AllRawFrames
+        });
+        scopeCombo.SelectedIndex = 0;
+
+        var formatCombo = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            SelectedIndex = 0,
+            Items =
+            {
+                new ComboBoxItem { Content = "JPEG (.jpg)", Tag = ".jpg" },
+                new ComboBoxItem { Content = "HEIC (.heic)", Tag = ".heic" }
+            }
+        };
+
+        var panel = new StackPanel
+        {
+            Spacing = 10,
+            Width = 400,
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = ResourceService.GetString("EditPage_ExportDialog_Description"),
+                    FontSize = 13,
+                    TextWrapping = TextWrapping.Wrap
+                },
+                new TextBlock { Text = ResourceService.GetString("EditPage_ExportDialog_FolderPathLabel"), FontSize = 12, FontWeight = FontWeight.Normal },
+                pathRow,
+                new TextBlock { Text = ResourceService.GetString("EditPage_ExportDialog_FolderNameLabel"), FontSize = 12, FontWeight = FontWeight.Normal },
+                folderNameBox,
+                new TextBlock { Text = isZh ? "导出范围" : "Export Scope", FontSize = 12, FontWeight = FontWeight.Normal },
+                scopeCombo,
+                new TextBlock { Text = ResourceService.GetString("EditPage_ExportDialog_FormatLabel"), FontSize = 12, FontWeight = FontWeight.Normal },
+                formatCombo
+            }
+        };
+
+        var dialog = new FAContentDialog
+        {
+            Title = ResourceService.GetString("EditPage_ExportDialog_Title"),
+            Content = panel,
+            PrimaryButtonText = ResourceService.GetString("EditPage_ExportDialog_ExportBtn"),
+            CloseButtonText = ResourceService.GetString("Msg_Cancel"),
+            DefaultButton = FAContentDialogButton.Primary
+        };
+
+        FAContentDialogResult result = await DialogService.Instance.ShowCustomAsync(dialog);
+        if (result != FAContentDialogResult.Primary)
+            return null;
+
+        string parent = (pathBox.Text ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(parent) || !Path.IsPathRooted(parent))
+            parent = defaultParentDir;
+        string folder = (folderNameBox.Text ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(folder))
+            folder = defaultFolderName;
+        string ext = (formatCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? ".jpg";
+        BatchExportFrameScope chosenScope = (scopeCombo.SelectedItem as ComboBoxItem)?.Tag is BatchExportFrameScope s
+            ? s
+            : BatchExportFrameScope.ActiveEditedFrames;
+        return new BatchFrameExportOptions(parent, folder, ext, chosenScope);
     }
 
     public void Dispose()
@@ -1357,21 +982,5 @@ public sealed class EditExportService : IDisposable
         if (_disposed) return;
         _disposed = true;
         CancelCurrentExport();
-    }
-
-    private sealed record ExportOptions(string FolderName, bool CopyExif, string ExportPath,
-        string FormatExtension = ".jpg", int Quality = 80);
-
-    private sealed class ExportCounters
-    {
-        public int Completed;
-        public int Success;
-        public int Fail;
-        public string? FirstFailure;
-        public void RecordFailure(string? reason)
-        {
-            Interlocked.Increment(ref Fail);
-            if (!string.IsNullOrWhiteSpace(reason)) Interlocked.CompareExchange(ref FirstFailure, reason, null);
-        }
     }
 }
