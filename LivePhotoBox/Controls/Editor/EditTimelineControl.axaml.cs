@@ -267,7 +267,7 @@ public partial class EditTimelineControl : UserControl
 
         if (_vm != null)
         {
-            _vm.IsFrameGridMode = (TimelineCanvas.DisplayMode == TimelineDisplayMode.FrameProportional);
+            ApplyDisplayModeSwitch(_vm.IsFrameGridMode ? TimelineDisplayMode.FrameProportional : TimelineDisplayMode.FitToWidth);
             _vm.TimelineVisualStateChanged += OnVmVisualChanged;
             _vm.RequestScrollToFrame += ScrollFrameIntoView;
             _vm.RequestScrollToPlayhead += ScrollPlayheadIntoView;
@@ -367,6 +367,8 @@ public partial class EditTimelineControl : UserControl
     {
         if (_vm == null) return;
         string? name = e.PropertyName;
+        if (name == nameof(EditViewModel.IsFrameGridMode))
+            ApplyDisplayModeSwitch(_vm.IsFrameGridMode ? TimelineDisplayMode.FrameProportional : TimelineDisplayMode.FitToWidth);
         if (name is nameof(EditViewModel.TimelineVolumePercent) or nameof(EditViewModel.DraftVolumePercent) or nameof(EditViewModel.DraftRemoveAudio))
             SyncAudioControls();
         if (name == nameof(EditViewModel.CurrentDocument))

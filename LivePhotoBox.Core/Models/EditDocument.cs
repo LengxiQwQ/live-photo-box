@@ -127,6 +127,9 @@ public sealed record EditDocument
 
     /// <summary>纯多图帧序列的有序源图片路径列表（仅 ImageSequence 文档非空）</summary>
     public IReadOnlyList<string> SequenceImagePaths { get; init; } = Array.Empty<string>();
+    public long ImageFrameDurationUs => SequenceImagePaths.Count > 0
+        ? Math.Clamp(DurationUs / SequenceImagePaths.Count, 20_000L, TimelineVideoClip.MaxStaticClipDurationUs)
+        : 100_000L;
 
     /// <summary>双文件实况照片配对视频路径（MotionPath 的语义别名）</summary>
     public string? PairedVideoPath => MotionPath;
@@ -263,7 +266,7 @@ public sealed record EditDocument
 
         double frameDur = defaultFrameDurationSeconds > 0
             ? defaultFrameDurationSeconds
-            : (imagePaths.Count <= 10 ? 0.5 : 0.1);
+            : 0.1;
         double totalSeconds = frameDur * imagePaths.Count;
         double fps = frameDur > 0 ? Math.Clamp(1.0 / frameDur, 1.0, 60.0) : 10.0;
 

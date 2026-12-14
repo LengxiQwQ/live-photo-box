@@ -290,7 +290,13 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             return;
         }
 
+        _selectedFrameSliceIndices.Clear();
+        _primarySelectedSliceIndex = _anchorSelectedSliceIndex = -1;
         SyncDraftForDocument(value);
+        ResetClipSelectionForNewDocument();
+        IsFrameGridMode = value?.MediaKind == EditMediaKind.ImageSequence;
+        _isLoopPlaybackEnabled = IsFrameGridMode || AppSettingsService.GetValue("IsLivePhotoLoopPlayback", true);
+        OnPropertyChanged(nameof(IsLoopPlaybackEnabled));
 
         if (value != null && value.MediaKind == EditMediaKind.ImageSequence)
         {
@@ -339,6 +345,10 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         OnPropertyChanged(nameof(IsOriginalCoverAvailable));
         OnPropertyChanged(nameof(IsSelectedFileVideo));
         OnPropertyChanged(nameof(IsImageSequenceDocument));
+        OnPropertyChanged(nameof(HasOriginalMotion));
+        OnPropertyChanged(nameof(ExtractOriginalLabel));
+        OnPropertyChanged(nameof(ExportAssetsLabel));
+        OnPropertyChanged(nameof(ReplaceNumberedLabel));
         OnPropertyChanged(nameof(IsSelectedLivePhoto));
         OnPropertyChanged(nameof(ShowCanvasFitModeOption));
         OnPropertyChanged(nameof(IsSelectedPairIncomplete));
@@ -388,7 +398,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     // ══════════════════════════════════════════════════════════════
 
     public bool IsSelectedFileVideo => CurrentDocument?.MediaKind == EditMediaKind.Video;
-    public bool IsImageSequenceDocument => CurrentDocument?.MediaKind == EditMediaKind.ImageSequence;
+    public bool IsImageSequenceDocument => CurrentDocument?.MediaKind == EditMediaKind.ImageSequence && CurrentDraft.ReplacedVideoPath == null;
     public bool IsSelectedLivePhoto => CurrentDocument?.IsLivePhoto == true;
     public bool IsSelectedPairIncomplete => CurrentDocument?.PairState == EditPairState.MissingVideo;
 
@@ -408,7 +418,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
          IsImageSequenceDocument ||
          (IsSelectedLivePhoto && !IsSelectedPairIncomplete) ||
          (!string.IsNullOrWhiteSpace(CurrentDraft.ReplacedVideoPath) && File.Exists(CurrentDraft.ReplacedVideoPath)) ||
-         (CurrentDraft.VideoClips.Count > 0 && CurrentDraft.VideoClips.All(c => c.Kind == TimelineClipKind.ExternalImage)));
+         CurrentDraft.VideoClips.Count > 0);
 
     public bool HasEffectiveLivePhoto => HasEffectiveCoverPhoto && HasEffectiveMotionVideo;
     public bool IsComposingLivePhoto => HasEffectiveLivePhoto && !IsSelectedLivePhoto;
@@ -1720,15 +1730,41 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         if (filePaths == null || filePaths.Count == 0)
             return false;
 
+        if (IsOpeningMedia || IsExportInProgress) return false;
+        var rejected = filePaths.FirstOrDefault(path => !Directory.Exists(path) && !EditOpenPipeline.IsSupportedMedia(Path.GetExtension(path)));
+        if (rejected != null) { ShowFrameImageUnavailable(rejected); return false; }
         StopPlaybackRequested?.Invoke();
         IsOpeningMedia = true;
         try
         {
-            var candidates = await _openPipeline.DiscoverCandidatesAsync(filePaths, ct).ConfigureAwait(false);
+            var candidates = await Task.Run(() => _openPipeline.DiscoverCandidatesAsync(filePaths, ct), ct);
             if (candidates.Count == 0)
+            {
+                ShowExportGuardError(LocalizationService.Instance.IsChineseUi ? "没有找到可编辑的素材" : "No supported media found");
                 return false;
+            }
 
+            if (candidates.Count > 1)
+            {
+                bool zh = LocalizationService.Instance.IsChineseUi;
+                var list = new Avalonia.Controls.ComboBox
+                {
+                    ItemsSource = candidates.Select(x => Path.GetFileName(x.PrimaryPath)).ToArray(),
+                    SelectedIndex = 0, MinWidth = 260
+                };
+                var dialog = new FluentAvalonia.UI.Controls.FAContentDialog
+                {
+                    Title = zh ? "选择要编辑的作品" : "Choose a work to edit",
+                    Content = list, PrimaryButtonText = zh ? "打开" : "Open", CloseButtonText = zh ? "取消" : "Cancel"
+                };
+                if (await DialogService.Instance.ShowCustomAsync(dialog) != FluentAvalonia.UI.Controls.FAContentDialogResult.Primary || list.SelectedIndex < 0)
+                    return false;
+                candidates = new[] { candidates[list.SelectedIndex] };
+            }
             var first = candidates[0];
+            if (first.SequenceImagePaths is { Count: > 0 } images && !await ValidateIncomingImagesAsync(images))
+                return false;
+            if (!await CanLeaveEditorAsync()) return false;
             var request = new EditOpenRequest(first.PrimaryPath, first.MotionPath)
             {
                 PreInspectedFacts = first.PreInspectedFacts,
@@ -1736,6 +1772,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             };
 
             SuggestedCompanionPath = null;
+            _openingNewWork = true;
             bool ok = await OpenMediaAsync(request, ct);
             if (ok)
             {
@@ -1783,7 +1820,24 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         return await _openPipeline.OpenMediaAsync(request, ct).ConfigureAwait(false);
     }
 
+    private bool _openingNewWork;
+    private EditDraftState? _savedDraft;
+    private async Task<bool> CanLeaveEditorAsync()
+    {
+        if (IsExportInProgress) return false;
+        if (!IsDraftDirty) return true;
+        bool zh = LocalizationService.Instance.IsChineseUi;
+        return await DialogService.Instance.ShowConfirmAsync(
+            zh ? "放弃未保存的编辑？" : "Discard unsaved edits?",
+            zh ? "继续后将关闭当前作品。选择取消可以返回保存副本。" : "Cancel to return and save a copy first.");
+    }
+
     [RelayCommand]
+    private async Task CloseMediaAsync()
+    {
+        if (await CanLeaveEditorAsync()) CloseMedia();
+    }
+
     public void CloseMedia()
     {
         StopPlaybackRequested?.Invoke();
@@ -1817,9 +1871,14 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         doc ??= CurrentDocument;
         if (doc == null) return null;
 
-        if (!string.IsNullOrWhiteSpace(CurrentDraft.ReplacedVideoPath) && File.Exists(CurrentDraft.ReplacedVideoPath))
-            return CurrentDraft.ReplacedVideoPath;
+        if (!string.IsNullOrWhiteSpace(CurrentDraft.ReplacedVideoPath))
+            return File.Exists(CurrentDraft.ReplacedVideoPath) ? CurrentDraft.ReplacedVideoPath : null;
 
+        return await GetOriginalMotionAsync(doc, ct);
+    }
+
+    private async Task<string?> GetOriginalMotionAsync(EditDocument doc, CancellationToken ct)
+    {
         if (doc.MediaKind == EditMediaKind.Video)
             return File.Exists(doc.PrimaryPath) ? doc.PrimaryPath : null;
 
@@ -2030,8 +2089,12 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     public async Task SaveAsync()
     {
         var doc = CurrentDocument;
-        if (doc == null || !CanSaveCopy || string.IsNullOrEmpty(doc.PrimaryPath) || !File.Exists(doc.PrimaryPath))
+        if (doc == null || !CanSaveCopy || !await EnsureAssetsAvailableAsync()) return;
+        if (doc.MediaKind != EditMediaKind.ImageSequence && !File.Exists(doc.PrimaryPath))
+        {
+            ShowFrameImageUnavailable(doc.PrimaryPath);
             return;
+        }
 
         string sourceDir = Path.GetDirectoryName(doc.PrimaryPath)!;
         string stem = Path.GetFileNameWithoutExtension(doc.PrimaryPath);
@@ -2067,6 +2130,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             camera = LocalInsights.NormalizeCameraModel(make, model);
         }
         string? outputDir = Path.GetDirectoryName(outputPath);
+        var saving = CurrentDraft;
         BeginExportProgress(ResourceService.GetString("EditPage_SaveCopyInProgress"));
         try
         {
@@ -2084,6 +2148,15 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
                 result.AppliedProfile.Format.ToString(), 1, 0, 0, Source: doc.SourceProtocol.ToString(), Camera: camera,
                 ActualFormat: LocalInsights.ActualFormat(new[] { result.OutputImagePath, result.OutputVideoPath }.OfType<string>()),
                 DurationMs: saveStopwatch.ElapsedMilliseconds));
+            RunOnUi(() =>
+            {
+                if (ReferenceEquals(doc, CurrentDocument))
+                {
+                    _savedDraft = saving;
+                    OnPropertyChanged(nameof(IsDraftDirty));
+                    OnPropertyChanged(nameof(IsDraftClean));
+                }
+            });
             NotifyShellFileCreated(result.OutputImagePath);
             if (!string.IsNullOrEmpty(result.OutputVideoPath))
                 NotifyShellFileCreated(result.OutputVideoPath);
@@ -2134,8 +2207,12 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     public async Task SaveAsAsync()
     {
         var doc = CurrentDocument;
-        if (doc == null || !CanSaveCopy || string.IsNullOrEmpty(doc.PrimaryPath) || !File.Exists(doc.PrimaryPath))
+        if (doc == null || !CanSaveCopy || !await EnsureAssetsAvailableAsync()) return;
+        if (doc.MediaKind != EditMediaKind.ImageSequence && !File.Exists(doc.PrimaryPath))
+        {
+            ShowFrameImageUnavailable(doc.PrimaryPath);
             return;
+        }
 
         OutputProfile targetProfile = EditSavePipeline.ResolveEffectiveOutputProfile(doc, CurrentDraft);
         string ext = EditSavePipeline.GetRecommendedOutputExtension(targetProfile);
@@ -2157,11 +2234,15 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     [RelayCommand]
     public async Task ExportCoverPhotoAsync()
     {
-        if (IsExportInProgress || !HasEffectiveCoverPhoto) return;
+        if (!HasEffectiveCoverPhoto || !await EnsureAssetsAvailableAsync()) return;
         string? videoPath = _activePlayableVideoPath ?? await GetPlayableMotionVideoAsync();
-        TimelineFrame? coverFrame = TimelineFrames.FirstOrDefault(f => f.IsStillPhoto);
-        if (coverFrame == null && CurrentDraft.SelectedCoverFrameIndex is int idx && idx >= 0 && idx < TimelineFrames.Count)
-            coverFrame = TimelineFrames[idx];
+        if (ResolveSelectedCoverClipImagePath() is { } image && CurrentDraft.ReplacedCoverPath == null)
+        {
+            await _exportService.ExportCurrentFrameAsync(CurrentDocument, CurrentDraft.WithReplacedCover(image),
+                null, videoPath, this);
+            return;
+        }
+        TimelineFrame? coverFrame = ResolveCoverExportFrame();
         await _exportService.ExportCurrentFrameAsync(
             CurrentDocument, CurrentDraft, coverFrame, videoPath, this,
             positionMapping: null);
@@ -2192,7 +2273,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     [RelayCommand]
     public async Task ExportAllFramesAsync()
     {
-        if (IsExportInProgress) return;
+        if (!await EnsureAssetsAvailableAsync()) return;
         string? videoPath = _activePlayableVideoPath ?? await GetPlayableMotionVideoAsync();
         var selCopy = _selectedFrameIndices.Count > 0 ? new HashSet<int>(_selectedFrameIndices) : null;
         await _exportService.ExportAllFramesAsync(
@@ -2207,7 +2288,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     [RelayCommand]
     public async Task ExportVideoAsync()
     {
-        if (IsExportInProgress) return;
+        if (!await EnsureAssetsAvailableAsync()) return;
         string? videoPath = _activePlayableVideoPath ?? await GetPlayableMotionVideoAsync();
         await _exportService.ExportVideoAsync(CurrentDocument, CurrentDraft, videoPath, this);
     }
@@ -2219,15 +2300,16 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     }
 
     [RelayCommand]
-    private Task ExportGifAsync() =>
-        IsExportInProgress
-            ? Task.CompletedTask
-            : _exportService.ExportGifAsync(
-                CurrentDocument,
-                CurrentDraft,
-                TimelineFrames,
-                ActivePlayableVideoPath,
-                this);
+    private async Task ExportGifAsync()
+    {
+        if (!await EnsureAssetsAvailableAsync()) return;
+        await _exportService.ExportGifAsync(
+            CurrentDocument,
+            CurrentDraft,
+            TimelineFrames,
+            ActivePlayableVideoPath,
+            this);
+    }
 
     [RelayCommand]
     private void OpenExportOutputFolder()
@@ -2481,6 +2563,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         _diagnosticCts?.Dispose();
         _videoTimelineReloadCts?.Cancel();
         _videoTimelineReloadCts?.Dispose();
+        ClearCoverSnapshots();
         _exportService.Dispose();
         _frameCache.Dispose();
         CleanupPlayableTempVideo();

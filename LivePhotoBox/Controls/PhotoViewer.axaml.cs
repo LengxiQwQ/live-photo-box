@@ -448,6 +448,14 @@ public partial class PhotoViewer : UserControl
         }
     }
 
+    internal void SetCanvasCrop(bool crop)
+    {
+        var stretch = crop ? Avalonia.Media.Stretch.UniformToFill : Avalonia.Media.Stretch.Uniform;
+        if (ImageLayerA.Stretch == stretch) return;
+        ImageLayerA.Stretch = ImageLayerB.Stretch = stretch;
+        ResetToFit();
+    }
+
     private (double Left, double Top, double Width, double Height) GetContentLayout()
     {
         double vw = ViewportGrid.Bounds.Width;
@@ -459,7 +467,7 @@ public partial class PhotoViewer : UserControl
         double viewAspect = vw / vh;
         double cw, ch;
 
-        if (viewAspect >= imgAspect)
+        if ((viewAspect >= imgAspect) != (ImageLayerA.Stretch == Avalonia.Media.Stretch.UniformToFill))
         {
             ch = vh;
             cw = vh * imgAspect;

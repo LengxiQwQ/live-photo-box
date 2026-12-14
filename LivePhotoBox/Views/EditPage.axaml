@@ -209,6 +209,8 @@
                 <MenuItem Header="{loc:Loc EditPage_ExportFrame.Text}" Command="{Binding ExportCurrentFrameCommand}" IsEnabled="{Binding CanExportCurrentFrame}" />
                 <MenuItem Header="{loc:Loc EditPage_ExportAllFrames.Text}" Command="{Binding ExportAllFramesCommand}" IsEnabled="{Binding CanExportMultiFrame}" />
                 <Separator />
+                <MenuItem Header="{Binding ExportAssetsLabel}" Command="{Binding ExportAssetsCommand}" IsEnabled="{Binding CanSaveCopy}" />
+                <MenuItem Header="{Binding ExtractOriginalLabel}" Command="{Binding ExtractOriginalMotionCommand}" IsVisible="{Binding HasOriginalMotion}" />
                 <MenuItem Header="{loc:Loc EditPage_ExportVideo.Text}" Command="{Binding ExportVideoCommand}" IsEnabled="{Binding CanExportMultiFrame}" />
                 <MenuItem Header="{loc:Loc EditPage_ExportGif.Text}" Command="{Binding ExportGifCommand}" IsEnabled="{Binding CanExportMultiFrame}" />
                 <Separator />
@@ -223,7 +225,7 @@
                   Command="{Binding SaveCommand}" IsEnabled="{Binding CanSaveCopy}" ToolTip.Tip="{loc:Loc EditPage_SaveCopy.ToolTip}">
             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
               <ic:SymbolIcon Symbol="Save" FontSize="13" />
-              <TextBlock Text="{loc:Loc EditPage_SaveCopy.Text}" FontSize="13" FontWeight="Normal" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding SaveLiveLabel}" FontSize="13" FontWeight="Normal" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
 
@@ -256,7 +258,7 @@
       </Grid.ColumnDefinitions>
 
       <!-- Stage Canvas -->
-      <Border x:Name="StageCardBorder"
+      <Border x:Name="StageCardBorder" DragDrop.AllowDrop="True"
               Grid.Column="0"
               Classes="lpb-card"
               Background="{DynamicResource LpbCanvasBgBrush}"
@@ -279,7 +281,7 @@
                   <LayoutTransformControl.LayoutTransform>
                     <RotateTransform Angle="{Binding CanvasRotationAngle}" />
                   </LayoutTransformControl.LayoutTransform>
-                  <Grid>
+                  <Grid x:Name="StageMediaViewport">
                     <ctrl:PhotoViewer x:Name="StagePhotoViewer"
                                       IsLoading="{Binding IsPreviewLoading}"
                                       HorizontalAlignment="Stretch"
@@ -534,6 +536,11 @@
           </StackPanel>
         </Grid>
       </Border>
+      <Border x:Name="DropHint" Grid.Column="0" IsVisible="False" IsHitTestVisible="False"
+              Background="#E6222430" HorizontalAlignment="Center" VerticalAlignment="Center"
+              CornerRadius="10" Padding="16,12" Margin="8">
+        <TextBlock x:Name="DropHintText" TextWrapping="Wrap" Foreground="White" FontSize="14" />
+      </Border>
 
       <!-- 可拖拽分隔条 -->
       <GridSplitter x:Name="InspectorSplitter" Grid.Column="1" Classes="lpb-splitter" IsVisible="{Binding IsInspectorOpen}" ResizeBehavior="PreviousAndNext" />
@@ -576,9 +583,9 @@
                         BorderThickness="1"
                         BorderBrush="Transparent"
                         Background="Transparent"
-                        DragDrop.AllowDrop="True"
-                        IsVisible="{Binding HasEffectiveCoverPhoto}">
-                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        DragDrop.AllowDrop="True">
+                  <Grid>
+                  <Grid IsVisible="{Binding HasEffectiveCoverPhoto}" ColumnDefinitions="*,Auto" ColumnSpacing="10">
                     <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                       <TextBlock Text="{loc:Loc EditPage_InspectorCurrentCoverLabel.Text}" FontSize="13" FontWeight="Normal" />
                       <TextBlock Text="{Binding CurrentCoverStatusText}" Classes="lpb-muted" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
@@ -609,7 +616,6 @@
                       </Grid>
                     </Button>
                   </Grid>
-                </Border>
 
                 <!-- 封面照片空槽（制作态） -->
                 <StackPanel Spacing="6" IsVisible="{Binding !HasEffectiveCoverPhoto}">
@@ -641,6 +647,9 @@
                     </Grid>
                   </Border>
                 </StackPanel>
+
+                  </Grid>
+                </Border>
 
                 <!-- OPPO 原始封面基准行（仅 OPPO 协议展示） -->
                 <StackPanel Spacing="8" IsVisible="{Binding IsOriginalCoverAvailable}">
@@ -679,9 +688,9 @@
                         BorderThickness="1"
                         BorderBrush="Transparent"
                         Background="Transparent"
-                        DragDrop.AllowDrop="True"
-                        IsVisible="{Binding HasEffectiveMotionVideo}">
-                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        DragDrop.AllowDrop="True">
+                  <Grid>
+                  <Grid IsVisible="{Binding HasEffectiveMotionVideo}" ColumnDefinitions="*,Auto" ColumnSpacing="10">
                     <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                       <TextBlock Text="{loc:Loc EditPage_InspectorReplaceVideo.Text}" FontSize="13" FontWeight="Normal" />
                       <TextBlock Text="{Binding CurrentVideoStatusText}" Classes="lpb-muted" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
@@ -715,7 +724,6 @@
                       </Grid>
                     </Button>
                   </Grid>
-                </Border>
 
                 <!-- 动态视频空槽 -->
                 <StackPanel Spacing="6" IsVisible="{Binding !HasEffectiveMotionVideo}">
@@ -747,6 +755,8 @@
                     </Grid>
                   </Border>
                 </StackPanel>
+                  </Grid>
+                </Border>
               </StackPanel>
 
               <Border Classes="lpb-divider" />
@@ -777,6 +787,15 @@
               <Border Classes="lpb-divider" IsVisible="{Binding ShowCanvasFitModeOption}" />
 
               <!-- 分组 2.5：多图画面适配模式（仅在多图序列或含外图帧时显示） -->
+              <StackPanel Spacing="6" IsVisible="{Binding CanSortFrameSequence}">
+                <Button Classes="lpb-btn-text" HorizontalAlignment="Left" Command="{Binding ReplaceNumberedFramesCommand}"
+                        Content="{Binding ReplaceNumberedLabel}" />
+                <TextBlock Text="{Binding TotalTimeLabel}" FontSize="13" />
+                <NumericUpDown Increment="0.1" FormatString="0.000" Minimum="0.02"
+                               Value="{Binding SequenceSeconds, Mode=TwoWay}" />
+                <Button Classes="lpb-btn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                        Command="{Binding ExportGifCommand}" Content="{loc:Loc EditPage_ExportGif.Text}" />
+              </StackPanel>
               <StackPanel Spacing="6" IsVisible="{Binding ShowCanvasFitModeOption}">
                 <TextBlock Text="{loc:Loc EditPage_InspectorCanvasFitTitle.Text}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" />
                 <ComboBox HorizontalAlignment="Stretch" SelectedIndex="{Binding SelectedCanvasFitModeIndex, Mode=TwoWay}">

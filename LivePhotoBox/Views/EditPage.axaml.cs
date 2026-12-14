@@ -102,17 +102,18 @@ public partial class EditPage : UserControl
         TimelineControl.HoverLoupeChanged += OnTimelineHoverLoupeChanged;
         ViewModel.FrameCache.FilmstripUpdated += OnFilmstripUpdatedForLoupe;
 
-        CoverSlotDropBorder.AddHandler(DragDrop.DragOverEvent, OnCoverSlotDragOver);
-        CoverSlotDropBorder.AddHandler(DragDrop.DragLeaveEvent, OnCoverSlotDragLeave);
-        CoverSlotDropBorder.AddHandler(DragDrop.DropEvent, OnCoverSlotDrop);
-        VideoSlotDropBorder.AddHandler(DragDrop.DragOverEvent, OnVideoSlotDragOver);
-        VideoSlotDropBorder.AddHandler(DragDrop.DragLeaveEvent, OnVideoSlotDragLeave);
-        VideoSlotDropBorder.AddHandler(DragDrop.DropEvent, OnVideoSlotDrop);
+        foreach (var area in new[] { CoverSlotDropBorder, VideoSlotDropBorder, StageCardBorder })
+        {
+            area.AddHandler(DragDrop.DragOverEvent, HandleEditorDrag);
+            area.AddHandler(DragDrop.DropEvent, HandleEditorDrag);
+            area.AddHandler(DragDrop.DragLeaveEvent, (_, _) => ClearDropHint());
+        }
 
         UpdateStageTransportIcons();
         UpdateStageChromeLayout();
 
 
+        StageMediaViewport.SizeChanged += (_, _) => ApplyImageCanvas();
         SizeChanged += OnEditPageSizeChanged;
         AttachedToVisualTree += OnEditPageAttached;
         DetachedFromVisualTree += OnEditPageDetached;
@@ -726,6 +727,8 @@ public partial class EditPage : UserControl
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(EditViewModel.SelectedCanvasFitModeIndex) or nameof(EditViewModel.CanSortFrameSequence))
+            ApplyImageCanvas();
         if (CaptureTimeEditor.IsVisible &&
             (e.PropertyName == nameof(EditViewModel.CurrentDocument) ||
              (e.PropertyName == nameof(EditViewModel.HasEffectiveCoverPhoto) && !ViewModel.HasEffectiveCoverPhoto)))
@@ -871,6 +874,7 @@ public partial class EditPage : UserControl
                     return;
                 }
                 _lastDisplayedStaticPreviewPath = request.ImagePath;
+                ApplyImageCanvas();
                 _ = LoadStaticPreviewAsync(request.ImagePath, request.ResetTransform, ct);
                 break;
 
@@ -909,6 +913,35 @@ public partial class EditPage : UserControl
         }
 
         _ = OpenAndScrubVideoMonitorAsync(-1, scrubUs, desiredPath, fastKeyframeHint: false, resetTransform, ct);
+    }
+
+    private string? _canvasReference;
+    private double _imageAspect;
+
+    private void ApplyImageCanvas()
+    {
+        bool sequence = ViewModel.CanSortFrameSequence && _lastDisplayedStaticPreviewPath != null;
+        string? reference = sequence ? ViewModel.EffectiveVideoClips[0].DisplayImagePath : null;
+        if (reference != _canvasReference)
+        {
+            _canvasReference = reference;
+            _imageAspect = 0;
+            if (reference != null) _ = ProbeCanvasAsync(reference);
+        }
+        var size = StageMediaViewport.Bounds.Size;
+        bool active = _imageAspect > 0 && size.Width > 0 && size.Height > 0;
+        StagePhotoViewer.Width = active ? Math.Min(size.Width, size.Height * _imageAspect) : double.NaN;
+        StagePhotoViewer.Height = active ? Math.Min(size.Height, size.Width / _imageAspect) : double.NaN;
+        StagePhotoViewer.Background = active ? Brushes.Black : Brushes.Transparent;
+        StagePhotoViewer.SetCanvasCrop(active && ViewModel.SelectedCanvasFitModeIndex == 1);
+    }
+
+    private async Task ProbeCanvasAsync(string path)
+    {
+        var (width, height) = await Task.Run(() => MediaImageDecoder.TryProbeImageDimensions(path));
+        if (path != _canvasReference || width == 0 || height == 0) return;
+        _imageAspect = (double)width / height;
+        ApplyImageCanvas();
     }
 
     private async Task LoadStaticPreviewAsync(string imagePath, bool resetTransform, CancellationToken ct)
@@ -1784,22 +1817,6 @@ public partial class EditPage : UserControl
     private void OnCanvasZoomResetClicked(object? sender, RoutedEventArgs e) => ResetActiveStageZoom();
     private void OnCanvasZoomInClicked(object? sender, RoutedEventArgs e) => ZoomInActiveStage();
 
-    private static string? TryGetFirstDroppedFileMatching(DragEventArgs e, Func<string, bool> extPredicate)
-    {
-        var files = e.DataTransfer.TryGetFiles();
-        if (files == null) return null;
-        foreach (var item in files)
-        {
-            if (item.TryGetLocalPath() is { Length: > 0 } localPath &&
-                File.Exists(localPath) &&
-                extPredicate(Path.GetExtension(localPath)))
-            {
-                return localPath;
-            }
-        }
-        return null;
-    }
-
     private void SetSlotDropHighlight(Border slotBorder, bool highlighted)
     {
         if (highlighted)
@@ -1818,63 +1835,77 @@ public partial class EditPage : UserControl
         }
     }
 
-    private void OnCoverSlotDragOver(object? sender, DragEventArgs e)
+    private void ClearDropHint()
     {
-        string? match = TryGetFirstDroppedFileMatching(e, EditViewModel.IsSupportedImageExtension);
-        if (match != null)
-        {
-            SetSlotDropHighlight(CoverSlotDropBorder, true);
-            e.DragEffects = DragDropEffects.Copy;
-            e.Handled = true;
-        }
-        else
-        {
-            SetSlotDropHighlight(CoverSlotDropBorder, false);
-        }
-    }
-
-    private void OnCoverSlotDragLeave(object? sender, DragEventArgs e) =>
+        DropHint.IsVisible = false;
         SetSlotDropHighlight(CoverSlotDropBorder, false);
-
-    private void OnCoverSlotDrop(object? sender, DragEventArgs e)
-    {
-        SetSlotDropHighlight(CoverSlotDropBorder, false);
-        string? match = TryGetFirstDroppedFileMatching(e, EditViewModel.IsSupportedImageExtension);
-        if (match != null)
-        {
-            PauseIfPlaying();
-            _ = ViewModel.SetCoverPhotoFromSlotAsync(match);
-            e.Handled = true;
-        }
+        SetSlotDropHighlight(VideoSlotDropBorder, false);
     }
 
-    private void OnVideoSlotDragOver(object? sender, DragEventArgs e)
-    {
-        string? match = TryGetFirstDroppedFileMatching(e, EditViewModel.IsSupportedVideoExtension);
-        if (match != null)
-        {
-            SetSlotDropHighlight(VideoSlotDropBorder, true);
-            e.DragEffects = DragDropEffects.Copy;
-            e.Handled = true;
-        }
-        else
-        {
-            SetSlotDropHighlight(VideoSlotDropBorder, false);
-        }
-    }
+    private enum DropOperation { None, Open, Cover, Motion, Insert }
 
-    private void OnVideoSlotDragLeave(object? sender, DragEventArgs e) =>
-        SetSlotDropHighlight(VideoSlotDropBorder, false);
-
-    private void OnVideoSlotDrop(object? sender, DragEventArgs e)
+    private void HandleEditorDrag(object? sender, DragEventArgs e)
     {
-        SetSlotDropHighlight(VideoSlotDropBorder, false);
-        string? match = TryGetFirstDroppedFileMatching(e, EditViewModel.IsSupportedVideoExtension);
-        if (match != null)
+        var files = e.DataTransfer.TryGetFiles()?.Select(i => i.TryGetLocalPath()).OfType<string>().ToArray();
+        if (files is not { Length: > 0 }) return;
+        bool zh = LocalizationService.Instance.IsChineseUi;
+        bool images = files.All(f => EditViewModel.IsSupportedImageExtension(Path.GetExtension(f)));
+        bool video = files.Length == 1 && EditViewModel.IsSupportedVideoExtension(Path.GetExtension(files[0]));
+        bool cover = images && files.Length == 1;
+        bool motion = video || (images && files.Length > 1);
+        bool insert = ViewModel.HasEffectiveMotionVideo && (video || images);
+        var op = DropOperation.None;
+        if (sender == StageCardBorder)
         {
+            if (!ViewModel.HasDocument || (!motion && !cover)) op = DropOperation.Open;
+            else
+            {
+                double fraction = e.GetPosition(StageCardBorder).Y / Math.Max(1, StageCardBorder.Bounds.Height);
+                op = fraction > 0.78 ? DropOperation.Open : insert && fraction > 0.5
+                    ? DropOperation.Insert : cover ? DropOperation.Cover : DropOperation.Motion;
+            }
+        }
+        else if (sender == CoverSlotDropBorder && cover) op = DropOperation.Cover;
+        else if (sender == VideoSlotDropBorder && motion) op = DropOperation.Motion;
+        if (ViewModel.IsExportInProgress || ViewModel.IsOpeningMedia) op = DropOperation.None;
+        e.Handled = true;
+        e.DragEffects = op == DropOperation.None ? DragDropEffects.None : DragDropEffects.Copy;
+        if (e.RoutedEvent == DragDrop.DropEvent)
+        {
+            ClearDropHint();
+            if (op == DropOperation.None) return;
             PauseIfPlaying();
-            _ = ViewModel.SetMotionVideoFromSlotAsync(match);
-            e.Handled = true;
+            switch (op)
+            {
+                case DropOperation.Open: _ = ViewModel.OpenFilesAsync(files); break;
+                case DropOperation.Cover: _ = ViewModel.SetCoverPhotoFromSlotAsync(files[0]); break;
+                case DropOperation.Motion:
+                    if (video) _ = ViewModel.SetMotionVideoFromSlotAsync(files[0]);
+                    else _ = ViewModel.ApplyImageMotionAsync(files);
+                    break;
+                case DropOperation.Insert:
+                    if (video) _ = ViewModel.InsertVideoAtAsync(files[0], ViewModel.PlayheadEffectiveUs);
+                    else ViewModel.InsertImagesAtTime(files, ViewModel.PlayheadEffectiveUs);
+                    break;
+            }
+            return;
         }
+        SetSlotDropHighlight(CoverSlotDropBorder, op == DropOperation.Cover);
+        SetSlotDropHighlight(VideoSlotDropBorder, op == DropOperation.Motion);
+        DropHintText.Text = op switch
+        {
+            DropOperation.Cover => zh ? "只换封面" : "Set cover only",
+            DropOperation.Motion => zh ? "替换整段动态，保留封面" : "Replace motion, keep cover",
+            DropOperation.Insert => zh ? "在播放头插入" : "Insert at playhead",
+            DropOperation.Open when !ViewModel.HasDocument && images && files.Length > 1 =>
+                zh ? $"用 {files.Length} 张图片制作" : $"Create from {files.Length} images",
+            DropOperation.Open => zh ? "打开作品" : "Open media",
+            _ => zh ? "此处无法放入这些素材" : "Cannot drop these files here"
+        };
+        if (sender == StageCardBorder && ViewModel.HasDocument && (motion || cover))
+            DropHintText.Text += insert
+                ? (zh ? "\n上方替换 · 中下方插入 · 底部另开" : "\nTop: replace · Lower middle: insert · Bottom: open")
+                : (zh ? "\n底部另开作品" : "\nDrop at bottom to open separately");
+        DropHint.IsVisible = true;
     }
 }

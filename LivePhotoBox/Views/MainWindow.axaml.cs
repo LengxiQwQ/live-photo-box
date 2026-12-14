@@ -895,7 +895,9 @@ public partial class MainWindow : FAAppWindow
             }
 
             // Probe directory off the UI thread so large/inaccessible/network folders never freeze the window
-            _ = RouteDroppedFolderAsync(first);
+            if (string.Equals(_activeTag, "Edit", StringComparison.OrdinalIgnoreCase))
+                _ = GetOrCreateEditPage().OpenExternalFilesAsync(paths);
+            else _ = RouteDroppedFolderAsync(first);
             return;
         }
 

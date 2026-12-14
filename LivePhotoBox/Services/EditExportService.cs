@@ -39,7 +39,7 @@ public interface IEditExportProgressNotifier
 /// - 导出视频：支持 MP4 (H.264) / MOV (H.265) 经 Native VideoConverter 转换并安全落盘；
 /// - 导出 GIF：展示 Rebuilt 友好说明。
 /// </summary>
-public sealed class EditExportService : IDisposable
+public sealed partial class EditExportService : IDisposable
 {
     private CancellationTokenSource? _activeCts;
     private bool _disposed;
@@ -236,9 +236,8 @@ public sealed class EditExportService : IDisposable
         CancellationToken cancellationToken = default,
         IReadOnlySet<int>? selectedFrameIndices = null)
     {
-        bool isImageSeqOrStatic = doc != null &&
-            (doc.MediaKind == EditMediaKind.ImageSequence ||
-             (draft.VideoClips.Count > 0 && draft.VideoClips.All(c => c.IsStatic || c.FrameImagePath is not null)));
+        bool isImageSeqOrStatic = doc != null && draft.UsesImageSequence(doc);
+        playableVideoPath = draft.ReplacedVideoPath ?? (string.IsNullOrWhiteSpace(playableVideoPath) ? draft.ExternalVideoSource : playableVideoPath);
         if (doc == null || frames.Count == 0 ||
             (!isImageSeqOrStatic && (string.IsNullOrWhiteSpace(playableVideoPath) || !File.Exists(playableVideoPath))))
         {
@@ -305,6 +304,7 @@ public sealed class EditExportService : IDisposable
             int succeeded = 0;
             string? firstError = null;
 
+            draft.ValidateAssets(doc);
             using var workspace = MediaWorkspace.TryCreate(token).Workspace
                 ?? throw new IOException("Cannot create temporary export workspace.");
 
@@ -431,10 +431,8 @@ public sealed class EditExportService : IDisposable
         string? explicitTargetPath = null,
         CancellationToken cancellationToken = default)
     {
-        bool isPureImageSeq = doc != null &&
-            (doc.MediaKind == EditMediaKind.ImageSequence ||
-             (draft.VideoClips.Count > 0 && draft.VideoClips.All(c =>
-                 c.Kind == TimelineClipKind.ExternalImage && !string.IsNullOrWhiteSpace(c.DisplayImagePath))));
+        bool isPureImageSeq = doc != null && draft.UsesImageSequence(doc);
+        playableVideoPath = draft.ReplacedVideoPath ?? (string.IsNullOrWhiteSpace(playableVideoPath) ? draft.ExternalVideoSource : playableVideoPath);
         if (doc == null || (!isPureImageSeq && (string.IsNullOrWhiteSpace(playableVideoPath) || !File.Exists(playableVideoPath))))
         {
             progress.NotifyGuardError(ResourceService.GetString("EditPage_GuardNoVideoSource"));
@@ -473,6 +471,7 @@ public sealed class EditExportService : IDisposable
             VideoContainer targetContainer = isMp4 ? VideoContainer.Mp4 : VideoContainer.Mov;
             VideoCodec targetCodec = isMp4 ? VideoCodec.H264 : VideoCodec.Hevc;
 
+            draft.ValidateAssets(doc);
             var workspaceAttempt = MediaWorkspace.TryCreate(cancellationToken);
             if (workspaceAttempt.Failure is { } wsFail)
                 throw wsFail;
@@ -484,7 +483,7 @@ public sealed class EditExportService : IDisposable
                 IReadOnlyList<TimelineVideoClip> seqClips = draft.VideoClips.Count > 0
                     ? draft.VideoClips
                     : doc.SequenceImagePaths
-                        .Select(p => TimelineVideoClip.CreateExternalImage(p, doc.SequenceImagePaths.Count > 10 ? 100_000L : 500_000L))
+                        .Select(p => TimelineVideoClip.CreateExternalImage(p, doc.ImageFrameDurationUs))
                         .ToArray();
                 var seqItems = seqClips
                     .Where(c => !string.IsNullOrWhiteSpace(c.DisplayImagePath) && File.Exists(c.DisplayImagePath))
@@ -616,11 +615,8 @@ public sealed class EditExportService : IDisposable
         GifExportOptions? explicitOptions = null,
         CancellationToken cancellationToken = default)
     {
-        bool isPureImageSeq = doc != null &&
-            (doc.MediaKind == EditMediaKind.ImageSequence ||
-             (draft.VideoClips.Count > 0 && draft.VideoClips.All(c =>
-                 c.Kind == TimelineClipKind.ExternalImage && !string.IsNullOrWhiteSpace(c.DisplayImagePath))));
-
+        bool isPureImageSeq = doc != null && draft.UsesImageSequence(doc);
+        playableVideoPath = draft.ReplacedVideoPath ?? (string.IsNullOrWhiteSpace(playableVideoPath) ? draft.ExternalVideoSource : playableVideoPath);
         if (doc == null || (!isPureImageSeq && (string.IsNullOrWhiteSpace(playableVideoPath) || !File.Exists(playableVideoPath))))
         {
             progress.NotifyGuardError(ResourceService.GetString("EditPage_GuardNoVideoSource"));
@@ -630,7 +626,9 @@ public sealed class EditExportService : IDisposable
         GifExportOptions? options = explicitOptions;
         if (options == null)
         {
-            options = await ShowExportGifDialogAsync(isPureImageSeq);
+            options = await ShowExportGifDialogAsync(isPureImageSeq,
+                draft.VideoClips.Count > 0 ? draft.VideoClips.Count : doc.SequenceImagePaths.Count,
+                draft.VideoClips.Count > 0 ? draft.VideoClips.Sum(c => c.DurationUs) : doc.DurationUs);
             if (options == null)
                 return;
         }
@@ -664,6 +662,7 @@ public sealed class EditExportService : IDisposable
 
         try
         {
+            draft.ValidateAssets(doc);
             var workspaceAttempt = MediaWorkspace.TryCreate(token);
             if (workspaceAttempt.Failure is { } wsFail)
                 throw wsFail;
@@ -680,7 +679,7 @@ public sealed class EditExportService : IDisposable
                 IReadOnlyList<TimelineVideoClip> seqClips = draft.VideoClips.Count > 0
                     ? draft.VideoClips
                     : doc.SequenceImagePaths
-                        .Select(p => TimelineVideoClip.CreateExternalImage(p, doc.SequenceImagePaths.Count > 10 ? 100_000L : 500_000L))
+                        .Select(p => TimelineVideoClip.CreateExternalImage(p, doc.ImageFrameDurationUs))
                         .ToArray();
 
                 foreach (var vc in seqClips)
@@ -704,9 +703,10 @@ public sealed class EditExportService : IDisposable
                 }
                 else
                 {
-                    long totalUs = frames.Count > 0
-                        ? Math.Max(frames[^1].TimestampUs + 33_333L, 33_333L)
-                        : (long)Math.Round(Math.Max(0.1, doc.DurationSeconds) * 1_000_000.0);
+                    var sourceInfo = await NativeMediaService.TryProbeVideoAsync(playableVideoPath!, token);
+                    long totalUs = sourceInfo.Facts is { DurationSeconds: > 0 } facts
+                        ? (long)Math.Round(facts.DurationSeconds * 1_000_000.0)
+                        : frames.Count > 0 ? frames[^1].TimestampUs + 33_333L : Math.Max(1L, doc.DurationUs);
                     long startUs = Math.Clamp(draft.TrimStartUs ?? 0L, 0L, totalUs);
                     long endUs = draft.TrimEndUs is long te && te > startUs ? Math.Min(te, totalUs) : totalUs;
                     clips = [TimelineVideoClip.CreateSource(startUs, endUs, totalUs)];
@@ -744,7 +744,7 @@ public sealed class EditExportService : IDisposable
 
                     string? videoSrc = vc.Kind == TimelineClipKind.ExternalVideo ? vc.AssetPath : playableVideoPath;
                     if (string.IsNullOrWhiteSpace(videoSrc) || !File.Exists(videoSrc))
-                        continue;
+                        throw new FileNotFoundException("Missing video", videoSrc);
 
                     for (long t = vc.SourceStartUs; t < vc.SourceEndUs; t += uniformStepUs)
                     {
@@ -858,7 +858,7 @@ public sealed class EditExportService : IDisposable
         return best;
     }
 
-    private static async Task<GifExportOptions?> ShowExportGifDialogAsync(bool isImageSequence)
+    private static async Task<GifExportOptions?> ShowExportGifDialogAsync(bool isImageSequence, int frameCount, long durationUs)
     {
         bool isZh = LocalizationService.Instance.IsChineseUi;
 
@@ -890,6 +890,14 @@ public sealed class EditExportService : IDisposable
         timingCombo.Items.Add(new ComboBoxItem { Content = isZh ? "12 fps（推荐 · 流畅自然）" : "12 fps (Recommended)", Tag = 12 });
         timingCombo.Items.Add(new ComboBoxItem { Content = isZh ? "15 fps（高流畅度）" : "15 fps (Smooth)", Tag = 15 });
         timingCombo.Items.Add(new ComboBoxItem { Content = isZh ? "20 fps（丝滑 · 体积较大）" : "20 fps (High smoothness)", Tag = 20 });
+        var durationInfo = new TextBlock { IsVisible = isImageSequence, FontSize = 12 };
+        timingCombo.SelectionChanged += (_, _) =>
+        {
+            int fps = (timingCombo.SelectedItem as ComboBoxItem)?.Tag is int rate ? rate : 0;
+            double seconds = fps > 0 ? (double)frameCount / fps : durationUs / 1_000_000d;
+            durationInfo.Text = isZh ? $"{frameCount} 帧 · 每次循环约 {seconds:0.##} 秒"
+                : $"{frameCount} frames · about {seconds:0.##} s per loop";
+        };
         timingCombo.SelectedIndex = isImageSequence ? 0 : 1;
 
         var loopCombo = new ComboBox
@@ -918,8 +926,8 @@ public sealed class EditExportService : IDisposable
                 new TextBlock
                 {
                     Text = isZh
-                        ? "使用内置原生 GIF89a 编码器直接生成动态 GIF，自动按帧生成 256 色调色板。"
-                        : "Generates a standard GIF89a animation natively with per-frame 256-color palettes.",
+                        ? "GIF 不包含声音。"
+                        : "GIFs have no audio.",
                     FontSize = 13,
                     TextWrapping = TextWrapping.Wrap
                 },
@@ -927,6 +935,7 @@ public sealed class EditExportService : IDisposable
                 resCombo,
                 new TextBlock { Text = isZh ? (isImageSequence ? "帧时长与帧率" : "采样帧率") : "Timing / Frame Rate", FontSize = 12 },
                 timingCombo,
+                durationInfo,
                 new TextBlock { Text = isZh ? "循环方式" : "Looping", FontSize = 12 },
                 loopCombo,
                 ditherCheck
@@ -1054,12 +1063,12 @@ public sealed class EditExportService : IDisposable
         string formatExt)
     {
         if (scope == BatchExportFrameScope.ActiveEditedFrames &&
-            (draft.HasModifiedTimelineClips(doc) || doc.MediaKind == EditMediaKind.ImageSequence))
+            (draft.HasModifiedTimelineClips(doc) || draft.UsesImageSequence(doc)))
         {
             IReadOnlyList<TimelineVideoClip> activeClips = draft.VideoClips.Count > 0
                 ? draft.VideoClips
                 : doc.SequenceImagePaths
-                    .Select(p => TimelineVideoClip.CreateExternalImage(p, doc.SequenceImagePaths.Count > 10 ? 100_000L : 500_000L))
+                    .Select(p => TimelineVideoClip.CreateExternalImage(p, doc.ImageFrameDurationUs))
                     .ToArray();
             if (activeClips.Count == 0)
                 return new List<BatchFrameExportItem>();

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.IO;
 using LivePhotoBox.Media.Models;
 
 namespace LivePhotoBox.Models;
@@ -224,17 +225,64 @@ public sealed record EditDraftState
         if (string.IsNullOrWhiteSpace(videoPath))
             throw new ArgumentException("Video path cannot be empty.", nameof(videoPath));
 
-        return this with
-        {
-            ReplacedVideoPath = videoPath
-        };
+        return ResetMotion() with { ReplacedVideoPath = videoPath };
     }
 
-    public EditDraftState WithOriginalVideo()
+    public EditDraftState WithOriginalVideo() => ResetMotion();
+
+    private EditDraftState ResetMotion() =>
+        WithResetTimelineClips().WithClearAllFrameEdits().WithClearMutedAudioRanges() with
+        {
+            ReplacedVideoPath = null, SelectedCoverTimestampUs = null, SelectedCoverFrameIndex = null,
+            TrimStartUs = null, TrimEndUs = null, RotationDegrees = 0, FlipHorizontal = false,
+            VolumePercent = 100, RemoveAudioTrack = false, IsAudioLinked = true,
+            CanvasFitMode = SequenceCanvasFitMode.ContainLetterbox
+        };
+
+    public bool UsesImageSequence(EditDocument doc) => VideoClips.Count == 0
+        ? doc.MediaKind == EditMediaKind.ImageSequence && ReplacedVideoPath is null
+        : VideoClips.All(c => c.Kind == TimelineClipKind.ExternalImage && c.DisplayImagePath != null);
+
+    public string? ExternalVideoSource => VideoClips.FirstOrDefault(c => c.Kind == TimelineClipKind.ExternalVideo)?.AssetPath;
+
+    public void ValidateAssets(EditDocument doc)
     {
+        if (VideoClips.Count == 0 && UsesImageSequence(doc))
+            foreach (string path in doc.SequenceImagePaths) Require(path);
+        foreach (var clip in VideoClips)
+        {
+            if (clip.DisplayImagePath is string image) Require(image);
+            else if (clip.Kind == TimelineClipKind.ExternalVideo) Require(clip.AssetPath);
+        }
+        foreach (var frame in InsertedFrames) Require(frame.ImagePath);
+        foreach (string path in ExternallyEditedFrames.Values) Require(path);
+        if (ReplacedVideoPath != null) Require(ReplacedVideoPath);
+        if (ReplacedCoverPath != null) Require(ReplacedCoverPath);
+
+        static void Require(string? path)
+        {
+            if (!File.Exists(path)) throw new FileNotFoundException($"找不到素材 {Path.GetFileName(path)} / Missing file", path);
+        }
+    }
+
+    public EditDraftState RelinkAsset(string previous, string replacement)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(previous);
+        ArgumentException.ThrowIfNullOrWhiteSpace(replacement);
+        bool Match(string? path) => string.Equals(path, previous, StringComparison.OrdinalIgnoreCase);
+        string? ReplacePath(string? path) => Match(path) ? replacement : path;
         return this with
         {
-            ReplacedVideoPath = null
+            ReplacedCoverPath = ReplacePath(ReplacedCoverPath),
+            ReplacedVideoPath = ReplacePath(ReplacedVideoPath),
+            VideoClips = VideoClips.ConvertAll(c => c with
+            {
+                AssetPath = ReplacePath(c.AssetPath), FrameImagePath = ReplacePath(c.FrameImagePath)
+            }),
+            AudioClips = AudioClips.ConvertAll(c => c with { AssetPath = ReplacePath(c.AssetPath) }),
+            InsertedFrames = InsertedFrames.ConvertAll(f => Match(f.ImagePath) ? f with { ImagePath = replacement } : f),
+            ExternallyEditedFrames = ExternallyEditedFrames.SetItems(ExternallyEditedFrames
+                .Where(kv => Match(kv.Value)).Select(kv => KeyValuePair.Create(kv.Key, replacement)))
         };
     }
 
@@ -535,7 +583,7 @@ public sealed record EditDraftState
         if (hasCanvasFitChange) changes.Add(EditDraftChangeKind.CanvasFitMode);
 
         bool requiresVideoReencode = hasTransformChange || hasTrimChange || hasAudioChange || hasFrameEdits ||
-                                     hasCanvasFitChange || document?.MediaKind == EditMediaKind.ImageSequence;
+                                     hasCanvasFitChange || (document != null && UsesImageSequence(document));
         bool willDegradeHdrCoverToSdr = document?.HasGainMap == true && hasSelectedFrameCover;
 
         return new EditDraftEvaluation

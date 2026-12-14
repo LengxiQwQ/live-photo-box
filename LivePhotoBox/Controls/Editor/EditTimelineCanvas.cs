@@ -2419,13 +2419,37 @@ public sealed class EditTimelineCanvas : Control
         _imageDropPaths = e.DataTransfer.TryGetFiles()?
             .Select(item => item.TryGetLocalPath())
             .OfType<string>()
-            .Where(path => SupportedDropImageExtensions.Contains(Path.GetExtension(path)))
+
             .ToArray() ?? [];
         return _imageDropPaths;
     }
 
+    private bool HandleMediaInsertion(DragEventArgs e, bool commit)
+    {
+        var vm = _viewModel;
+        if (vm == null || !vm.HasEffectiveMotionVideo || vm.IsExportInProgress) return false;
+        string[] paths = GetDroppedImagePaths(e);
+        bool video = paths.Length == 1 && EditViewModel.IsSupportedVideoExtension(Path.GetExtension(paths[0]));
+        if (!video && (_displayMode == TimelineDisplayMode.FrameProportional || paths.Length == 0 ||
+            paths.Any(path => !SupportedDropImageExtensions.Contains(Path.GetExtension(path))))) return false;
+        long time = Math.Clamp(CanvasXToEffectiveUs(e.GetPosition(this).X), 0L, vm.EffectiveTimelineDurationUs);
+        e.DragEffects = DragDropEffects.Copy;
+        e.Handled = true;
+        if (commit)
+        {
+            ClearImageDropPreview();
+            if (video) _ = vm.InsertVideoAtAsync(paths[0], time);
+            else vm.InsertImagesAtTime(paths, time);
+        }
+        else HoverReadoutChanged?.Invoke(LocalizationService.Instance.IsChineseUi
+            ? $"在 {time / 1e6:F2} 秒插入{(video ? "视频" : "图片")}" : $"Insert {(video ? "video" : "images")} at {time / 1e6:F2}s");
+        return true;
+    }
+
     private void OnCanvasDragOver(object? sender, DragEventArgs e)
     {
+        if (HandleMediaInsertion(e, false)) return;
+        if (GetDroppedImagePaths(e).Any(path => !SupportedDropImageExtensions.Contains(Path.GetExtension(path)))) return;
         var vm = _viewModel;
         if (_displayMode != TimelineDisplayMode.FrameProportional || vm == null ||
             !vm.HasEffectiveMotionVideo || vm.IsExportInProgress)
@@ -2470,6 +2494,8 @@ public sealed class EditTimelineCanvas : Control
 
     private void OnCanvasDrop(object? sender, DragEventArgs e)
     {
+        if (HandleMediaInsertion(e, true)) return;
+        if (GetDroppedImagePaths(e).Any(path => !SupportedDropImageExtensions.Contains(Path.GetExtension(path)))) return;
         string[] paths = GetDroppedImagePaths(e);
         ClearImageDropPreview();
         var vm = _viewModel;

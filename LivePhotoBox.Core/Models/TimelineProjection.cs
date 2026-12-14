@@ -1689,8 +1689,41 @@ public sealed partial class TimelineProjection
     }
 
     /// <summary>
-    /// 批量调整指定静态片段（外部图片 / 定格帧）的显示时长，并同步其关联静音占位段长度。
+    /// 按比例调整整组图片的总时长，保留片段身份并分配舍入误差。
     /// </summary>
+    public static ImmutableList<TimelineVideoClip> ScaleImageDurations(
+        ImmutableList<TimelineVideoClip> clips, double seconds)
+    {
+        if (clips.Count == 0 || !double.IsFinite(seconds) || clips.Any(c => c.Kind != TimelineClipKind.ExternalImage))
+            return clips;
+        const long min = 20_000L, max = TimelineVideoClip.MaxStaticClipDurationUs;
+        long total = (long)Math.Round(Math.Clamp(seconds * 1_000_000d, min * clips.Count, max * clips.Count));
+        if (total == clips.Sum(c => c.DurationUs)) return clips;
+
+        // Solve for one common scale, clamping only frames that hit an endpoint.
+        double lo = 0, hi = (double)max / Math.Max(1L, clips.Min(c => c.DurationUs));
+        for (int n = 0; n < 48; n++)
+        {
+            double mid = (lo + hi) / 2;
+            if (clips.Sum(c => Math.Clamp(c.DurationUs * mid, min, max)) < total) lo = mid;
+            else hi = mid;
+        }
+        var result = clips.ToBuilder();
+        long remaining = total;
+        double carry = 0;
+        for (int i = 0; i < clips.Count; i++)
+        {
+            int left = clips.Count - i - 1;
+            double exact = Math.Clamp(clips[i].DurationUs * hi, min, max) + carry;
+            long dur = Math.Clamp((long)Math.Round(exact), Math.Max(min, remaining - max * left), Math.Min(max, remaining - min * left));
+            result[i] = clips[i] with { SourceStartUs = 0L, SourceEndUs = dur };
+            carry = exact - dur;
+            remaining -= dur;
+        }
+        return result.ToImmutable();
+    }
+
+    /// <summary>批量调整静态片段和对应的静音占位段。</summary>
     public static TimelineEditResult SetStaticClipsDuration(
         ImmutableList<TimelineVideoClip> videoClips,
         ImmutableList<TimelineAudioClip> audioClips,
