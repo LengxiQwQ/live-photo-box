@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Live Photo Box · 数据面板</title>
+    <link rel="stylesheet" href="./theme.css" />
+    <script defer src="./echarts.min.js"></script>
+    <script defer src="./pages.js"></script>
+    <script defer src="./app.js"></script>
+  </head>
+  <body>
+    <form id="login" hidden>
+      <div class="brand"></div>
+      <h1>登录数据面板</h1>
+      <label>用户名<input name="username" autocomplete="username" required value="admin" /></label>
+      <label>密码<input type="password" name="password" autocomplete="current-password" required /></label>
+      <label><input type="checkbox" name="remember" /> 保持登录 30 天</label>
+      <button>登录</button>
+      <div id="message" role="alert"></div>
+    </form>
+    <div id="app" class="app" hidden>
+      <aside class="side">
+        <div class="brand"></div>
+        <button id="menu">导航</button>
+        <nav id="nav"></nav>
+        <div class="side-foot"><span id="time"></span><button id="exit">退出登录</button></div>
+      </aside>
+      <main class="main">
+        <div class="top">
+          <div>
+            <h1 id="title"></h1>
+            <div class="q" id="dates"></div>
+          </div>
+          <div class="filters">
+            <div class="seg" id="range">
+              <button value="7">7 天</button><button value="30">30 天</button><button value="90">90 天</button
+              ><button value="custom">自定义</button>
+            </div>
+            <span id="custom" hidden
+              ><input type="date" id="from" aria-label="开始日期" /> 至
+              <input type="date" id="to" aria-label="结束日期"
+            /></span>
+            <button class="tog" id="compare" role="switch"><i></i>对比上期</button>
+            <select id="channel" class="sel" aria-label="渠道">
+              <option value="NonDev">正式 + 内测（排除 Dev）</option>
+              <option value="All">全部渠道</option>
+              <option>Stable</option>
+              <option>Beta</option>
+              <option>Dev</option>
+            </select>
+            <div class="seg" id="surface">
+              <button value="">全部</button><button value="Gui">GUI</button><button value="Cli">CLI</button>
+            </div>
+            <select id="version" class="sel" aria-label="版本">
+              <option value="">全部版本</option></select
+            ><button id="refresh">刷新</button>
+          </div>
+        </div>
+        <div id="notice" role="status"></div>
+        <div class="content" id="content"></div>
+      </main>
+    </div>
+    <div class="scrim" id="scrim"></div>
+    <aside class="drawer" id="drawer" inert></aside>
+  </body>
+</html>

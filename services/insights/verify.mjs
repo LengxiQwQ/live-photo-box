@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { query } from './dashboard/stats.mjs';
 
 const root = await mkdtemp(join(tmpdir(), 'lpb-insights-v2-verify-'));
 const dbPath = join(root, 'v2.db');
@@ -142,6 +143,27 @@ try {
   assert.equal(dash.versionComparison[0].version, '3.0.0-beta.2');
 
   const fp = dash.issues[0].fingerprint;
+  const reader = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const filters = new URLSearchParams({ from: day, to: day, surface: 'Gui', compare: '1' });
+    for (const page of ['overview', 'acquisition', 'retention', 'usage', 'compatibility',
+      'performance', 'issues', 'releases', 'audience']) {
+      const result = query(reader, page, filters);
+      assert.equal(result.current.daily[0].products, 8);
+      assert.equal(result.previous.users, 0);
+      assert.doesNotMatch(JSON.stringify(result), /token_hash/);
+    }
+    assert.equal(query(reader, 'issues', filters).current.issues[0].hits, 2);
+    assert.equal(query(reader, 'tasks/' + taskId, filters).routes[0].failed_count, 2);
+    assert.equal(query(reader, 'issues/' + fp, filters).errors.length, 1);
+    assert.doesNotMatch(JSON.stringify(query(reader, 'installations/' + installId, filters)), /token_hash/);
+    filters.set('surface', 'Cli');
+    assert.equal(query(reader, 'compatibility', filters).current.routes.length, 0);
+    filters.set('from', '2026-02-30');
+    assert.throws(() => query(reader, 'usage', filters), RangeError);
+  } finally {
+    reader.close();
+  }
   const issueDetail = await (await fetch(`${live.admin}/issue/${fp}`)).json();
   assert.equal(issueDetail.summary.nativeCode, 'LPB_ERR_ENC_42');
   assert.match(issueDetail.markdown, /Xiaomi 15 Ultra/);

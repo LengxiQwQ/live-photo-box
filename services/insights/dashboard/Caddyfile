@@ -1,0 +1,21 @@
+livephotobox.lengxiqwq.com {
+    @bare path /dashboard
+    redir @bare /dashboard/ 308
+    handle /dashboard/* {
+        log_skip
+        encode zstd gzip
+        reverse_proxy lpb-dashboard:8090
+    }
+    @upload path /api/insights/v2/events /api/insights/v1/batches
+    handle @upload {
+        log_skip
+        uri strip_prefix /api/insights
+        reverse_proxy lpb-insights:8080 {
+            header_up X-Insights-Client-IP {remote_host}
+            header_up -X-Forwarded-For
+        }
+    }
+    handle {
+        respond 404
+    }
+}

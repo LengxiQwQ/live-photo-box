@@ -1,0 +1,30 @@
+services:
+  dashboard:
+    image: node:22-bookworm-slim
+    init: true
+    user: "1000:1000"
+    working_dir: /dashboard
+    command: ["node", "server.mjs"]
+    environment:
+      BIND: "0.0.0.0"
+    networks:
+      collector:
+        aliases: [lpb-dashboard]
+    volumes:
+      - ./:/dashboard:ro
+      - ./state:/state
+      - ./cache:/cache:ro
+      - insights:/data:ro
+    restart: unless-stopped
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    mem_limit: 512m
+networks:
+  collector:
+    external: true
+    name: lpb-insights_collector
+volumes:
+  insights:
+    external: true
+    name: lpb-insights_insights-data

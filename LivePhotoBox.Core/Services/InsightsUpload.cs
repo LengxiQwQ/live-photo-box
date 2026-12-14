@@ -130,7 +130,7 @@ internal static class InsightsUpload
             return custom;
         if (int.TryParse(Environment.GetEnvironmentVariable("LPB_INSIGHTS_LOOPBACK_PORT"), out int port) && port is > 0 and <= 65535)
             return new Uri($"http://127.0.0.1:{port}/v2/events");
-        return new Uri("https://lpb-insights.lengxiqwq.com/v2/events");
+        return new Uri("https://livephotobox.lengxiqwq.com/api/insights/v2/events");
     }
 
     private static bool ResolveDefaultAllowDev() =>
