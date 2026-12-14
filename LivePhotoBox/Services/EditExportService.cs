@@ -236,7 +236,11 @@ public sealed class EditExportService : IDisposable
         CancellationToken cancellationToken = default,
         IReadOnlySet<int>? selectedFrameIndices = null)
     {
-        if (doc == null || frames.Count == 0 || string.IsNullOrWhiteSpace(playableVideoPath) || !File.Exists(playableVideoPath))
+        bool isImageSeqOrStatic = doc != null &&
+            (doc.MediaKind == EditMediaKind.ImageSequence ||
+             (draft.VideoClips.Count > 0 && draft.VideoClips.All(c => c.IsStatic || c.FrameImagePath is not null)));
+        if (doc == null || frames.Count == 0 ||
+            (!isImageSeqOrStatic && (string.IsNullOrWhiteSpace(playableVideoPath) || !File.Exists(playableVideoPath))))
         {
             progress.NotifyGuardError(ResourceService.GetString("EditPage_GuardNoVideoSource"));
             return;
@@ -348,6 +352,8 @@ public sealed class EditExportService : IDisposable
                         }
                         else
                         {
+                            if (string.IsNullOrWhiteSpace(playableVideoPath))
+                                throw new FileNotFoundException("Playable motion video source was not found.");
                             string staged = workspace.AllocateFilePath($"f{seqIdx}_{frame.FrameIndex}", formatExt);
                             var attempt = await NativeMediaService.TryExtractVideoFrameAsync(
                                 playableVideoPath,
@@ -425,7 +431,11 @@ public sealed class EditExportService : IDisposable
         string? explicitTargetPath = null,
         CancellationToken cancellationToken = default)
     {
-        if (doc == null || string.IsNullOrWhiteSpace(playableVideoPath) || !File.Exists(playableVideoPath))
+        bool isPureImageSeq = doc != null &&
+            (doc.MediaKind == EditMediaKind.ImageSequence ||
+             (draft.VideoClips.Count > 0 && draft.VideoClips.All(c =>
+                 c.Kind == TimelineClipKind.ExternalImage && !string.IsNullOrWhiteSpace(c.DisplayImagePath))));
+        if (doc == null || (!isPureImageSeq && (string.IsNullOrWhiteSpace(playableVideoPath) || !File.Exists(playableVideoPath))))
         {
             progress.NotifyGuardError(ResourceService.GetString("EditPage_GuardNoVideoSource"));
             return;
@@ -469,7 +479,39 @@ public sealed class EditExportService : IDisposable
             using var conversionWorkspace = workspaceAttempt.Workspace!;
 
             var eval = draft.Evaluate(doc);
-            if (eval.HasTrimChange || eval.HasTransformChange || eval.HasAudioChange || eval.HasFrameEdits)
+            if (isPureImageSeq)
+            {
+                IReadOnlyList<TimelineVideoClip> seqClips = draft.VideoClips.Count > 0
+                    ? draft.VideoClips
+                    : doc.SequenceImagePaths
+                        .Select(p => TimelineVideoClip.CreateExternalImage(p, doc.SequenceImagePaths.Count > 10 ? 100_000L : 500_000L))
+                        .ToArray();
+                var seqItems = seqClips
+                    .Where(c => !string.IsNullOrWhiteSpace(c.DisplayImagePath) && File.Exists(c.DisplayImagePath))
+                    .Select(c => new NativeMediaService.ImageSequenceFrameItem(Path.GetFullPath(c.DisplayImagePath!), Math.Max(20_000L, c.DurationUs)))
+                    .ToList();
+                if (seqItems.Count == 0)
+                    throw new InvalidDataException("Image sequence contains no valid frames.");
+
+                string seqStagedPath = conversionWorkspace.AllocateFilePath("sequence-video-export", isMp4 ? ".mp4" : ".mov");
+                var seqOpts = new NativeMediaService.EncodeImageSequenceOptions(
+                    TargetContainer: targetContainer,
+                    TargetCodec: targetCodec,
+                    Crf: 18,
+                    OutputWidth: 0,
+                    OutputHeight: 0,
+                    FitMode: (uint)draft.CanvasFitMode,
+                    RotationDegrees: draft.RotationDegrees,
+                    FlipHorizontal: draft.FlipHorizontal,
+                    PreferHardware: HardwareService.ShouldPreferHardwareAcceleration());
+                var seqAttempt = await NativeMediaService.TryEncodeImageSequenceAsync(
+                    seqStagedPath, seqOpts, seqItems, cancellationToken).ConfigureAwait(false);
+                if (!seqAttempt.Succeeded)
+                    throw seqAttempt.Failure ?? new InvalidOperationException(seqAttempt.Diagnostic ?? "Native image sequence video export failed.");
+
+                await PublishCopySafeAsync(seqStagedPath, targetPath, MediaArtifactKind.MotionVideo, overwrite: true, cancellationToken).ConfigureAwait(false);
+            }
+            else if (eval.HasTrimChange || eval.HasTransformChange || eval.HasAudioChange || eval.HasFrameEdits)
             {
                 string editedStagedPath = conversionWorkspace.AllocateFilePath("edited-video-export", isMp4 ? ".mp4" : ".mov");
                 var editOpts = new NativeMediaService.EditVideoOptions
@@ -493,9 +535,9 @@ public sealed class EditExportService : IDisposable
 
                 var editAttempt = frameOps is { Count: > 0 }
                     ? await NativeMediaService.TryEditVideoFramesAsync(
-                        playableVideoPath, editedStagedPath, editOpts, frameOps, cancellationToken).ConfigureAwait(false)
+                        playableVideoPath!, editedStagedPath, editOpts, frameOps, cancellationToken).ConfigureAwait(false)
                     : await NativeMediaService.TryEditVideoAsync(
-                        playableVideoPath, editedStagedPath, editOpts, cancellationToken).ConfigureAwait(false);
+                        playableVideoPath!, editedStagedPath, editOpts, cancellationToken).ConfigureAwait(false);
 
                 if (!editAttempt.Succeeded)
                     throw editAttempt.Failure ?? new InvalidOperationException(editAttempt.Diagnostic ?? "Native video edit export failed.");
@@ -504,17 +546,17 @@ public sealed class EditExportService : IDisposable
             }
             else
             {
-                var probe = await NativeMediaService.TryProbeVideoAsync(playableVideoPath, cancellationToken).ConfigureAwait(false);
+                var probe = await NativeMediaService.TryProbeVideoAsync(playableVideoPath!, cancellationToken).ConfigureAwait(false);
                 if (!probe.Succeeded || probe.Facts is not { } facts)
                     throw new InvalidDataException(probe.Diagnostic ?? "Video inspection failed.");
 
-                long sourceLen = new FileInfo(playableVideoPath).Length;
+                long sourceLen = new FileInfo(playableVideoPath!).Length;
                 var converter = new VideoConverter();
                 var result = await converter.TryConvertAsync(new VideoConversionRequest
                 {
                     SourceArtifact = new MediaArtifact
                     {
-                        Path = playableVideoPath,
+                        Path = playableVideoPath!,
                         Kind = MediaArtifactKind.MotionVideo,
                         MimeType = facts.Container == VideoContainer.Mov ? "video/quicktime" : "video/mp4",
                         VideoContainer = facts.Container,
@@ -557,10 +599,360 @@ public sealed class EditExportService : IDisposable
         }
     }
 
-    public Task ExportGifAsync(IEditExportProgressNotifier progress)
+    public sealed record GifExportOptions(
+        uint MaxDimension = 720,
+        bool PreserveFrameDurations = true,
+        int TargetFps = 12,
+        bool LoopForever = true,
+        bool Dither = true);
+
+    public async Task ExportGifAsync(
+        EditDocument? doc,
+        EditDraftState draft,
+        IReadOnlyList<TimelineFrame> frames,
+        string? playableVideoPath,
+        IEditExportProgressNotifier progress,
+        string? explicitTargetPath = null,
+        GifExportOptions? explicitOptions = null,
+        CancellationToken cancellationToken = default)
     {
-        progress.NotifyGuardError(ResourceService.GetString("EditPage_RebuiltGifUnsupported"));
-        return Task.CompletedTask;
+        bool isPureImageSeq = doc != null &&
+            (doc.MediaKind == EditMediaKind.ImageSequence ||
+             (draft.VideoClips.Count > 0 && draft.VideoClips.All(c =>
+                 c.Kind == TimelineClipKind.ExternalImage && !string.IsNullOrWhiteSpace(c.DisplayImagePath))));
+
+        if (doc == null || (!isPureImageSeq && (string.IsNullOrWhiteSpace(playableVideoPath) || !File.Exists(playableVideoPath))))
+        {
+            progress.NotifyGuardError(ResourceService.GetString("EditPage_GuardNoVideoSource"));
+            return;
+        }
+
+        GifExportOptions? options = explicitOptions;
+        if (options == null)
+        {
+            options = await ShowExportGifDialogAsync(isPureImageSeq);
+            if (options == null)
+                return;
+        }
+
+        string baseName = Path.GetFileNameWithoutExtension(doc.PrimaryPath ?? "animation");
+        string? targetPath = explicitTargetPath;
+        if (string.IsNullOrWhiteSpace(targetPath))
+        {
+            targetPath = await FilePickerService.Instance.SaveFileAsync(
+                baseName + ".gif",
+                ResourceService.GetString("EditPage_ExportGif.Text"),
+                [new FilePickerFileType("GIF Animation") { Patterns = ["*.gif"] }]);
+        }
+
+        if (string.IsNullOrWhiteSpace(targetPath))
+            return;
+
+        if (SourceFileOverwriteGuard.FindConflictingSourcePath(targetPath, doc, draft, playableVideoPath) != null)
+        {
+            progress.NotifyGuardError("Cannot overwrite original or replacement source file.");
+            return;
+        }
+
+        CancelCurrentExport();
+        _activeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        CancellationToken token = _activeCts.Token;
+
+        using var insights = LocalInsights.Begin("ExportGif");
+        progress.NotifyBegin(ResourceService.GetString("EditPage_ExportGifInProgress"));
+        string? outputDir = Path.GetDirectoryName(targetPath);
+
+        try
+        {
+            var workspaceAttempt = MediaWorkspace.TryCreate(token);
+            if (workspaceAttempt.Failure is { } wsFail)
+                throw wsFail;
+            using var workspace = workspaceAttempt.Workspace!;
+
+            int safeFps = Math.Clamp(options.TargetFps, 1, 30);
+            long uniformStepUs = Math.Max(33_333L, (long)Math.Round(1_000_000.0 / safeFps));
+            uint extractMaxDim = options.MaxDimension > 0 ? options.MaxDimension : 1920u;
+
+            var gifInputs = new List<NativeMediaService.GifFrameInput>();
+
+            if (isPureImageSeq)
+            {
+                IReadOnlyList<TimelineVideoClip> seqClips = draft.VideoClips.Count > 0
+                    ? draft.VideoClips
+                    : doc.SequenceImagePaths
+                        .Select(p => TimelineVideoClip.CreateExternalImage(p, doc.SequenceImagePaths.Count > 10 ? 100_000L : 500_000L))
+                        .ToArray();
+
+                foreach (var vc in seqClips)
+                {
+                    if (vc.DisplayImagePath is { Length: > 0 } imgPath && File.Exists(imgPath))
+                    {
+                        long durUs = options.PreserveFrameDurations
+                            ? Math.Max(20_000L, vc.DurationUs)
+                            : uniformStepUs;
+                        gifInputs.Add(new NativeMediaService.GifFrameInput(Path.GetFullPath(imgPath), durUs));
+                    }
+                }
+            }
+            else
+            {
+                // Build effective clips (honor timeline edits, trim, freeze frames, external images/videos)
+                IReadOnlyList<TimelineVideoClip> clips;
+                if (draft.VideoClips.Count > 0)
+                {
+                    clips = draft.VideoClips;
+                }
+                else
+                {
+                    long totalUs = frames.Count > 0
+                        ? Math.Max(frames[^1].TimestampUs + 33_333L, 33_333L)
+                        : (long)Math.Round(Math.Max(0.1, doc.DurationSeconds) * 1_000_000.0);
+                    long startUs = Math.Clamp(draft.TrimStartUs ?? 0L, 0L, totalUs);
+                    long endUs = draft.TrimEndUs is long te && te > startUs ? Math.Min(te, totalUs) : totalUs;
+                    clips = [TimelineVideoClip.CreateSource(startUs, endUs, totalUs)];
+                }
+
+                // First gather sampling plan so we can report smooth progress
+                var samplePlan = new List<(string? StaticImagePath, string? VideoPath, long PtsUs, int FrameIdx, long DurationUs)>();
+                foreach (var vc in clips)
+                {
+                    if (vc.DurationUs <= 0L)
+                        continue;
+
+                    if (vc.DisplayImagePath is { Length: > 0 } staticPath && File.Exists(staticPath))
+                    {
+                        samplePlan.Add((Path.GetFullPath(staticPath), null, 0L, -1, Math.Max(20_000L, vc.DurationUs)));
+                        continue;
+                    }
+
+                    if (vc.Kind == TimelineClipKind.FreezeFrame && vc.FreezeSourceFrameIndex >= 0)
+                    {
+                        if (draft.ExternallyEditedFrames.TryGetValue(vc.FreezeSourceFrameIndex, out string? editedFreeze) &&
+                            !string.IsNullOrWhiteSpace(editedFreeze) && File.Exists(editedFreeze))
+                        {
+                            samplePlan.Add((Path.GetFullPath(editedFreeze), null, 0L, -1, Math.Max(20_000L, vc.DurationUs)));
+                        }
+                        else
+                        {
+                            long freezePts = vc.FreezeSourceFrameIndex < frames.Count
+                                ? frames[vc.FreezeSourceFrameIndex].TimestampUs
+                                : 0L;
+                            samplePlan.Add((null, playableVideoPath!, freezePts, vc.FreezeSourceFrameIndex, Math.Max(20_000L, vc.DurationUs)));
+                        }
+                        continue;
+                    }
+
+                    string? videoSrc = vc.Kind == TimelineClipKind.ExternalVideo ? vc.AssetPath : playableVideoPath;
+                    if (string.IsNullOrWhiteSpace(videoSrc) || !File.Exists(videoSrc))
+                        continue;
+
+                    for (long t = vc.SourceStartUs; t < vc.SourceEndUs; t += uniformStepUs)
+                    {
+                        long remUs = vc.SourceEndUs - t;
+                        long durUs = Math.Min(uniformStepUs, Math.Max(20_000L, remUs));
+                        int matchedIdx = -1;
+                        if (vc.Kind == TimelineClipKind.VideoSource && frames.Count > 0)
+                        {
+                            matchedIdx = FindNearestFrameIndex(frames, t);
+                            if (matchedIdx >= 0 && draft.DeletedFrameIndices.Contains(matchedIdx))
+                                continue;
+                            if (matchedIdx >= 0 &&
+                                draft.ExternallyEditedFrames.TryGetValue(matchedIdx, out string? editedFrame) &&
+                                !string.IsNullOrWhiteSpace(editedFrame) && File.Exists(editedFrame))
+                            {
+                                samplePlan.Add((Path.GetFullPath(editedFrame), null, 0L, -1, durUs));
+                                continue;
+                            }
+                        }
+                        samplePlan.Add((null, videoSrc, t, matchedIdx, durUs));
+                    }
+                }
+
+                if (samplePlan.Count == 0)
+                    throw new InvalidDataException("No frames available to export as GIF.");
+
+                int totalSteps = samplePlan.Count + 1;
+                for (int i = 0; i < samplePlan.Count; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var step = samplePlan[i];
+                    if (step.StaticImagePath != null)
+                    {
+                        gifInputs.Add(new NativeMediaService.GifFrameInput(step.StaticImagePath, step.DurationUs));
+                    }
+                    else
+                    {
+                        string stagedFrame = workspace.AllocateFilePath($"gif-frame-{i:D4}", ".jpg");
+                        var extAttempt = await NativeMediaService.TryExtractVideoFrameAsync(
+                            step.VideoPath!,
+                            stagedFrame,
+                            ImageContainer.Jpeg,
+                            targetPtsUs: step.PtsUs,
+                            targetFrameIndex: step.FrameIdx,
+                            metadataSourceImagePath: null,
+                            maxDimension: extractMaxDim,
+                            quality: 92,
+                            token: token).ConfigureAwait(false);
+                        if (!extAttempt.Succeeded)
+                            throw extAttempt.Failure ?? new InvalidOperationException(extAttempt.Diagnostic ?? "GIF frame extraction failed.");
+
+                        gifInputs.Add(new NativeMediaService.GifFrameInput(stagedFrame, step.DurationUs));
+                    }
+                    progress.NotifyProgress(i + 1, totalSteps);
+                }
+            }
+
+            if (gifInputs.Count == 0)
+                throw new InvalidDataException("No valid frames found for GIF export.");
+
+            string stagedGif = workspace.AllocateFilePath("export-animation", ".gif");
+            var gifOpts = new NativeMediaService.EncodeGifOptions(
+                MaxDimension: options.MaxDimension,
+                FitMode: (uint)draft.CanvasFitMode,
+                RotationDegrees: draft.RotationDegrees,
+                FlipHorizontal: draft.FlipHorizontal,
+                LoopCount: options.LoopForever ? 0u : 1u,
+                Dither: options.Dither,
+                MaxColors: 256);
+
+            var gifAttempt = await NativeMediaService.TryEncodeGifAsync(
+                stagedGif, gifOpts, gifInputs, token).ConfigureAwait(false);
+            if (!gifAttempt.Succeeded)
+                throw gifAttempt.Failure ?? new InvalidOperationException(gifAttempt.Diagnostic ?? "Native GIF encoding failed.");
+
+            await PublishCopySafeAsync(stagedGif, targetPath, MediaArtifactKind.PrimaryImage, overwrite: true, token).ConfigureAwait(false);
+
+            LocalInsights.RecordItem(new("ExportGif", null, null, 0, 0, 0, Images: 1));
+            LogService.FileOp($"ExportGif -> '{targetPath}' ({gifInputs.Count} frames)", LogLevel.Info);
+            progress.NotifyComplete(ResourceService.GetString("EditPage_ExportGifComplete"), outputDir);
+        }
+        catch (OperationCanceledException)
+        {
+            progress.NotifyFailure(ResourceService.GetString("EditPage_ExportGifFailed"), "Operation cancelled", outputDir);
+        }
+        catch (Exception ex)
+        {
+            RecordExportFailure("ExportGif", ex);
+            LogService.FileOp($"ExportGif failed: {ex.Message}", LogLevel.Error, ex);
+            progress.NotifyFailure(ResourceService.GetString("EditPage_ExportGifFailed"), ex.Message, outputDir);
+        }
+        finally
+        {
+            progress.NotifyFinalize();
+        }
+    }
+
+    private static int FindNearestFrameIndex(IReadOnlyList<TimelineFrame> frames, long ptsUs)
+    {
+        int best = -1;
+        long bestDiff = long.MaxValue;
+        for (int i = 0; i < frames.Count; i++)
+        {
+            long diff = Math.Abs(frames[i].TimestampUs - ptsUs);
+            if (diff < bestDiff)
+            {
+                bestDiff = diff;
+                best = frames[i].FrameIndex;
+            }
+        }
+        return best;
+    }
+
+    private static async Task<GifExportOptions?> ShowExportGifDialogAsync(bool isImageSequence)
+    {
+        bool isZh = LocalizationService.Instance.IsChineseUi;
+
+        var resCombo = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            SelectedIndex = 1,
+            Items =
+            {
+                new ComboBoxItem { Content = isZh ? "原始分辨率（最大 1920px）" : "Original (up to 1920px)", Tag = 0u },
+                new ComboBoxItem { Content = isZh ? "720p（推荐 · 体积与清晰度平衡）" : "720p (Recommended)", Tag = 720u },
+                new ComboBoxItem { Content = isZh ? "480p（轻量 · 适合聊天表情/社交分享）" : "480p (Compact · Great for chat/web)", Tag = 480u }
+            }
+        };
+
+        var timingCombo = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        if (isImageSequence)
+        {
+            timingCombo.Items.Add(new ComboBoxItem
+            {
+                Content = isZh ? "保留每帧独立时长（推荐）" : "Preserve per-frame durations (Recommended)",
+                Tag = 0
+            });
+        }
+        timingCombo.Items.Add(new ComboBoxItem { Content = isZh ? "10 fps（轻量省体积）" : "10 fps (Compact)", Tag = 10 });
+        timingCombo.Items.Add(new ComboBoxItem { Content = isZh ? "12 fps（推荐 · 流畅自然）" : "12 fps (Recommended)", Tag = 12 });
+        timingCombo.Items.Add(new ComboBoxItem { Content = isZh ? "15 fps（高流畅度）" : "15 fps (Smooth)", Tag = 15 });
+        timingCombo.Items.Add(new ComboBoxItem { Content = isZh ? "20 fps（丝滑 · 体积较大）" : "20 fps (High smoothness)", Tag = 20 });
+        timingCombo.SelectedIndex = isImageSequence ? 0 : 1;
+
+        var loopCombo = new ComboBox
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            SelectedIndex = 0,
+            Items =
+            {
+                new ComboBoxItem { Content = isZh ? "无限循环（推荐）" : "Infinite loop (Recommended)", Tag = true },
+                new ComboBoxItem { Content = isZh ? "仅播放一次" : "Play once", Tag = false }
+            }
+        };
+
+        var ditherCheck = new CheckBox
+        {
+            Content = isZh ? "启用 Floyd-Steinberg 色彩抖动（减少渐变色带）" : "Enable Floyd-Steinberg dithering (smoother gradients)",
+            IsChecked = true
+        };
+
+        var panel = new StackPanel
+        {
+            Spacing = 10,
+            Width = 380,
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = isZh
+                        ? "使用内置原生 GIF89a 编码器直接生成动态 GIF，自动按帧生成 256 色调色板。"
+                        : "Generates a standard GIF89a animation natively with per-frame 256-color palettes.",
+                    FontSize = 13,
+                    TextWrapping = TextWrapping.Wrap
+                },
+                new TextBlock { Text = isZh ? "输出尺寸" : "Resolution", FontSize = 12 },
+                resCombo,
+                new TextBlock { Text = isZh ? (isImageSequence ? "帧时长与帧率" : "采样帧率") : "Timing / Frame Rate", FontSize = 12 },
+                timingCombo,
+                new TextBlock { Text = isZh ? "循环方式" : "Looping", FontSize = 12 },
+                loopCombo,
+                ditherCheck
+            }
+        };
+
+        var dialog = new FAContentDialog
+        {
+            Title = ResourceService.GetString("EditPage_ExportGif.Text"),
+            Content = panel,
+            PrimaryButtonText = ResourceService.GetString("EditPage_ExportDialog_ExportBtn"),
+            CloseButtonText = ResourceService.GetString("Msg_Cancel"),
+            DefaultButton = FAContentDialogButton.Primary
+        };
+
+        FAContentDialogResult result = await DialogService.Instance.ShowCustomAsync(dialog);
+        if (result != FAContentDialogResult.Primary)
+            return null;
+
+        uint maxDim = (resCombo.SelectedItem as ComboBoxItem)?.Tag is uint d ? d : 720u;
+        int timingTag = (timingCombo.SelectedItem as ComboBoxItem)?.Tag is int t ? t : 12;
+        bool preserveDurations = timingTag == 0;
+        int fps = timingTag > 0 ? timingTag : 12;
+        bool loopForever = (loopCombo.SelectedItem as ComboBoxItem)?.Tag is bool lf ? lf : true;
+        bool dither = ditherCheck.IsChecked ?? true;
+        return new GifExportOptions(maxDim, preserveDurations, fps, loopForever, dither);
     }
 
     public void CancelCurrentExport()
@@ -579,6 +971,26 @@ public sealed class EditExportService : IDisposable
 
     private static async Task ExportStaticImageAsync(string sourcePath, string targetPath, CancellationToken token)
     {
+        string srcExt = Path.GetExtension(sourcePath).ToLowerInvariant();
+        if (srcExt is not (".jpg" or ".jpeg" or ".heic" or ".heif"))
+        {
+            using var ws = MediaWorkspace.TryCreate(token).Workspace
+                ?? throw new IOException("Cannot create temporary export workspace.");
+            string targetExt = Path.GetExtension(targetPath);
+            if (string.IsNullOrWhiteSpace(targetExt)) targetExt = ".jpg";
+            string staged = ws.AllocateFilePath("wic-image-conv", targetExt);
+            var attempt = await NativeMediaService.TryEditImageAsync(sourcePath, staged, new NativeMediaService.EditImageOptions
+            {
+                RotationDegrees = 0,
+                FlipHorizontal = false,
+                Quality = 92
+            }, token).ConfigureAwait(false);
+            if (!attempt.Succeeded)
+                throw attempt.Failure ?? new InvalidOperationException(attempt.Diagnostic ?? "Native image conversion failed.");
+            await PublishCopySafeAsync(staged, targetPath, MediaArtifactKind.PrimaryImage, overwrite: true, token).ConfigureAwait(false);
+            return;
+        }
+
         Exception? failure = await ImageFormatService.TryConvertImageAsync(sourcePath, targetPath, quality: 88, token: token)
             .ConfigureAwait(false);
         if (failure != null)
@@ -642,10 +1054,16 @@ public sealed class EditExportService : IDisposable
         string formatExt)
     {
         if (scope == BatchExportFrameScope.ActiveEditedFrames &&
-            draft.HasModifiedTimelineClips(doc) &&
-            draft.VideoClips.Count > 0)
+            (draft.HasModifiedTimelineClips(doc) || doc.MediaKind == EditMediaKind.ImageSequence))
         {
-            var proj = TimelineProjection.Build(draft.VideoClips, draft.AudioClips);
+            IReadOnlyList<TimelineVideoClip> activeClips = draft.VideoClips.Count > 0
+                ? draft.VideoClips
+                : doc.SequenceImagePaths
+                    .Select(p => TimelineVideoClip.CreateExternalImage(p, doc.SequenceImagePaths.Count > 10 ? 100_000L : 500_000L))
+                    .ToArray();
+            if (activeClips.Count == 0)
+                return new List<BatchFrameExportItem>();
+            var proj = TimelineProjection.Build(activeClips, draft.AudioClips);
             var items = new List<BatchFrameExportItem>();
             int seq = 0;
             foreach (var pc in proj.VideoClips)

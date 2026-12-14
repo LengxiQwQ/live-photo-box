@@ -12,6 +12,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 using LivePhotoBox.Media.Models;
 
 namespace LivePhotoBox.Models;
@@ -28,7 +29,9 @@ public enum EditMediaKind
     /// <summary>独立视频</summary>
     Video = 2,
     /// <summary>实况照片（单文件或双文件）</summary>
-    LivePhoto = 3
+    LivePhoto = 3,
+    /// <summary>纯多图帧序列（用于制作实况照片或 GIF）</summary>
+    ImageSequence = 4
 }
 
 /// <summary>
@@ -121,6 +124,9 @@ public sealed record EditDocument
 
     /// <summary>动态视频路径（双文件实况照片的独立配对视频路径；单文件实况或非实况为 null）</summary>
     public string? MotionPath { get; init; }
+
+    /// <summary>纯多图帧序列的有序源图片路径列表（仅 ImageSequence 文档非空）</summary>
+    public IReadOnlyList<string> SequenceImagePaths { get; init; } = Array.Empty<string>();
 
     /// <summary>双文件实况照片配对视频路径（MotionPath 的语义别名）</summary>
     public string? PairedVideoPath => MotionPath;
@@ -240,6 +246,49 @@ public sealed record EditDocument
     // ══════════════════════════════════════════════════════════════
     //  In-Memory Factory / C# Adapter Helpers (Pure facts mapping)
     // ══════════════════════════════════════════════════════════════
+
+    /// <summary>
+    /// 从多张静态图片序列事实创建文档（多图制作实况 / GIF）。
+    /// </summary>
+    public static EditDocument FromImageSequence(
+        IReadOnlyList<string> imagePaths,
+        uint width = 0,
+        uint height = 0,
+        ImageContainer container = ImageContainer.Unknown,
+        EditMetadataFacts? metadata = null,
+        double defaultFrameDurationSeconds = 0.0)
+    {
+        if (imagePaths == null || imagePaths.Count == 0)
+            throw new ArgumentException("Image sequence requires at least one image path.", nameof(imagePaths));
+
+        double frameDur = defaultFrameDurationSeconds > 0
+            ? defaultFrameDurationSeconds
+            : (imagePaths.Count <= 10 ? 0.5 : 0.1);
+        double totalSeconds = frameDur * imagePaths.Count;
+        double fps = frameDur > 0 ? Math.Clamp(1.0 / frameDur, 1.0, 60.0) : 10.0;
+
+        return new EditDocument
+        {
+            PrimaryPath = imagePaths[0],
+            MotionPath = null,
+            SequenceImagePaths = imagePaths,
+            MediaKind = EditMediaKind.ImageSequence,
+            LivePhotoType = LivePhotoType.None,
+            Protocol = LivePhotoProtocolType.Unknown,
+            SourceProtocol = SourceProtocol.NonLive,
+            PairState = EditPairState.NotApplicable,
+            Width = width,
+            Height = height,
+            VideoWidth = width,
+            VideoHeight = height,
+            DurationSeconds = totalSeconds,
+            FrameRate = fps,
+            ImageContainer = container,
+            TotalFrames = imagePaths.Count,
+            HasAudio = false,
+            Metadata = metadata ?? new()
+        };
+    }
 
     /// <summary>
     /// 从静态照片事实创建文档。

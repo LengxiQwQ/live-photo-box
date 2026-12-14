@@ -13,9 +13,7 @@ public enum EditDraftChangeKind
 {
     CoverFrame = 0,
     ReplacedCover = 1,
-    ExternalCoverEdit = 2,
     ReplacedVideo = 3,
-    ExternalVideoEdit = 4,
     Rotation = 5,
     FlipHorizontal = 6,
     TrimRange = 7,
@@ -32,7 +30,19 @@ public enum EditDraftChangeKind
     AutoFixDiagnostics = 18,
     MutedAudioRanges = 19,
     TimelineClips = 20,
-    PhotoMetadata = 21
+    PhotoMetadata = 21,
+    CanvasFitMode = 22
+}
+
+/// <summary>
+/// 多图序列 / 外部图片尺寸与基准画布不一致时的适配方式。
+/// </summary>
+public enum SequenceCanvasFitMode
+{
+    /// <summary>保持原比例等比缩放（多余区域填充黑边，不裁切内容）</summary>
+    ContainLetterbox = 0,
+    /// <summary>保持原比例居中裁切填满画布</summary>
+    CoverCrop = 1
 }
 
 /// <summary>
@@ -106,10 +116,8 @@ public sealed record EditDraftState
     public int? SelectedCoverFrameIndex { get; init; }
     public long? SelectedCoverTimestampUs { get; init; }
     public string? ReplacedCoverPath { get; init; }
-    public bool IsCoverExternallyEdited { get; init; }
 
     public string? ReplacedVideoPath { get; init; }
-    public bool IsVideoExternallyEdited { get; init; }
 
     public int RotationDegrees { get; init; }
     public bool FlipHorizontal { get; init; }
@@ -136,6 +144,9 @@ public sealed record EditDraftState
 
     /// <summary>封面帧所属视频片段 ID（用于片段换序/切分时优先跟随原片段）</summary>
     public Guid? SelectedCoverClipId { get; init; }
+
+    /// <summary>图片序列/外部图片的画布比例适配模式（等比黑边 / 居中铺满裁切）</summary>
+    public SequenceCanvasFitMode CanvasFitMode { get; init; } = SequenceCanvasFitMode.ContainLetterbox;
 
     public TargetProtocol? TargetProtocol { get; init; }
     public OutputMediaFormat? TargetMediaFormat { get; init; }
@@ -165,8 +176,21 @@ public sealed record EditDraftState
         {
             SelectedCoverFrameIndex = frameIndex,
             SelectedCoverTimestampUs = timestampUs,
-            ReplacedCoverPath = null,
-            IsCoverExternallyEdited = false
+            ReplacedCoverPath = null
+        };
+    }
+
+    public EditDraftState WithCoverClip(Guid clipId, long timestampUs)
+    {
+        if (timestampUs < 0)
+            throw new ArgumentOutOfRangeException(nameof(timestampUs), "Timestamp must be >= 0.");
+
+        return this with
+        {
+            SelectedCoverFrameIndex = null,
+            SelectedCoverTimestampUs = timestampUs,
+            SelectedCoverClipId = clipId,
+            ReplacedCoverPath = null
         };
     }
 
@@ -176,12 +200,12 @@ public sealed record EditDraftState
         {
             SelectedCoverFrameIndex = null,
             SelectedCoverTimestampUs = null,
-            ReplacedCoverPath = null,
-            IsCoverExternallyEdited = false
+            SelectedCoverClipId = null,
+            ReplacedCoverPath = null
         };
     }
 
-    public EditDraftState WithReplacedCover(string coverPath, bool externallyEdited = false)
+    public EditDraftState WithReplacedCover(string coverPath)
     {
         if (string.IsNullOrWhiteSpace(coverPath))
             throw new ArgumentException("Cover path cannot be empty.", nameof(coverPath));
@@ -190,20 +214,19 @@ public sealed record EditDraftState
         {
             SelectedCoverFrameIndex = null,
             SelectedCoverTimestampUs = null,
-            ReplacedCoverPath = coverPath,
-            IsCoverExternallyEdited = externallyEdited
+            SelectedCoverClipId = null,
+            ReplacedCoverPath = coverPath
         };
     }
 
-    public EditDraftState WithReplacedVideo(string videoPath, bool externallyEdited = false)
+    public EditDraftState WithReplacedVideo(string videoPath)
     {
         if (string.IsNullOrWhiteSpace(videoPath))
             throw new ArgumentException("Video path cannot be empty.", nameof(videoPath));
 
         return this with
         {
-            ReplacedVideoPath = videoPath,
-            IsVideoExternallyEdited = externallyEdited
+            ReplacedVideoPath = videoPath
         };
     }
 
@@ -211,8 +234,7 @@ public sealed record EditDraftState
     {
         return this with
         {
-            ReplacedVideoPath = null,
-            IsVideoExternallyEdited = false
+            ReplacedVideoPath = null
         };
     }
 
@@ -402,6 +424,13 @@ public sealed record EditDraftState
         return this with { IsAudioLinked = isAudioLinked };
     }
 
+    public EditDraftState WithCanvasFitMode(SequenceCanvasFitMode mode)
+    {
+        if (CanvasFitMode == mode)
+            return this;
+        return this with { CanvasFitMode = mode };
+    }
+
     public EditDraftState WithCoverFrame(int frameIndex, long timestampUs, Guid? clipId)
     {
         return WithCoverFrame(frameIndex, timestampUs) with { SelectedCoverClipId = clipId };
@@ -444,13 +473,13 @@ public sealed record EditDraftState
         bool hasCoverChange = hasReplacedCover || hasSelectedFrameCover;
 
         if (hasReplacedCover)
-            changes.Add(IsCoverExternallyEdited ? EditDraftChangeKind.ExternalCoverEdit : EditDraftChangeKind.ReplacedCover);
+            changes.Add(EditDraftChangeKind.ReplacedCover);
         else if (hasSelectedFrameCover)
             changes.Add(EditDraftChangeKind.CoverFrame);
 
         bool hasVideoAssetChange = !string.IsNullOrWhiteSpace(ReplacedVideoPath);
         if (hasVideoAssetChange)
-            changes.Add(IsVideoExternallyEdited ? EditDraftChangeKind.ExternalVideoEdit : EditDraftChangeKind.ReplacedVideo);
+            changes.Add(EditDraftChangeKind.ReplacedVideo);
 
         bool hasRotation = RotationDegrees != 0;
         bool hasFlip = FlipHorizontal;
@@ -502,7 +531,11 @@ public sealed record EditDraftState
 
         if (AutoFixDiagnostics) changes.Add(EditDraftChangeKind.AutoFixDiagnostics);
 
-        bool requiresVideoReencode = hasTransformChange || hasTrimChange || hasAudioChange || hasFrameEdits;
+        bool hasCanvasFitChange = CanvasFitMode != SequenceCanvasFitMode.ContainLetterbox;
+        if (hasCanvasFitChange) changes.Add(EditDraftChangeKind.CanvasFitMode);
+
+        bool requiresVideoReencode = hasTransformChange || hasTrimChange || hasAudioChange || hasFrameEdits ||
+                                     hasCanvasFitChange || document?.MediaKind == EditMediaKind.ImageSequence;
         bool willDegradeHdrCoverToSdr = document?.HasGainMap == true && hasSelectedFrameCover;
 
         return new EditDraftEvaluation
@@ -524,6 +557,9 @@ public sealed record EditDraftState
 
     private bool IsCoverFrameDifferentFromDocument(EditDocument? document)
     {
+        if (SelectedCoverClipId.HasValue)
+            return true;
+
         if (!SelectedCoverFrameIndex.HasValue && !SelectedCoverTimestampUs.HasValue)
             return false;
 
@@ -548,9 +584,7 @@ public sealed record EditDraftState
         return SelectedCoverFrameIndex == other.SelectedCoverFrameIndex &&
                SelectedCoverTimestampUs == other.SelectedCoverTimestampUs &&
                StringComparer.OrdinalIgnoreCase.Equals(ReplacedCoverPath, other.ReplacedCoverPath) &&
-               IsCoverExternallyEdited == other.IsCoverExternallyEdited &&
                StringComparer.OrdinalIgnoreCase.Equals(ReplacedVideoPath, other.ReplacedVideoPath) &&
-               IsVideoExternallyEdited == other.IsVideoExternallyEdited &&
                RotationDegrees == other.RotationDegrees &&
                FlipHorizontal == other.FlipHorizontal &&
                TrimStartUs == other.TrimStartUs &&
@@ -565,6 +599,7 @@ public sealed record EditDraftState
                AudioClips.SequenceEqual(other.AudioClips) &&
                IsAudioLinked == other.IsAudioLinked &&
                SelectedCoverClipId == other.SelectedCoverClipId &&
+               CanvasFitMode == other.CanvasFitMode &&
                TargetProtocol == other.TargetProtocol &&
                TargetMediaFormat == other.TargetMediaFormat &&
                CaptureDateTimeOverride == other.CaptureDateTimeOverride &&
@@ -580,9 +615,7 @@ public sealed record EditDraftState
         hc.Add(SelectedCoverFrameIndex);
         hc.Add(SelectedCoverTimestampUs);
         hc.Add(ReplacedCoverPath, StringComparer.OrdinalIgnoreCase);
-        hc.Add(IsCoverExternallyEdited);
         hc.Add(ReplacedVideoPath, StringComparer.OrdinalIgnoreCase);
-        hc.Add(IsVideoExternallyEdited);
         hc.Add(RotationDegrees);
         hc.Add(FlipHorizontal);
         hc.Add(TrimStartUs);
@@ -612,6 +645,7 @@ public sealed record EditDraftState
             hc.Add(ac);
         hc.Add(IsAudioLinked);
         hc.Add(SelectedCoverClipId);
+        hc.Add(CanvasFitMode);
         hc.Add(TargetProtocol);
         hc.Add(TargetMediaFormat);
         hc.Add(CaptureDateTimeOverride);

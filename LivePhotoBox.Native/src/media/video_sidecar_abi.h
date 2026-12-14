@@ -335,6 +335,13 @@ typedef int32_t(LPB_VIDEO_SIDECAR_CALL* lpb_video_sidecar_edit_frames_fn_v1)(
     const lpb_video_sidecar_io_v1* io,
     lpb_video_sidecar_edit_result_v1* result);
 
+typedef int32_t(LPB_VIDEO_SIDECAR_CALL* lpb_video_sidecar_encode_images_fn_v1)(
+    const lpb_video_sidecar_edit_request_v1* request,
+    const lpb_video_sidecar_frame_op_v1* frames,
+    uint32_t frame_count,
+    const lpb_video_sidecar_io_v1* io,
+    lpb_video_sidecar_edit_result_v1* result);
+
 #ifdef __cplusplus
 static_assert(offsetof(lpb_video_sidecar_abi_info_v1, library_version) == 48U);
 static_assert(sizeof(lpb_video_sidecar_hardware_info_v1) == 32U);

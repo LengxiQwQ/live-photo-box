@@ -917,7 +917,7 @@ public partial class MainWindow : FAAppWindow
     private static bool IsSupportedMediaFile(string path)
     {
         string ext = Path.GetExtension(path).ToLowerInvariant();
-        return ext is ".jpg" or ".jpeg" or ".heic" or ".heif" or ".mov" or ".mp4";
+        return ext is ".jpg" or ".jpeg" or ".heic" or ".heif" or ".png" or ".webp" or ".bmp" or ".mov" or ".mp4";
     }
 
     private async Task RouteDroppedFolderAsync(string folderPath)

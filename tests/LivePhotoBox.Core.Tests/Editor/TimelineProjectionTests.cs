@@ -601,4 +601,32 @@ public sealed class TimelineProjectionTests
         Assert.Equal(s2.VideoClips[1].ClipId, deleted.VideoClips[0].ClipId);
         Assert.Equal(s2.VideoClips[1].ClipId, deleted.AudioClips[0].LinkedVideoClipId);
     }
+
+    [Fact]
+    public void ComputeEffectiveFrameSlices_StaticImageClips_EmitOneCardPerImageRegardlessOfDuration()
+    {
+        var img1 = TimelineVideoClip.CreateExternalImage(@"C:\seq\01.png", durationUs: 500_000L);
+        var img2 = TimelineVideoClip.CreateExternalImage(@"C:\seq\02.png", durationUs: 1_200_000L);
+        var img3 = TimelineVideoClip.CreateExternalImage(@"C:\seq\03.png", durationUs: 100_000L);
+        var videos = ImmutableList.Create(img1, img2, img3);
+        var proj = TimelineProjection.Build(videos, ImmutableList<TimelineAudioClip>.Empty);
+
+        var slices = proj.ComputeEffectiveFrameSlices(Array.Empty<long>(), 0L, fallbackFps: 30.0);
+        Assert.Equal(3, slices.Count);
+        Assert.Equal((0L, 500_000L), (slices[0].TimelineStartUs, slices[0].TimelineEndUs));
+        Assert.Equal((500_000L, 1_700_000L), (slices[1].TimelineStartUs, slices[1].TimelineEndUs));
+        Assert.Equal((1_700_000L, 1_800_000L), (slices[2].TimelineStartUs, slices[2].TimelineEndUs));
+
+        var resized = TimelineProjection.SetStaticClipsDuration(
+            videos,
+            ImmutableList<TimelineAudioClip>.Empty,
+            new HashSet<Guid> { img1.ClipId, img3.ClipId },
+            250_000L);
+        Assert.True(resized.Changed);
+        var projAfter = TimelineProjection.Build(resized.VideoClips, resized.AudioClips);
+        Assert.Equal(1_700_000L, projAfter.EffectiveVideoDurationUs);
+        Assert.Equal(250_000L, resized.VideoClips[0].DurationUs);
+        Assert.Equal(1_200_000L, resized.VideoClips[1].DurationUs);
+        Assert.Equal(250_000L, resized.VideoClips[2].DurationUs);
+    }
 }

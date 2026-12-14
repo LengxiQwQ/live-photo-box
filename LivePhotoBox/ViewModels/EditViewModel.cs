@@ -50,7 +50,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 {
     private static readonly HashSet<string> SupportedImageExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".heic", ".heif", ".jpg", ".jpeg"
+        ".heic", ".heif", ".jpg", ".jpeg", ".png", ".webp", ".bmp"
     };
 
     private static readonly HashSet<string> SupportedVideoExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -292,7 +292,11 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 
         SyncDraftForDocument(value);
 
-        if (value != null && ((value.IsLivePhoto && value.PairState != EditPairState.MissingVideo) || value.MediaKind == EditMediaKind.Video))
+        if (value != null && value.MediaKind == EditMediaKind.ImageSequence)
+        {
+            LoadTimelineForImageSequence(value);
+        }
+        else if (value != null && ((value.IsLivePhoto && value.PairState != EditPairState.MissingVideo) || value.MediaKind == EditMediaKind.Video))
         {
             _timelineCts = new CancellationTokenSource();
             _ = LoadTimelineForDocumentAsync(value, overrideVideoPath: null, _timelineCts.Token);
@@ -334,7 +338,9 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         OnPropertyChanged(nameof(ShowEmptyState));
         OnPropertyChanged(nameof(IsOriginalCoverAvailable));
         OnPropertyChanged(nameof(IsSelectedFileVideo));
+        OnPropertyChanged(nameof(IsImageSequenceDocument));
         OnPropertyChanged(nameof(IsSelectedLivePhoto));
+        OnPropertyChanged(nameof(ShowCanvasFitModeOption));
         OnPropertyChanged(nameof(IsSelectedPairIncomplete));
         OnPropertyChanged(nameof(HasExplicitCoverImage));
         OnPropertyChanged(nameof(IsUsingVideoFrameAsCover));
@@ -382,6 +388,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     // ══════════════════════════════════════════════════════════════
 
     public bool IsSelectedFileVideo => CurrentDocument?.MediaKind == EditMediaKind.Video;
+    public bool IsImageSequenceDocument => CurrentDocument?.MediaKind == EditMediaKind.ImageSequence;
     public bool IsSelectedLivePhoto => CurrentDocument?.IsLivePhoto == true;
     public bool IsSelectedPairIncomplete => CurrentDocument?.PairState == EditPairState.MissingVideo;
 
@@ -398,8 +405,10 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     public bool HasEffectiveMotionVideo =>
         HasDocument &&
         (IsSelectedFileVideo ||
+         IsImageSequenceDocument ||
          (IsSelectedLivePhoto && !IsSelectedPairIncomplete) ||
-         (!string.IsNullOrWhiteSpace(CurrentDraft.ReplacedVideoPath) && File.Exists(CurrentDraft.ReplacedVideoPath)));
+         (!string.IsNullOrWhiteSpace(CurrentDraft.ReplacedVideoPath) && File.Exists(CurrentDraft.ReplacedVideoPath)) ||
+         (CurrentDraft.VideoClips.Count > 0 && CurrentDraft.VideoClips.All(c => c.Kind == TimelineClipKind.ExternalImage)));
 
     public bool HasEffectiveLivePhoto => HasEffectiveCoverPhoto && HasEffectiveMotionVideo;
     public bool IsComposingLivePhoto => HasEffectiveLivePhoto && !IsSelectedLivePhoto;
@@ -451,6 +460,9 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         {
             if (CurrentDocument == null || SessionState != EditSessionState.Ready)
                 return string.Empty;
+
+            if (IsImageSequenceDocument)
+                return GetLocalizedOrFallback("EditPage_ImageSequenceBadge", "多图序列");
 
             if (IsComposingLivePhoto)
                 return GetLocalizedOrFallback("EditPage_ComposingLiveBadge", "实况合成中");
@@ -708,11 +720,13 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 
     public string ProtocolLine =>
         CurrentDocument != null && SessionState == EditSessionState.Ready
-            ? (IsComposingLivePhoto
-                ? GetLocalizedOrFallback("EditPage_ProtocolComposedLine", "待合成实况照片（可自由选择输出协议）")
-                : (IsSelectedFileVideo
-                    ? GetLocalizedOrFallback("EditPage_ProtocolStandaloneVideo", "独立视频（补充封面或选帧可制作实况）")
-                    : GetRebuiltProtocolName(CurrentDocument.SourceProtocol)))
+            ? (IsImageSequenceDocument
+                ? GetLocalizedOrFallback("EditPage_ProtocolImageSequenceLine", "多图序列（可保存为任意实况协议或导出 GIF）")
+                : (IsComposingLivePhoto
+                    ? GetLocalizedOrFallback("EditPage_ProtocolComposedLine", "待合成实况照片（可自由选择输出协议）")
+                    : (IsSelectedFileVideo
+                        ? GetLocalizedOrFallback("EditPage_ProtocolStandaloneVideo", "独立视频（补充封面或选帧可制作实况）")
+                        : GetRebuiltProtocolName(CurrentDocument.SourceProtocol))))
             : string.Empty;
 
     private double EffectiveVideoDurationSeconds =>
@@ -1358,6 +1372,14 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     [RelayCommand]
     public void GoToKeyPhoto()
     {
+        if (GetEffectiveCoverMapping() is { } covMap)
+        {
+            SeekEffectiveTimelineUs(covMap.TimelineUs, emitPreview: true, snapToFrameBoundary: true);
+            if (IsFrameGridMode)
+                EnsurePlayheadSliceSelected();
+            RequestScrollToPlayhead?.Invoke();
+            return;
+        }
         var cover = TimelineFrames.FirstOrDefault(f => f.IsStillPhoto);
         if (cover != null) SelectTimelineFrameProgrammatically(cover);
     }
@@ -1668,7 +1690,24 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             [
                 new FilePickerFileType("Live Photo / Image / Video")
                 {
-                    Patterns = ["*.jpg", "*.jpeg", "*.heic", "*.heif", "*.mov", "*.mp4"]
+                    Patterns = ["*.jpg", "*.jpeg", "*.heic", "*.heif", "*.png", "*.webp", "*.bmp", "*.mov", "*.mp4"]
+                }
+            ]);
+
+        if (picked.Count > 0)
+            await OpenFilesAsync(picked);
+    }
+
+    [RelayCommand]
+    public async Task CreateFromImagesAsync()
+    {
+        bool isZh = LocalizationService.Instance.IsChineseUi;
+        IReadOnlyList<string> picked = await FilePickerService.Instance.PickFilesAsync(
+            isZh ? "选择多张图片制作实况 / GIF" : "Select Multiple Images for Live Photo / GIF",
+            [
+                new FilePickerFileType("Images")
+                {
+                    Patterns = ["*.jpg", "*.jpeg", "*.heic", "*.heif", "*.png", "*.webp", "*.bmp"]
                 }
             ]);
 
@@ -1692,7 +1731,8 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             var first = candidates[0];
             var request = new EditOpenRequest(first.PrimaryPath, first.MotionPath)
             {
-                PreInspectedFacts = first.PreInspectedFacts
+                PreInspectedFacts = first.PreInspectedFacts,
+                SequenceImagePaths = first.SequenceImagePaths
             };
 
             SuggestedCompanionPath = null;
@@ -1701,7 +1741,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             {
                 if (!string.IsNullOrWhiteSpace(first.ComposedVideoPath) && File.Exists(first.ComposedVideoPath))
                 {
-                    RunOnUi(() => _historyStack.Commit(CurrentDraft.WithReplacedVideo(first.ComposedVideoPath, externallyEdited: false)));
+                    RunOnUi(() => _historyStack.Commit(CurrentDraft.WithReplacedVideo(first.ComposedVideoPath)));
                 }
                 else if (!string.IsNullOrWhiteSpace(first.SuggestedCompanionPath) && File.Exists(first.SuggestedCompanionPath))
                 {
@@ -1881,7 +1921,8 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 
         string? coverPath = !string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath) && File.Exists(CurrentDraft.ReplacedCoverPath)
             ? CurrentDraft.ReplacedCoverPath
-            : (doc.MediaKind != EditMediaKind.Video && File.Exists(doc.PrimaryPath) ? doc.PrimaryPath : null);
+            : ResolveSelectedCoverClipImagePath()
+              ?? (doc.MediaKind != EditMediaKind.Video && File.Exists(doc.PrimaryPath) ? doc.PrimaryPath : null);
 
         if (!string.Equals(_lastCoverThumbPath, coverPath, StringComparison.OrdinalIgnoreCase))
         {
@@ -2114,6 +2155,19 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     }
 
     [RelayCommand]
+    public async Task ExportCoverPhotoAsync()
+    {
+        if (IsExportInProgress || !HasEffectiveCoverPhoto) return;
+        string? videoPath = _activePlayableVideoPath ?? await GetPlayableMotionVideoAsync();
+        TimelineFrame? coverFrame = TimelineFrames.FirstOrDefault(f => f.IsStillPhoto);
+        if (coverFrame == null && CurrentDraft.SelectedCoverFrameIndex is int idx && idx >= 0 && idx < TimelineFrames.Count)
+            coverFrame = TimelineFrames[idx];
+        await _exportService.ExportCurrentFrameAsync(
+            CurrentDocument, CurrentDraft, coverFrame, videoPath, this,
+            positionMapping: null);
+    }
+
+    [RelayCommand]
     public async Task ExportCurrentFrameAsync()
     {
         if (IsExportInProgress) return;
@@ -2166,7 +2220,14 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 
     [RelayCommand]
     private Task ExportGifAsync() =>
-        IsExportInProgress ? Task.CompletedTask : _exportService.ExportGifAsync(this);
+        IsExportInProgress
+            ? Task.CompletedTask
+            : _exportService.ExportGifAsync(
+                CurrentDocument,
+                CurrentDraft,
+                TimelineFrames,
+                ActivePlayableVideoPath,
+                this);
 
     [RelayCommand]
     private void OpenExportOutputFolder()
@@ -2423,7 +2484,6 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         _exportService.Dispose();
         _frameCache.Dispose();
         CleanupPlayableTempVideo();
-        CleanupExternalEditSessions();
         ReleaseSlotThumbnails();
         CurrentDocument = null;
         SessionState = EditSessionState.Closed;

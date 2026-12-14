@@ -365,6 +365,27 @@ internal static partial class NativeMethods
         uint opCount,
         ref NativeEditVideoResultV1 outResult);
 
+    [LibraryImport(LibraryName, EntryPoint = "lpb_encode_image_sequence_v1", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static unsafe partial NativeResult EncodeImageSequenceV1(
+        nint context,
+        string outputVideoPath,
+        ref NativeEncodeImageSequenceRequestV1 request,
+        NativeImageSequenceItemV1* items,
+        uint itemCount,
+        ref NativeEditVideoResultV1 outResult);
+
+    [LibraryImport(LibraryName, EntryPoint = "lpb_encode_gif_v1", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static unsafe partial NativeResult EncodeGifV1(
+        nint context,
+        string outputGifPath,
+        ref NativeEncodeGifRequestV1 request,
+        NativeGifFrameV1* frames,
+        uint frameCount);
+
     [Obsolete("Preserved for P5 legacy transcode verification")]
     [LibraryImport(LibraryName, EntryPoint = "lpb_transcode_video_v2", StringMarshalling = StringMarshalling.Utf8)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
@@ -1001,4 +1022,59 @@ internal struct NativeEditVideoFrameOpV1
     public uint Reserved;
     public long DurationUs;
     public nint ImagePathUtf8;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeEncodeImageSequenceRequestV1
+{
+    public uint StructSize;
+    public uint ApiVersion;
+    public uint TargetContainer;
+    public uint TargetCodec;
+    public int Crf;
+    public uint OutputWidth;
+    public uint OutputHeight;
+    public uint FitMode;
+    public int RotationDegrees;
+    public uint FlipHorizontal;
+    public uint PreferHardware;
+    public uint Reserved;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeImageSequenceItemV1
+{
+    public uint StructSize;
+    public uint Reserved;
+    public long DurationUs;
+    public nint ImagePathUtf8;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeEncodeGifRequestV1
+{
+    public uint StructSize;
+    public uint ApiVersion;
+    public uint OutputWidth;
+    public uint OutputHeight;
+    public uint MaxDimension;
+    public uint FitMode;
+    public int RotationDegrees;
+    public uint FlipHorizontal;
+    public uint LoopCount;
+    public uint Dither;
+    public uint MaxColors;
+    public uint Reserved;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeGifFrameV1
+{
+    public uint StructSize;
+    public uint Width;
+    public uint Height;
+    public uint Stride;
+    public long DurationUs;
+    public nint ImagePathUtf8;
+    public nint Rgb24Pixels;
 }

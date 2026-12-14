@@ -102,17 +102,20 @@ public static class EditSavePipeline
         ArgumentNullException.ThrowIfNull(draft);
 
         bool isSourceVideo = document.MediaKind == EditMediaKind.Video;
+        bool isImageSequence = document.MediaKind == EditMediaKind.ImageSequence;
         ImageContainer img = !string.IsNullOrWhiteSpace(draft.ReplacedCoverPath)
             ? InferImageContainerFromPath(draft.ReplacedCoverPath)
-            : (isSourceVideo || document.ImageContainer == ImageContainer.Unknown
-                ? ImageContainer.Jpeg
+            : (isSourceVideo || isImageSequence || document.ImageContainer == ImageContainer.Unknown
+                ? (isImageSequence ? InferImageContainerFromPath(document.PrimaryPath) : ImageContainer.Jpeg)
                 : document.ImageContainer);
 
         VideoContainer vid = !string.IsNullOrWhiteSpace(draft.ReplacedVideoPath)
             ? InferVideoContainerFromPath(draft.ReplacedVideoPath)
-            : (document.VideoContainer != VideoContainer.Unknown
-                ? document.VideoContainer
-                : (isSourceVideo ? InferVideoContainerFromPath(document.PrimaryPath) : VideoContainer.Unknown));
+            : (isImageSequence
+                ? VideoContainer.Mp4
+                : (document.VideoContainer != VideoContainer.Unknown
+                    ? document.VideoContainer
+                    : (isSourceVideo ? InferVideoContainerFromPath(document.PrimaryPath) : VideoContainer.Unknown)));
 
         TargetProtocol? requestedProtocol = draft.TargetProtocol;
         if (!document.IsLivePhoto && requestedProtocol is null)
@@ -360,11 +363,25 @@ public static class EditSavePipeline
             throw new IOException($"Output file already exists: '{fullOutputImage}'.");
 
         bool isSourceVideo = request.Document.MediaKind == EditMediaKind.Video;
+        bool isImageSequence = request.Document.MediaKind == EditMediaKind.ImageSequence;
+        bool isPureExternalImageClips = request.Draft.VideoClips.Count > 0 &&
+                                        request.Draft.VideoClips.All(c =>
+                                            c.Kind == TimelineClipKind.ExternalImage &&
+                                            !string.IsNullOrWhiteSpace(c.DisplayImagePath));
+        bool encodeMotionFromImageSequence = isImageSequence || (isPureExternalImageClips && fullReplacedVideo is null);
+
         SourceMediaFacts? facts = null;
         SourceProtocol sourceProtocol = SourceProtocol.NonLive;
         bool sourceIsLive = false;
 
-        if (isSourceVideo)
+        if (isImageSequence)
+        {
+            if (request.Draft.VideoClips.Count == 0 && request.Document.SequenceImagePaths.Count == 0)
+            {
+                throw new InvalidDataException("Image sequence document contains no frames.");
+            }
+        }
+        else if (isSourceVideo)
         {
             bool hasSelectedFrameCover = request.Draft.SelectedCoverFrameIndex.HasValue ||
                                          request.Draft.SelectedCoverTimestampUs.HasValue;
@@ -385,7 +402,7 @@ public static class EditSavePipeline
                            facts.PrimaryImage is { IsPresent: true } &&
                            facts.MotionVideo is { IsPresent: true };
 
-            if (!sourceIsLive && fullReplacedVideo is null)
+            if (!sourceIsLive && fullReplacedVideo is null && !isPureExternalImageClips)
             {
                 throw new InvalidDataException(
                     $"Source '{fullSourceImage}' is not a complete live photo and no replacement motion video was provided.");
@@ -400,13 +417,17 @@ public static class EditSavePipeline
             ? InferImageContainerFromPath(fullReplacedCover)
             : (isSourceVideo
                 ? ImageContainer.Jpeg
-                : facts!.PrimaryImage.Container);
+                : (isImageSequence
+                    ? InferImageContainerFromPath(fullSourceImage)
+                    : facts!.PrimaryImage.Container));
 
         VideoContainer sourceVideoContainer = fullReplacedVideo is not null
             ? InferVideoContainerFromPath(fullReplacedVideo)
-            : (isSourceVideo
-                ? InferVideoContainerFromPath(fullSourceImage)
-                : (facts!.MotionVideo?.Container ?? VideoContainer.Unknown));
+            : (isImageSequence
+                ? VideoContainer.Mp4
+                : (isSourceVideo
+                    ? InferVideoContainerFromPath(fullSourceImage)
+                    : (facts!.MotionVideo?.Container ?? VideoContainer.Unknown)));
 
         (OutputProfile profile, StructuredMergeOptions structuredOptions) = ResolveOutputProfileWithOptions(
             sourceProtocol,
@@ -451,8 +472,100 @@ public static class EditSavePipeline
         string primaryImageInputPath;
         string cleanVideoPath;
         long? keyPhotoTimestampUs = null;
+        bool videoAlreadyEncodedBySequence = false;
 
-        if (sourceIsLive)
+        if (encodeMotionFromImageSequence)
+        {
+            var seqItems = new List<NativeMediaService.ImageSequenceFrameItem>();
+            IReadOnlyList<TimelineVideoClip> effectiveClips;
+            if (request.Draft.VideoClips.Count > 0)
+            {
+                effectiveClips = request.Draft.VideoClips;
+            }
+            else
+            {
+                long defaultDurUs = request.Document.SequenceImagePaths.Count > 10 ? 100_000L : 500_000L;
+                effectiveClips = request.Document.SequenceImagePaths
+                    .Select(p => TimelineVideoClip.CreateExternalImage(p, defaultDurUs))
+                    .ToArray();
+            }
+
+            foreach (var clip in effectiveClips)
+            {
+                string? imgPath = clip.DisplayImagePath;
+                if (string.IsNullOrWhiteSpace(imgPath) || !File.Exists(imgPath))
+                    throw new FileNotFoundException("Image sequence frame not found.", imgPath ?? string.Empty);
+                seqItems.Add(new NativeMediaService.ImageSequenceFrameItem(
+                    Path.GetFullPath(imgPath),
+                    Math.Max(20_000L, clip.DurationUs)));
+            }
+
+            if (seqItems.Count == 0)
+                throw new InvalidDataException("Image sequence contains no valid frames.");
+
+            VideoContainer targetVideoContainer = profile.MediaRequirement.VideoContainer == VideoContainer.Mov
+                ? VideoContainer.Mov
+                : VideoContainer.Mp4;
+            string seqVideoExt = targetVideoContainer == VideoContainer.Mov ? ".mov" : ".mp4";
+            string seqVideoPath = Path.Combine(workspace.RootDirectory, "sequence_motion" + seqVideoExt);
+            var seqOptions = new NativeMediaService.EncodeImageSequenceOptions(
+                TargetContainer: targetVideoContainer,
+                TargetCodec: profile.MediaRequirement.VideoCodec == VideoCodec.Copy
+                    ? VideoCodec.H264
+                    : profile.MediaRequirement.VideoCodec,
+                Crf: 20,
+                OutputWidth: 0,
+                OutputHeight: 0,
+                FitMode: (uint)request.Draft.CanvasFitMode,
+                RotationDegrees: request.Draft.RotationDegrees,
+                FlipHorizontal: request.Draft.FlipHorizontal,
+                PreferHardware: HardwareService.ShouldPreferHardwareAcceleration());
+
+            var seqAttempt = await NativeMediaService.TryEncodeImageSequenceAsync(
+                seqVideoPath, seqOptions, seqItems, token).ConfigureAwait(false);
+            if (!seqAttempt.Succeeded)
+            {
+                throw seqAttempt.Failure ?? new InvalidOperationException(
+                    seqAttempt.Diagnostic ?? "Native image sequence encoding failed.");
+            }
+
+            cleanVideoPath = seqVideoPath;
+            videoAlreadyEncodedBySequence = true;
+
+            if (fullReplacedCover is not null)
+            {
+                primaryImageInputPath = fullReplacedCover;
+                keyPhotoTimestampUs = 0L;
+            }
+            else if (sourceIsLive && request.Draft.SelectedCoverClipId is null && !evaluation.HasCoverChange)
+            {
+                // Original live photo cover preserved when only replacing motion track with images
+                var prepAttempt = await new NeutralMediaService().TryCreateNeutralBundleAsync(
+                    fullSourceImage, fullSourceVideo, workspace, prepRequirement,
+                    PreservationPolicy.BestEffort, token).ConfigureAwait(false);
+                primaryImageInputPath = prepAttempt.Succeeded &&
+                                        prepAttempt.Bundle?.PrimaryImage is { Path: { Length: > 0 } p } &&
+                                        File.Exists(p)
+                    ? p
+                    : fullSourceImage;
+                keyPhotoTimestampUs = 0L;
+            }
+            else
+            {
+                var proj = TimelineProjection.Build(effectiveClips, Array.Empty<TimelineAudioClip>());
+                ProjectedVideoClip? coverClip = null;
+                if (request.Draft.SelectedCoverClipId is Guid coverClipId)
+                    coverClip = proj.FindVideoClip(coverClipId);
+                if (coverClip is null && request.Draft.SelectedCoverFrameIndex is int coverIdx &&
+                    coverIdx >= 0 && coverIdx < proj.VideoClips.Count)
+                    coverClip = proj.VideoClips[coverIdx];
+                coverClip ??= proj.VideoClips.FirstOrDefault();
+
+                primaryImageInputPath = coverClip?.Clip.DisplayImagePath ?? seqItems[0].ImagePath;
+                keyPhotoTimestampUs = coverClip?.TimelineStartUs ?? 0L;
+            }
+        }
+        else if (sourceIsLive)
         {
             var prepAttempt = await new NeutralMediaService().TryCreateNeutralBundleAsync(
                 fullSourceImage,
@@ -568,7 +681,7 @@ public static class EditSavePipeline
             }
         }
 
-        if (!string.IsNullOrEmpty(cleanVideoPath) &&
+        if (!videoAlreadyEncodedBySequence && !string.IsNullOrEmpty(cleanVideoPath) &&
             (evaluation.HasTrimChange || evaluation.HasTransformChange || evaluation.HasAudioChange || evaluation.HasFrameEdits))
         {
             VideoContainer targetVideoContainer = profile.MediaRequirement.VideoContainer == VideoContainer.Mov
@@ -660,6 +773,31 @@ public static class EditSavePipeline
             }
         }
 
+        // Ensure non-JPEG/HEIC cover images (e.g. PNG/WebP/BMP from ImageSequence or manual replacement)
+        // are converted to a valid Live Photo primary container (JPEG/HEIC) before metadata/merge stages.
+        string coverExtLower = Path.GetExtension(primaryImageInputPath).ToLowerInvariant();
+        if (coverExtLower is not (".jpg" or ".jpeg" or ".heic" or ".heif"))
+        {
+            string targetCoverExt = profile.MediaRequirement.ImageContainer == ImageContainer.Heic ? ".heic" : ".jpg";
+            string normalizedCover = workspace.AllocateFilePath("sequence-cover-normalized", targetCoverExt);
+            var convertAttempt = await NativeMediaService.TryEditImageAsync(
+                primaryImageInputPath,
+                normalizedCover,
+                new NativeMediaService.EditImageOptions
+                {
+                    RotationDegrees = 0,
+                    FlipHorizontal = false,
+                    Quality = 95
+                },
+                token).ConfigureAwait(false);
+            if (!convertAttempt.Succeeded)
+            {
+                throw convertAttempt.Failure ?? new InvalidOperationException(
+                    convertAttempt.Diagnostic ?? "Failed to normalize cover image format.");
+            }
+            primaryImageInputPath = normalizedCover;
+        }
+
         primaryImageInputPath = await EditPhotoMetadataService.ApplyAsync(
             primaryImageInputPath, request.Document, request.Draft, workspace, token).ConfigureAwait(false);
         var motionMetadata = await EditPhotoMetadataService.ApplyMotionAsync(
@@ -715,7 +853,7 @@ public static class EditSavePipeline
             OutputVideoPath = committedVideo,
             AppliedProfile = profile,
             AppliedKeyPhotoTimestampUs = keyPhotoTimestampUs,
-            VideoReencoded = evaluation.RequiresVideoReencode,
+            VideoReencoded = evaluation.RequiresVideoReencode || videoAlreadyEncodedBySequence,
             Details = outcome.Details,
             Outcome = outcome
         };

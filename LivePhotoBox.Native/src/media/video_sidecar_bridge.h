@@ -99,4 +99,11 @@ video_sidecar_edit_bridge_result run_video_sidecar_edit_frames(
     const lpb_video_sidecar_frame_op_v1* ops,
     uint32_t op_count, const lpb_video_encoder_adapter_v1* adapter = nullptr) noexcept;
 
+video_sidecar_edit_bridge_result run_video_sidecar_encode_images(
+    lpb_context* context,
+    windows_owned_output& output,
+    const lpb_video_sidecar_edit_request_v1& request,
+    const lpb_video_sidecar_frame_op_v1* frames,
+    uint32_t frame_count, const lpb_video_encoder_adapter_v1* adapter = nullptr) noexcept;
+
 } // namespace lpb::media

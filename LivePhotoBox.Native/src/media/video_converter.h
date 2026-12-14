@@ -110,4 +110,28 @@ lpb_result edit_video_frames(
     uint32_t op_count,
     lpb_edit_video_result_v1* out_result) noexcept;
 
+bool decode_image_file_to_upright_rgb24(
+    lpb_context* context,
+    const char* image_path_utf8,
+    std::vector<uint8_t>& out_rgb,
+    uint32_t& out_w,
+    uint32_t& out_h) noexcept;
+
+void compose_rgb24_to_canvas(
+    const uint8_t* src_rgb,
+    uint32_t src_w,
+    uint32_t src_h,
+    uint32_t dst_w,
+    uint32_t dst_h,
+    uint32_t fit_mode,
+    std::vector<uint8_t>& out_rgb);
+
+lpb_result encode_image_sequence(
+    lpb_context* context,
+    const char* output_video_path,
+    const lpb_encode_image_sequence_request_v1* request,
+    const lpb_image_sequence_item_v1* items,
+    uint32_t item_count,
+    lpb_edit_video_result_v1* out_result) noexcept;
+
 } // namespace lpb::media

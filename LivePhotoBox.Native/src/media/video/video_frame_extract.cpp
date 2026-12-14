@@ -1952,6 +1952,79 @@ lpb_result edit_image(
             return LPB_RESULT_OK;
         }
 
+        const bool is_heic = image_bytes.size() >= 12U &&
+            image_bytes[4] == 'f' && image_bytes[5] == 't' &&
+            image_bytes[6] == 'y' && image_bytes[7] == 'p';
+        if (!is_heic)
+        {
+            // Non-JPEG, non-HEIC images (PNG, WebP, BMP, TIFF) via WIC decode -> optional D4 transform -> JPEG/HEIC encode
+            std::vector<uint8_t> rgb;
+            uint32_t dec_w = 0U, dec_h = 0U;
+            if (!decode_image_file_to_upright_rgb24(context, input_image_path, rgb, dec_w, dec_h))
+                return LPB_RESULT_INVALID_ARGUMENT;
+
+            std::vector<uint8_t> out_rgb;
+            uint32_t out_w = dec_w, out_h = dec_h;
+            if (need_pixel_transform)
+            {
+                if (!transform_interleaved_pixels(
+                        rgb, dec_w, dec_h, static_cast<uint64_t>(dec_w) * 3U, 3U,
+                        user_rot_cw, user_flip_h, out_rgb, out_w, out_h))
+                {
+                    set_error(context, "Image pixel transform failed.");
+                    return LPB_RESULT_INTERNAL_ERROR;
+                }
+            }
+            else
+            {
+                out_rgb = std::move(rgb);
+            }
+
+            std::vector<uint8_t> exif_payload;
+            if (dt_len == 19U)
+                exif_payload = build_minimal_exif_payload_with_datetime(dt_str);
+
+            std::wstring ext_lower = dest.extension().wstring();
+            for (wchar_t& ch : ext_lower)
+            {
+                if (ch >= L'A' && ch <= L'Z')
+                    ch = static_cast<wchar_t>(ch - L'A' + L'a');
+            }
+            if (ext_lower == L".heic" || ext_lower == L".heif")
+            {
+                pixel_surface surface{};
+                surface.width = out_w;
+                surface.height = out_h;
+                surface.channels = 3U;
+                surface.signal_bit_depth = 8U;
+                surface.storage_bit_depth = 8U;
+                surface.stride = static_cast<uint64_t>(out_w) * 3U;
+                surface.pixels = std::move(out_rgb);
+                const std::span<const uint8_t> tiff = exif_payload.size() > 6U
+                    ? std::span<const uint8_t>(exif_payload).subspan(6U)
+                    : std::span<const uint8_t>{};
+                std::vector<uint8_t> encoded_heic;
+                const lpb_result enc_res = encode_heic_primary_metadata_bytes(
+                    context, surface, quality, tiff, {}, encoded_heic);
+                if (enc_res != LPB_RESULT_OK) return enc_res;
+                windows_owned_output output;
+                if (!output.create(dest, L"lpb-edit-heic") ||
+                    !output.write_all(encoded_heic) ||
+                    !output.flush() ||
+                    !output.ready_to_consume() ||
+                    !output.publish_registered_no_replace(context, LPB_ARTIFACT_PRIMARY_IMAGE, dest))
+                {
+                    static_cast<void>(abort_owned_output_and_report(
+                        context, output, "Failed to publish edited HEIC output."));
+                    return LPB_RESULT_INTERNAL_ERROR;
+                }
+                return LPB_RESULT_OK;
+            }
+
+            return encode_rgb_jpeg_file(
+                context, output_image_path, out_w, out_h, out_rgb, quality, {}, exif_payload);
+        }
+
         // HEIC path
         std::vector<uint8_t> working_heic = std::move(image_bytes);
         if (need_pixel_transform)
@@ -2287,6 +2360,302 @@ try {
 } catch (...) {
     set_error(context, "Writing video metadata failed.");
     return LPB_RESULT_INTERNAL_ERROR;
+}
+
+bool decode_image_file_to_upright_rgb24(
+    lpb_context* context,
+    const char* image_path_utf8,
+    std::vector<uint8_t>& out_rgb,
+    uint32_t& out_w,
+    uint32_t& out_h) noexcept
+{
+    return decode_image_to_upright_rgb24(context, image_path_utf8, out_rgb, out_w, out_h);
+}
+
+void compose_rgb24_to_canvas(
+    const uint8_t* src_rgb,
+    uint32_t src_w,
+    uint32_t src_h,
+    uint32_t dst_w,
+    uint32_t dst_h,
+    uint32_t fit_mode,
+    std::vector<uint8_t>& out_rgb)
+{
+    out_rgb.assign(static_cast<size_t>(dst_w) * static_cast<size_t>(dst_h) * 3U, 0U);
+    if (!src_rgb || src_w == 0U || src_h == 0U || dst_w == 0U || dst_h == 0U)
+        return;
+
+    if (src_w == dst_w && src_h == dst_h)
+    {
+        std::memcpy(out_rgb.data(), src_rgb, out_rgb.size());
+        return;
+    }
+
+    const double scale_x = static_cast<double>(dst_w) / static_cast<double>(src_w);
+    const double scale_y = static_cast<double>(dst_h) / static_cast<double>(src_h);
+    const bool cover = (fit_mode == 1U);
+    const double scale = cover ? std::max(scale_x, scale_y) : std::min(scale_x, scale_y);
+
+    const double scaled_w = static_cast<double>(src_w) * scale;
+    const double scaled_h = static_cast<double>(src_h) * scale;
+    const double offset_x = (static_cast<double>(dst_w) - scaled_w) * 0.5;
+    const double offset_y = (static_cast<double>(dst_h) - scaled_h) * 0.5;
+
+    const uint32_t x_begin = cover ? 0U : static_cast<uint32_t>(std::max(0.0, std::floor(offset_x)));
+    const uint32_t x_end = cover ? dst_w : static_cast<uint32_t>(std::min<double>(dst_w, std::ceil(offset_x + scaled_w)));
+    const uint32_t y_begin = cover ? 0U : static_cast<uint32_t>(std::max(0.0, std::floor(offset_y)));
+    const uint32_t y_end = cover ? dst_h : static_cast<uint32_t>(std::min<double>(dst_h, std::ceil(offset_y + scaled_h)));
+
+    for (uint32_t dy = y_begin; dy < y_end; ++dy)
+    {
+        const double sy = ((static_cast<double>(dy) + 0.5 - offset_y) / scale) - 0.5;
+        const double clamped_sy = std::clamp(sy, 0.0, static_cast<double>(src_h - 1U));
+        const uint32_t y0 = static_cast<uint32_t>(std::floor(clamped_sy));
+        const uint32_t y1 = std::min(y0 + 1U, src_h - 1U);
+        const double wy = clamped_sy - static_cast<double>(y0);
+        const double wy0 = 1.0 - wy;
+
+        const uint8_t* row0 = src_rgb + static_cast<size_t>(y0) * static_cast<size_t>(src_w) * 3U;
+        const uint8_t* row1 = src_rgb + static_cast<size_t>(y1) * static_cast<size_t>(src_w) * 3U;
+        uint8_t* dst_row = out_rgb.data() + static_cast<size_t>(dy) * static_cast<size_t>(dst_w) * 3U;
+
+        for (uint32_t dx = x_begin; dx < x_end; ++dx)
+        {
+            const double sx = ((static_cast<double>(dx) + 0.5 - offset_x) / scale) - 0.5;
+            const double clamped_sx = std::clamp(sx, 0.0, static_cast<double>(src_w - 1U));
+            const uint32_t x0 = static_cast<uint32_t>(std::floor(clamped_sx));
+            const uint32_t x1 = std::min(x0 + 1U, src_w - 1U);
+            const double wx = clamped_sx - static_cast<double>(x0);
+            const double wx0 = 1.0 - wx;
+
+            const size_t i0 = static_cast<size_t>(x0) * 3U;
+            const size_t i1 = static_cast<size_t>(x1) * 3U;
+            const size_t di = static_cast<size_t>(dx) * 3U;
+
+            for (size_t c = 0U; c < 3U; ++c)
+            {
+                const double top = row0[i0 + c] * wx0 + row0[i1 + c] * wx;
+                const double bot = row1[i0 + c] * wx0 + row1[i1 + c] * wx;
+                const double val = top * wy0 + bot * wy;
+                dst_row[di + c] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(val)), 0, 255));
+            }
+        }
+    }
+}
+
+lpb_result encode_image_sequence(
+    lpb_context* context,
+    const char* output_video_path,
+    const lpb_encode_image_sequence_request_v1* request,
+    const lpb_image_sequence_item_v1* items,
+    uint32_t item_count,
+    lpb_edit_video_result_v1* out_result) noexcept
+{
+    if (!context || !output_video_path || !request || !items || item_count == 0U ||
+        request->struct_size < sizeof(lpb_encode_image_sequence_request_v1) ||
+        request->api_version != 1U)
+    {
+        if (context) set_error(context, "Invalid arguments for image sequence encode.");
+        return LPB_RESULT_INVALID_ARGUMENT;
+    }
+
+    const int user_rot_cw = ((request->rotation_degrees % 360) + 360) % 360;
+    if (user_rot_cw != 0 && user_rot_cw != 90 && user_rot_cw != 180 && user_rot_cw != 270)
+    {
+        set_error(context, "Rotation degrees must be a multiple of 90.");
+        return LPB_RESULT_INVALID_ARGUMENT;
+    }
+
+    const lpb_result cancel = lpb_context_check_cancelled(context);
+    if (cancel != LPB_RESULT_OK) return cancel;
+
+    try
+    {
+        constexpr uint32_t kMaxEdge = 2160U;
+        uint32_t base_w = request->output_width;
+        uint32_t base_h = request->output_height;
+
+        std::vector<std::vector<uint8_t>> composed_buffers;
+        composed_buffers.reserve(item_count);
+        std::vector<lpb_video_sidecar_frame_op_v1> sidecar_frames;
+        sidecar_frames.reserve(item_count);
+
+        uint32_t final_w = 0U;
+        uint32_t final_h = 0U;
+
+        for (uint32_t i = 0U; i < item_count; ++i)
+        {
+            const lpb_result c = lpb_context_check_cancelled(context);
+            if (c != LPB_RESULT_OK) return c;
+
+            const auto& item = items[i];
+            if (item.struct_size < sizeof(lpb_image_sequence_item_v1) ||
+                !item.image_path_utf8 || item.image_path_utf8[0] == '\0' ||
+                item.duration_us <= 0 ||
+                paths_alias(item.image_path_utf8, output_video_path))
+            {
+                set_error(context, "Invalid image sequence item or output aliases input.");
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
+
+            std::vector<uint8_t> raw_rgb;
+            uint32_t raw_w = 0U, raw_h = 0U;
+            if (!decode_image_to_upright_rgb24(context, item.image_path_utf8, raw_rgb, raw_w, raw_h) ||
+                raw_w == 0U || raw_h == 0U)
+            {
+                set_error(context, "Failed to decode sequence image into upright RGB24.");
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
+
+            if (base_w == 0U || base_h == 0U)
+            {
+                base_w = raw_w;
+                base_h = raw_h;
+                if (base_w > kMaxEdge || base_h > kMaxEdge)
+                {
+                    const double ratio = static_cast<double>(kMaxEdge) / static_cast<double>(std::max(base_w, base_h));
+                    base_w = std::max(16U, static_cast<uint32_t>(std::lround(base_w * ratio)));
+                    base_h = std::max(16U, static_cast<uint32_t>(std::lround(base_h * ratio)));
+                }
+                base_w = std::max(16U, base_w & ~1U);
+                base_h = std::max(16U, base_h & ~1U);
+            }
+            else if (i == 0U)
+            {
+                base_w = std::clamp(base_w, 16U, 4096U) & ~1U;
+                base_h = std::clamp(base_h, 16U, 4096U) & ~1U;
+            }
+
+            std::vector<uint8_t> canvas_rgb;
+            compose_rgb24_to_canvas(raw_rgb.data(), raw_w, raw_h, base_w, base_h, request->fit_mode, canvas_rgb);
+
+            uint32_t frame_w = base_w;
+            uint32_t frame_h = base_h;
+            if (user_rot_cw != 0 || request->flip_horizontal != 0U)
+            {
+                std::vector<uint8_t> xformed;
+                uint32_t xw = 0U, xh = 0U;
+                if (!transform_interleaved_pixels(
+                        canvas_rgb, base_w, base_h, static_cast<uint64_t>(base_w) * 3U, 3U,
+                        user_rot_cw, request->flip_horizontal != 0U, xformed, xw, xh))
+                {
+                    set_error(context, "Failed to apply rotation/flip to sequence frame.");
+                    return LPB_RESULT_INTERNAL_ERROR;
+                }
+                canvas_rgb = std::move(xformed);
+                frame_w = xw;
+                frame_h = xh;
+            }
+
+            if (i == 0U)
+            {
+                final_w = frame_w;
+                final_h = frame_h;
+            }
+
+            composed_buffers.push_back(std::move(canvas_rgb));
+            lpb_video_sidecar_frame_op_v1 sf{};
+            sf.struct_size = sizeof(sf);
+            sf.kind = LPB_VIDEO_FRAME_OP_TIMELINE_IMAGE_CLIP;
+            sf.frame_index = static_cast<int32_t>(i);
+            sf.rgb_width = final_w;
+            sf.rgb_height = final_h;
+            sf.rgb_stride = final_w * 3U;
+            sf.duration_us = item.duration_us;
+            sf.rgb24_pixels = composed_buffers.back().data();
+            sidecar_frames.push_back(sf);
+        }
+
+        const fs::path dest = utf8_to_path(output_video_path);
+        windows_owned_output output;
+
+        lpb_video_sidecar_edit_request_v1 sidecar_req{};
+        sidecar_req.struct_size = sizeof(sidecar_req);
+        sidecar_req.target_container = request->target_container == LPB_VIDEO_CONTAINER_MOV
+            ? LPB_VIDEO_SIDECAR_CONTAINER_MOV
+            : LPB_VIDEO_SIDECAR_CONTAINER_MP4;
+        sidecar_req.target_codec = request->target_codec == LPB_VIDEO_CODEC_HEVC
+            ? LPB_VIDEO_SIDECAR_CODEC_HEVC
+            : LPB_VIDEO_SIDECAR_CODEC_H264;
+        sidecar_req.crf = request->crf;
+        sidecar_req.remove_audio = 1U;
+        sidecar_req.volume_percent = 100U;
+
+        const video_encoder_attempts attempts(context, false);
+        std::array<char, 256> hardware_failure{};
+        if (attempts.uses_adapter_policy() && attempts.count() == 1U)
+            strncpy_s(hardware_failure.data(), hardware_failure.size(), "Preferred GPU unavailable.", _TRUNCATE);
+
+        video_sidecar_edit_bridge_result bridge{};
+        for (size_t attempt = 0; attempt < attempts.count(); ++attempt)
+        {
+            const bool hardware = attempts.is_hardware(attempt);
+            const auto* adapter = attempts.adapter(attempt);
+            if (!hardware && hardware_failure[0] != '\0')
+                log_encoder_adapter(context, nullptr, nullptr, hardware_failure.data());
+
+            if (!output.create(dest, L"lpb-encode-seq"))
+            {
+                set_error(context, "Cannot create output staging file for image sequence encode.");
+                return LPB_RESULT_INTERNAL_ERROR;
+            }
+
+            sidecar_req.prefer_hardware = hardware ? 1U : 0U;
+            bridge = run_video_sidecar_encode_images(
+                context, output, sidecar_req,
+                sidecar_frames.data(), static_cast<uint32_t>(sidecar_frames.size()), adapter);
+            if (bridge.native_result == LPB_RESULT_OK || bridge.native_result == LPB_RESULT_CANCELLED ||
+                !hardware || std::strncmp(bridge.reason.data(), "BackendUnavailable:", 19) == 0)
+            {
+                if (bridge.native_result == LPB_RESULT_OK && bridge.sidecar_result.used_hardware != 0U && adapter != nullptr)
+                    log_encoder_adapter(context, adapter, bridge.sidecar_result.encoder_name, nullptr);
+                break;
+            }
+            if (!output.abort_and_confirm())
+            {
+                set_error(context, "Cannot safely retire failed hardware sequence staging file.");
+                return LPB_RESULT_INTERNAL_ERROR;
+            }
+            hardware_failure = bridge.reason;
+            log_encoder_adapter(context, adapter, nullptr, hardware_failure.data());
+        }
+
+        if (bridge.native_result != LPB_RESULT_OK)
+        {
+            static_cast<void>(abort_owned_output_and_report(context, output, bridge.reason.data()));
+            return bridge.native_result;
+        }
+
+        if (!output.flush() || !output.ready_to_consume() ||
+            !output.publish_registered_no_replace(context, LPB_ARTIFACT_MOTION_VIDEO, dest))
+        {
+            static_cast<void>(abort_owned_output_and_report(
+                context, output, "Failed to publish encoded image sequence video atomically."));
+            return LPB_RESULT_INTERNAL_ERROR;
+        }
+
+        if (out_result != nullptr && out_result->struct_size >= sizeof(lpb_edit_video_result_v1))
+        {
+            const uint32_t declared = out_result->struct_size;
+            *out_result = {};
+            out_result->struct_size = declared;
+            out_result->api_version = 1U;
+            out_result->width = bridge.sidecar_result.output_width;
+            out_result->height = bridge.sidecar_result.output_height;
+            out_result->has_audio = 0U;
+            out_result->used_hardware = bridge.sidecar_result.used_hardware;
+            out_result->video_frames = bridge.sidecar_result.video_frames;
+            out_result->duration_us = bridge.sidecar_result.duration_us;
+            std::memcpy(out_result->encoder_name, bridge.sidecar_result.encoder_name, sizeof(out_result->encoder_name) - 1U);
+            out_result->encoder_name[sizeof(out_result->encoder_name) - 1U] = '\0';
+        }
+        return LPB_RESULT_OK;
+    }
+    catch (...)
+    {
+        set_error(context, "Encoding image sequence failed with an unexpected error.");
+        return LPB_RESULT_INTERNAL_ERROR;
+    }
 }
 
 } // namespace lpb::media

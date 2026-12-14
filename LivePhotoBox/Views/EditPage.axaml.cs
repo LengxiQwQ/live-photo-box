@@ -11,6 +11,8 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using LivePhotoBox.Controls;
@@ -99,6 +101,13 @@ public partial class EditPage : UserControl
         TimelineControl.UserSeekStarted += PauseIfPlaying;
         TimelineControl.HoverLoupeChanged += OnTimelineHoverLoupeChanged;
         ViewModel.FrameCache.FilmstripUpdated += OnFilmstripUpdatedForLoupe;
+
+        CoverSlotDropBorder.AddHandler(DragDrop.DragOverEvent, OnCoverSlotDragOver);
+        CoverSlotDropBorder.AddHandler(DragDrop.DragLeaveEvent, OnCoverSlotDragLeave);
+        CoverSlotDropBorder.AddHandler(DragDrop.DropEvent, OnCoverSlotDrop);
+        VideoSlotDropBorder.AddHandler(DragDrop.DragOverEvent, OnVideoSlotDragOver);
+        VideoSlotDropBorder.AddHandler(DragDrop.DragLeaveEvent, OnVideoSlotDragLeave);
+        VideoSlotDropBorder.AddHandler(DragDrop.DropEvent, OnVideoSlotDrop);
 
         UpdateStageTransportIcons();
         UpdateStageChromeLayout();
@@ -413,9 +422,6 @@ public partial class EditPage : UserControl
                 case Key.B:
                     if (ViewModel.CanSplitAtPlayhead) { ViewModel.SplitAtPlayhead(); e.Handled = true; }
                     return;
-                case Key.L:
-                    if (ViewModel.CanToggleLinkOrUnlinkSelectedClips) { ViewModel.LinkOrUnlinkSelectedClips(); e.Handled = true; }
-                    return;
                 case Key.S:
                     if (ViewModel.CanSaveCopy) { _ = ViewModel.SaveAsync(); e.Handled = true; }
                     return;
@@ -609,7 +615,7 @@ public partial class EditPage : UserControl
                 }
                 break;
             case Key.K:
-                if (ViewModel.IsFrameGridMode && ViewModel.CanMarkSelectedFrameAsCover)
+                if (ViewModel.CanMarkSelectedFrameAsCover)
                 {
                     PauseIfPlaying();
                     ViewModel.MarkSelectedFrameAsCover();
@@ -1161,20 +1167,26 @@ public partial class EditPage : UserControl
 
         try
         {
-            var (videoPath, isCompositeProxy) = await ViewModel.GetEffectivePlayableVideoForPreviewAsync(ct);
-            if (ct.IsCancellationRequested || string.IsNullOrWhiteSpace(videoPath) || !File.Exists(videoPath))
-                return;
-
-            bool opened = await EnsurePlayerOpenedForVideoAsync(videoPath, ct);
-            if (!opened || ct.IsCancellationRequested || _player == null)
-                return;
-
-            HoverLoupeCard.IsVisible = false;
-
             var proj = ViewModel.CurrentTimelineProjection;
             long effectiveTotalUs = Math.Max(0L, proj.EffectiveVideoDurationUs);
             if (proj.VideoClips.Count == 0 || effectiveTotalUs <= 0L)
                 return;
+
+            bool allStaticClips = proj.VideoClips.All(vc => vc.Clip.IsStatic || vc.Clip.FrameImagePath is not null);
+            bool isCompositeProxy = false;
+            if (!allStaticClips)
+            {
+                var (videoPath, proxyFlag) = await ViewModel.GetEffectivePlayableVideoForPreviewAsync(ct);
+                if (ct.IsCancellationRequested || string.IsNullOrWhiteSpace(videoPath) || !File.Exists(videoPath))
+                    return;
+
+                bool opened = await EnsurePlayerOpenedForVideoAsync(videoPath, ct);
+                if (!opened || ct.IsCancellationRequested || _player == null)
+                    return;
+                isCompositeProxy = proxyFlag;
+            }
+
+            HoverLoupeCard.IsVisible = false;
 
             long startEffUs = ViewModel.PlayheadEffectiveUs;
             // 仅当播放头确实停在“最后 1 帧”上（后面已无新帧可播）时从头重播；停在倒数第 2 帧及之前均精准播放剩余尾帧
@@ -1199,7 +1211,7 @@ public partial class EditPage : UserControl
                 wrappedToStart = true;
             }
 
-            if (isCompositeProxy)
+            if (isCompositeProxy && _player != null)
             {
                 // 路线 1 后台智能预览代理：单文件 60fps D3D11 硬解顺序直出，零切缝 Seek、零卡顿、音画与成品 100% 一致
                 _isPlayingCompositeProxy = true;
@@ -1245,7 +1257,7 @@ public partial class EditPage : UserControl
     private async Task StartPlaybackAtEffectiveUsAsync(long effectiveUs, CancellationToken ct)
     {
         var proj = ViewModel.CurrentTimelineProjection;
-        if (proj.VideoClips.Count == 0 || _player == null)
+        if (proj.VideoClips.Count == 0)
             return;
 
         StopStaticClipPlaybackTimer();
@@ -1271,7 +1283,7 @@ public partial class EditPage : UserControl
 
         if (pc.Clip.IsStatic || pc.Clip.FrameImagePath is not null)
         {
-            if (_player.State == VideoPlaybackState.Playing)
+            if (_player?.State == VideoPlaybackState.Playing)
                 _player.Pause();
             VideoHostContainer.IsVisible = false;
             StagePhotoViewer.IsVisible = true;
@@ -1284,6 +1296,9 @@ public partial class EditPage : UserControl
             _staticClipPlaybackTimer.Start();
             return;
         }
+
+        if (_player == null)
+            return;
 
         long srcPosUs = Math.Clamp(pc.Clip.SourceStartUs + localOffsetUs, pc.Clip.SourceStartUs, Math.Max(pc.Clip.SourceStartUs, pc.Clip.SourceEndUs - 1L));
         // 单段且未修改时直接交由底层循环；多段或裁边时由虚拟时间轴调度器接管无缝切段
@@ -1768,4 +1783,98 @@ public partial class EditPage : UserControl
     private void OnCanvasZoomOutClicked(object? sender, RoutedEventArgs e) => ZoomOutActiveStage();
     private void OnCanvasZoomResetClicked(object? sender, RoutedEventArgs e) => ResetActiveStageZoom();
     private void OnCanvasZoomInClicked(object? sender, RoutedEventArgs e) => ZoomInActiveStage();
+
+    private static string? TryGetFirstDroppedFileMatching(DragEventArgs e, Func<string, bool> extPredicate)
+    {
+        var files = e.DataTransfer.TryGetFiles();
+        if (files == null) return null;
+        foreach (var item in files)
+        {
+            if (item.TryGetLocalPath() is { Length: > 0 } localPath &&
+                File.Exists(localPath) &&
+                extPredicate(Path.GetExtension(localPath)))
+            {
+                return localPath;
+            }
+        }
+        return null;
+    }
+
+    private void SetSlotDropHighlight(Border slotBorder, bool highlighted)
+    {
+        if (highlighted)
+        {
+            slotBorder.BorderBrush = this.TryFindResource("LpbAccentBrush", ActualThemeVariant, out var b) && b is IBrush accent
+                ? accent
+                : Brushes.DodgerBlue;
+            slotBorder.Background = this.TryFindResource("LpbAccentSoftBrush", ActualThemeVariant, out var bg) && bg is IBrush soft
+                ? soft
+                : Brushes.Transparent;
+        }
+        else
+        {
+            slotBorder.BorderBrush = Brushes.Transparent;
+            slotBorder.Background = Brushes.Transparent;
+        }
+    }
+
+    private void OnCoverSlotDragOver(object? sender, DragEventArgs e)
+    {
+        string? match = TryGetFirstDroppedFileMatching(e, EditViewModel.IsSupportedImageExtension);
+        if (match != null)
+        {
+            SetSlotDropHighlight(CoverSlotDropBorder, true);
+            e.DragEffects = DragDropEffects.Copy;
+            e.Handled = true;
+        }
+        else
+        {
+            SetSlotDropHighlight(CoverSlotDropBorder, false);
+        }
+    }
+
+    private void OnCoverSlotDragLeave(object? sender, DragEventArgs e) =>
+        SetSlotDropHighlight(CoverSlotDropBorder, false);
+
+    private void OnCoverSlotDrop(object? sender, DragEventArgs e)
+    {
+        SetSlotDropHighlight(CoverSlotDropBorder, false);
+        string? match = TryGetFirstDroppedFileMatching(e, EditViewModel.IsSupportedImageExtension);
+        if (match != null)
+        {
+            PauseIfPlaying();
+            _ = ViewModel.SetCoverPhotoFromSlotAsync(match);
+            e.Handled = true;
+        }
+    }
+
+    private void OnVideoSlotDragOver(object? sender, DragEventArgs e)
+    {
+        string? match = TryGetFirstDroppedFileMatching(e, EditViewModel.IsSupportedVideoExtension);
+        if (match != null)
+        {
+            SetSlotDropHighlight(VideoSlotDropBorder, true);
+            e.DragEffects = DragDropEffects.Copy;
+            e.Handled = true;
+        }
+        else
+        {
+            SetSlotDropHighlight(VideoSlotDropBorder, false);
+        }
+    }
+
+    private void OnVideoSlotDragLeave(object? sender, DragEventArgs e) =>
+        SetSlotDropHighlight(VideoSlotDropBorder, false);
+
+    private void OnVideoSlotDrop(object? sender, DragEventArgs e)
+    {
+        SetSlotDropHighlight(VideoSlotDropBorder, false);
+        string? match = TryGetFirstDroppedFileMatching(e, EditViewModel.IsSupportedVideoExtension);
+        if (match != null)
+        {
+            PauseIfPlaying();
+            _ = ViewModel.SetMotionVideoFromSlotAsync(match);
+            e.Handled = true;
+        }
+    }
 }

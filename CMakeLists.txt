@@ -118,7 +118,8 @@ set(LPB_MEDIA_SOURCES
   LivePhotoBox.Native/src/media/video/video_mf_mft.cpp
   LivePhotoBox.Native/src/media/video/video_mf_mux.cpp
   LivePhotoBox.Native/src/media/video/video_frame_extract.cpp
-  LivePhotoBox.Native/src/media/video/video_transcode_dispatch.cpp)
+  LivePhotoBox.Native/src/media/video/video_transcode_dispatch.cpp
+  LivePhotoBox.Native/src/media/gif_encoder.cpp)
 source_group("Portable core" FILES ${LPB_PORTABLE_SOURCES})
 source_group("Windows transaction and hash adapters" FILES ${LPB_PROTOCOL_METADATA_SOURCES})
 source_group("Windows platform" FILES ${LPB_WINDOWS_PLATFORM_SOURCES})
@@ -515,6 +516,17 @@ if(BUILD_TESTING)
       "${LPB_CTEST_FIXTURE_DIR}/p9-neutral")
     set_tests_properties(FRZ03_VideoFrameExtract PROPERTIES TIMEOUT 120
       FIXTURES_REQUIRED lpb_ctest_fixtures
+      ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:LivePhotoBoxNative>")
+
+    add_executable(lpb_gif_encoder_tests tests/native/gif_encoder_tests.cpp)
+    target_include_directories(lpb_gif_encoder_tests PRIVATE
+      LivePhotoBox.Native/include LivePhotoBox.Native/src)
+    target_compile_options(lpb_gif_encoder_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
+    target_link_libraries(lpb_gif_encoder_tests PRIVATE LivePhotoBoxNative livephotobox_portable_core ole32 windowscodecs)
+    set_target_properties(lpb_gif_encoder_tests PROPERTIES
+      RUNTIME_OUTPUT_DIRECTORY "${LPB_NATIVE_OUTPUT_ROOT}/$<CONFIG>/win-x64")
+    add_test(NAME FRZ04_GifEncoder COMMAND lpb_gif_encoder_tests)
+    set_tests_properties(FRZ04_GifEncoder PROPERTIES TIMEOUT 60
       ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:LivePhotoBoxNative>")
   endif()
 endif()

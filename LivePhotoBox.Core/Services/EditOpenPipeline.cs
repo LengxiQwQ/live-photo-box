@@ -14,6 +14,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -32,8 +33,11 @@ public sealed class EditOpenPipeline : IDisposable
 {
     private static readonly HashSet<string> SupportedImageExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".heic", ".heif", ".jpg", ".jpeg"
+        ".heic", ".heif", ".jpg", ".jpeg", ".png", ".webp", ".bmp"
     };
+
+    private static readonly StringComparer NaturalFileNameComparer = StringComparer.Create(
+        CultureInfo.InvariantCulture, CompareOptions.NumericOrdering | CompareOptions.IgnoreCase);
 
     private static readonly HashSet<string> SupportedVideoExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -130,6 +134,82 @@ public sealed class EditOpenPipeline : IDisposable
         SessionState = EditSessionState.Loading;
         SessionStateChanged?.Invoke(SessionState);
 
+        // 3.5 纯多图帧序列打开（≥2 张图片直接创建 ImageSequence 文档）
+        if (request.SequenceImagePaths is { Count: >= 2 } rawSeq)
+        {
+            var validSeq = rawSeq
+                .Where(p => !string.IsNullOrWhiteSpace(p) && File.Exists(p) && IsSupportedImage(Path.GetExtension(p)))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            if (validSeq.Length >= 2)
+            {
+                var placeholder = EditDocument.FromImageSequence(validSeq);
+                CurrentDocument = placeholder;
+                DocumentChanged?.Invoke(CurrentDocument);
+
+                try
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (myGen != Volatile.Read(ref _generation)) return false;
+
+                    uint w = 0;
+                    uint h = 0;
+                    ImageContainer container = ImageContainer.Unknown;
+                    EditMetadataFacts? seqMetadata = null;
+                    string firstExt = Path.GetExtension(validSeq[0]);
+                    bool isNativePhotoFmt = firstExt.Equals(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                                            firstExt.Equals(".jpeg", StringComparison.OrdinalIgnoreCase) ||
+                                            firstExt.Equals(".heic", StringComparison.OrdinalIgnoreCase) ||
+                                            firstExt.Equals(".heif", StringComparison.OrdinalIgnoreCase);
+
+                    if (isNativePhotoFmt)
+                    {
+                        try
+                        {
+                            var facts = await _inspector.InspectAsync(validSeq[0], null, token).ConfigureAwait(false);
+                            if (facts.PrimaryImage is { IsPresent: true } still)
+                            {
+                                w = (uint)Math.Max(0, still.Width);
+                                h = (uint)Math.Max(0, still.Height);
+                                container = still.Container;
+                            }
+                            var photo = await NativeMediaService.ReadPhotoMetadataAsync(validSeq[0], token).ConfigureAwait(false);
+                            var color = await NativeMediaService.ReadEditorPhotoColorAsync(validSeq[0], facts.Protocol,
+                                container, facts.GainMap?.IsPresent == true, token).ConfigureAwait(false);
+                            seqMetadata = new EditMetadataFacts { DateTaken = photo?.CaptureTime, Photo = photo, PhotoColor = color };
+                        }
+                        catch (OperationCanceledException) { throw; }
+                        catch (Exception ex)
+                        {
+                            LogService.Debug($"[EditOpenPipeline] Sequence first-image inspect skipped: {ex.Message}", LogSource.System);
+                        }
+                    }
+
+                    token.ThrowIfCancellationRequested();
+                    if (myGen != Volatile.Read(ref _generation)) return false;
+
+                    var readyDoc = EditDocument.FromImageSequence(validSeq, w, h, container, seqMetadata);
+                    CurrentDocument = readyDoc;
+                    SessionState = EditSessionState.Ready;
+                    DocumentChanged?.Invoke(CurrentDocument);
+                    SessionStateChanged?.Invoke(SessionState);
+                    return true;
+                }
+                catch (OperationCanceledException)
+                {
+                    if (myGen == Volatile.Read(ref _generation)) FailClosed();
+                    return false;
+                }
+                catch (Exception ex)
+                {
+                    LogService.Error($"[EditOpenPipeline] OpenMediaAsync(ImageSequence) failed: {ex.Message}", ex, LogSource.System);
+                    if (myGen == Volatile.Read(ref _generation)) FailClosed();
+                    return false;
+                }
+            }
+        }
+
         bool isVideo = IsSupportedVideo(ext);
         EditDocument initialDoc;
         if (isVideo)
@@ -222,6 +302,19 @@ public sealed class EditOpenPipeline : IDisposable
             }
             else
             {
+                bool isNonNativeStill = ext.Equals(".png", StringComparison.OrdinalIgnoreCase) ||
+                                        ext.Equals(".webp", StringComparison.OrdinalIgnoreCase) ||
+                                        ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase);
+                if (isNonNativeStill)
+                {
+                    var photoDoc = EditDocument.FromPhoto(primaryPath);
+                    CurrentDocument = photoDoc;
+                    SessionState = EditSessionState.Ready;
+                    DocumentChanged?.Invoke(CurrentDocument);
+                    SessionStateChanged?.Invoke(SessionState);
+                    return true;
+                }
+
                 facts = request.PreInspectedFacts ??
                         await _inspector.InspectAsync(primaryPath, request.MotionPath, token).ConfigureAwait(false);
             }
@@ -439,6 +532,65 @@ public sealed class EditOpenPipeline : IDisposable
                     DateModified = date
                 }
             };
+        }
+
+        // 2.6 用户传入 ≥2 张纯静态图片（不含视频、且均非单文件实况）：归并为一个“多图帧序列”制作候选（按文件名自然排序）
+        if (images.Count >= 2 && videos.Count == 0 && pairedImages.Count == 0)
+        {
+            bool anyLivePhoto = false;
+            foreach (var img in images)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                string imgExt = Path.GetExtension(img);
+                if (imgExt.Equals(".png", StringComparison.OrdinalIgnoreCase) ||
+                    imgExt.Equals(".webp", StringComparison.OrdinalIgnoreCase) ||
+                    imgExt.Equals(".bmp", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                try
+                {
+                    var facts = await _inspector.InspectAsync(img, null, cancellationToken).ConfigureAwait(false);
+                    if (facts.MotionVideo is { IsPresent: true, SourceIndex: 0 } &&
+                        facts.Protocol is not (SourceProtocol.NonLive or SourceProtocol.Unknown))
+                    {
+                        anyLivePhoto = true;
+                        break;
+                    }
+                }
+                catch (OperationCanceledException) { throw; }
+                catch { }
+            }
+
+            if (!anyLivePhoto)
+            {
+                var ordered = images
+                    .OrderBy(p => Path.GetFileName(p), NaturalFileNameComparer)
+                    .ThenBy(p => p, StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+                long totalBytes = 0;
+                DateTime latestMod = DateTime.MinValue;
+                foreach (var img in ordered)
+                {
+                    var (sz, dt) = ReadFileStats(img, null);
+                    totalBytes += sz;
+                    if (dt > latestMod) latestMod = dt;
+                }
+                return new[]
+                {
+                    new EditOpenCandidate
+                    {
+                        PrimaryPath = ordered[0],
+                        MotionPath = null,
+                        SequenceImagePaths = ordered,
+                        LivePhotoType = LivePhotoType.None,
+                        Protocol = SourceProtocol.NonLive,
+                        AppendedVideoLength = 0,
+                        TotalByteSize = totalBytes,
+                        DateModified = latestMod
+                    }
+                };
+            }
         }
 
         // 3. 构建候选事实列表
@@ -779,6 +931,7 @@ public sealed class EditOpenPipeline : IDisposable
         var first = candidates[0];
         var request = new EditOpenRequest(first.PrimaryPath, first.MotionPath)
         {
+            SequenceImagePaths = first.SequenceImagePaths,
             PreInspectedFacts = first.PreInspectedFacts
         };
         bool opened = await OpenMediaAsync(request, cancellationToken).ConfigureAwait(false);

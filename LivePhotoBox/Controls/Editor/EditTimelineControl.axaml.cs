@@ -382,11 +382,10 @@ public partial class EditTimelineControl : UserControl
             }
             RefreshVisuals();
         }
-        else if (name is nameof(EditViewModel.IsTimelinePlaying) or nameof(EditViewModel.IsAudioLinked) or
+        else if (name is nameof(EditViewModel.IsTimelinePlaying) or
                  nameof(EditViewModel.SelectedVideoClipId) or nameof(EditViewModel.SelectedAudioClipId) or
                  nameof(EditViewModel.EffectiveTimelineDurationUs) or nameof(EditViewModel.IsTargetAudioClipMuted) or
-                 nameof(EditViewModel.IsSelectedPairLinked) or nameof(EditViewModel.CanLinkSelectedClips) or
-                 nameof(EditViewModel.CanUnlinkSelectedClips) or nameof(EditViewModel.IsPlayheadOnEffectiveCover))
+                 nameof(EditViewModel.IsPlayheadOnEffectiveCover))
         {
             if (!_vm.IsTimelinePlaying)
                 TimelineCanvas.SyncPlaybackPosition(null);
@@ -407,12 +406,10 @@ public partial class EditTimelineControl : UserControl
     {
         if (_vm == null) return;
         SyncAudioControls();
-        AudioLinkIcon.Symbol = (_vm.HasAnySelectedClip && !_vm.IsSelectedPairLinked && !_vm.CanUnlinkSelectedClips)
-            ? Symbol.LinkDismiss
-            : Symbol.Link;
         IconVariant starVariant = _vm.IsPlayheadOnEffectiveCover
             ? IconVariant.Filled
             : IconVariant.Regular;
+        ContinuousSetCoverIcon.IconVariant = starVariant;
         FrameSetCoverIcon.IconVariant = starVariant;
     }
 
@@ -738,6 +735,13 @@ public partial class EditTimelineControl : UserControl
 
         menu.Items.Add(new MenuItem
         {
+            Header = isZh ? "将当前帧设为实况封面 (K)" : "Set Current Frame as Cover (K)",
+            Command = _vm.MarkSelectedFrameAsCoverCommand,
+            IsEnabled = _vm.CanMarkSelectedFrameAsCover
+        });
+        menu.Items.Add(new Separator());
+        menu.Items.Add(new MenuItem
+        {
             Header = isZh ? "在播放头处分割片段 (Ctrl+B / S)" : "Split Clip at Playhead (Ctrl+B / S)",
             Command = _vm.SplitAtPlayheadCommand,
             IsEnabled = _vm.CanSplitAtPlayhead
@@ -760,14 +764,14 @@ public partial class EditTimelineControl : UserControl
             Command = _vm.DeleteSelectedClipCommand,
             IsEnabled = _vm.CanDeleteSelectedClip
         });
-        if (_vm.CanToggleLinkOrUnlinkSelectedClips)
+        if (_vm.CanToggleMuteSelectedAudioClip)
         {
             menu.Items.Add(new MenuItem
             {
-                Header = _vm.CanUnlinkSelectedClips
-                    ? (isZh ? "解绑此片段音频 (Ctrl+L)" : "Unlink Audio from Clip (Ctrl+L)")
-                    : (isZh ? "绑定选中的视频与音频段 (Ctrl+L)" : "Link Selected Video & Audio (Ctrl+L)"),
-                Command = _vm.LinkOrUnlinkSelectedClipsCommand
+                Header = _vm.IsTargetAudioClipMuted
+                    ? (isZh ? "取消静音此片段音频 (M)" : "Unmute Clip Audio (M)")
+                    : (isZh ? "静音此片段音频 (M)" : "Mute Clip Audio (M)"),
+                Command = _vm.ToggleMuteSelectedAudioClipCommand
             });
         }
 
@@ -838,41 +842,6 @@ public partial class EditTimelineControl : UserControl
             });
         }
 
-        menu.Items.Add(new MenuItem
-        {
-            Header = isZh ? "在播放头处分割 (Ctrl+B / S)" : "Split at Playhead (Ctrl+B / S)",
-            Command = _vm.SplitAtPlayheadCommand,
-            IsEnabled = _vm.CanSplitAtPlayhead
-        });
-        menu.Items.Add(new MenuItem
-        {
-            Header = isZh ? "将片段起点裁至播放头 ([ / I)" : "Trim Clip Start to Playhead ([ / I)",
-            Command = _vm.TrimClipStartToPlayheadCommand,
-            IsEnabled = _vm.CanTrimClipStartToPlayhead
-        });
-        menu.Items.Add(new MenuItem
-        {
-            Header = isZh ? "将片段终点裁至播放头 (] / O)" : "Trim Clip End to Playhead (] / O)",
-            Command = _vm.TrimClipEndToPlayheadCommand,
-            IsEnabled = _vm.CanTrimClipEndToPlayhead
-        });
-        menu.Items.Add(new MenuItem
-        {
-            Header = isZh ? "波纹删除此音频段 (Delete)" : "Ripple Delete Audio Clip (Delete)",
-            Command = _vm.DeleteSelectedClipCommand,
-            IsEnabled = _vm.CanDeleteSelectedClip
-        });
-
-        menu.Items.Add(new Separator());
-        menu.Items.Add(new MenuItem
-        {
-            Header = _vm.CanUnlinkSelectedClips
-                ? (isZh ? "解绑此音频段 (Ctrl+L)" : "Unlink Audio Clip (Ctrl+L)")
-                : (isZh ? "绑定选中的视频与音频段 (Ctrl+L)" : "Link Selected Video & Audio (Ctrl+L)"),
-            Command = _vm.LinkOrUnlinkSelectedClipsCommand,
-            IsEnabled = _vm.CanToggleLinkOrUnlinkSelectedClips
-        });
-
         menu.ShowAt(TimelineCanvas, showAtPointer: true);
     }
 
@@ -894,12 +863,6 @@ public partial class EditTimelineControl : UserControl
             Header = isZh ? "选择本地图片替换此帧画面…" : "Replace Frame with Image…",
             Command = _vm.ReplaceSelectedFrameWithImageCommand,
             IsEnabled = _vm.CanReplaceSelectedFrame
-        });
-        menu.Items.Add(new MenuItem
-        {
-            Header = ResourceService.GetString("EditPage_TimelineContextEditExternal"),
-            Command = _vm.EditFrameInExternalAppCommand,
-            IsEnabled = _vm.CanEditFrameGridExternal
         });
         menu.Items.Add(new MenuItem
         {

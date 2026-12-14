@@ -636,6 +636,68 @@ LPB_API lpb_result LPB_CALL lpb_edit_video_frames_v1(
     uint32_t op_count,
     lpb_edit_video_result_v1* out_result);
 
+typedef struct lpb_encode_image_sequence_request_v1 {
+    uint32_t struct_size;
+    uint32_t api_version;
+    uint32_t target_container;  /* LPB_VIDEO_CONTAINER_MP4 / LPB_VIDEO_CONTAINER_MOV */
+    uint32_t target_codec;      /* LPB_VIDEO_CODEC_H264 / LPB_VIDEO_CODEC_HEVC */
+    int32_t crf;
+    uint32_t output_width;      /* 0 = infer from first image (clamped <= 2160, even) */
+    uint32_t output_height;     /* 0 = infer from first image (clamped <= 2160, even) */
+    uint32_t fit_mode;          /* 0 = ContainLetterbox, 1 = CoverCrop */
+    int32_t rotation_degrees;   /* 0, 90, 180, 270 */
+    uint32_t flip_horizontal;   /* 0 or 1 */
+    uint32_t prefer_hardware;   /* 0 or 1 */
+    uint32_t reserved;
+} lpb_encode_image_sequence_request_v1;
+
+typedef struct lpb_image_sequence_item_v1 {
+    uint32_t struct_size;
+    uint32_t reserved;
+    int64_t duration_us;
+    const char* image_path_utf8;
+} lpb_image_sequence_item_v1;
+
+LPB_API lpb_result LPB_CALL lpb_encode_image_sequence_v1(
+    lpb_context* context,
+    const char* output_video_path,
+    const lpb_encode_image_sequence_request_v1* request,
+    const lpb_image_sequence_item_v1* items,
+    uint32_t item_count,
+    lpb_edit_video_result_v1* out_result);
+
+typedef struct lpb_encode_gif_request_v1 {
+    uint32_t struct_size;
+    uint32_t api_version;
+    uint32_t output_width;      /* 0 = infer from first frame (clamped <= max_dimension) */
+    uint32_t output_height;     /* 0 = infer from first frame */
+    uint32_t max_dimension;     /* 0 = original (capped at 1920), or e.g. 720, 480 */
+    uint32_t fit_mode;          /* 0 = ContainLetterbox, 1 = CoverCrop */
+    int32_t rotation_degrees;   /* 0, 90, 180, 270 */
+    uint32_t flip_horizontal;   /* 0 or 1 */
+    uint32_t loop_count;        /* 0 = infinite loop, 1 = play once (no NETSCAPE2.0), N = N repeats */
+    uint32_t dither;            /* 0 = nearest palette, 1 = Floyd-Steinberg dithering */
+    uint32_t max_colors;        /* 0 or 256 -> 256 colors; clamped [16..256] */
+    uint32_t reserved;
+} lpb_encode_gif_request_v1;
+
+typedef struct lpb_gif_frame_v1 {
+    uint32_t struct_size;
+    uint32_t width;             /* >0 if rgb24_pixels is provided; 0 if image_path_utf8 is used */
+    uint32_t height;
+    uint32_t stride;
+    int64_t duration_us;        /* >= 20000us (2 centiseconds) */
+    const char* image_path_utf8;
+    const uint8_t* rgb24_pixels;
+} lpb_gif_frame_v1;
+
+LPB_API lpb_result LPB_CALL lpb_encode_gif_v1(
+    lpb_context* context,
+    const char* output_gif_path,
+    const lpb_encode_gif_request_v1* request,
+    const lpb_gif_frame_v1* frames,
+    uint32_t frame_count);
+
 #ifdef __cplusplus
 }
 
@@ -677,4 +739,8 @@ static_assert(sizeof(lpb_edit_video_request_v1) == 56, "lpb_edit_video_request_v
 static_assert(sizeof(lpb_edit_video_result_v1) == 104, "lpb_edit_video_result_v1 size mismatch");
 static_assert(sizeof(lpb_edit_image_request_v1) == 56, "lpb_edit_image_request_v1 size mismatch");
 static_assert(sizeof(lpb_edit_video_frame_op_v1) == 32, "lpb_edit_video_frame_op_v1 size mismatch");
+static_assert(sizeof(lpb_encode_image_sequence_request_v1) == 48, "lpb_encode_image_sequence_request_v1 size mismatch");
+static_assert(sizeof(lpb_image_sequence_item_v1) == 24, "lpb_image_sequence_item_v1 size mismatch");
+static_assert(sizeof(lpb_encode_gif_request_v1) == 48, "lpb_encode_gif_request_v1 size mismatch");
+static_assert(sizeof(lpb_gif_frame_v1) == 40, "lpb_gif_frame_v1 size mismatch");
 #endif

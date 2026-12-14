@@ -7,6 +7,7 @@
 #include "media/heic_backend.h"
 #include "media/jpeg_backend.h"
 #include "media/video_converter.h"
+#include "media/gif_encoder.h"
 #include "media/video_sidecar_bridge.h"
 #include "media/media_cleaner.h"
 #include "metadata/jpeg.h"
@@ -1701,4 +1702,25 @@ extern "C" LPB_API lpb_result LPB_CALL lpb_edit_video_frames_v1(
     lpb_edit_video_result_v1* out_result) {
     return lpb::media::edit_video_frames(
         context, input_video_path, output_video_path, request, ops, op_count, out_result);
+}
+
+extern "C" LPB_API lpb_result LPB_CALL lpb_encode_image_sequence_v1(
+    lpb_context* context,
+    const char* output_video_path,
+    const lpb_encode_image_sequence_request_v1* request,
+    const lpb_image_sequence_item_v1* items,
+    uint32_t item_count,
+    lpb_edit_video_result_v1* out_result) {
+    return lpb::media::encode_image_sequence(
+        context, output_video_path, request, items, item_count, out_result);
+}
+
+extern "C" LPB_API lpb_result LPB_CALL lpb_encode_gif_v1(
+    lpb_context* context,
+    const char* output_gif_path,
+    const lpb_encode_gif_request_v1* request,
+    const lpb_gif_frame_v1* frames,
+    uint32_t frame_count) {
+    return lpb::media::encode_gif(
+        context, output_gif_path, request, frames, frame_count);
 }

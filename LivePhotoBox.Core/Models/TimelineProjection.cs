@@ -1489,17 +1489,22 @@ public sealed partial class TimelineProjection
                 ? pc.Clip.ExternalFrameStartUs.IsDefault ? ImmutableArray<long>.Empty : pc.Clip.ExternalFrameStartUs
                 : sourceFrameStartUs;
             long clipSourceDuration = external ? pc.Clip.SourceDurationUs : sourceTotalDurationUs;
-            if (pc.Clip.IsStatic || clipFrames.Count == 0)
+            if (pc.Clip.IsStatic || pc.Clip.FrameImagePath is not null)
             {
-                int count = pc.Clip.FrameImagePath is not null ? 1 :
-                    Math.Max(1, (int)Math.Round(pc.DurationUs / (double)fallbackStepUs));
-                long step = Math.Max(1L, pc.DurationUs / count);
                 int fIdx = pc.Clip.Kind == TimelineClipKind.FreezeFrame ? pc.Clip.FreezeSourceFrameIndex : -1;
+                slices.Add((pc.TimelineStartUs, pc.TimelineEndUs, fIdx, ci));
+                continue;
+            }
+
+            if (clipFrames.Count == 0)
+            {
+                int count = Math.Max(1, (int)Math.Round(pc.DurationUs / (double)fallbackStepUs));
+                long step = Math.Max(1L, pc.DurationUs / count);
                 for (int k = 0; k < count; k++)
                 {
                     long s = pc.TimelineStartUs + k * step;
                     long e = (k == count - 1) ? pc.TimelineEndUs : Math.Min(pc.TimelineEndUs, s + step);
-                    if (e > s) slices.Add((s, e, fIdx, ci));
+                    if (e > s) slices.Add((s, e, -1, ci));
                 }
                 continue;
             }
@@ -1681,6 +1686,65 @@ public sealed partial class TimelineProjection
 
         _ = totalDurationUs;
         return Math.Clamp(best, 0, count - 1);
+    }
+
+    /// <summary>
+    /// 批量调整指定静态片段（外部图片 / 定格帧）的显示时长，并同步其关联静音占位段长度。
+    /// </summary>
+    public static TimelineEditResult SetStaticClipsDuration(
+        ImmutableList<TimelineVideoClip> videoClips,
+        ImmutableList<TimelineAudioClip> audioClips,
+        IReadOnlySet<Guid> targetVideoClipIds,
+        long newDurationUs)
+    {
+        if (videoClips.Count == 0 || targetVideoClipIds.Count == 0)
+            return new TimelineEditResult(videoClips, audioClips, null, null, 0L, Changed: false);
+
+        long clampedDur = Math.Clamp(newDurationUs, 20_000L, TimelineVideoClip.MaxStaticClipDurationUs);
+        bool changed = false;
+        var nextVideos = videoClips.ToBuilder();
+        var updatedIds = new HashSet<Guid>();
+
+        for (int i = 0; i < nextVideos.Count; i++)
+        {
+            var clip = nextVideos[i];
+            if (!clip.IsStatic || !targetVideoClipIds.Contains(clip.ClipId))
+                continue;
+            if (clip.DurationUs == clampedDur && clip.SourceStartUs == 0L)
+                continue;
+
+            nextVideos[i] = clip with
+            {
+                SourceStartUs = 0L,
+                SourceEndUs = clampedDur
+            };
+            updatedIds.Add(clip.ClipId);
+            changed = true;
+        }
+
+        if (!changed)
+            return new TimelineEditResult(videoClips, audioClips, null, null, 0L, Changed: false);
+
+        var nextAudios = audioClips.ToBuilder();
+        for (int i = 0; i < nextAudios.Count; i++)
+        {
+            var ac = nextAudios[i];
+            if (ac.IsSilenceSpacer && ac.LinkedVideoClipId is Guid owner && updatedIds.Contains(owner))
+            {
+                nextAudios[i] = ac with
+                {
+                    SourceStartUs = 0L,
+                    SourceEndUs = clampedDur
+                };
+            }
+        }
+
+        var finalV = nextVideos.ToImmutable();
+        var finalA = nextAudios.ToImmutable();
+        var proj = Build(finalV, finalA);
+        Guid? firstUpdated = finalV.FirstOrDefault(c => updatedIds.Contains(c.ClipId))?.ClipId;
+        long playheadUs = firstUpdated.HasValue ? (proj.FindVideoClip(firstUpdated.Value)?.TimelineStartUs ?? 0L) : 0L;
+        return new TimelineEditResult(finalV, finalA, firstUpdated, null, playheadUs, Changed: true);
     }
 
     private static int FindFrameIndexAtTimestampUs(IReadOnlyList<long> frameStartUs, long targetUs)

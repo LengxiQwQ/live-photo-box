@@ -82,6 +82,8 @@ public static class SourceFileOverwriteGuard
         {
             AddIfPresent(doc.PrimaryPath);
             AddIfPresent(doc.MotionPath);
+            foreach (string seqPath in doc.SequenceImagePaths)
+                AddIfPresent(seqPath);
         }
 
         if (draft != null)
@@ -96,6 +98,12 @@ public static class SourceFileOverwriteGuard
             {
                 if (!inserted.IsFreezeCopy)
                     AddIfPresent(inserted.ImagePath);
+            }
+
+            foreach (TimelineVideoClip clip in draft.VideoClips)
+            {
+                AddIfPresent(clip.AssetPath);
+                AddIfPresent(clip.FrameImagePath);
             }
         }
 

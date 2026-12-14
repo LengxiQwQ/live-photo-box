@@ -4269,7 +4269,7 @@ int32_t edit_video_common_impl(
                 ctx->thread_count = static_cast<int>(workers);
             std::string params = target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC
                 ? "annexb=1:aud=0:pools=" + std::to_string(workers) + ":frame-threads=1"
-                : "annexb=1:aud=0";
+                : "annexb=1:aud=0:chromaloc=0";
             (void)av_dict_set(&opts, "preset", "medium", 0);
             (void)av_dict_set_int(&opts, "crf", crf, 0);
             (void)av_dict_set(&opts,
@@ -5855,6 +5855,383 @@ int32_t edit_video_common_impl(
     return LPB_VIDEO_SIDECAR_OK;
 }
 
+int32_t encode_images_impl(
+    const lpb_video_sidecar_edit_request_v1* request,
+    const lpb_video_sidecar_frame_op_v1* frames,
+    uint32_t frame_count,
+    const lpb_video_sidecar_io_v1* io,
+    lpb_video_sidecar_edit_result_v1* result_info)
+{
+    const auto* adapter = get_encoder_adapter<lpb_video_sidecar_edit_request_v2>(request);
+    if (request == nullptr || request->struct_size < sizeof(lpb_video_sidecar_edit_request_v1) ||
+        io == nullptr || io->struct_size < sizeof(lpb_video_sidecar_io_v1) ||
+        io->output_write == nullptr || io->output_seek == nullptr || io->output_size == nullptr ||
+        io->is_cancelled == nullptr || frames == nullptr || frame_count == 0U)
+    {
+        return LPB_VIDEO_SIDECAR_INVALID_ARGUMENT;
+    }
+    if ((request->target_container != LPB_VIDEO_SIDECAR_CONTAINER_MOV &&
+         request->target_container != LPB_VIDEO_SIDECAR_CONTAINER_MP4) ||
+        request->target_codec > LPB_VIDEO_SIDECAR_CODEC_HEVC)
+    {
+        return LPB_VIDEO_SIDECAR_INVALID_ARGUMENT;
+    }
+
+    const int out_w = static_cast<int>(frames[0].rgb_width);
+    const int out_h = static_cast<int>(frames[0].rgb_height);
+    if (out_w < 16 || out_h < 16 || (out_w & 1) != 0 || (out_h & 1) != 0 || out_w > 4096 || out_h > 4096)
+        return LPB_VIDEO_SIDECAR_INVALID_ARGUMENT;
+
+    for (uint32_t i = 0U; i < frame_count; ++i)
+    {
+        const auto& f = frames[i];
+        if (f.struct_size < sizeof(lpb_video_sidecar_frame_op_v1) ||
+            f.rgb24_pixels == nullptr ||
+            static_cast<int>(f.rgb_width) != out_w ||
+            static_cast<int>(f.rgb_height) != out_h ||
+            f.rgb_stride < static_cast<uint32_t>(out_w) * 3U ||
+            f.duration_us <= 0)
+        {
+            return LPB_VIDEO_SIDECAR_INVALID_ARGUMENT;
+        }
+    }
+
+    const auto check_cancel = [&]() noexcept -> bool {
+        bool cancelled = false;
+        if (!query_cancelled(io, cancelled))
+        {
+            result_info->library_error = AVERROR(EIO);
+            return true;
+        }
+        if (cancelled)
+        {
+            result_info->library_error = AVERROR_EXIT;
+            return true;
+        }
+        return false;
+    };
+
+    IoState output_state{io};
+    AvioContext output_io = create_output_io(&output_state);
+    if (!output_io)
+        return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+
+    const uint32_t target_codec = (request->target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC)
+        ? LPB_VIDEO_SIDECAR_CODEC_HEVC
+        : LPB_VIDEO_SIDECAR_CODEC_H264;
+    const char* fmt_name = request->target_container == LPB_VIDEO_SIDECAR_CONTAINER_MOV ? "mov" : "mp4";
+
+    AVFormatContext* output_raw = nullptr;
+    int op = avformat_alloc_output_context2(&output_raw, nullptr, fmt_name, nullptr);
+    if (op < 0 || !output_raw)
+    {
+        result_info->library_error = op;
+        return LPB_VIDEO_SIDECAR_MUX_FAILURE;
+    }
+    OutputFormat output(output_raw, free_output);
+    output->pb = output_io.get();
+    output->flags |= AVFMT_FLAG_CUSTOM_IO;
+    output->avoid_negative_ts = AVFMT_AVOID_NEG_TS_DISABLED;
+
+    AVStream* output_video = avformat_new_stream(output.get(), nullptr);
+    if (!output_video)
+        return LPB_VIDEO_SIDECAR_MUX_FAILURE;
+
+    std::vector<EncoderCandidate> candidates;
+    candidates.push_back({target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC ? "libx265" : "libx264",
+        EncoderBackendKind::Software, AV_PIX_FMT_YUV420P});
+
+    const int crf = (request->crf >= 1 && request->crf <= 51) ? request->crf : 19;
+    const auto workers = std::clamp(std::thread::hardware_concurrency(), 1U, 4U);
+    constexpr AVRational kTimeBase{1, 90000};
+    constexpr AVRational kFrameRate{30, 1};
+
+    CodecContext encoder_context(nullptr, free_codec);
+    const char* selected_encoder_name = nullptr;
+    EncoderBackendKind selected_kind = EncoderBackendKind::Software;
+    int last_open_err = AVERROR_ENCODER_NOT_FOUND;
+    int hw_fallback_err = 0;
+
+    for (const auto& candidate : candidates)
+    {
+        const AVCodec* enc = avcodec_find_encoder_by_name(candidate.name);
+        if (!enc || !encoder_supports_pixel_format(enc, candidate.pix_fmt))
+        {
+            if (candidate.kind != EncoderBackendKind::Software)
+                hw_fallback_err = enc ? AVERROR(EINVAL) : (hw_fallback_err != 0 ? hw_fallback_err : AVERROR_ENCODER_NOT_FOUND);
+            continue;
+        }
+
+        CodecContext ctx(avcodec_alloc_context3(enc), free_codec);
+        if (!ctx) return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+        ctx->codec_type = AVMEDIA_TYPE_VIDEO;
+        ctx->codec_id = target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264;
+        ctx->width = out_w;
+        ctx->height = out_h;
+        ctx->pix_fmt = candidate.pix_fmt;
+        ctx->time_base = kTimeBase;
+        ctx->framerate = kFrameRate;
+        ctx->gop_size = 15;
+        ctx->max_b_frames = 0;
+        ctx->flags |= AV_CODEC_FLAG_FRAME_DURATION;
+        ctx->color_range = AVCOL_RANGE_MPEG;
+        ctx->color_primaries = AVCOL_PRI_BT709;
+        ctx->color_trc = AVCOL_TRC_BT709;
+        ctx->colorspace = AVCOL_SPC_BT709;
+        ctx->chroma_sample_location = AVCHROMA_LOC_LEFT;
+        if ((output->oformat->flags & AVFMT_GLOBALHEADER) != 0)
+            ctx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+
+        AVDictionary* opts = nullptr;
+        if (candidate.kind == EncoderBackendKind::Nvenc)
+        {
+            ctx->bit_rate = 0;
+            (void)av_dict_set(&opts, "preset", "p4", 0);
+            (void)av_dict_set(&opts, "tune", "hq", 0);
+            (void)av_dict_set(&opts, "rc", "vbr", 0);
+            (void)av_dict_set_int(&opts, "cq", crf, 0);
+            (void)av_dict_set(&opts, "b_adapt", "0", 0);
+            (void)av_dict_set(&opts, "aud", "0", 0);
+            if (target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC)
+            {
+                (void)av_dict_set(&opts, "profile", "main", 0);
+                (void)av_dict_set(&opts, "tier", "main", 0);
+            }
+            else
+            {
+                (void)av_dict_set(&opts, "profile", "high", 0);
+            }
+        }
+        else if (candidate.kind == EncoderBackendKind::MediaFoundationHw)
+        {
+            ctx->bit_rate = 0;
+            (void)av_dict_set(&opts, "hw_encoding", "1", 0);
+            (void)av_dict_set(&opts, "rate_control", "quality", 0);
+            (void)av_dict_set_int(&opts, "quality", std::clamp(105 - crf, 30, 95), 0);
+        }
+        else
+        {
+            if (target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC)
+                ctx->thread_count = static_cast<int>(workers);
+            std::string params = target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC
+                ? "annexb=1:aud=0:pools=" + std::to_string(workers) + ":frame-threads=1:chromaloc=0"
+                : "annexb=1:aud=0:chromaloc=0";
+            (void)av_dict_set(&opts, "preset", "medium", 0);
+            (void)av_dict_set_int(&opts, "crf", crf, 0);
+            (void)av_dict_set(&opts,
+                target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC ? "x265-params" : "x264-params",
+                params.c_str(), 0);
+        }
+
+        op = bind_encoder_device(ctx.get(), candidate.kind, adapter, &opts);
+        if (op >= 0)
+            op = avcodec_open2(ctx.get(), enc, &opts);
+        av_dict_free(&opts);
+        if (op < 0)
+        {
+            last_open_err = op;
+            if (candidate.kind != EncoderBackendKind::Software)
+            {
+                hw_fallback_err = op;
+                continue;
+            }
+            result_info->library_error = op;
+            return map_error(op, nullptr);
+        }
+
+        encoder_context = std::move(ctx);
+        selected_encoder_name = candidate.name;
+        selected_kind = candidate.kind;
+        break;
+    }
+
+    if (!encoder_context || selected_encoder_name == nullptr)
+    {
+        result_info->library_error = last_open_err;
+        return LPB_VIDEO_SIDECAR_ENCODE_FAILURE;
+    }
+
+    if ((op = avcodec_parameters_from_context(output_video->codecpar, encoder_context.get())) < 0)
+    {
+        result_info->library_error = op;
+        return LPB_VIDEO_SIDECAR_MUX_FAILURE;
+    }
+    output_video->time_base = encoder_context->time_base;
+    output_video->avg_frame_rate = kFrameRate;
+    output_video->codecpar->codec_tag =
+        (request->target_container == LPB_VIDEO_SIDECAR_CONTAINER_MOV && target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC)
+            ? MKTAG('h', 'v', 'c', '1')
+            : 0;
+
+    AVDictionary* mux_opts = nullptr;
+    (void)av_dict_set(&mux_opts, "movflags", "write_colr", 0);
+    (void)av_dict_set(&mux_opts, "avoid_negative_ts", "disabled", 0);
+    op = avformat_write_header(output.get(), &mux_opts);
+    av_dict_free(&mux_opts);
+    if (op < 0)
+    {
+        result_info->library_error = op;
+        return LPB_VIDEO_SIDECAR_MUX_FAILURE;
+    }
+
+    ScaleContext rgb_scaler(sws_getContext(
+        out_w, out_h, AV_PIX_FMT_RGB24,
+        out_w, out_h, encoder_context->pix_fmt,
+        SWS_BICUBIC, nullptr, nullptr, nullptr), free_scale);
+    if (!rgb_scaler)
+        return LPB_VIDEO_SIDECAR_UNSUPPORTED;
+    (void)apply_sws_colorspace(rgb_scaler.get(), AVCOL_SPC_BT709, AVCOL_RANGE_MPEG);
+
+    Frame enc_frame(av_frame_alloc(), free_frame);
+    Packet pkt(av_packet_alloc(), free_packet);
+    if (!enc_frame || !pkt)
+        return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+
+    enc_frame->format = encoder_context->pix_fmt;
+    enc_frame->width = out_w;
+    enc_frame->height = out_h;
+    enc_frame->color_range = AVCOL_RANGE_MPEG;
+    enc_frame->color_primaries = AVCOL_PRI_BT709;
+    enc_frame->color_trc = AVCOL_TRC_BT709;
+    enc_frame->colorspace = AVCOL_SPC_BT709;
+    enc_frame->chroma_location = AVCHROMA_LOC_LEFT;
+    if ((op = av_frame_get_buffer(enc_frame.get(), 32)) < 0)
+    {
+        result_info->library_error = op;
+        return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+    }
+
+    std::vector<int64_t> sent_durations;
+    size_t sent_duration_cursor = 0U;
+    auto drain_packets = [&]() -> int32_t {
+        while (true)
+        {
+            const int r = avcodec_receive_packet(encoder_context.get(), pkt.get());
+            if (r == AVERROR(EAGAIN) || r == AVERROR_EOF)
+                return LPB_VIDEO_SIDECAR_OK;
+            if (r < 0)
+            {
+                result_info->library_error = r;
+                return LPB_VIDEO_SIDECAR_ENCODE_FAILURE;
+            }
+            if (sent_duration_cursor < sent_durations.size())
+            {
+                if (pkt->duration <= 0)
+                    pkt->duration = sent_durations[sent_duration_cursor];
+                ++sent_duration_cursor;
+            }
+            pkt->stream_index = output_video->index;
+            pkt->pos = -1;
+            av_packet_rescale_ts(pkt.get(), encoder_context->time_base, output_video->time_base);
+            const int w_res = av_interleaved_write_frame(output.get(), pkt.get());
+            av_packet_unref(pkt.get());
+            if (w_res < 0)
+            {
+                result_info->library_error = w_res;
+                return LPB_VIDEO_SIDECAR_MUX_FAILURE;
+            }
+        }
+    };
+
+    int64_t cursor_us = 0;
+    int64_t last_pts = -1;
+    uint64_t emitted_frames = 0U;
+
+    for (uint32_t i = 0U; i < frame_count; ++i)
+    {
+        if (check_cancel())
+        {
+            return result_info->library_error == AVERROR(EIO)
+                ? LPB_VIDEO_SIDECAR_IO_FAILURE
+                : LPB_VIDEO_SIDECAR_CANCELLED;
+        }
+
+        const auto& src = frames[i];
+        const uint8_t* src_data[1] = {src.rgb24_pixels};
+        const int src_linesize[1] = {static_cast<int>(src.rgb_stride)};
+
+        const int steps = static_cast<int>(std::clamp<int64_t>((src.duration_us + 99999LL) / 100000LL, 1, 300));
+        const int64_t base_slice = src.duration_us / steps;
+        int64_t rem = src.duration_us % steps;
+
+        for (int s = 0; s < steps; ++s)
+        {
+            if (check_cancel())
+            {
+                return result_info->library_error == AVERROR(EIO)
+                    ? LPB_VIDEO_SIDECAR_IO_FAILURE
+                    : LPB_VIDEO_SIDECAR_CANCELLED;
+            }
+
+            if ((op = av_frame_make_writable(enc_frame.get())) < 0)
+            {
+                result_info->library_error = op;
+                return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+            }
+            sws_scale(rgb_scaler.get(), src_data, src_linesize, 0, out_h, enc_frame->data, enc_frame->linesize);
+
+            const int64_t slice_us = base_slice + (rem > 0 ? 1 : 0);
+            if (rem > 0) --rem;
+
+            int64_t pts_ticks = av_rescale_q(cursor_us, AVRational{1, 1000000}, encoder_context->time_base);
+            if (pts_ticks <= last_pts)
+                pts_ticks = last_pts + 1;
+            const int64_t next_pts_ticks = av_rescale_q(cursor_us + slice_us, AVRational{1, 1000000}, encoder_context->time_base);
+            const int64_t dur_ticks = std::max<int64_t>(1, next_pts_ticks - pts_ticks);
+
+            enc_frame->pts = pts_ticks;
+            enc_frame->duration = dur_ticks;
+            last_pts = pts_ticks;
+            cursor_us += slice_us;
+
+            sent_durations.push_back(dur_ticks);
+            op = avcodec_send_frame(encoder_context.get(), enc_frame.get());
+            if (op < 0)
+            {
+                result_info->library_error = op;
+                return LPB_VIDEO_SIDECAR_ENCODE_FAILURE;
+            }
+            ++emitted_frames;
+
+            const int32_t drain_res = drain_packets();
+            if (drain_res != LPB_VIDEO_SIDECAR_OK)
+                return drain_res;
+        }
+    }
+
+    op = avcodec_send_frame(encoder_context.get(), nullptr);
+    if (op < 0 && op != AVERROR_EOF)
+    {
+        result_info->library_error = op;
+        return LPB_VIDEO_SIDECAR_ENCODE_FAILURE;
+    }
+    const int32_t final_drain = drain_packets();
+    if (final_drain != LPB_VIDEO_SIDECAR_OK)
+        return final_drain;
+
+    if ((op = av_write_trailer(output.get())) < 0)
+    {
+        result_info->library_error = op;
+        return LPB_VIDEO_SIDECAR_MUX_FAILURE;
+    }
+    if (output->pb)
+        avio_flush(output->pb);
+
+    const bool hw_fallback = (request->prefer_hardware != 0U) &&
+        (selected_kind == EncoderBackendKind::Software);
+    result_info->output_width = static_cast<uint32_t>(out_w);
+    result_info->output_height = static_cast<uint32_t>(out_h);
+    result_info->has_audio = 0U;
+    result_info->used_hardware = (selected_kind != EncoderBackendKind::Software) ? 1U : 0U;
+    result_info->reserved = hw_fallback ? static_cast<uint32_t>(LPB_VIDEO_SIDECAR_RESULT_FLAG_HW_FALLBACK) : 0U;
+    if (hw_fallback)
+        result_info->library_error = hw_fallback_err != 0 ? hw_fallback_err : last_open_err;
+    result_info->video_frames = emitted_frames;
+    result_info->duration_us = static_cast<uint64_t>(std::max<int64_t>(0, cursor_us));
+    copy_fixed_string(result_info->encoder_name, selected_encoder_name);
+    return LPB_VIDEO_SIDECAR_OK;
+}
+
 } // namespace
 
 extern "C" __declspec(dllexport) int32_t LPB_VIDEO_SIDECAR_CALL lpb_video_sidecar_probe_hardware_v1(
@@ -6001,6 +6378,35 @@ extern "C" __declspec(dllexport) int32_t LPB_VIDEO_SIDECAR_CALL lpb_video_sideca
     try
     {
         const int32_t status = edit_video_common_impl(request, ops, op_count, io, result);
+        result->status = status;
+        return status;
+    }
+    catch (...)
+    {
+        result->status = LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+        result->library_error = AVERROR(ENOMEM);
+        return result->status;
+    }
+}
+
+extern "C" __declspec(dllexport) int32_t LPB_VIDEO_SIDECAR_CALL lpb_video_sidecar_encode_images_v1(
+    const lpb_video_sidecar_edit_request_v1* request,
+    const lpb_video_sidecar_frame_op_v1* frames,
+    uint32_t frame_count,
+    const lpb_video_sidecar_io_v1* io,
+    lpb_video_sidecar_edit_result_v1* result) noexcept
+{
+    if (result == nullptr || result->struct_size < sizeof(lpb_video_sidecar_edit_result_v1))
+    {
+        return LPB_VIDEO_SIDECAR_INVALID_ARGUMENT;
+    }
+    const uint32_t capacity = result->struct_size;
+    *result = {};
+    result->struct_size = capacity;
+    result->status = LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
+    try
+    {
+        const int32_t status = encode_images_impl(request, frames, frame_count, io, result);
         result->status = status;
         return status;
     }

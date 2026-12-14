@@ -731,10 +731,17 @@ public sealed class EditTimelineCanvas : Control
 
             // 5. 右上角封面星标（仅作当前封面被动指示，设封面统一走工具栏按钮）
             bool isCoverSlice = false;
-            if (covMap.HasValue && sl.SourceFrameIndex == covMap.Value.SourceFrameIndex)
+            if (covMap.HasValue)
             {
-                long tolUs = Math.Max(2_000L, sl.TimelineEndUs - sl.TimelineStartUs);
-                isCoverSlice = Math.Abs(sl.TimelineStartUs - covMap.Value.TimelineUs) <= tolUs;
+                if (covMap.Value.SourceFrameIndex < 0)
+                {
+                    isCoverSlice = pc.HasValue && pc.Value.Clip.ClipId == covMap.Value.ClipId;
+                }
+                else if (sl.SourceFrameIndex == covMap.Value.SourceFrameIndex)
+                {
+                    long tolUs = Math.Max(2_000L, sl.TimelineEndUs - sl.TimelineStartUs);
+                    isCoverSlice = Math.Abs(sl.TimelineStartUs - covMap.Value.TimelineUs) <= tolUs;
+                }
             }
 
             if (isCoverSlice)
@@ -745,6 +752,21 @@ public sealed class EditTimelineCanvas : Control
                 {
                     ctx.DrawGeometry(p.StarFill, null, UnitFivePointStarGeometry);
                 }
+            }
+
+            // 5.5 静态图片/定格帧卡片右下角时长徽标（直观展示每帧停留时长）
+            if (pc.HasValue && (pc.Value.Clip.IsStatic || pc.Value.Clip.FrameImagePath is not null))
+            {
+                long durUs = Math.Max(20_000L, pc.Value.DurationUs);
+                string durLabel = durUs < 100_000L
+                    ? $"{Math.Round(durUs / 1_000.0):F0}ms"
+                    : $"{durUs / 1_000_000.0:F2}s";
+                FormattedText ftDur = GetOrCreateBadgeText(durLabel, isDark, p.StaticClipBadgeFg);
+                double badgeW = ftDur.Width + 7.0;
+                double badgeH = 14.0;
+                var durRect = new Rect(cardRect.Right - badgeW - 3.0, cardRect.Bottom - badgeH - 3.0, badgeW, badgeH);
+                ctx.FillRectangle(p.StaticClipBadgeBg, durRect, 3.0f);
+                ctx.DrawText(ftDur, new Point(durRect.X + 3.5, durRect.Y + (badgeH - ftDur.Height) * 0.5));
             }
 
             // 6. 卡片下方居中的清晰帧号
@@ -2095,91 +2117,60 @@ public sealed class EditTimelineCanvas : Control
             {
                 vm.SelectVideoClip(hitV.Value.Clip.ClipId, additive: ctrlMod, range: shiftMod);
 
-                // 点击缩略图片段主体不移动播放头；多片段且非修饰键多选时，拖拽 >= 8px 激活整块真实拖拽换序
-                if (!ctrlMod && !shiftMod && proj.VideoClips[0].Clip.LogicalClipId != proj.VideoClips[^1].Clip.LogicalClipId)
+                // 单击胶片条立即定位播放头并预览该帧（实况照片直觉）；多片段且非多选时，拖拽 >= 8px 激活换序
+                if (!ctrlMod && !shiftMod)
                 {
-                    _dragKind = CanvasDragKind.ReorderVideoClip;
-                    _dragClipId = hitV.Value.Clip.ClipId;
-                    _dragOrigClipIndex = hitV.Value.Index;
-                    _dragStartCanvasX = pos.X;
-                    _dragCurrentCanvasX = pos.X;
-                    _dragGrabOffsetX = pos.X - EffectiveUsToCanvasX(hitV.Value.TimelineStartUs);
-                    _lastPointerViewportX = GetViewportX(e);
-                    _hasLastPointerViewportX = true;
-                    _reorderDraggingActive = false;
-                    _reorderTargetIndex = hitV.Value.Index;
-                    CapturePointerSafe(e.Pointer);
+                    UserSeekStarted?.Invoke();
+                    vm.MarkPlayheadMovedByUser();
+                    long snappedUs = ApplyMagneticSnap(CanvasXToEffectiveUs(pos.X), proj, vm, out double? snapX, bypassSnap);
+                    _activeSnapGuideX = snapX;
+                    vm.SeekEffectiveTimelineUs(snappedUs, emitPreview: true);
+
+                    if (proj.VideoClips[0].Clip.LogicalClipId != proj.VideoClips[^1].Clip.LogicalClipId)
+                    {
+                        _dragKind = CanvasDragKind.ReorderVideoClip;
+                        _dragClipId = hitV.Value.Clip.ClipId;
+                        _dragOrigClipIndex = hitV.Value.Index;
+                        _dragStartCanvasX = pos.X;
+                        _dragCurrentCanvasX = pos.X;
+                        _dragGrabOffsetX = pos.X - EffectiveUsToCanvasX(hitV.Value.TimelineStartUs);
+                        _lastPointerViewportX = GetViewportX(e);
+                        _hasLastPointerViewportX = true;
+                        _reorderDraggingActive = false;
+                        _reorderTargetIndex = hitV.Value.Index;
+                        CapturePointerSafe(e.Pointer);
+                    }
+                    else
+                    {
+                        // 单片段时按住拖动直接流畅 scrub 预览（零死区挑封面手感）
+                        _dragKind = CanvasDragKind.ScrubPlayhead;
+                        CapturePointerSafe(e.Pointer);
+                    }
                 }
                 e.Handled = true;
                 return;
             }
         }
 
-        // 3. 音频片段区（对已合体的音画一体卡片，延伸至 FilmstripBottom 消除 5px 缝隙死区）
+        // 3. 音频波形区（音画始终同步：单击即定位播放头并联动选中对应片段，不再独立解绑拖移音频）
         bool inUnifiedAudioBridge = pos.Y > FilmstripBottom && pos.Y < WaveformTop &&
                                     HitTestAudioClip(proj, pos.X) is { } bridgeA &&
                                     IsAudioAlignedWithLinkedVideo(proj, bridgeA);
         if ((pos.Y >= WaveformTop && pos.Y <= WaveformBottom) || inUnifiedAudioBridge)
         {
-            if (HitTestAudioClipEdge(proj, pos.X, out ProjectedAudioClip edgeClipA, out bool isStartA))
-            {
-                UserSeekStarted?.Invoke();
-                if (!vm.IsAudioClipSelected(edgeClipA.Clip.ClipId))
-                    vm.SelectAudioClip(edgeClipA.Clip.ClipId);
-                _dragKind = isStartA ? CanvasDragKind.TrimAudioStart : CanvasDragKind.TrimAudioEnd;
-                _dragClipId = edgeClipA.Clip.ClipId;
-                _dragStartCanvasX = pos.X;
-                _dragStartPixelsPerUs = GetPixelsPerUs();
-                _dragAnchorUs = CanvasXToEffectiveUs(pos.X);
-                _dragTrimInitialPlayheadUs = vm.PlayheadEffectiveUs;
-                _dragTrimInitialEdgeTimelineUs = isStartA ? edgeClipA.TimelineStartUs : edgeClipA.TimelineEndUs;
-                _lastPointerViewportX = GetViewportX(e);
-                _hasLastPointerViewportX = true;
-                vm.BeginClipEdgeTrim();
-                CapturePointerSafe(e.Pointer);
-                Cursor = GetDirectionalTrimCursor(isStartA);
-                e.Handled = true;
-                return;
-            }
-
             var hitA = HitTestAudioClip(proj, pos.X);
             if (hitA.HasValue)
             {
                 vm.SelectAudioClip(hitA.Value.Clip.ClipId, additive: ctrlMod, range: shiftMod);
-
-                // 未绑定的音频段支持独立拖拽换序；已绑定的音频段拖动时联动移动对应视频+音频整块
-                if (!ctrlMod && !shiftMod && !hitA.Value.Clip.LinkedVideoClipId.HasValue && proj.AudioClips.Count > 1)
+                if (!ctrlMod && !shiftMod)
                 {
-                    _dragKind = CanvasDragKind.ReorderAudioClip;
-                    _dragClipId = hitA.Value.Clip.ClipId;
-                    _dragOrigClipIndex = hitA.Value.Index;
-                    _dragStartCanvasX = pos.X;
-                    _dragCurrentCanvasX = pos.X;
-                    _dragGrabOffsetX = pos.X - EffectiveUsToCanvasX(hitA.Value.TimelineStartUs);
-                    _lastPointerViewportX = GetViewportX(e);
-                    _hasLastPointerViewportX = true;
-                    _reorderDraggingActive = false;
-                    _reorderTargetIndex = hitA.Value.Index;
+                    UserSeekStarted?.Invoke();
+                    vm.MarkPlayheadMovedByUser();
+                    long snappedUs = ApplyMagneticSnap(CanvasXToEffectiveUs(pos.X), proj, vm, out double? snapX, bypassSnap);
+                    _activeSnapGuideX = snapX;
+                    _dragKind = CanvasDragKind.ScrubPlayhead;
+                    vm.SeekEffectiveTimelineUs(snappedUs, emitPreview: true);
                     CapturePointerSafe(e.Pointer);
-                }
-                else if (!ctrlMod && !shiftMod && hitA.Value.Clip.LinkedVideoClipId.HasValue &&
-                         proj.VideoClips.Count > 1 && proj.VideoClips[0].Clip.LogicalClipId != proj.VideoClips[^1].Clip.LogicalClipId)
-                {
-                    var linkedV = proj.FindVideoClip(hitA.Value.Clip.LinkedVideoClipId.Value);
-                    if (linkedV.HasValue)
-                    {
-                        _dragKind = CanvasDragKind.ReorderVideoClip;
-                        _dragClipId = linkedV.Value.Clip.ClipId;
-                        _dragOrigClipIndex = linkedV.Value.Index;
-                        _dragStartCanvasX = pos.X;
-                        _dragCurrentCanvasX = pos.X;
-                        _dragGrabOffsetX = pos.X - EffectiveUsToCanvasX(linkedV.Value.TimelineStartUs);
-                        _lastPointerViewportX = GetViewportX(e);
-                        _hasLastPointerViewportX = true;
-                        _reorderDraggingActive = false;
-                        _reorderTargetIndex = linkedV.Value.Index;
-                        CapturePointerSafe(e.Pointer);
-                    }
                 }
                 e.Handled = true;
                 return;
@@ -2278,13 +2269,6 @@ public sealed class EditTimelineCanvas : Control
                 ? _reorderTargetIndex - 1
                 : _reorderTargetIndex;
             _viewModel?.CommitReorderVideoClip(_dragClipId, targetIdx);
-        }
-        else if (kind == CanvasDragKind.ReorderAudioClip && _reorderDraggingActive && _reorderTargetIndex >= 0)
-        {
-            int targetIdx = _reorderTargetIndex > _dragOrigClipIndex
-                ? _reorderTargetIndex - 1
-                : _reorderTargetIndex;
-            _viewModel?.CommitReorderAudioClip(_dragClipId, targetIdx);
         }
 
         _reorderDraggingActive = false;

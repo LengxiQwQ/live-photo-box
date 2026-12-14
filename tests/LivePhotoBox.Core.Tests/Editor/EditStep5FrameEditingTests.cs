@@ -4,8 +4,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using LivePhotoBox.Core.Tests.Support;
 using LivePhotoBox.Interop;
+using LivePhotoBox.Media;
 using LivePhotoBox.Media.Inspection;
 using LivePhotoBox.Media.Models;
+using LivePhotoBox.Media.Workspace;
 using LivePhotoBox.Models;
 using LivePhotoBox.Services;
 using Xunit;
@@ -98,28 +100,26 @@ public sealed class EditStep5FrameEditingTests
         string srcHashBefore = await ws.ComputeFileSha256Async(doc.PrimaryPath);
         VideoFacts origVideo = await ProbeEmbeddedVideoAsync(doc.PrimaryPath, ws.RootDirectory);
 
-        // 提取一张真实图作为外部插入图片
-        using var extService = new ExternalEditSessionService();
-        var coverSession = await extService.PrepareOrGetSessionAsync(new ExternalEditPrepareRequest
-        {
-            Document = doc,
-            Draft = EditDraftState.CreateInitial(doc),
-            TargetKind = ExternalEditTargetKind.CoverImage,
-            SessionRootOverride = Path.Combine(ws.RootDirectory, "ext")
-        });
+        // 提取一张干净的静态图作为外部插入图片
+        string cleanCoverPath = Path.Combine(ws.RootDirectory, "clean_cover.jpg");
+        var cleanAttempt = await NativeMediaService.TryEditImageAsync(
+            doc.PrimaryPath,
+            cleanCoverPath,
+            new NativeMediaService.EditImageOptions { Quality = 95 });
+        Assert.True(cleanAttempt.Succeeded);
 
         var draft = EditDraftState.CreateInitial(doc)
             .WithInsertedFrame(new EditInsertedFrame
             {
                 AfterFrameIndex = 2,
-                ImagePath = coverSession.WorkingFilePath,
+                ImagePath = cleanCoverPath,
                 DurationUs = 400_000,
                 IsFreezeCopy = true
             })
             .WithInsertedFrame(new EditInsertedFrame
             {
                 AfterFrameIndex = 5,
-                ImagePath = coverSession.WorkingFilePath,
+                ImagePath = cleanCoverPath,
                 DurationUs = 400_000,
                 IsFreezeCopy = false
             });
@@ -147,37 +147,41 @@ public sealed class EditStep5FrameEditingTests
 
     [Fact]
     [Trait("Category", "RealSamples")]
-    public async Task SaveCopyAsync_SingleFrameExternalEdit_ReplacesTargetFrameAndPreservesSource()
+    public async Task SaveCopyAsync_SingleFrameImageReplacement_ReplacesTargetFrameAndPreservesSource()
     {
         using var ws = new TestFixtureWorkspace();
         var doc = await OpenSampleDocumentAsync("oppo.jpg");
         string srcHashBefore = await ws.ComputeFileSha256Async(doc.PrimaryPath);
 
-        using var extService = new ExternalEditSessionService();
-        var frameSession = await extService.PrepareOrGetSessionAsync(new ExternalEditPrepareRequest
-        {
-            Document = doc,
-            Draft = EditDraftState.CreateInitial(doc),
-            TargetKind = ExternalEditTargetKind.SingleFrame,
-            FrameIndex = 3,
-            DebounceMs = 80,
-            SessionRootOverride = Path.Combine(ws.RootDirectory, "ext")
-        });
-        Assert.True(File.Exists(frameSession.WorkingFilePath));
+        string extractedFrame = Path.Combine(ws.RootDirectory, "frame3_orig.jpg");
+        using var neutralWs = MediaWorkspace.TryCreate().Workspace!;
+        var prep = await new NeutralMediaService().TryCreateNeutralBundleAsync(
+            doc.PrimaryPath,
+            null,
+            neutralWs,
+            SplitMediaRequirements.Get(SplitMediaFormat.KeepSource),
+            PreservationPolicy.BestEffort);
+        Assert.True(prep.Succeeded);
+        var extract = await NativeMediaService.TryExtractVideoFrameAsync(
+            prep.Bundle!.MotionVideo!.Path,
+            extractedFrame,
+            ImageContainer.Jpeg,
+            targetPtsUs: 0,
+            targetFrameIndex: 3,
+            metadataSourceImagePath: doc.PrimaryPath,
+            maxDimension: 0,
+            quality: 95);
+        Assert.True(extract.Succeeded);
 
         string flippedTmp = Path.Combine(ws.RootDirectory, "flipped_frame3.jpg");
         var imgEdit = await NativeMediaService.TryEditImageAsync(
-            frameSession.WorkingFilePath,
+            extractedFrame,
             flippedTmp,
             new NativeMediaService.EditImageOptions { FlipHorizontal = true, Quality = 95 });
         Assert.True(imgEdit.Succeeded);
-        File.Move(flippedTmp, frameSession.WorkingFilePath, overwrite: true);
-
-        ExternalEditRevisionEventArgs? rev = await frameSession.CheckForChangesNowAsync();
-        Assert.NotNull(rev);
 
         var draft = EditDraftState.CreateInitial(doc)
-            .WithExternallyEditedFrame(3, rev!.SnapshotPath);
+            .WithExternallyEditedFrame(3, flippedTmp);
         Assert.Contains(EditDraftChangeKind.ExternalFrameEdits, draft.Evaluate(doc).ChangeKinds);
 
         string outPath = Path.Combine(ws.RootDirectory, "oppo_replaced_frame3.jpg");

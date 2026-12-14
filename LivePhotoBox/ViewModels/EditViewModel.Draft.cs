@@ -19,7 +19,6 @@ public sealed partial class EditViewModel
 {
     private readonly EditHistoryStack _historyStack = new(maxCapacity: 50);
     private readonly List<OutputMediaFormat> _availableTargetFormats = new();
-    private readonly ExternalEditSessionService _externalEditService = new();
     private bool _isSyncingDraftSelectors;
     private string? _lastDraftDocumentPath;
     private CancellationTokenSource? _videoTimelineReloadCts;
@@ -257,7 +256,9 @@ public sealed partial class EditViewModel
             {
                 var mapped = CurrentTimelineProjection.MapTimelineToSource(
                     _playheadEffectiveUs, GetCachedTimelineFrameStartUs(), TotalDurationUs);
-                if (mapped.HasValue && mapped.Value.Clip.Kind is TimelineClipKind.ExternalImage or TimelineClipKind.ExternalVideo)
+                if (mapped.HasValue && mapped.Value.Clip.Kind == TimelineClipKind.ExternalImage)
+                    return !IsPlayheadOnEffectiveCover || !string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath);
+                if (mapped.HasValue && mapped.Value.Clip.Kind == TimelineClipKind.ExternalVideo)
                     return true;
             }
 
@@ -314,8 +315,22 @@ public sealed partial class EditViewModel
                     IsSelectedFileVideo ? "EditPage_CoverAddedStatus" : "EditPage_CoverReplacedStatus",
                     Path.GetFileName(CurrentDraft.ReplacedCoverPath));
             }
+            if (CurrentDraft.SelectedCoverClipId is Guid coverClipId &&
+                CurrentTimelineProjection.FindVideoClip(coverClipId) is { } coverClip &&
+                !string.IsNullOrWhiteSpace(coverClip.Clip.DisplayImagePath))
+            {
+                return ResourceService.Format("EditPage_CoverDraftFrameStatus", coverClip.Index + 1);
+            }
             if ((DraftEvaluation.HasCoverChange || IsUsingVideoFrameAsCover) && CurrentDraft.SelectedCoverFrameIndex is int idx)
                 return ResourceService.Format("EditPage_CoverDraftFrameStatus", idx + 1);
+
+            if (IsImageSequenceDocument && EffectiveVideoClips.Count > 0)
+            {
+                string firstName = Path.GetFileName(EffectiveVideoClips[0].DisplayImagePath ?? CurrentDocument?.PrimaryPath ?? string.Empty);
+                return LocalizationService.Instance.IsChineseUi
+                    ? $"默认首帧 · {firstName}"
+                    : $"Default Frame #1 · {firstName}";
+            }
 
             string baseStatus = ResourceService.GetString("EditPage_CoverOriginalStillStatus");
             if (CurrentDocument != null && CurrentDocument.Width > 0 && CurrentDocument.Height > 0)
@@ -335,6 +350,14 @@ public sealed partial class EditViewModel
                 if (_replacedVideoFacts is { DurationSeconds: > 0 } rf)
                     return $"{vidName} · {rf.DurationSeconds:F2}s";
                 return ResourceService.Format("EditPage_VideoReplacedStatus", vidName);
+            }
+            if (IsImageSequenceDocument || (CurrentDraft.VideoClips.Count > 0 && CurrentDraft.VideoClips.All(c => c.Kind == TimelineClipKind.ExternalImage)))
+            {
+                int frameCount = EffectiveVideoClips.Count;
+                double totalSec = EffectiveTimelineDurationUs / 1_000_000.0;
+                return LocalizationService.Instance.IsChineseUi
+                    ? $"图片序列 · {frameCount} 帧 · {totalSec:F2}s"
+                    : $"Image Sequence · {frameCount} frames · {totalSec:F2}s";
             }
             return !string.IsNullOrEmpty(VideoInfoLine) ? VideoInfoLine : ResourceService.GetString("EditPage_VideoUnchangedStatus");
         }
@@ -403,8 +426,6 @@ public sealed partial class EditViewModel
     {
         RebuildLocalizedTargetSelectors();
         _historyStack.StateChanged += (_, _) => OnDraftStateChanged();
-        _externalEditService.SessionRevisionCommitted += OnExternalEditRevisionCommitted;
-        ExternalEditSessionService.CleanupStaleSessions(TimeSpan.FromHours(12));
     }
 
     private void RebuildLocalizedTargetSelectors()
@@ -455,7 +476,6 @@ public sealed partial class EditViewModel
 
         if (!samePrimary)
         {
-            CleanupExternalEditSessions();
             _videoTimelineReloadCts?.Cancel();
             _videoTimelineReloadCts?.Dispose();
             _videoTimelineReloadCts = null;
@@ -473,7 +493,6 @@ public sealed partial class EditViewModel
 
     private void ResetDraftOnClose()
     {
-        CleanupExternalEditSessions();
         _videoTimelineReloadCts?.Cancel();
         _videoTimelineReloadCts?.Dispose();
         _videoTimelineReloadCts = null;
@@ -704,10 +723,18 @@ public sealed partial class EditViewModel
 
         if (targetOverride == null && mapped.HasValue)
         {
+            if (mapped.Value.Clip.Kind == TimelineClipKind.ExternalImage &&
+                mapped.Value.Clip.DisplayImagePath is { Length: > 0 } seqCoverImage &&
+                File.Exists(seqCoverImage))
+            {
+                _historyStack.Commit(CurrentDraft.WithCoverClip(mapped.Value.Clip.ClipId, mapped.Value.TimelineUs));
+                RequestCanvasPreview(new CanvasPreviewRequest(CanvasPreviewKind.StaticImagePath, seqCoverImage, ResetTransform: false));
+                RefreshSlotThumbnails();
+                return;
+            }
             if (mapped.Value.Clip.DisplayImagePath is { Length: > 0 } coverImage && File.Exists(coverImage))
             {
-                StopExternalCoverEdit();
-                _historyStack.Commit(CurrentDraft.WithReplacedCover(coverImage, externallyEdited: false));
+                _historyStack.Commit(CurrentDraft.WithReplacedCover(coverImage));
                 RequestCanvasPreview(new CanvasPreviewRequest(CanvasPreviewKind.StaticImagePath, coverImage, ResetTransform: false));
                 return;
             }
@@ -754,8 +781,7 @@ public sealed partial class EditViewModel
             RunOnUi(() =>
             {
                 if (!HasDocument) return;
-                StopExternalCoverEdit();
-                _historyStack.Commit(CurrentDraft.WithReplacedCover(coverPath, externallyEdited: false));
+                _historyStack.Commit(CurrentDraft.WithReplacedCover(coverPath));
                 RequestCanvasPreview(new CanvasPreviewRequest(CanvasPreviewKind.StaticImagePath, coverPath, ResetTransform: false));
             });
         }
@@ -769,7 +795,6 @@ public sealed partial class EditViewModel
     [RelayCommand]
     public void RestoreOriginalCoverInDraft()
     {
-        StopExternalCoverEdit();
         _historyStack.Commit(CurrentDraft.WithOriginalCover());
         var srcFrame = TimelineFrames.FirstOrDefault(f => f.IsSourceStillFrame);
         if (srcFrame != null) SelectTimelineFrameProgrammatically(srcFrame);
@@ -779,9 +804,6 @@ public sealed partial class EditViewModel
     [RelayCommand]
     public void ResetAllDraftChanges()
     {
-        StopExternalCoverEdit();
-        StopExternalVideoEdit();
-        StopExternalFrameEdit();
         _historyStack.ResetToBaseline();
         var srcFrame = TimelineFrames.FirstOrDefault(f => f.IsSourceStillFrame);
         if (srcFrame != null) SelectTimelineFrameProgrammatically(srcFrame);
@@ -793,7 +815,7 @@ public sealed partial class EditViewModel
     {
         string? picked = await FilePickerService.Instance.PickFileAsync(
             ResourceService.GetString("EditPage_InspectorCurrentCoverLabel.Text"),
-            [new FilePickerFileType("Images") { Patterns = ["*.jpg", "*.jpeg", "*.heic", "*.heif"] }]);
+            [new FilePickerFileType("Images") { Patterns = ["*.jpg", "*.jpeg", "*.heic", "*.heif", "*.png", "*.webp", "*.bmp"] }]);
         if (!string.IsNullOrWhiteSpace(picked))
             await SetCoverPhotoFromSlotAsync(picked);
     }
@@ -818,7 +840,7 @@ public sealed partial class EditViewModel
         if (!HasDocument)
             return await OpenMediaAsync(new EditOpenRequest(imagePath));
 
-        _historyStack.Commit(CurrentDraft.WithReplacedCover(imagePath, externallyEdited: false));
+        _historyStack.Commit(CurrentDraft.WithReplacedCover(imagePath));
         var coverFrame = TimelineFrames.FirstOrDefault(f => f.IsStillPhoto);
         if (coverFrame != null && !ReferenceEquals(SelectedTimelineFrame, coverFrame))
             SelectTimelineFrameProgrammatically(coverFrame);
@@ -836,7 +858,7 @@ public sealed partial class EditViewModel
         if (!HasDocument)
             return await OpenMediaAsync(new EditOpenRequest(videoPath));
 
-        _historyStack.Commit(CurrentDraft.WithReplacedVideo(videoPath, externallyEdited: false));
+        _historyStack.Commit(CurrentDraft.WithReplacedVideo(videoPath));
         return true;
     }
 
@@ -845,7 +867,6 @@ public sealed partial class EditViewModel
     {
         var frame = SelectedTimelineFrame;
         if (!CanUseVideoFrameAsCover || frame == null) return;
-        StopExternalCoverEdit();
         _historyStack.Commit(CurrentDraft.WithCoverFrame(Math.Max(0, frame.FrameIndex), Math.Max(0L, frame.TimestampUs)));
     }
 
@@ -1402,179 +1423,20 @@ public sealed partial class EditViewModel
     }
 
     // ══════════════════════════════════════════════════════════════
-    //  外部协同编辑 + 自动文件监听回写
+    //  素材中转操作（导出封面 / 提取视频 / 槽位还原）
     // ══════════════════════════════════════════════════════════════
 
-    private int? _activeExternalFrameIndex;
-    private Guid? _activeExternalFrameClipId;
-    private string? _activeExternalFrameSessionId;
+    public bool CanExportCoverPhotoSlot => HasDocument && HasEffectiveCoverPhoto && !IsSelectedPairIncomplete && !IsExportInProgress;
+    public bool CanExtractMotionVideoSlot => HasDocument && !IsSelectedPairIncomplete && HasEffectiveMotionVideo && !IsExportInProgress;
 
-    [ObservableProperty] private bool _isCoverExternalEditing;
-    [ObservableProperty] private string _coverExternalEditStatusText = string.Empty;
-    [ObservableProperty] private bool _isCoverExternalLaunching;
-    [ObservableProperty] private bool _isVideoExternalEditing;
-    [ObservableProperty] private string _videoExternalEditStatusText = string.Empty;
-    [ObservableProperty] private bool _isVideoExternalLaunching;
-    [ObservableProperty] private bool _isSingleFrameExternalEditing;
-    [ObservableProperty] private string _singleFrameExternalEditStatusText = string.Empty;
-    [ObservableProperty] private bool _isSingleFrameExternalLaunching;
-
-    partial void OnIsCoverExternalLaunchingChanged(bool value) => OnPropertyChanged(nameof(CanEditCoverExternal));
-    partial void OnIsVideoExternalLaunchingChanged(bool value) => OnPropertyChanged(nameof(CanEditVideoExternal));
-    partial void OnIsSingleFrameExternalLaunchingChanged(bool value) => OnPropertyChanged(nameof(CanEditSelectedFrameExternal));
-
-    public bool CanEditCoverExternal => HasDocument && HasExplicitCoverImage && !IsSelectedPairIncomplete && !IsCoverExternalLaunching;
-    public bool CanEditVideoExternal => HasDocument && !IsSelectedPairIncomplete && HasEffectiveMotionVideo && !IsVideoExternalLaunching;
-
-    [RelayCommand]
-    private async Task EditCoverInExternalAppAsync()
-    {
-        var doc = CurrentDocument;
-        if (doc == null || !CanEditCoverExternal) return;
-        try
-        {
-            IsCoverExternalLaunching = true;
-            var session = await _externalEditService.PrepareOrGetSessionAsync(new ExternalEditPrepareRequest
-            {
-                Document = doc,
-                Draft = CurrentDraft,
-                TargetKind = ExternalEditTargetKind.CoverImage
-            });
-            IsCoverExternalEditing = true;
-            CoverExternalEditStatusText = ResourceService.GetString("EditPage_ExternalEditWatching");
-            await FilePickerService.Instance.OpenFileAsync(session.WorkingFilePath);
-        }
-        catch (Exception ex)
-        {
-            IsCoverExternalEditing = false;
-            CoverExternalEditStatusText = ResourceService.Format("EditPage_ExternalEditFailedFmt", ex.Message);
-        }
-        finally { IsCoverExternalLaunching = false; }
-    }
-
-    [RelayCommand]
-    private async Task SyncExternalCoverNowAsync()
-    {
-        var session = _externalEditService.GetActiveSession(ExternalEditTargetKind.CoverImage);
-        if (session != null) await session.CheckForChangesNowAsync();
-    }
-
-    [RelayCommand]
-    private void StopExternalCoverEdit()
-    {
-        _externalEditService.StopSessionWatching(ExternalEditTargetKind.CoverImage);
-        IsCoverExternalEditing = false;
-        CoverExternalEditStatusText = string.Empty;
-    }
-
-    [RelayCommand]
-    private async Task EditVideoInExternalAppAsync()
-    {
-        var doc = CurrentDocument;
-        if (doc == null || !CanEditVideoExternal) return;
-        try
-        {
-            IsVideoExternalLaunching = true;
-            var session = await _externalEditService.PrepareOrGetSessionAsync(new ExternalEditPrepareRequest
-            {
-                Document = doc,
-                Draft = CurrentDraft,
-                TargetKind = ExternalEditTargetKind.MotionVideo
-            });
-            IsVideoExternalEditing = true;
-            VideoExternalEditStatusText = ResourceService.GetString("EditPage_ExternalEditWatching");
-            await FilePickerService.Instance.OpenFileAsync(session.WorkingFilePath);
-        }
-        catch (Exception ex)
-        {
-            IsVideoExternalEditing = false;
-            VideoExternalEditStatusText = ResourceService.Format("EditPage_ExternalEditFailedFmt", ex.Message);
-        }
-        finally { IsVideoExternalLaunching = false; }
-    }
-
-    [RelayCommand]
-    private async Task SyncExternalVideoNowAsync()
-    {
-        var session = _externalEditService.GetActiveSession(ExternalEditTargetKind.MotionVideo);
-        if (session != null) await session.CheckForChangesNowAsync();
-    }
-
-    [RelayCommand]
-    private void StopExternalVideoEdit()
-    {
-        _externalEditService.StopSessionWatching(ExternalEditTargetKind.MotionVideo);
-        IsVideoExternalEditing = false;
-        VideoExternalEditStatusText = string.Empty;
-    }
+    public string ExportCoverSlotLabel => LocalizationService.Instance.IsChineseUi ? "导出封面" : "Export cover";
+    public string ReplaceSlotLabel => LocalizationService.Instance.IsChineseUi ? "替换" : "Replace";
+    public string ExtractVideoSlotLabel => LocalizationService.Instance.IsChineseUi ? "提取视频" : "Extract video";
 
     [RelayCommand]
     private void RestoreOriginalVideoInDraft()
     {
-        StopExternalVideoEdit();
         _historyStack.Commit(CurrentDraft.WithOriginalVideo());
-    }
-
-    public void CleanupExternalEditSessions()
-    {
-        _externalEditService.CloseAllSessions();
-        _activeExternalFrameIndex = null;
-        _activeExternalFrameClipId = null;
-        _activeExternalFrameSessionId = null;
-        IsCoverExternalEditing = false;
-        CoverExternalEditStatusText = string.Empty;
-        IsVideoExternalEditing = false;
-        VideoExternalEditStatusText = string.Empty;
-        IsSingleFrameExternalEditing = false;
-        SingleFrameExternalEditStatusText = string.Empty;
-    }
-
-    private void OnExternalEditRevisionCommitted(object? sender, ExternalEditRevisionEventArgs args) =>
-        RunOnUi(() => ApplyExternalEditRevisionOnUi(args));
-
-    private void ApplyExternalEditRevisionOnUi(ExternalEditRevisionEventArgs args)
-    {
-        if (!HasDocument) return;
-        string timeText = args.TimestampUtc.ToLocalTime().ToString("HH:mm:ss");
-        if (args.TargetKind == ExternalEditTargetKind.CoverImage)
-        {
-            _historyStack.Commit(CurrentDraft.WithReplacedCover(args.SnapshotPath, externallyEdited: true));
-            var coverFrame = TimelineFrames.FirstOrDefault(f => f.IsStillPhoto);
-            if (coverFrame != null && !ReferenceEquals(SelectedTimelineFrame, coverFrame))
-                SelectTimelineFrameProgrammatically(coverFrame);
-            RequestCanvasPreview(new CanvasPreviewRequest(CanvasPreviewKind.StaticImagePath, args.SnapshotPath, ResetTransform: false));
-            IsCoverExternalEditing = true;
-            CoverExternalEditStatusText = ResourceService.Format("EditPage_ExternalEditSyncedFmt", args.RevisionNumber, timeText);
-        }
-        else if (args.TargetKind == ExternalEditTargetKind.MotionVideo)
-        {
-            _historyStack.Commit(CurrentDraft.WithReplacedVideo(args.SnapshotPath, externallyEdited: true));
-            IsVideoExternalEditing = true;
-            VideoExternalEditStatusText = ResourceService.Format("EditPage_ExternalEditSyncedFmt", args.RevisionNumber, timeText);
-        }
-        else if (args.TargetKind == ExternalEditTargetKind.SingleFrame && args.FrameIndex is int frameIdx)
-        {
-            if (!string.Equals(_activeExternalFrameSessionId, args.SessionId, StringComparison.Ordinal))
-                return;
-            if (_activeExternalFrameClipId is Guid clipId)
-            {
-                int index = EffectiveVideoClips.FindIndex(clip => clip.ClipId == clipId);
-                if (index < 0) return;
-                var videos = EffectiveVideoClips;
-                _historyStack.Commit(CurrentDraft.WithTimelineClips(
-                    videos.SetItem(index, videos[index] with { FrameImagePath = args.SnapshotPath }), EffectiveAudioClips));
-                _playheadEffectiveFrameEndUs = -1;
-                SeekEffectiveTimelineUs(_playheadEffectiveUs, emitPreview: true);
-            }
-            else
-            {
-                _historyStack.Commit(CurrentDraft.WithExternallyEditedFrame(frameIdx, args.SnapshotPath));
-                if (PlayheadTimelineFrame?.FrameIndex == frameIdx)
-                    EmitCanvasPreviewForFrame(PlayheadTimelineFrame);
-            }
-            IsSingleFrameExternalEditing = true;
-            SingleFrameExternalEditStatusText = ResourceService.Format("EditPage_ExternalEditFrameSyncedFmt", frameIdx + 1, args.RevisionNumber, timeText);
-        }
     }
 
     // ══════════════════════════════════════════════════════════════
@@ -1655,8 +1517,6 @@ public sealed partial class EditViewModel
 
     public bool HasSelectedFrameInsertedFrames =>
         SelectedTimelineFrame != null && CurrentDraft.InsertedFrames.Any(x => x.AfterFrameIndex == SelectedTimelineFrame.FrameIndex);
-
-    public bool CanEditSelectedFrameExternal => CanEditTimelineFrames && !IsSingleFrameExternalLaunching;
 
     [RelayCommand]
     public void ToggleMuteSelectedAudioRange()
@@ -1871,7 +1731,6 @@ public sealed partial class EditViewModel
                 var clip = CurrentTimelineProjection.VideoClips[slice.ClipIndex].Clip;
                 if (clip.FrameImagePath is not null)
                 {
-                    if (_activeExternalFrameClipId == clip.ClipId) StopExternalFrameEdit();
                     CommitFrameEdit(new(EffectiveVideoClips.SetItem(slice.ClipIndex, clip with { FrameImagePath = null }),
                         EffectiveAudioClips, clip.ClipId, null, slice.TimelineStartUs, Changed: true));
                     return;
@@ -1884,109 +1743,29 @@ public sealed partial class EditViewModel
     }
 
     [RelayCommand]
-    private async Task EditFrameInExternalAppAsync(TimelineFrame? frame = null)
-    {
-        var doc = CurrentDocument;
-        var target = frame ?? SelectedTimelineFrame;
-        bool editOccurrence = IsFrameGridMode && frame is null;
-        if (doc == null || (editOccurrence ? !CanEditFrameGridExternal : target == null || !CanEditSelectedFrameExternal))
-            return;
-
-        StopExternalFrameEdit();
-        try
-        {
-            IsSingleFrameExternalLaunching = true;
-            int frameIndex = target?.FrameIndex ?? -1;
-            int displayFrame = frameIndex + 1;
-            Guid? clipId = null;
-            string? imagePath = null;
-            string? videoPath = null;
-            long sourceTime = 0;
-            TimelineEditResult? isolation = null;
-            var baseline = CurrentDraft;
-            if (editOccurrence)
-            {
-                var slices = GetCurrentEffectiveSlices();
-                int selected = _primarySelectedSliceIndex;
-                if (selected < 0 || selected >= slices.Count) return;
-                var slice = slices[selected];
-                var clip = CurrentTimelineProjection.VideoClips[slice.ClipIndex];
-                isolation = TimelineProjection.IsolateFrame(EffectiveVideoClips, EffectiveAudioClips,
-                    slice.TimelineStartUs, slice.TimelineEndUs, IsAudioLinked);
-                clipId = isolation.Value.NextSelectedVideoClipId;
-                if (!clipId.HasValue) return;
-                frameIndex = slice.SourceFrameIndex;
-                displayFrame = selected + 1;
-                imagePath = clip.Clip.DisplayImagePath;
-                if (clip.Clip.Kind == TimelineClipKind.ExternalVideo)
-                {
-                    videoPath = clip.Clip.AssetPath;
-                    sourceTime = clip.Clip.SourceStartUs + slice.TimelineStartUs - clip.TimelineStartUs;
-                }
-            }
-
-            var session = await _externalEditService.PrepareOrGetSessionAsync(new ExternalEditPrepareRequest
-            {
-                Document = doc,
-                Draft = baseline,
-                TargetKind = ExternalEditTargetKind.SingleFrame,
-                FrameIndex = frameIndex,
-                FrameImagePath = imagePath,
-                FrameVideoPath = videoPath,
-                FrameVideoTimeUs = sourceTime
-            });
-            if (!ReferenceEquals(doc, CurrentDocument) || (editOccurrence && !ReferenceEquals(baseline, CurrentDraft)))
-            {
-                _externalEditService.StopSessionWatching(ExternalEditTargetKind.SingleFrame, frameIndex);
-                return;
-            }
-
-            if (isolation is { Changed: true } change)
-                CommitFrameEdit(change);
-            _activeExternalFrameIndex = frameIndex;
-            _activeExternalFrameClipId = clipId;
-            _activeExternalFrameSessionId = session.SessionId;
-            IsSingleFrameExternalEditing = true;
-            SingleFrameExternalEditStatusText = ResourceService.Format("EditPage_ExternalEditFrameWatchingFmt", displayFrame);
-            await FilePickerService.Instance.OpenFileAsync(session.WorkingFilePath);
-        }
-        catch (Exception ex)
-        {
-            IsSingleFrameExternalEditing = false;
-            SingleFrameExternalEditStatusText = ResourceService.Format("EditPage_ExternalEditFailedFmt", ex.Message);
-        }
-        finally { IsSingleFrameExternalLaunching = false; }
-    }
-
-    [RelayCommand]
     private void RevertExternalFrameEdit(TimelineFrame? frame = null)
     {
+        if (IsFrameGridMode && frame is null)
+        {
+            var slices = GetCurrentEffectiveSlices();
+            int current = _primarySelectedSliceIndex;
+            if (current >= 0 && current < slices.Count)
+            {
+                var slice = slices[current];
+                var clip = CurrentTimelineProjection.VideoClips[slice.ClipIndex].Clip;
+                if (clip.FrameImagePath is not null)
+                {
+                    CommitFrameEdit(new(EffectiveVideoClips.SetItem(slice.ClipIndex, clip with { FrameImagePath = null }),
+                        EffectiveAudioClips, clip.ClipId, null, slice.TimelineStartUs, Changed: true));
+                    return;
+                }
+            }
+        }
         var target = frame ?? SelectedTimelineFrame;
         if (target == null || !HasDocument) return;
-        if (_activeExternalFrameIndex == target.FrameIndex) StopExternalFrameEdit();
         _historyStack.Commit(CurrentDraft.WithRemovedExternallyEditedFrame(target.FrameIndex));
         if (PlayheadTimelineFrame?.FrameIndex == target.FrameIndex)
             EmitCanvasPreviewForFrame(PlayheadTimelineFrame);
-    }
-
-    [RelayCommand]
-    private async Task SyncExternalFrameNowAsync()
-    {
-        if (_activeExternalFrameIndex is not int idx) return;
-        var session = _externalEditService.GetActiveSession(ExternalEditTargetKind.SingleFrame, idx);
-        if (session != null) await session.CheckForChangesNowAsync();
-    }
-
-    [RelayCommand]
-    private void StopExternalFrameEdit()
-    {
-        if (_activeExternalFrameIndex is int idx)
-            _externalEditService.StopSessionWatching(ExternalEditTargetKind.SingleFrame, idx);
-        _activeExternalFrameIndex = null;
-        _activeExternalFrameClipId = null;
-        _activeExternalFrameSessionId = null;
-        IsSingleFrameExternalEditing = false;
-        SingleFrameExternalEditStatusText = string.Empty;
     }
 
     // ══════════════════════════════════════════════════════════════
@@ -2159,7 +1938,6 @@ public sealed partial class EditViewModel
         OnPropertyChanged(nameof(DeleteSelectedFrameButtonLabel));
         OnPropertyChanged(nameof(IsSelectedFrameExternallyEdited));
         OnPropertyChanged(nameof(HasSelectedFrameInsertedFrames));
-        OnPropertyChanged(nameof(CanEditSelectedFrameExternal));
         NotifyTimelineTelemetryChanged();
     }
 
@@ -2233,8 +2011,13 @@ public sealed partial class EditViewModel
         OnPropertyChanged(nameof(CanAdjustExportVolume));
         OnPropertyChanged(nameof(DraftVolumePercent));
         OnPropertyChanged(nameof(DraftVolumePercentText));
-        OnPropertyChanged(nameof(CanEditCoverExternal));
-        OnPropertyChanged(nameof(CanEditVideoExternal));
+        OnPropertyChanged(nameof(CanExportCoverPhotoSlot));
+        OnPropertyChanged(nameof(CanExtractMotionVideoSlot));
+        OnPropertyChanged(nameof(ExportCoverSlotLabel));
+        OnPropertyChanged(nameof(ReplaceSlotLabel));
+        OnPropertyChanged(nameof(ExtractVideoSlotLabel));
+        OnPropertyChanged(nameof(ShowCanvasFitModeOption));
+        OnPropertyChanged(nameof(SelectedCanvasFitModeIndex));
         NotifyAllDocumentPropertiesChanged();
         RefreshTimelineAndCanvasBindings();
     }
@@ -2244,9 +2027,7 @@ public sealed partial class EditViewModel
         EditDraftChangeKind.CoverFrame when CurrentDraft.SelectedCoverFrameIndex is int idx =>
             ResourceService.Format("EditPage_DraftPillCoverFrame", idx + 1),
         EditDraftChangeKind.ReplacedCover => ResourceService.GetString("EditPage_DraftPillReplacedCover"),
-        EditDraftChangeKind.ExternalCoverEdit => ResourceService.GetString("EditPage_DraftPillExternalCover"),
         EditDraftChangeKind.ReplacedVideo => ResourceService.GetString("EditPage_DraftPillReplacedVideo"),
-        EditDraftChangeKind.ExternalVideoEdit => ResourceService.GetString("EditPage_DraftPillExternalVideo"),
         EditDraftChangeKind.TargetProtocol => ResourceService.GetString("EditPage_DraftPillProtocol"),
         EditDraftChangeKind.TargetFormat => ResourceService.GetString("EditPage_DraftPillFormat"),
         EditDraftChangeKind.Rotation => ResourceService.Format("EditPage_DraftPillRotation", CurrentDraft.RotationDegrees),

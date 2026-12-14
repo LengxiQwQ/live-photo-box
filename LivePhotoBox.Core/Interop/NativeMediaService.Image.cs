@@ -436,4 +436,126 @@ public static partial class NativeMediaService
             return TryCaptureRegisteredOutputEvidence(ctx, outputPath, MediaArtifactKind.PrimaryImage);
         }, CancellationToken.None);
     }
+
+    internal sealed record EncodeGifOptions(
+        uint MaxDimension = 720,
+        uint OutputWidth = 0,
+        uint OutputHeight = 0,
+        uint FitMode = 0,
+        int RotationDegrees = 0,
+        bool FlipHorizontal = false,
+        uint LoopCount = 0,
+        bool Dither = true,
+        uint MaxColors = 256);
+
+    internal sealed record GifFrameInput(
+        string ImagePath,
+        long DurationUs);
+
+    internal sealed record EncodeGifAttempt(
+        NativeResult Result,
+        string? Diagnostic,
+        Exception? Failure)
+    {
+        internal bool Succeeded => Result == NativeResult.Ok;
+    }
+
+    internal static Task<EncodeGifAttempt> TryEncodeGifAsync(
+        string outputGifPath,
+        EncodeGifOptions options,
+        IReadOnlyList<GifFrameInput> frames,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(outputGifPath))
+            throw new ArgumentException("Output GIF path cannot be empty.", nameof(outputGifPath));
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(frames);
+        if (frames.Count == 0)
+            throw new ArgumentException("GIF must contain at least one frame.", nameof(frames));
+
+        return Task.Run(() =>
+        {
+            if (cancellationToken.IsCancellationRequested)
+                return new EncodeGifAttempt(
+                    NativeResult.Cancelled, "GIF encode cancelled.", new OperationCanceledException(cancellationToken));
+
+            using var context = NativeContext.Create(cancellationToken);
+            var allocatedStrings = new List<nint>(frames.Count);
+            try
+            {
+                unsafe
+                {
+                    if (sizeof(NativeEncodeGifRequestV1) != 48 ||
+                        sizeof(NativeGifFrameV1) != 40)
+                    {
+                        throw new InvalidDataException("EncodeGif ABI struct layout mismatch.");
+                    }
+
+                    var nativeFrames = new NativeGifFrameV1[frames.Count];
+                    for (int i = 0; i < frames.Count; i++)
+                    {
+                        GifFrameInput item = frames[i];
+                        if (string.IsNullOrWhiteSpace(item.ImagePath))
+                            return new EncodeGifAttempt(
+                                NativeResult.InvalidArgument, $"GIF frame #{i + 1} has an empty path.", null);
+
+                        nint pathPtr = Marshal.StringToCoTaskMemUTF8(item.ImagePath);
+                        allocatedStrings.Add(pathPtr);
+
+                        nativeFrames[i] = new NativeGifFrameV1
+                        {
+                            StructSize = (uint)sizeof(NativeGifFrameV1),
+                            Width = 0,
+                            Height = 0,
+                            Stride = 0,
+                            DurationUs = Math.Max(20_000L, item.DurationUs),
+                            ImagePathUtf8 = pathPtr,
+                            Rgb24Pixels = nint.Zero
+                        };
+                    }
+
+                    int normalizedRotation = ((options.RotationDegrees % 360) + 360) % 360;
+                    var req = new NativeEncodeGifRequestV1
+                    {
+                        StructSize = (uint)sizeof(NativeEncodeGifRequestV1),
+                        ApiVersion = 1,
+                        OutputWidth = options.OutputWidth,
+                        OutputHeight = options.OutputHeight,
+                        MaxDimension = options.MaxDimension,
+                        FitMode = options.FitMode,
+                        RotationDegrees = normalizedRotation,
+                        FlipHorizontal = options.FlipHorizontal ? 1u : 0u,
+                        LoopCount = options.LoopCount,
+                        Dither = options.Dither ? 1u : 0u,
+                        MaxColors = options.MaxColors,
+                        Reserved = 0
+                    };
+
+                    NativeResult res;
+                    fixed (NativeGifFrameV1* ptr = nativeFrames)
+                    {
+                        res = NativeMethods.EncodeGifV1(
+                            context.Handle,
+                            outputGifPath,
+                            ref req,
+                            ptr,
+                            (uint)nativeFrames.Length);
+                    }
+
+                    if (res != NativeResult.Ok)
+                        return new EncodeGifAttempt(res, context.GetLastError(), context.CreateFailure(res));
+
+                    return new EncodeGifAttempt(res, null, null);
+                }
+            }
+            finally
+            {
+                foreach (nint ptr in allocatedStrings)
+                {
+                    if (ptr != nint.Zero)
+                        Marshal.FreeCoTaskMem(ptr);
+                }
+            }
+        }, CancellationToken.None);
+    }
 }

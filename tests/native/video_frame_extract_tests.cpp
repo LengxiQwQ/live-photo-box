@@ -324,6 +324,53 @@ int main(int argc, char** argv)
                 std::swprintf(name, std::size(name), L"frame_%06u.jpg", static_cast<unsigned>(i + 1U));
                 require(fs::is_regular_file(timeline_dir / name), "Expected timeline JPEG file missing");
             }
+
+            // 5. Encode image sequence with non-uniform durations (both ContainLetterbox and CoverCrop).
+            require(count >= 2U, "Need at least 2 extracted frames for image sequence encode test");
+            const std::string img1 = to_utf8(timeline_dir / L"frame_000001.jpg");
+            const std::string img2 = to_utf8(timeline_dir / L"frame_000002.jpg");
+            for (uint32_t fit_mode = 0U; fit_mode <= 1U; ++fit_mode)
+            {
+                const fs::path seq_out = temp_dir / (fit_mode == 0U ? L"seq_contain.mp4" : L"seq_cover.mp4");
+                lpb_encode_image_sequence_request_v1 seq_req{};
+                seq_req.struct_size = sizeof(seq_req);
+                seq_req.api_version = 1U;
+                seq_req.target_container = LPB_VIDEO_CONTAINER_MP4;
+                seq_req.target_codec = LPB_VIDEO_CODEC_H264;
+                seq_req.crf = 22;
+                seq_req.output_width = 0U;
+                seq_req.output_height = 0U;
+                seq_req.fit_mode = fit_mode;
+                seq_req.rotation_degrees = 0;
+                seq_req.flip_horizontal = 0U;
+                seq_req.prefer_hardware = 0U;
+
+                lpb_image_sequence_item_v1 seq_items[2]{};
+                seq_items[0].struct_size = sizeof(lpb_image_sequence_item_v1);
+                seq_items[0].duration_us = 300000LL;
+                seq_items[0].image_path_utf8 = img1.c_str();
+                seq_items[1].struct_size = sizeof(lpb_image_sequence_item_v1);
+                seq_items[1].duration_us = 700000LL;
+                seq_items[1].image_path_utf8 = img2.c_str();
+
+                lpb_edit_video_result_v1 seq_res{};
+                seq_res.struct_size = sizeof(seq_res);
+                seq_res.api_version = 1U;
+
+                const lpb_result er = lpb_encode_image_sequence_v1(
+                    ctx, to_utf8(seq_out).c_str(), &seq_req, seq_items, 2U, &seq_res);
+                require(er == LPB_RESULT_OK, "lpb_encode_image_sequence_v1 failed");
+                require(fs::is_regular_file(seq_out), "Encoded sequence MP4 missing");
+                require(seq_res.width > 0U && seq_res.height > 0U, "Encoded sequence dimensions invalid");
+                require(seq_res.duration_us >= 800000ULL, "Encoded sequence duration shorter than expected");
+
+                lpb_video_item_facts probed{};
+                probed.struct_size = sizeof(probed);
+                require(lpb_probe_video(ctx, to_utf8(seq_out).c_str(), &probed) == LPB_RESULT_OK,
+                    "lpb_probe_video failed on encoded image sequence");
+                require(probed.width == seq_res.width && probed.height == seq_res.height,
+                    "Probed image sequence video dimensions mismatch");
+            }
         }
 
         lpb_destroy_context(ctx);

@@ -212,14 +212,14 @@ public sealed class EditDraftAndHistoryTests
             .WithToggleDeleteFrame(7)
             .WithInsertedFrame(new EditInsertedFrame { AfterFrameIndex = 4, ImagePath = @"C:\A\frame.JPG", IsFreezeCopy = true })
             .WithExternallyEditedFrame(9, @"C:\Edit\Frame9.png")
-            .WithReplacedCover(@"C:\Edit\Cover.heic", externallyEdited: true);
+            .WithReplacedCover(@"C:\Edit\Cover.heic");
 
         var b = EditDraftState.CreateInitial()
             .WithToggleDeleteFrame(7)
             .WithToggleDeleteFrame(2)
             .WithInsertedFrame(new EditInsertedFrame { AfterFrameIndex = 4, ImagePath = @"c:\a\frame.jpg", IsFreezeCopy = true })
             .WithExternallyEditedFrame(9, @"c:\edit\frame9.png")
-            .WithReplacedCover(@"c:\edit\cover.heic", externallyEdited: true);
+            .WithReplacedCover(@"c:\edit\cover.heic");
 
         Assert.Equal(a, b);
         Assert.Equal(a.GetHashCode(), b.GetHashCode());

@@ -1281,4 +1281,132 @@ public static partial class NativeMediaService
             }
         }, CancellationToken.None);
     }
+
+    internal sealed record EncodeImageSequenceOptions(
+        VideoContainer TargetContainer,
+        VideoCodec TargetCodec = VideoCodec.H264,
+        int Crf = 20,
+        uint OutputWidth = 0,
+        uint OutputHeight = 0,
+        uint FitMode = 0,
+        int RotationDegrees = 0,
+        bool FlipHorizontal = false,
+        bool PreferHardware = false);
+
+    internal sealed record ImageSequenceFrameItem(
+        string ImagePath,
+        long DurationUs);
+
+    internal static Task<EditVideoAttempt> TryEncodeImageSequenceAsync(
+        string outputVideoPath,
+        EncodeImageSequenceOptions options,
+        IReadOnlyList<ImageSequenceFrameItem> items,
+        CancellationToken token = default)
+    {
+        if (string.IsNullOrWhiteSpace(outputVideoPath))
+            throw new ArgumentException("Output video path cannot be empty.", nameof(outputVideoPath));
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(items);
+        if (items.Count == 0)
+            throw new ArgumentException("Image sequence must contain at least one image.", nameof(items));
+
+        return Task.Run(() =>
+        {
+            if (token.IsCancellationRequested)
+                return new EditVideoAttempt(
+                    NativeResult.Cancelled, null, "Image sequence encode cancelled.", new OperationCanceledException(token));
+
+            using var context = NativeContext.Create(token);
+            var allocatedStrings = new List<nint>(items.Count);
+            try
+            {
+                unsafe
+                {
+                    if (sizeof(NativeEncodeImageSequenceRequestV1) != 48 ||
+                        sizeof(NativeImageSequenceItemV1) != 24 ||
+                        sizeof(NativeEditVideoResultV1) != 104)
+                    {
+                        throw new InvalidDataException("EncodeImageSequence ABI struct layout mismatch.");
+                    }
+
+                    var nativeItems = new NativeImageSequenceItemV1[items.Count];
+                    for (int i = 0; i < items.Count; i++)
+                    {
+                        ImageSequenceFrameItem item = items[i];
+                        if (string.IsNullOrWhiteSpace(item.ImagePath))
+                            return new EditVideoAttempt(
+                                NativeResult.InvalidArgument, null, $"Image sequence item #{i + 1} has an empty path.", null);
+
+                        nint pathPtr = Marshal.StringToCoTaskMemUTF8(item.ImagePath);
+                        allocatedStrings.Add(pathPtr);
+
+                        nativeItems[i] = new NativeImageSequenceItemV1
+                        {
+                            StructSize = (uint)sizeof(NativeImageSequenceItemV1),
+                            Reserved = 0,
+                            DurationUs = Math.Max(20_000L, item.DurationUs),
+                            ImagePathUtf8 = pathPtr
+                        };
+                    }
+
+                    int normalizedRotation = ((options.RotationDegrees % 360) + 360) % 360;
+                    var req = new NativeEncodeImageSequenceRequestV1
+                    {
+                        StructSize = (uint)sizeof(NativeEncodeImageSequenceRequestV1),
+                        ApiVersion = 1,
+                        TargetContainer = (uint)options.TargetContainer,
+                        TargetCodec = (uint)(options.TargetCodec == VideoCodec.Copy ? VideoCodec.H264 : options.TargetCodec),
+                        Crf = options.Crf,
+                        OutputWidth = options.OutputWidth,
+                        OutputHeight = options.OutputHeight,
+                        FitMode = options.FitMode,
+                        RotationDegrees = normalizedRotation,
+                        FlipHorizontal = options.FlipHorizontal ? 1u : 0u,
+                        PreferHardware = ConfigureVideoEncoderAdapters(context, options.PreferHardware) ? 1u : 0u,
+                        Reserved = 0
+                    };
+
+                    var nativeResult = new NativeEditVideoResultV1
+                    {
+                        StructSize = (uint)sizeof(NativeEditVideoResultV1),
+                        ApiVersion = 1
+                    };
+
+                    NativeResult res;
+                    fixed (NativeImageSequenceItemV1* itemsPtr = nativeItems)
+                    {
+                        res = NativeMethods.EncodeImageSequenceV1(
+                            context.Handle,
+                            outputVideoPath,
+                            ref req,
+                            itemsPtr,
+                            (uint)nativeItems.Length,
+                            ref nativeResult);
+                    }
+
+                    if (res != NativeResult.Ok)
+                        return new EditVideoAttempt(
+                            res, null, context.GetLastError(), context.CreateFailure(res));
+
+                    var output = new EditVideoResult(
+                        nativeResult.Width,
+                        nativeResult.Height,
+                        nativeResult.HasAudio != 0,
+                        nativeResult.UsedHardware != 0,
+                        nativeResult.VideoFrames,
+                        nativeResult.DurationUs,
+                        nativeResult.GetEncoderName());
+                    return new EditVideoAttempt(res, output, null, null);
+                }
+            }
+            finally
+            {
+                foreach (nint ptr in allocatedStrings)
+                {
+                    if (ptr != nint.Zero)
+                        Marshal.FreeCoTaskMem(ptr);
+                }
+            }
+        }, CancellationToken.None);
+    }
 }

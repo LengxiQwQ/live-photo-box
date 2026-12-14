@@ -210,7 +210,7 @@
                 <MenuItem Header="{loc:Loc EditPage_ExportAllFrames.Text}" Command="{Binding ExportAllFramesCommand}" IsEnabled="{Binding CanExportMultiFrame}" />
                 <Separator />
                 <MenuItem Header="{loc:Loc EditPage_ExportVideo.Text}" Command="{Binding ExportVideoCommand}" IsEnabled="{Binding CanExportMultiFrame}" />
-                <MenuItem Header="{loc:Loc EditPage_ExportGif.Text}" Command="{Binding ExportGifCommand}" IsEnabled="{Binding CanExportMultiFrame}" IsVisible="False" />
+                <MenuItem Header="{loc:Loc EditPage_ExportGif.Text}" Command="{Binding ExportGifCommand}" IsEnabled="{Binding CanExportMultiFrame}" />
                 <Separator />
                 <MenuItem Header="{loc:Loc EditPage_SaveAs.Label}" Command="{Binding SaveAsCommand}" IsEnabled="{Binding CanSaveCopy}" />
               </MenuFlyout>
@@ -519,6 +519,12 @@
                   <TextBlock Text="{loc:Loc EditPage_SelectFilesLabel.Text}" FontSize="12" VerticalAlignment="Center" />
                 </StackPanel>
               </Button>
+              <Button Classes="lpb-btn" Height="32" Padding="12,0" Command="{Binding CreateFromImagesCommand}">
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <ic:SymbolIcon Symbol="ImageMultiple" FontSize="14" />
+                  <TextBlock Text="{loc:Loc EditPage_CreateFromImagesLabel.Text}" FontSize="12" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
               <Button Classes="lpb-btn" Height="32" Padding="12,0"
                       IsVisible="{Binding IsDebugSamplesVisible}"
                       Click="OnLoadFirstSampleClicked">
@@ -562,22 +568,32 @@
               <StackPanel Spacing="10">
                 <TextBlock Text="{loc:Loc EditPage_InspectorMediaCardTitle.Text}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" />
 
-                <!-- 封面照片槽位（已装入） -->
-                <StackPanel Spacing="8" IsVisible="{Binding HasEffectiveCoverPhoto}">
+                <!-- 封面照片槽位（已装入；支持直接拖入图片替换） -->
+                <Border x:Name="CoverSlotDropBorder"
+                        CornerRadius="6"
+                        Padding="6"
+                        Margin="-6"
+                        BorderThickness="1"
+                        BorderBrush="Transparent"
+                        Background="Transparent"
+                        DragDrop.AllowDrop="True"
+                        IsVisible="{Binding HasEffectiveCoverPhoto}">
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                     <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                       <TextBlock Text="{loc:Loc EditPage_InspectorCurrentCoverLabel.Text}" FontSize="13" FontWeight="Normal" />
                       <TextBlock Text="{Binding CurrentCoverStatusText}" Classes="lpb-muted" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
-                      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2,0,0">
+                      <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
                         <Button Classes="lpb-btn-text accent" Height="22" MinHeight="22" Padding="2,0"
-                                Command="{Binding EditCoverInExternalAppCommand}"
-                                IsEnabled="{Binding CanEditCoverExternal}"
-                                IsVisible="{Binding HasExplicitCoverImage}">
+                                Command="{Binding ExportCoverPhotoCommand}"
+                                IsEnabled="{Binding CanExportCoverPhotoSlot}">
                           <StackPanel Orientation="Horizontal" Spacing="4">
-                            <ic:SymbolIcon Symbol="Open" FontSize="11" />
-                            <TextBlock Text="{loc:Loc EditPage_InspectorEditInAnotherAppText.Text}" FontSize="12" />
+                            <ic:SymbolIcon Symbol="ArrowExportUp" FontSize="11" />
+                            <TextBlock Text="{Binding ExportCoverSlotLabel}" FontSize="12" />
                           </StackPanel>
                         </Button>
+                        <Button Classes="lpb-btn-text" Height="22" MinHeight="22" Padding="2,0" FontSize="12"
+                                Content="{Binding ReplaceSlotLabel}"
+                                Command="{Binding SelectCoverPhotoSlotCommand}" />
                         <Button Classes="lpb-btn-text" Height="22" MinHeight="22" Padding="2,0" FontSize="12"
                                 Content="{Binding CoverSlotResetLabel}"
                                 Command="{Binding ClearOrRestoreCoverSlotCommand}"
@@ -593,22 +609,7 @@
                       </Grid>
                     </Button>
                   </Grid>
-
-                  <!-- 封面外部编辑监听胶囊 -->
-                  <Border Classes="lpb-badge-accent" Padding="8,5" IsVisible="{Binding IsCoverExternalEditing}">
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                      <TextBlock Grid.Column="0" Text="{Binding CoverExternalEditStatusText}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
-                        <Button Classes="lpb-btn-ghost" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding SyncExternalCoverNowCommand}" ToolTip.Tip="{loc:Loc EditPage_ExternalSyncNow.ToolTip}">
-                          <ic:SymbolIcon Symbol="ArrowSync" FontSize="11" />
-                        </Button>
-                        <Button Classes="lpb-btn-ghost" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding StopExternalCoverEditCommand}" ToolTip.Tip="{loc:Loc EditPage_ExternalStop.ToolTip}">
-                          <ic:SymbolIcon Symbol="Dismiss" FontSize="11" />
-                        </Button>
-                      </StackPanel>
-                    </Grid>
-                  </Border>
-                </StackPanel>
+                </Border>
 
                 <!-- 封面照片空槽（制作态） -->
                 <StackPanel Spacing="6" IsVisible="{Binding !HasEffectiveCoverPhoto}">
@@ -670,21 +671,35 @@
 
                 <Border Classes="lpb-divider" Opacity="0.55" />
 
-                <!-- 动态视频槽位（已装入） -->
-                <StackPanel Spacing="8" IsVisible="{Binding HasEffectiveMotionVideo}">
+                <!-- 动态视频槽位（已装入；支持直接拖入视频替换） -->
+                <Border x:Name="VideoSlotDropBorder"
+                        CornerRadius="6"
+                        Padding="6"
+                        Margin="-6"
+                        BorderThickness="1"
+                        BorderBrush="Transparent"
+                        Background="Transparent"
+                        DragDrop.AllowDrop="True"
+                        IsVisible="{Binding HasEffectiveMotionVideo}">
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                     <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                       <TextBlock Text="{loc:Loc EditPage_InspectorReplaceVideo.Text}" FontSize="13" FontWeight="Normal" />
                       <TextBlock Text="{Binding CurrentVideoStatusText}" Classes="lpb-muted" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
-                      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2,0,0">
+                      <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
                         <Button Classes="lpb-btn-text accent" Height="22" MinHeight="22" Padding="2,0"
-                                Command="{Binding EditVideoInExternalAppCommand}"
-                                IsEnabled="{Binding CanEditVideoExternal}">
+                                Command="{Binding ExportVideoCommand}"
+                                IsEnabled="{Binding CanExtractMotionVideoSlot}">
                           <StackPanel Orientation="Horizontal" Spacing="4">
-                            <ic:SymbolIcon Symbol="Open" FontSize="11" />
-                            <TextBlock Text="{loc:Loc EditPage_InspectorEditInAnotherAppText.Text}" FontSize="12" />
+                            <ic:SymbolIcon Symbol="ArrowExportUp" FontSize="11" />
+                            <TextBlock Text="{Binding ExtractVideoSlotLabel}" FontSize="12" />
                           </StackPanel>
                         </Button>
+                        <Button Classes="lpb-btn-text" Height="22" MinHeight="22" Padding="2,0" FontSize="12"
+                                Content="{Binding ReplaceSlotLabel}"
+                                Command="{Binding SelectMotionVideoSlotCommand}" />
+                        <Button Classes="lpb-btn-text" Height="22" MinHeight="22" Padding="2,0" FontSize="12"
+                                Content="{loc:Loc EditPage_ReplaceMotionWithImages.Content}"
+                                Command="{Binding ReplaceMotionWithImagesCommand}" />
                         <Button Classes="lpb-btn-text" Height="22" MinHeight="22" Padding="2,0" FontSize="12"
                                 Content="{Binding VideoSlotResetLabel}"
                                 Command="{Binding ClearOrRestoreVideoSlotCommand}"
@@ -700,21 +715,7 @@
                       </Grid>
                     </Button>
                   </Grid>
-
-                  <Border Classes="lpb-badge-accent" Padding="8,5" IsVisible="{Binding IsVideoExternalEditing}">
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                      <TextBlock Grid.Column="0" Text="{Binding VideoExternalEditStatusText}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
-                        <Button Classes="lpb-btn-ghost" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding SyncExternalVideoNowCommand}" ToolTip.Tip="{loc:Loc EditPage_ExternalSyncNow.ToolTip}">
-                          <ic:SymbolIcon Symbol="ArrowSync" FontSize="11" />
-                        </Button>
-                        <Button Classes="lpb-btn-ghost" Width="22" Height="22" MinHeight="22" Padding="0" Command="{Binding StopExternalVideoEditCommand}" ToolTip.Tip="{loc:Loc EditPage_ExternalStop.ToolTip}">
-                          <ic:SymbolIcon Symbol="Dismiss" FontSize="11" />
-                        </Button>
-                      </StackPanel>
-                    </Grid>
-                  </Border>
-                </StackPanel>
+                </Border>
 
                 <!-- 动态视频空槽 -->
                 <StackPanel Spacing="6" IsVisible="{Binding !HasEffectiveMotionVideo}">
@@ -728,6 +729,13 @@
                       </StackPanel>
                       <ic:SymbolIcon Grid.Column="2" Symbol="Add" FontSize="12" VerticalAlignment="Center" />
                     </Grid>
+                  </Button>
+                  <Button Classes="lpb-btn-text accent" HorizontalAlignment="Left" Height="24" MinHeight="24" Padding="2,0"
+                          Command="{Binding ReplaceMotionWithImagesCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                      <ic:SymbolIcon Symbol="ImageMultiple" FontSize="12" />
+                      <TextBlock Text="{loc:Loc EditPage_AddImageSequenceAsMotion.Text}" FontSize="12" />
+                    </StackPanel>
                   </Button>
                   <Border Classes="lpb-badge-accent" Padding="8,5" IsVisible="{Binding HasSuggestedVideoCompanion}">
                     <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
@@ -764,6 +772,17 @@
                     <ic:SymbolIcon Symbol="FlipHorizontal" FontSize="15" />
                   </Button>
                 </Grid>
+              </StackPanel>
+
+              <Border Classes="lpb-divider" IsVisible="{Binding ShowCanvasFitModeOption}" />
+
+              <!-- 分组 2.5：多图画面适配模式（仅在多图序列或含外图帧时显示） -->
+              <StackPanel Spacing="6" IsVisible="{Binding ShowCanvasFitModeOption}">
+                <TextBlock Text="{loc:Loc EditPage_InspectorCanvasFitTitle.Text}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" />
+                <ComboBox HorizontalAlignment="Stretch" SelectedIndex="{Binding SelectedCanvasFitModeIndex, Mode=TwoWay}">
+                  <ComboBoxItem Content="{loc:Loc EditPage_CanvasFitContain.Content}" />
+                  <ComboBoxItem Content="{loc:Loc EditPage_CanvasFitCoverCrop.Content}" />
+                </ComboBox>
               </StackPanel>
 
               <Border Classes="lpb-divider" IsVisible="{Binding ShowClipTrimInspector}" />
