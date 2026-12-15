@@ -9,15 +9,7 @@
              x:DataType="vm:EditViewModel">
 
   <UserControl.Styles>
-    <Style Selector="Button.lpb-tl-tool.is-cover-current">
-      <Setter Property="Foreground" Value="{DynamicResource LpbWarnTextBrush}" />
-      <Setter Property="Background" Value="{DynamicResource LpbWarnBgBrush}" />
-    </Style>
-    <Style Selector="Button.lpb-tl-tool.is-cover-current:pointerover /template/ Border#PART_Surface">
-      <Setter Property="Background" Value="{DynamicResource LpbWarnHoverBrush}" />
-    </Style>
-    <Style Selector="Button.lpb-tl-tool.is-cover-current:disabled">
-      <Setter Property="Opacity" Value="0.94" />
+    <Style Selector="SplitButton.is-cover-current">
       <Setter Property="Foreground" Value="{DynamicResource LpbWarnTextBrush}" />
       <Setter Property="Background" Value="{DynamicResource LpbWarnBgBrush}" />
     </Style>
@@ -48,9 +40,10 @@
       <Grid Grid.Row="0" Height="38" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="10,0">
 
         <!-- ══════════════════════════════════════════════════════════════════ -->
-        <!-- Left (Column 0): 双模式彻底解耦工具区（连续：片段剪辑 | 逐帧：单帧精修） -->
+        <!-- Center (Column 1): 双模式彻底解耦工具区 + 轻量后台同步提示          -->
         <!-- ══════════════════════════════════════════════════════════════════ -->
-        <Grid Grid.Column="1" VerticalAlignment="Center">
+        <Grid Grid.Column="1" ColumnDefinitions="Auto,*" ColumnSpacing="8" VerticalAlignment="Center" ClipToBounds="True">
+          <Grid Grid.Column="0" VerticalAlignment="Center">
 
           <!-- A. 时间轴模式专属：封面 + 片段剪辑工具组 -->
           <StackPanel x:Name="ContinuousToolsPanel"
@@ -60,21 +53,32 @@
                       IsVisible="{Binding !IsFrameGridMode}">
 
             <!-- 设为封面 (K) / 前往封面 常驻 C 位 -->
-            <Button x:Name="ContinuousSetCoverButton"
-                    Classes="lpb-btn-ghost lpb-tl-tool"
+            <SplitButton x:Name="ContinuousSetCoverButton"
                     Classes.is-cover-current="{Binding IsPlayheadOnEffectiveCover}"
-                    Width="28" Height="28" MinHeight="28" Padding="0"
+                    Height="28" MinHeight="28" Padding="6,0"
                     Command="{Binding MarkSelectedFrameAsCoverCommand}"
-                    IsEnabled="{Binding CanMarkSelectedFrameAsCover}"
+                    IsEnabled="{Binding !IsExportInProgress}"
                     ToolTip.Tip="{Binding SetCoverButtonTooltip}">
               <ic:SymbolIcon x:Name="ContinuousSetCoverIcon" Symbol="Star" FontSize="14" VerticalAlignment="Center" />
-            </Button>
+              <SplitButton.Flyout>
+                <MenuFlyout Placement="TopEdgeAlignedLeft">
+                  <MenuItem Header="{Binding SetCoverButtonLabel}" Command="{Binding MarkSelectedFrameAsCoverCommand}"
+                            IsEnabled="{Binding CanMarkSelectedFrameAsCover}" />
+                  <MenuItem Header="{Binding SetCoverPositionLabel}" Command="{Binding SetCoverPositionCommand}"
+                            IsEnabled="{Binding CanSetCoverPosition}" ToolTip.Tip="{Binding SetCoverPositionHint}" />
+                  <MenuItem Header="{Binding FrameGridJumpToCoverTooltip}" Command="{Binding FrameGridJumpToCoverCommand}"
+                            IsEnabled="{Binding HasCoverPosition}" />
+                  <MenuItem Header="{Binding RestoreCoverLabel}" Command="{Binding RestoreOriginalCoverInDraftCommand}"
+                            IsEnabled="{Binding ShowCoverSlotResetButton}" />
+                </MenuFlyout>
+              </SplitButton.Flyout>
+            </SplitButton>
 
             <Button x:Name="ContinuousJumpCoverButton"
                     Classes="lpb-btn-ghost"
                     Width="28" Height="28" MinHeight="28" Padding="0"
                     Command="{Binding FrameGridJumpToCoverCommand}"
-                    IsEnabled="{Binding HasEffectiveCoverPhoto}"
+                    IsEnabled="{Binding HasCoverPosition}"
                     ToolTip.Tip="{Binding FrameGridJumpToCoverTooltip}">
               <ic:SymbolIcon Symbol="StarArrowRightStart" FontSize="14" VerticalAlignment="Center" />
             </Button>
@@ -157,6 +161,9 @@
               <ic:SymbolIcon Symbol="MoreHorizontal" FontSize="14" VerticalAlignment="Center" />
               <Button.Flyout>
                 <MenuFlyout Placement="TopEdgeAlignedLeft">
+                  <MenuItem Header="{Binding UnlinkSoundLabel}" Command="{Binding UnlinkSoundCommand}" IsEnabled="{Binding CanUnlinkSound}" />
+                  <MenuItem Header="{Binding LinkSoundLabel}" Command="{Binding LinkSoundCommand}" IsEnabled="{Binding CanLinkSound}" />
+                  <Separator />
                   <MenuItem Header="{Binding ResetTimelineLabel}"
                             Command="{Binding ResetAllTimelineClipsCommand}"
                             IsEnabled="{Binding HasModifiedTimelineClips}" />
@@ -167,15 +174,27 @@
 
           <StackPanel x:Name="FrameGridToolsPanel" Orientation="Horizontal" Spacing="2"
                       VerticalAlignment="Center" IsVisible="{Binding IsFrameGridMode}">
-            <Button x:Name="FrameSetCoverButton"
-                    Classes="lpb-btn-ghost lpb-tl-tool"
+            <TextBlock Text="{Binding FrameSoundLabel}" IsVisible="{Binding HasAudioTrack}" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
+            <SplitButton x:Name="FrameSetCoverButton"
                     Classes.is-cover-current="{Binding IsPlayheadOnEffectiveCover}"
-                    Width="28" Height="28" MinHeight="28" Padding="0"
+                    Height="28" MinHeight="28" Padding="6,0"
                     Command="{Binding MarkSelectedFrameAsCoverCommand}"
-                    IsEnabled="{Binding CanMarkSelectedFrameAsCover}"
+                    IsEnabled="{Binding !IsExportInProgress}"
                     ToolTip.Tip="{Binding SetCoverButtonTooltip}">
               <ic:SymbolIcon x:Name="FrameSetCoverIcon" Symbol="Star" FontSize="14" VerticalAlignment="Center" />
-            </Button>
+              <SplitButton.Flyout>
+                <MenuFlyout Placement="TopEdgeAlignedLeft">
+                  <MenuItem Header="{Binding SetCoverButtonLabel}" Command="{Binding MarkSelectedFrameAsCoverCommand}"
+                            IsEnabled="{Binding CanMarkSelectedFrameAsCover}" />
+                  <MenuItem Header="{Binding SetCoverPositionLabel}" Command="{Binding SetCoverPositionCommand}"
+                            IsEnabled="{Binding CanSetCoverPosition}" ToolTip.Tip="{Binding SetCoverPositionHint}" />
+                  <MenuItem Header="{Binding FrameGridJumpToCoverTooltip}" Command="{Binding FrameGridJumpToCoverCommand}"
+                            IsEnabled="{Binding HasCoverPosition}" />
+                  <MenuItem Header="{Binding RestoreCoverLabel}" Command="{Binding RestoreOriginalCoverInDraftCommand}"
+                            IsEnabled="{Binding ShowCoverSlotResetButton}" />
+                </MenuFlyout>
+              </SplitButton.Flyout>
+            </SplitButton>
             <Border Classes="lpb-vdivider" Height="14" Margin="4,0" VerticalAlignment="Center" />
             <SplitButton x:Name="FrameInsertButton"
                          Height="28" MinHeight="28" Padding="6,0"
@@ -208,67 +227,39 @@
               <ic:SymbolIcon Symbol="Delete" FontSize="14" VerticalAlignment="Center" />
             </Button>
 
-            <!-- 静态帧/多图序列时长编辑（仅在选中静态帧或定格帧时显示） -->
-            <Border Classes="lpb-vdivider" Height="14" Margin="4,0" VerticalAlignment="Center"
-                    IsVisible="{Binding HasAnyStaticVideoClips}" />
-
-            <Button x:Name="FrameDurationButton"
-                    Classes="lpb-btn-ghost"
-                    Height="28" MinHeight="28" Padding="7,0"
-                    IsVisible="{Binding HasEditableStaticFrameDuration}"
-                    ToolTip.Tip="{loc:Loc EditTimeline_FrameDuration.ToolTip}">
+            <Border Classes="lpb-vdivider" Height="14" Margin="4,0" VerticalAlignment="Center" />
+            <Button x:Name="FrameDurationButton" Classes="lpb-btn-ghost" Height="28" MinHeight="28" Padding="7,0"
+                    IsEnabled="{Binding !IsExportInProgress}" ToolTip.Tip="{loc:Loc EditTimeline_FrameDuration.ToolTip}">
               <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                 <ic:SymbolIcon Symbol="Clock" FontSize="13" VerticalAlignment="Center" />
-                <TextBlock Classes="lpb-tabular" Text="{Binding SelectedFrameDurationDisplay}" FontSize="12" VerticalAlignment="Center" />
+                <TextBlock Classes="lpb-tabular" Text="{Binding SelectedFrameDurationDisplay}" FontSize="12" />
               </StackPanel>
               <Button.Flyout>
-                <Flyout Placement="TopEdgeAlignedLeft">
-                  <StackPanel Spacing="8" Width="216">
-                    <TextBlock Text="{loc:Loc EditTimeline_FrameDurationFlyoutTitle.Text}" FontSize="12" FontWeight="SemiBold" />
-                    <UniformGrid Columns="5" HorizontalAlignment="Stretch">
-                      <Button Classes="lpb-btn" Height="26" MinHeight="26" Padding="2,0" Margin="1,0" FontSize="11"
-                              Content="0.05s" Command="{Binding SetSelectedFramesDurationMsCommand}" CommandParameter="50" />
-                      <Button Classes="lpb-btn" Height="26" MinHeight="26" Padding="2,0" Margin="1,0" FontSize="11"
-                              Content="0.1s" Command="{Binding SetSelectedFramesDurationMsCommand}" CommandParameter="100" />
-                      <Button Classes="lpb-btn" Height="26" MinHeight="26" Padding="2,0" Margin="1,0" FontSize="11"
-                              Content="0.2s" Command="{Binding SetSelectedFramesDurationMsCommand}" CommandParameter="200" />
-                      <Button Classes="lpb-btn" Height="26" MinHeight="26" Padding="2,0" Margin="1,0" FontSize="11"
-                              Content="0.5s" Command="{Binding SetSelectedFramesDurationMsCommand}" CommandParameter="500" />
-                      <Button Classes="lpb-btn" Height="26" MinHeight="26" Padding="2,0" Margin="1,0" FontSize="11"
-                              Content="1.0s" Command="{Binding SetSelectedFramesDurationMsCommand}" CommandParameter="1000" />
+                <Flyout Placement="TopEdgeAlignedLeft" Opened="OnHoldOpened">
+                  <StackPanel Width="288" Spacing="8">
+                    <TextBlock x:Name="HoldTitle" FontWeight="SemiBold" />
+                    <TextBlock x:Name="HoldOriginal" FontSize="12" TextWrapping="Wrap" />
+                    <UniformGrid Columns="5">
+                        <Button Classes="lpb-btn" Height="28" MinHeight="26" Padding="1,0" Margin="1" Content="0.5×" Tag="0.5" Click="OnHoldFactor" />
+                        <Button Classes="lpb-btn" Height="28" MinHeight="26" Padding="1,0" Margin="1" Content="1×" Tag="1" Click="OnHoldFactor" />
+                        <Button Classes="lpb-btn" Height="28" MinHeight="26" Padding="1,0" Margin="1" Content="1.25×" Tag="1.25" Click="OnHoldFactor" />
+                        <Button Classes="lpb-btn" Height="28" MinHeight="26" Padding="1,0" Margin="1" Content="1.5×" Tag="1.5" Click="OnHoldFactor" />
+                        <Button Classes="lpb-btn" Height="28" MinHeight="26" Padding="1,0" Margin="1" Content="2×" Tag="2" Click="OnHoldFactor" />
                     </UniformGrid>
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                      <NumericUpDown Grid.Column="0"
-                                     Minimum="0.02"
-                                     Maximum="10.00"
-                                     Increment="0.05"
-                                     FormatString="0.00"
-                                     Value="{Binding SelectedFrameDurationSeconds, Mode=TwoWay}" />
-                      <TextBlock Grid.Column="1" Text="s" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource LpbText2Brush}" />
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                      <ComboBox x:Name="HoldUnit" HorizontalAlignment="Stretch" SelectionChanged="OnHoldUnitChanged" />
+                      <NumericUpDown x:Name="HoldValue" Grid.Column="1" Minimum="1" Maximum="10000"
+                                     Increment="1" FormatString="0.###" ValueChanged="OnHoldValueChanged"
+                                     KeyDown="OnHoldKey" />
+                    </Grid>
+                    <Slider x:Name="HoldSlider" Minimum="1" Maximum="500" ValueChanged="OnHoldSlide" />
+                    <TextBlock x:Name="HoldImpact" FontSize="12" TextWrapping="Wrap" />
+                    <Grid ColumnDefinitions="*,Auto">
+                      <Button Classes="lpb-btn-text" Content="{Binding RestoreTimingLabel}" Click="OnHoldReset" />
+                      <Button Grid.Column="1" x:Name="HoldApply" Classes="lpb-btn accent" Click="OnHoldApply" />
                     </Grid>
                   </StackPanel>
                 </Flyout>
-              </Button.Flyout>
-            </Button>
-
-            <Button x:Name="UniformSpeedButton"
-                    Classes="lpb-btn-ghost"
-                    Height="28" MinHeight="28" Padding="7,0"
-                    IsVisible="{Binding HasAnyStaticVideoClips}"
-                    ToolTip.Tip="{loc:Loc EditTimeline_UniformSpeed.ToolTip}">
-              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                <ic:SymbolIcon Symbol="TopSpeed" FontSize="13" VerticalAlignment="Center" />
-                <TextBlock Text="{loc:Loc EditTimeline_UniformSpeedLabel.Text}" FontSize="12" VerticalAlignment="Center" />
-              </StackPanel>
-              <Button.Flyout>
-                <MenuFlyout Placement="TopEdgeAlignedLeft">
-                  <MenuItem Header="24 fps (0.04s / 帧)" Command="{Binding ApplyUniformDurationMsToAllFramesCommand}" CommandParameter="42" />
-                  <MenuItem Header="15 fps (0.07s / 帧)" Command="{Binding ApplyUniformDurationMsToAllFramesCommand}" CommandParameter="67" />
-                  <MenuItem Header="10 fps (0.10s / 帧)" Command="{Binding ApplyUniformDurationMsToAllFramesCommand}" CommandParameter="100" />
-                  <MenuItem Header="5 fps (0.20s / 帧)" Command="{Binding ApplyUniformDurationMsToAllFramesCommand}" CommandParameter="200" />
-                  <MenuItem Header="2 fps (0.50s / 帧)" Command="{Binding ApplyUniformDurationMsToAllFramesCommand}" CommandParameter="500" />
-                  <MenuItem Header="1 fps (1.00s / 帧)" Command="{Binding ApplyUniformDurationMsToAllFramesCommand}" CommandParameter="1000" />
-                </MenuFlyout>
               </Button.Flyout>
             </Button>
 
@@ -284,7 +275,7 @@
                   <MenuItem Header="{Binding FrameGridRevertTooltip}" Command="{Binding RevertExternalFrameEditCommand}"
                             IsEnabled="{Binding CanRevertCurrentFrameReplacement}" />
                   <MenuItem Header="{Binding FrameGridJumpToCoverTooltip}" Command="{Binding FrameGridJumpToCoverCommand}"
-                            IsEnabled="{Binding HasEffectiveCoverPhoto}" />
+                            IsEnabled="{Binding HasCoverPosition}" />
                   <Separator IsVisible="{Binding CanReverseFrameSequence}" />
                   <MenuItem Header="{loc:Loc EditTimeline_SortByName.Header}" Command="{Binding SortFrameSequenceByNameCommand}"
                             IsVisible="{Binding CanSortFrameSequence}" />
@@ -295,12 +286,37 @@
             </Button>
           </StackPanel>
 
+          </Grid>
+
+          <!-- 后台复合预览代理同步轻量提示（置于顶栏空白区，不遮挡轨道波形与缩略图） -->
+          <Border Grid.Column="1"
+                  Classes="lpb-card-subtle"
+                  HorizontalAlignment="Right"
+                  VerticalAlignment="Center"
+                  Height="22"
+                  Padding="7,0"
+                  CornerRadius="5"
+                  IsHitTestVisible="False"
+                  IsVisible="{Binding IsPreviewProxyRendering}">
+            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+              <ui:FAProgressRing IsActive="{Binding IsPreviewProxyRendering}" IsIndeterminate="True" Width="11" Height="11" VerticalAlignment="Center" />
+              <TextBlock Text="{loc:Loc EditTimeline_SyncingProxy.Text}" FontSize="11" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+          </Border>
         </Grid>
 
-        <TextBlock Grid.Column="0" Width="88" VerticalAlignment="Center"
-                   Classes="lpb-tabular" FontSize="12" TextTrimming="CharacterEllipsis"
-                   IsVisible="{Binding HasTimelineFrames}" Text="{Binding TimelineToolbarSelectionText}"
-                   ToolTip.Tip="{Binding TimelineToolbarSelectionText}" />
+        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center"
+                    IsVisible="{Binding HasTimelineFrames}">
+          <TextBlock x:Name="TimelineSelectionText"
+                     MinWidth="72" MaxWidth="210"
+                     VerticalAlignment="Center"
+                     Classes="lpb-tabular" FontSize="12"
+                     Foreground="{DynamicResource LpbText2Brush}"
+                     TextTrimming="CharacterEllipsis"
+                     Text="{Binding TimelineToolbarSelectionText}"
+                     ToolTip.Tip="{Binding TimelineToolbarSelectionText}" />
+          <Border Classes="lpb-vdivider" Height="14" Margin="8,0,0,0" VerticalAlignment="Center" />
+        </StackPanel>
 
         <StackPanel Grid.Column="2"
                     Orientation="Horizontal"
@@ -475,21 +491,6 @@
                                  HorizontalAlignment="Left"
                                  VerticalAlignment="Top" />
         </ScrollViewer>
-
-        <!-- 后台复合预览代理同步轻量浮层（不占据顶栏宽度，零布局抖动） -->
-        <Border Classes="lpb-pill"
-                HorizontalAlignment="Left"
-                VerticalAlignment="Bottom"
-                Margin="10,0,0,14"
-                Padding="7,3"
-                CornerRadius="5"
-                IsHitTestVisible="False"
-                IsVisible="{Binding IsPreviewProxyRendering}">
-          <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-            <ui:FAProgressRing IsActive="{Binding IsPreviewProxyRendering}" IsIndeterminate="True" Width="11" Height="11" VerticalAlignment="Center" />
-            <TextBlock Text="{loc:Loc EditTimeline_SyncingProxy.Text}" FontSize="11" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-          </StackPanel>
-        </Border>
 
         <!-- 悬停 / 拖拽实时时间码读数浮层 -->
         <Border x:Name="HoverReadoutPill"

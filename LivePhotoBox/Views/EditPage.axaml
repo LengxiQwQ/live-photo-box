@@ -14,7 +14,7 @@
   <UserControl.Resources>
     <DataTemplate x:Key="PhotoInfoFieldTemplate" x:DataType="vm:EditPhotoInfoRow">
       <StackPanel Spacing="4" Margin="0,2">
-        <Grid ColumnDefinitions="76,*,Auto" ColumnSpacing="6">
+        <Grid ColumnDefinitions="64,*,Auto" ColumnSpacing="6">
           <TextBlock Text="{Binding Label}" Classes="lpb-muted" TextWrapping="Wrap" VerticalAlignment="Center" />
           <SelectableTextBlock Grid.Column="1" Text="{Binding Display}" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="13" />
           <Button Grid.Column="2" Classes="lpb-btn-ghost" Width="28" Height="28" MinHeight="28" Padding="0"
@@ -301,6 +301,7 @@
                 <Border Grid.Column="0"
                         Classes="lpb-pill"
                         CornerRadius="6" Height="30" Padding="9,0"
+                        BoxShadow="0 2 10 0 #1C000000, 0 1 3 0 #10000000"
                         HorizontalAlignment="Left"
                         IsHitTestVisible="False"
                         IsVisible="{Binding ShowCanvasPreviewBadge}">
@@ -313,7 +314,9 @@
                   </Grid>
                 </Border>
 
-                <Border Grid.Column="1" Classes="lpb-pill" CornerRadius="6" Height="30" Padding="3,2" HorizontalAlignment="Right">
+                <Border Grid.Column="1" Classes="lpb-pill" CornerRadius="6" Height="30" Padding="3,2"
+                        BoxShadow="0 2 10 0 #1C000000, 0 1 3 0 #10000000"
+                        HorizontalAlignment="Right">
                   <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
                     <Button x:Name="CompareOriginalButton"
                             Classes="lpb-btn-ghost"
@@ -589,8 +592,19 @@
                     <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                       <TextBlock Text="{loc:Loc EditPage_InspectorCurrentCoverLabel.Text}" FontSize="13" FontWeight="Normal" />
                       <TextBlock Text="{Binding CurrentCoverStatusText}" Classes="lpb-muted" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
-                      <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
-                        <Button Classes="lpb-btn-text accent" Height="22" MinHeight="22" Padding="2,0"
+                      <StackPanel IsVisible="{Binding HasEffectiveMotionVideo}">
+                        <Button Classes="lpb-btn-text accent" HorizontalAlignment="Left" Padding="0" MinHeight="18" FontSize="12"
+                                IsVisible="{Binding HasCoverPosition}" Content="{Binding CoverLocationLabel}"
+                                Command="{Binding FrameGridJumpToCoverCommand}" ToolTip.Tip="{Binding FrameGridJumpToCoverTooltip}" />
+                        <TextBlock Classes="lpb-muted" IsVisible="{Binding !HasCoverPosition}" Text="{Binding CoverLocationLabel}"
+                                   TextWrapping="Wrap" ToolTip.Tip="{Binding NoCoverPositionHint}" />
+                        <Button Classes="lpb-btn-text" Padding="0" MinHeight="18" FontSize="12"
+                                IsVisible="{Binding !HasCoverPosition}" Content="{Binding SetCoverPositionLabel}"
+                                IsEnabled="{Binding CanSetCoverPosition}" Command="{Binding SetCoverPositionCommand}"
+                                ToolTip.Tip="{Binding SetCoverPositionHint}" />
+                      </StackPanel>
+                      <WrapPanel Orientation="Horizontal" Margin="0,2,0,0">
+                        <Button Classes="lpb-btn-text accent" Height="22" MinHeight="22" Padding="2,0" Margin="0,0,8,2"
                                 Command="{Binding ExportCoverPhotoCommand}"
                                 IsEnabled="{Binding CanExportCoverPhotoSlot}">
                           <StackPanel Orientation="Horizontal" Spacing="4">
@@ -598,18 +612,18 @@
                             <TextBlock Text="{Binding ExportCoverSlotLabel}" FontSize="12" />
                           </StackPanel>
                         </Button>
-                        <Button Classes="lpb-btn-text" Height="22" MinHeight="22" Padding="2,0" FontSize="12"
+                        <Button Classes="lpb-btn-text" Height="22" MinHeight="22" Padding="2,0" Margin="0,0,8,2" FontSize="12"
                                 Content="{Binding ReplaceSlotLabel}"
                                 Command="{Binding SelectCoverPhotoSlotCommand}" />
-                        <Button Classes="lpb-btn-text" Height="22" MinHeight="22" Padding="2,0" FontSize="12"
+                        <Button Classes="lpb-btn-text" Height="22" MinHeight="22" Padding="2,0" Margin="0,0,8,2" FontSize="12"
                                 Content="{Binding CoverSlotResetLabel}"
                                 Command="{Binding ClearOrRestoreCoverSlotCommand}"
                                 IsVisible="{Binding ShowCoverSlotResetButton}" />
-                      </StackPanel>
+                      </WrapPanel>
                     </StackPanel>
 
                     <Button Grid.Column="1" Classes="lpb-btn" Width="54" Height="54" Padding="0"
-                            Command="{Binding SelectCoverPhotoSlotCommand}" ToolTip.Tip="{loc:Loc EditPage_ReplaceCover.ToolTip}">
+                            Command="{Binding PreviewCoverCommand}" ToolTip.Tip="{Binding PreviewCoverHint}">
                       <Grid Width="52" Height="52">
                         <Image Source="{Binding CurrentCoverThumbnail}" Stretch="UniformToFill" IsVisible="{Binding HasCurrentCoverThumbnail}" />
                         <ic:SymbolIcon Symbol="Image" FontSize="18" Foreground="{DynamicResource LpbText3Brush}" IsVisible="{Binding !HasCurrentCoverThumbnail}" />
@@ -694,8 +708,8 @@
                     <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                       <TextBlock Text="{loc:Loc EditPage_InspectorReplaceVideo.Text}" FontSize="13" FontWeight="Normal" />
                       <TextBlock Text="{Binding CurrentVideoStatusText}" Classes="lpb-muted" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
-                      <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
-                        <Button Classes="lpb-btn-text accent" Height="22" MinHeight="22" Padding="2,0"
+                      <WrapPanel Orientation="Horizontal" Margin="0,2,0,0">
+                        <Button Classes="lpb-btn-text accent" Height="22" MinHeight="22" Padding="2,0" Margin="0,0,8,2"
                                 Command="{Binding ExportVideoCommand}"
                                 IsEnabled="{Binding CanExtractMotionVideoSlot}">
                           <StackPanel Orientation="Horizontal" Spacing="4">
@@ -703,21 +717,21 @@
                             <TextBlock Text="{Binding ExtractVideoSlotLabel}" FontSize="12" />
                           </StackPanel>
                         </Button>
-                        <Button Classes="lpb-btn-text" Height="22" MinHeight="22" Padding="2,0" FontSize="12"
+                        <Button Classes="lpb-btn-text" Height="22" MinHeight="22" Padding="2,0" Margin="0,0,8,2" FontSize="12"
                                 Content="{Binding ReplaceSlotLabel}"
                                 Command="{Binding SelectMotionVideoSlotCommand}" />
-                        <Button Classes="lpb-btn-text" Height="22" MinHeight="22" Padding="2,0" FontSize="12"
+                        <Button Classes="lpb-btn-text" Height="22" MinHeight="22" Padding="2,0" Margin="0,0,8,2" FontSize="12"
                                 Content="{loc:Loc EditPage_ReplaceMotionWithImages.Content}"
                                 Command="{Binding ReplaceMotionWithImagesCommand}" />
-                        <Button Classes="lpb-btn-text" Height="22" MinHeight="22" Padding="2,0" FontSize="12"
+                        <Button Classes="lpb-btn-text" Height="22" MinHeight="22" Padding="2,0" Margin="0,0,8,2" FontSize="12"
                                 Content="{Binding VideoSlotResetLabel}"
                                 Command="{Binding ClearOrRestoreVideoSlotCommand}"
                                 IsVisible="{Binding ShowVideoSlotResetButton}" />
-                      </StackPanel>
+                      </WrapPanel>
                     </StackPanel>
 
                     <Button Grid.Column="1" Classes="lpb-btn" Width="54" Height="54" Padding="0"
-                            Command="{Binding SelectMotionVideoSlotCommand}" ToolTip.Tip="{loc:Loc EditPage_ReplaceVideo.ToolTip}">
+                            Command="{Binding PreviewMotionCommand}" ToolTip.Tip="{Binding PreviewMotionHint}">
                       <Grid Width="52" Height="52">
                         <Image Source="{Binding CurrentVideoThumbnail}" Stretch="UniformToFill" IsVisible="{Binding HasCurrentVideoThumbnail}" />
                         <ic:SymbolIcon Symbol="VideoClip" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" IsVisible="{Binding !HasCurrentVideoThumbnail}" />
@@ -787,14 +801,45 @@
               <Border Classes="lpb-divider" IsVisible="{Binding ShowCanvasFitModeOption}" />
 
               <!-- 分组 2.5：多图画面适配模式（仅在多图序列或含外图帧时显示） -->
-              <StackPanel Spacing="6" IsVisible="{Binding CanSortFrameSequence}">
-                <Button Classes="lpb-btn-text" HorizontalAlignment="Left" Command="{Binding ReplaceNumberedFramesCommand}"
-                        Content="{Binding ReplaceNumberedLabel}" />
-                <TextBlock Text="{Binding TotalTimeLabel}" FontSize="13" />
-                <NumericUpDown Increment="0.1" FormatString="0.000" Minimum="0.02"
+              <StackPanel Spacing="7" IsVisible="{Binding ShowTimingSequence}" IsEnabled="{Binding !IsExportInProgress}">
+                <TextBlock Text="{Binding RhythmLabel}" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding SequenceTimingSummary}" Classes="lpb-muted" TextWrapping="Wrap" />
+                <Grid ColumnDefinitions="*,118" ColumnSpacing="6" RowDefinitions="Auto,Auto" RowSpacing="6">
+                  <TextBlock Text="{Binding BaseFpsLabel}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
+                  <NumericUpDown Grid.Column="1" Increment="1" Minimum="0.1" Maximum="1000" FormatString="0.###"
+                                 Value="{Binding SequenceFps, Mode=TwoWay}" />
+                  <TextBlock Grid.Row="1" Text="{Binding DefaultTimeLabel}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
+                  <NumericUpDown Grid.Row="1" Grid.Column="1" Increment="1" Minimum="1" Maximum="10000" FormatString="0.###"
+                                 Value="{Binding DefaultMilliseconds, Mode=TwoWay}" />
+                </Grid>
+                <UniformGrid Columns="6">
+                  <Button Classes="lpb-btn" FontSize="11" MinHeight="24" Padding="0" Margin="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="1" Command="{Binding SetBaseRateCommand}" CommandParameter="1" />
+                  <Button Classes="lpb-btn" FontSize="11" MinHeight="24" Padding="0" Margin="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="2" Command="{Binding SetBaseRateCommand}" CommandParameter="2" />
+                  <Button Classes="lpb-btn" FontSize="11" MinHeight="24" Padding="0" Margin="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="5" Command="{Binding SetBaseRateCommand}" CommandParameter="5" />
+                  <Button Classes="lpb-btn" FontSize="11" MinHeight="24" Padding="0" Margin="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="8" Command="{Binding SetBaseRateCommand}" CommandParameter="8" />
+                  <Button Classes="lpb-btn" FontSize="11" MinHeight="24" Padding="0" Margin="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="10" Command="{Binding SetBaseRateCommand}" CommandParameter="10" />
+                  <Button Classes="lpb-btn" FontSize="11" MinHeight="24" Padding="0" Margin="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="12" Command="{Binding SetBaseRateCommand}" CommandParameter="12" />
+                  <Button Classes="lpb-btn" FontSize="11" MinHeight="24" Padding="0" Margin="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="15" Command="{Binding SetBaseRateCommand}" CommandParameter="15" />
+                  <Button Classes="lpb-btn" FontSize="11" MinHeight="24" Padding="0" Margin="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="20" Command="{Binding SetBaseRateCommand}" CommandParameter="20" />
+                  <Button Classes="lpb-btn" FontSize="11" MinHeight="24" Padding="0" Margin="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="24" Command="{Binding SetBaseRateCommand}" CommandParameter="24" />
+                  <Button Classes="lpb-btn" FontSize="11" MinHeight="24" Padding="0" Margin="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="25" Command="{Binding SetBaseRateCommand}" CommandParameter="25" />
+                  <Button Classes="lpb-btn" FontSize="11" MinHeight="24" Padding="0" Margin="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="30" Command="{Binding SetBaseRateCommand}" CommandParameter="30" />
+                  <Button Classes="lpb-btn" FontSize="11" MinHeight="24" Padding="0" Margin="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="60" Command="{Binding SetBaseRateCommand}" CommandParameter="60" />
+                </UniformGrid>
+                <TextBlock Text="{Binding TotalTimeLabel}" FontSize="12" TextWrapping="Wrap" />
+                <NumericUpDown Increment="0.1" FormatString="0.000" Minimum="0.001"
                                Value="{Binding SequenceSeconds, Mode=TwoWay}" />
+                <Button Classes="lpb-btn-text" IsVisible="{Binding HasTimingOverrides}" Command="{Binding UnifySequenceCommand}"
+                        Content="{Binding UnifyLabel}" />
+                <Button Classes="lpb-btn-text" IsVisible="{Binding CanSortFrameSequence}" Command="{Binding ReplaceNumberedFramesCommand}"
+                        Content="{Binding ReplaceNumberedLabel}" />
                 <Button Classes="lpb-btn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                         Command="{Binding ExportGifCommand}" Content="{loc:Loc EditPage_ExportGif.Text}" />
+              </StackPanel>
+              <StackPanel Spacing="5" IsVisible="{Binding ShowVideoTiming}">
+                <TextBlock Text="{Binding VideoTimingSummary}" Classes="lpb-muted" TextWrapping="Wrap" />
+                <Button Classes="lpb-btn-text" IsVisible="{Binding CanResetVideoTime}" Command="{Binding ResetVideoTimeCommand}"
+                        Content="{Binding ResetVideoTimeLabel}" />
               </StackPanel>
               <StackPanel Spacing="6" IsVisible="{Binding ShowCanvasFitModeOption}">
                 <TextBlock Text="{loc:Loc EditPage_InspectorCanvasFitTitle.Text}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" />
@@ -867,25 +912,25 @@
                     </StackPanel>
                   </Button>
                 </Grid>
-                <Grid ColumnDefinitions="76,*" ColumnSpacing="6"
+                <Grid ColumnDefinitions="64,*" ColumnSpacing="6"
                       IsVisible="{Binding ContainerStructureDetail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                   <TextBlock Text="{loc:Loc EditPage_InfoPairing}" Classes="lpb-muted" />
                   <TextBlock Grid.Column="1" Text="{Binding ContainerStructureDetail}" TextWrapping="Wrap" FontSize="12" />
                 </Grid>
                 <StackPanel Spacing="6" IsVisible="{Binding HasEffectiveLivePhoto}">
-                  <Grid ColumnDefinitions="76,*" ColumnSpacing="6">
+                  <Grid ColumnDefinitions="64,*" ColumnSpacing="6">
                     <TextBlock Text="{loc:Loc EditPage_InfoMotion}" Classes="lpb-muted" TextWrapping="Wrap" />
                     <SelectableTextBlock Grid.Column="1" Text="{Binding MotionDurationDetail}" TextWrapping="Wrap" FontSize="12" />
                   </Grid>
-                  <Grid ColumnDefinitions="76,*" ColumnSpacing="6">
+                  <Grid ColumnDefinitions="64,*" ColumnSpacing="6">
                     <TextBlock Text="{loc:Loc EditPage_InfoMotionAudio}" Classes="lpb-muted" TextWrapping="Wrap" />
                     <SelectableTextBlock Grid.Column="1" Text="{Binding MotionAudioTrackDetail}" TextWrapping="Wrap" FontSize="12" />
                   </Grid>
-                  <Grid ColumnDefinitions="76,*" ColumnSpacing="6">
+                  <Grid ColumnDefinitions="64,*" ColumnSpacing="6">
                     <TextBlock Text="{loc:Loc EditPage_InfoCurrentCover}" Classes="lpb-muted" TextWrapping="Wrap" />
                     <SelectableTextBlock Grid.Column="1" Text="{Binding CoverTimingDetail}" TextWrapping="Wrap" FontSize="12" />
                   </Grid>
-                  <Grid ColumnDefinitions="76,*" ColumnSpacing="6"
+                  <Grid ColumnDefinitions="64,*" ColumnSpacing="6"
                         IsVisible="{Binding OriginalCoverDetail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                     <TextBlock Text="{loc:Loc EditPage_InfoOriginalCover}" Classes="lpb-muted" TextWrapping="Wrap" />
                     <SelectableTextBlock Grid.Column="1" Text="{Binding OriginalCoverDetail}" TextWrapping="Wrap" FontSize="12" />
@@ -899,22 +944,22 @@
                 <!-- 静态照片 -->
                 <StackPanel Spacing="8" IsVisible="{Binding IsPhotoRowVisible}">
                   <TextBlock Text="{loc:Loc EditPage_InspectorPhotoSectionTitle.Text}" Classes="lpb-muted" FontWeight="SemiBold" />
-                  <Grid ColumnDefinitions="76,*" ColumnSpacing="6">
+                  <Grid ColumnDefinitions="64,*" ColumnSpacing="6">
                     <TextBlock Text="{loc:Loc EditPage_InspectorPhotoResLabel.Text}" Classes="lpb-muted" />
                     <SelectableTextBlock Grid.Column="1" Text="{Binding PhotoResolutionDetail}" FontSize="13" TextWrapping="Wrap" />
                   </Grid>
-                  <Grid ColumnDefinitions="76,*" ColumnSpacing="6"
+                  <Grid ColumnDefinitions="64,*" ColumnSpacing="6"
                         IsVisible="{Binding PhotoPixelCountDetail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                     <TextBlock Text="{loc:Loc EditPage_InfoPhotoPixelLabel}" Classes="lpb-muted" />
                     <SelectableTextBlock Grid.Column="1" Text="{Binding PhotoPixelCountDetail}" FontSize="13" TextWrapping="Wrap" />
                   </Grid>
-                  <Grid ColumnDefinitions="76,*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="6">
+                  <Grid ColumnDefinitions="64,*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="6">
                     <TextBlock Grid.Row="0" Text="{loc:Loc EditPage_InspectorPhotoFmtLabel.Text}" Classes="lpb-muted" />
                     <SelectableTextBlock Grid.Row="0" Grid.Column="1" Text="{Binding PhotoFormatAndSizeDetail}" FontSize="13" TextWrapping="Wrap" />
                     <TextBlock Grid.Row="1" Text="{loc:Loc EditPage_InfoColor}" Classes="lpb-muted" />
                     <SelectableTextBlock Grid.Row="1" Grid.Column="1" Text="{Binding PhotoColorDetail}" FontSize="13" TextWrapping="Wrap" />
                   </Grid>
-                  <Grid ColumnDefinitions="76,*,Auto" ColumnSpacing="6">
+                  <Grid ColumnDefinitions="64,*,Auto" ColumnSpacing="6">
                     <TextBlock Text="{loc:Loc EditPage_InspectorExifTimeLabel.Text}" Classes="lpb-muted" VerticalAlignment="Center" />
                     <SelectableTextBlock Grid.Column="1" Text="{Binding EditCaptureDateTimeSummaryText}" Classes="lpb-tabular" FontSize="13" VerticalAlignment="Center" TextWrapping="Wrap" />
                     <Button Grid.Column="2" x:Name="EditCaptureTimeButton" Classes="lpb-btn-ghost" Width="28" Height="28" MinHeight="28" Padding="0"
@@ -971,7 +1016,7 @@
                   <ContentControl Content="{Binding BasicPhotoFields[2]}" ContentTemplate="{StaticResource PhotoInfoFieldTemplate}" />
                   <ContentControl Content="{Binding BasicPhotoFields[3]}" ContentTemplate="{StaticResource PhotoInfoFieldTemplate}" />
                   <ContentControl Content="{Binding BasicPhotoFields[0]}" ContentTemplate="{StaticResource PhotoInfoFieldTemplate}" />
-                  <Grid ColumnDefinitions="76,*" ColumnSpacing="6">
+                  <Grid ColumnDefinitions="64,*" ColumnSpacing="6">
                     <TextBlock Text="{loc:Loc EditPage_InfoPlace}" Classes="lpb-muted" TextWrapping="Wrap" />
                     <SelectableTextBlock Grid.Column="1" Text="{Binding PhotoAddress}" TextWrapping="Wrap" FontSize="13" />
                   </Grid>
@@ -983,11 +1028,11 @@
                 <!-- 动态视频 -->
                 <StackPanel Spacing="8" IsVisible="{Binding IsVideoRowVisible}">
                   <TextBlock Text="{loc:Loc EditPage_InspectorVideoSectionTitle.Text}" Classes="lpb-muted" FontWeight="SemiBold" />
-                  <Grid ColumnDefinitions="76,*" ColumnSpacing="6" IsVisible="{Binding !HasEffectiveLivePhoto}">
+                  <Grid ColumnDefinitions="64,*" ColumnSpacing="6" IsVisible="{Binding !HasEffectiveLivePhoto}">
                     <TextBlock Text="{loc:Loc EditPage_InspectorVideoTimingLabel.Text}" Classes="lpb-muted" />
                     <SelectableTextBlock Grid.Column="1" Text="{Binding MotionDurationDetail}" FontSize="13" />
                   </Grid>
-                  <Grid ColumnDefinitions="76,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="6" RowSpacing="6">
+                  <Grid ColumnDefinitions="64,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="6" RowSpacing="6">
                     <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Loc EditPage_InspectorVideoSpecLabel.Text}" Classes="lpb-muted" />
                     <SelectableTextBlock Grid.Row="0" Grid.Column="1" Text="{Binding VideoResolutionAndCodecDetail}" FontSize="13" TextWrapping="Wrap" />
                     <TextBlock Grid.Row="1" Grid.Column="0" Text="{loc:Loc EditPage_InfoVideoFrameRate}" Classes="lpb-muted" />
@@ -997,7 +1042,7 @@
                     <TextBlock Grid.Row="3" Grid.Column="0" Text="{loc:Loc EditPage_InfoColor}" Classes="lpb-muted" />
                     <SelectableTextBlock Grid.Row="3" Grid.Column="1" Text="{Binding VideoColorDetail}" FontSize="13" TextWrapping="Wrap" />
                   </Grid>
-                  <Grid ColumnDefinitions="76,*" ColumnSpacing="6"
+                  <Grid ColumnDefinitions="64,*" ColumnSpacing="6"
                         IsVisible="{Binding VideoAudioFormatDetail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                     <TextBlock Text="{loc:Loc EditPage_InspectorVideoAudioLabel.Text}" Classes="lpb-muted" />
                     <SelectableTextBlock Grid.Column="1" Text="{Binding VideoAudioFormatDetail}" FontSize="13" TextWrapping="Wrap" />

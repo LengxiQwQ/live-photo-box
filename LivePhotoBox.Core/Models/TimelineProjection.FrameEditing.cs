@@ -7,6 +7,47 @@ namespace LivePhotoBox.Models;
 
 public sealed partial class TimelineProjection
 {
+    // A frame edit changes pictures only. Pin the original soundtrack before applying
+    // the new video order, including clips whose start changed due to a ripple.
+    public static TimelineEditResult FinishFrameEdit(
+        ImmutableList<TimelineVideoClip> video, ImmutableList<TimelineAudioClip> audio,
+        TimelineEditResult edit)
+    {
+        if (!edit.Changed) return edit;
+        var before = Build(video, audio);
+        var after = Build(edit.VideoClips, null);
+        var positions = after.VideoClips.ToDictionary(p => p.Clip.ClipId);
+        var affected = before.VideoClips.Where(old =>
+            !positions.TryGetValue(old.Clip.ClipId, out var now) ||
+            now.TimelineStartUs != old.TimelineStartUs || now.Clip != old.Clip)
+            .Select(p => p.Clip.ClipId).ToHashSet();
+        var sound = audio;
+        if (audio.Count > 0 && affected.Count > 0)
+        {
+            var detach = UnlinkClips(video, audio, affected, new HashSet<Guid>(), null, null);
+            sound = detach.AudioClips;
+        }
+
+        // A manual split starts a new origin. Temporary cuts within that origin
+        // disappear only when source frames become adjacent in the original order.
+        var result = edit.VideoClips.ToBuilder();
+        var used = new HashSet<Guid>();
+        for (int i = 0; i < result.Count; i++)
+        {
+            var piece = result[i];
+            var origin = piece.FrameOrigin ?? piece.LogicalClipId;
+            var prev = i > 0 ? result[i - 1] : null;
+            bool contiguous = prev != null && (prev.FrameOrigin ?? prev.LogicalClipId) == origin &&
+                prev.Kind == piece.Kind && (piece.Kind == TimelineClipKind.ExternalImage ||
+                (!piece.IsStatic && prev.SourceEndUs == piece.SourceStartUs &&
+                 prev.FrameImagePath == null && piece.FrameImagePath == null &&
+                 StringComparer.OrdinalIgnoreCase.Equals(prev.AssetPath, piece.AssetPath)));
+            Guid group = contiguous ? prev!.LogicalClipId : used.Add(origin) ? origin : Guid.NewGuid();
+            result[i] = piece with { FrameOrigin = origin, EditGroupId = group };
+        }
+        return edit with { VideoClips = result.ToImmutable(), AudioClips = sound };
+    }
+
     public static TimelineEditResult IsolateFrame(
         ImmutableList<TimelineVideoClip> video, ImmutableList<TimelineAudioClip> audio,
         long startUs, long endUs, bool isAudioLinked)
@@ -21,6 +62,33 @@ public sealed partial class TimelineProjection
             .FirstOrDefault(clip => clip.TimelineStartUs == startUs && clip.TimelineEndUs == endUs);
         return new(before.VideoClips, before.AudioClips, frame.Clip?.ClipId, null, startUs,
             Changed: after.Changed || before.Changed);
+    }
+
+    public static TimelineEditResult MovePictures(
+        ImmutableList<TimelineVideoClip> video, ImmutableList<TimelineAudioClip> audio,
+        IReadOnlyList<(long Start, long End)> frames, long destination, int primary)
+    {
+        var unchanged = new TimelineEditResult(video, audio, null, null, 0, false);
+        if (frames.Count == 0 || primary < 0 || primary >= frames.Count) return unchanged;
+        if (frames.Count == 1)
+            return MoveFrame(video, audio, frames[0].Start, frames[0].End, destination, false);
+
+        var parts = SplitFrameBoundary(video, [], destination, false).VideoClips;
+        var ids = new HashSet<Guid>();
+        Guid focus = default;
+        for (int i = 0; i < frames.Count; i++)
+        {
+            var isolated = IsolateFrame(parts, [], frames[i].Start, frames[i].End, false);
+            if (isolated.NextSelectedVideoClipId is not Guid id || !ids.Add(id)) return unchanged;
+            parts = isolated.VideoClips;
+            if (i == primary) focus = id;
+        }
+        var moving = parts.Where(c => ids.Contains(c.ClipId)).ToArray();
+        int slot = Build(parts, null).VideoClips.Count(p => p.TimelineStartUs < destination && !ids.Contains(p.Clip.ClipId));
+        var result = parts.RemoveAll(c => ids.Contains(c.ClipId)).InsertRange(slot, moving);
+        if (result.SequenceEqual(parts)) return unchanged;
+        long time = Build(result, null).FindVideoClip(focus)!.Value.TimelineStartUs;
+        return new(result, audio, focus, null, time, true);
     }
 
     public static TimelineEditResult MoveFrame(
@@ -54,8 +122,8 @@ public sealed partial class TimelineProjection
                 return unchanged;
             var other = destination.VideoClips[to];
             reordered = destination.VideoClips
-                .SetItem(from, other with { EditGroupId = moving.LogicalClipId })
-                .SetItem(to, moving with { EditGroupId = other.LogicalClipId });
+                .SetItem(from, isAudioLinked ? other with { EditGroupId = moving.LogicalClipId } : other)
+                .SetItem(to, isAudioLinked ? moving with { EditGroupId = other.LogicalClipId } : moving);
         }
         else
         {
@@ -64,7 +132,7 @@ public sealed partial class TimelineProjection
                 destination.VideoClips[slot - 1].LogicalClipId == destination.VideoClips[slot].LogicalClipId
                     ? destination.VideoClips[slot].LogicalClipId : null;
             reordered = destination.VideoClips.RemoveAt(from).Insert(slot > from ? slot - 1 : slot,
-                moving with { EditGroupId = group });
+                isAudioLinked ? moving with { EditGroupId = group } : moving);
         }
 
         var after = Build(reordered, destination.AudioClips);
@@ -90,7 +158,7 @@ public sealed partial class TimelineProjection
         var videos = split.VideoClips;
         var group = Guid.NewGuid();
         var batch = inserted.Select(clip => clip with { EditGroupId = group }).ToArray();
-        if (videoSlot > 0 && videoSlot < videos.Count &&
+        if (isAudioLinked && videoSlot > 0 && videoSlot < videos.Count &&
             videos[videoSlot - 1].LogicalClipId == videos[videoSlot].LogicalClipId)
             videos = SplitLogicalGroupAt(videos, videoSlot, videos[videoSlot].LogicalClipId);
 
@@ -163,7 +231,7 @@ public sealed partial class TimelineProjection
         Guid rightGroup = Guid.NewGuid();
         var result = video.ToBuilder();
         for (int i = index; i < video.Count && video[i].LogicalClipId == originalGroup; i++)
-            result[i] = video[i] with { EditGroupId = rightGroup };
+            result[i] = video[i] with { EditGroupId = rightGroup, FrameOrigin = null };
         return result.ToImmutable();
     }
 

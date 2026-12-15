@@ -145,20 +145,20 @@ public sealed partial class EditExportService : IDisposable
                 await PublishCopySafeAsync(publishSource, targetPath, MediaArtifactKind.PrimaryImage, overwrite: true, cancellationToken);
             }
             // Case 1: Externally edited frame override
-            else if (frame != null &&
+            else if (positionMapping != null && frame != null &&
                 draft.ExternallyEditedFrames.TryGetValue(frame.FrameIndex, out string? extFramePath) &&
                 !string.IsNullOrWhiteSpace(extFramePath) && File.Exists(extFramePath))
             {
                 await ExportStaticImageWithDraftTransformsAsync(extFramePath, targetPath, doc, draft, cancellationToken);
             }
             // Case 2: Replaced cover image override
-            else if ((frame == null || frame.IsStillPhoto) &&
+            else if (positionMapping == null && frame == null &&
                 !string.IsNullOrWhiteSpace(draft.ReplacedCoverPath) && File.Exists(draft.ReplacedCoverPath))
             {
                 await ExportStaticImageWithDraftTransformsAsync(draft.ReplacedCoverPath, targetPath, doc, draft, cancellationToken);
             }
             // Case 3: OPPO Original still photo
-            else if (frame is { IsOriginalPhoto: true } && !string.IsNullOrWhiteSpace(primaryPath) && File.Exists(primaryPath))
+            else if (positionMapping == null && frame is { IsOriginalPhoto: true } && !draft.SelectedCoverFrameIndex.HasValue && !string.IsNullOrWhiteSpace(primaryPath) && File.Exists(primaryPath))
             {
                 var orig = await EditTimingService.TryReadOriginalPhotoBytesAsync(primaryPath, cancellationToken);
                 if (orig.Failure != null)
@@ -169,7 +169,7 @@ public sealed partial class EditExportService : IDisposable
                 await ExportStaticImageWithDraftTransformsAsync(prepared.Path, targetPath, doc, draft, cancellationToken);
             }
             // Case 4: Source still frame (unchanged cover on photo/live photo)
-            else if (!isVideoDoc && (frame == null || (frame.IsSourceStillFrame && !draft.SelectedCoverFrameIndex.HasValue)))
+            else if (positionMapping == null && !isVideoDoc && frame == null)
             {
                 await ExportStaticImageWithDraftTransformsAsync(primaryPath!, targetPath, doc, draft, cancellationToken);
             }
@@ -487,7 +487,7 @@ public sealed partial class EditExportService : IDisposable
                         .ToArray();
                 var seqItems = seqClips
                     .Where(c => !string.IsNullOrWhiteSpace(c.DisplayImagePath) && File.Exists(c.DisplayImagePath))
-                    .Select(c => new NativeMediaService.ImageSequenceFrameItem(Path.GetFullPath(c.DisplayImagePath!), Math.Max(20_000L, c.DurationUs)))
+                    .Select(c => new NativeMediaService.ImageSequenceFrameItem(Path.GetFullPath(c.DisplayImagePath!), Math.Max(TimelineVideoClip.MinPictureUs, c.DurationUs)))
                     .ToList();
                 if (seqItems.Count == 0)
                     throw new InvalidDataException("Image sequence contains no valid frames.");
@@ -687,7 +687,7 @@ public sealed partial class EditExportService : IDisposable
                     if (vc.DisplayImagePath is { Length: > 0 } imgPath && File.Exists(imgPath))
                     {
                         long durUs = options.PreserveFrameDurations
-                            ? Math.Max(20_000L, vc.DurationUs)
+                            ? vc.DurationUs
                             : uniformStepUs;
                         gifInputs.Add(new NativeMediaService.GifFrameInput(Path.GetFullPath(imgPath), durUs));
                     }
@@ -721,7 +721,7 @@ public sealed partial class EditExportService : IDisposable
 
                     if (vc.DisplayImagePath is { Length: > 0 } staticPath && File.Exists(staticPath))
                     {
-                        samplePlan.Add((Path.GetFullPath(staticPath), null, 0L, -1, Math.Max(20_000L, vc.DurationUs)));
+                        samplePlan.Add((Path.GetFullPath(staticPath), null, 0L, -1, vc.DurationUs));
                         continue;
                     }
 
@@ -730,14 +730,14 @@ public sealed partial class EditExportService : IDisposable
                         if (draft.ExternallyEditedFrames.TryGetValue(vc.FreezeSourceFrameIndex, out string? editedFreeze) &&
                             !string.IsNullOrWhiteSpace(editedFreeze) && File.Exists(editedFreeze))
                         {
-                            samplePlan.Add((Path.GetFullPath(editedFreeze), null, 0L, -1, Math.Max(20_000L, vc.DurationUs)));
+                            samplePlan.Add((Path.GetFullPath(editedFreeze), null, 0L, -1, vc.DurationUs));
                         }
                         else
                         {
                             long freezePts = vc.FreezeSourceFrameIndex < frames.Count
                                 ? frames[vc.FreezeSourceFrameIndex].TimestampUs
                                 : 0L;
-                            samplePlan.Add((null, playableVideoPath!, freezePts, vc.FreezeSourceFrameIndex, Math.Max(20_000L, vc.DurationUs)));
+                            samplePlan.Add((null, playableVideoPath!, freezePts, vc.FreezeSourceFrameIndex, vc.DurationUs));
                         }
                         continue;
                     }
@@ -749,7 +749,7 @@ public sealed partial class EditExportService : IDisposable
                     for (long t = vc.SourceStartUs; t < vc.SourceEndUs; t += uniformStepUs)
                     {
                         long remUs = vc.SourceEndUs - t;
-                        long durUs = Math.Min(uniformStepUs, Math.Max(20_000L, remUs));
+                        long durUs = Math.Min(uniformStepUs, remUs);
                         int matchedIdx = -1;
                         if (vc.Kind == TimelineClipKind.VideoSource && frames.Count > 0)
                         {
@@ -805,6 +805,12 @@ public sealed partial class EditExportService : IDisposable
             if (gifInputs.Count == 0)
                 throw new InvalidDataException("No valid frames found for GIF export.");
 
+            // GIF stores hundredths. Round boundaries instead of each frame, and
+            // sample the picture at each output interval when the input exceeds 50 fps.
+            var adjusted = new List<NativeMediaService.GifFrameInput>(gifInputs.Count);
+            foreach (var (index, delay) in TimelineProjection.GifTiming(gifInputs.Select(g => g.DurationUs)))
+                adjusted.Add(gifInputs[index] with { DurationUs = delay });
+            gifInputs = adjusted;
             string stagedGif = workspace.AllocateFilePath("export-animation", ".gif");
             var gifOpts = new NativeMediaService.EncodeGifOptions(
                 MaxDimension: options.MaxDimension,
@@ -926,8 +932,8 @@ public sealed partial class EditExportService : IDisposable
                 new TextBlock
                 {
                     Text = isZh
-                        ? "GIF 不包含声音。"
-                        : "GIFs have no audio.",
+                        ? "GIF 不包含声音。按 10 毫秒对齐，过短的帧会合并，尽量保持总时长。"
+                        : "GIFs have no sound. Timing is rounded to 10 ms and very short frames are combined.",
                     FontSize = 13,
                     TextWrapping = TextWrapping.Wrap
                 },

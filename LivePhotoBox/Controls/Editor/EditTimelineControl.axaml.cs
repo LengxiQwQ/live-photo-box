@@ -56,6 +56,7 @@ public partial class EditTimelineControl : UserControl
         TimelineCanvas.VideoClipContextMenuRequested += OnVideoClipContextMenuRequested;
         TimelineCanvas.AudioClipContextMenuRequested += OnAudioClipContextMenuRequested;
         TimelineCanvas.FrameGridContextMenuRequested += OnFrameGridContextMenuRequested;
+        TimelineCanvas.FrameDurationRequested += ShowHoldFlyout;
         TimelineVolumeSlider.AddHandler(InputElement.PointerPressedEvent, OnVolumePointerPressed, RoutingStrategies.Tunnel, true);
         TimelineVolumeSlider.AddHandler(InputElement.PointerMovedEvent, OnVolumePointerMoved, RoutingStrategies.Tunnel, true);
         TimelineVolumeSlider.AddHandler(InputElement.PointerReleasedEvent, OnVolumePointerReleased, RoutingStrategies.Tunnel, true);
@@ -180,10 +181,11 @@ public partial class EditTimelineControl : UserControl
         if (width <= 0) return;
 
         bool isFrames = TimelineCanvas.DisplayMode == TimelineDisplayMode.FrameProportional;
-        TimelineZoomHost.IsVisible = !isFrames && width >= 700;
-        CompactZoomHost.IsVisible = !isFrames && width < 700;
+        TimelineZoomHost.IsVisible = !isFrames && width >= 820;
+        CompactZoomHost.IsVisible = !isFrames && width < 820;
 
-        ZoomSlider.Width = width >= 880 ? 72 : 58;
+        ZoomSlider.Width = width >= 940 ? 72 : 58;
+        TimelineSelectionText.MaxWidth = width < 760 ? 128 : (width < 900 ? 168 : 210);
     }
 
     private void UpdateLocalizedLabels()
@@ -207,6 +209,8 @@ public partial class EditTimelineControl : UserControl
         }
     }
 
+    private double _frameScroll, _timeScroll;
+
     private void ApplyDisplayModeSwitch(TimelineDisplayMode targetMode)
     {
         if (TimelineCanvas.DisplayMode == targetMode)
@@ -215,6 +219,9 @@ public partial class EditTimelineControl : UserControl
             return;
         }
 
+        if (TimelineCanvas.DisplayMode == TimelineDisplayMode.FrameProportional)
+            _frameScroll = TimelineScrollViewer.Offset.X;
+        else _timeScroll = TimelineScrollViewer.Offset.X;
         TimelineCanvas.SetDisplayMode(targetMode);
         TimelineScrollViewer.AllowAutoHide = (targetMode != TimelineDisplayMode.FrameProportional);
         if (_vm != null)
@@ -223,6 +230,7 @@ public partial class EditTimelineControl : UserControl
         UpdateDisplayModeVisual();
         SyncCanvasWidth();
         UpdateZoomVisuals();
+        SetScrollOffsetDirect(targetMode == TimelineDisplayMode.FrameProportional ? _frameScroll : _timeScroll);
         ScrollPlayheadIntoView();
         TimelineCanvas.InvalidateVisual();
     }
@@ -233,6 +241,7 @@ public partial class EditTimelineControl : UserControl
             return;
         double x = TimelineCanvas.EffectiveUsToCanvasX(_vm.PlayheadEffectiveUs);
         double vpW = GetEffectiveViewportWidth();
+        if (x >= TimelineScrollViewer.Offset.X + 8 && x <= TimelineScrollViewer.Offset.X + vpW - 8) return;
         double maxScroll = Math.Max(0.0, TimelineCanvas.GetCanvasWidth() - vpW);
         SetScrollOffsetDirect(Math.Clamp(x - vpW * 0.5, 0.0, maxScroll));
     }
@@ -408,7 +417,7 @@ public partial class EditTimelineControl : UserControl
     {
         if (_vm == null) return;
         SyncAudioControls();
-        IconVariant starVariant = _vm.IsPlayheadOnEffectiveCover
+        IconVariant starVariant = _vm.CoverFollowsFrame && _vm.IsPlayheadOnEffectiveCover
             ? IconVariant.Filled
             : IconVariant.Regular;
         ContinuousSetCoverIcon.IconVariant = starVariant;
@@ -737,10 +746,17 @@ public partial class EditTimelineControl : UserControl
 
         menu.Items.Add(new MenuItem
         {
-            Header = isZh ? "将当前帧设为实况封面 (K)" : "Set Current Frame as Cover (K)",
+            Header = _vm.SetCoverButtonLabel,
             Command = _vm.MarkSelectedFrameAsCoverCommand,
             IsEnabled = _vm.CanMarkSelectedFrameAsCover
         });
+        if (_vm.HasEffectiveCoverPhoto)
+            menu.Items.Add(new MenuItem
+            {
+                Header = _vm.SetCoverPositionLabel,
+                Command = _vm.SetCoverPositionCommand,
+                IsEnabled = _vm.CanSetCoverPosition
+            });
         menu.Items.Add(new Separator());
         menu.Items.Add(new MenuItem
         {
@@ -855,10 +871,20 @@ public partial class EditTimelineControl : UserControl
 
         menu.Items.Add(new MenuItem
         {
-            Header = ResourceService.GetString("EditPage_TimelineContextSetCover"),
+            Header = _vm.SetCoverButtonLabel,
             Command = _vm.MarkSelectedFrameAsCoverCommand,
             IsEnabled = _vm.CanMarkSelectedFrameAsCover
         });
+        if (_vm.HasEffectiveCoverPhoto)
+            menu.Items.Add(new MenuItem
+            {
+                Header = _vm.SetCoverPositionLabel,
+                Command = _vm.SetCoverPositionCommand,
+                IsEnabled = _vm.CanSetCoverPosition
+            });
+        var timing = new MenuItem { Header = _vm.FrameTimeLabel + "…" };
+        timing.Click += (_, _) => Dispatcher.UIThread.Post(ShowHoldFlyout);
+        menu.Items.Add(timing);
         menu.Items.Add(new Separator());
         menu.Items.Add(new MenuItem
         {

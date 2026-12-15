@@ -1344,7 +1344,7 @@ public static partial class NativeMediaService
                         {
                             StructSize = (uint)sizeof(NativeImageSequenceItemV1),
                             Reserved = 0,
-                            DurationUs = Math.Max(20_000L, item.DurationUs),
+                            DurationUs = Math.Max(1_000L, item.DurationUs),
                             ImagePathUtf8 = pathPtr
                         };
                     }

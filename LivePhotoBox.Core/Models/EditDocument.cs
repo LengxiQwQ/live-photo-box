@@ -128,7 +128,7 @@ public sealed record EditDocument
     /// <summary>纯多图帧序列的有序源图片路径列表（仅 ImageSequence 文档非空）</summary>
     public IReadOnlyList<string> SequenceImagePaths { get; init; } = Array.Empty<string>();
     public long ImageFrameDurationUs => SequenceImagePaths.Count > 0
-        ? Math.Clamp(DurationUs / SequenceImagePaths.Count, 20_000L, TimelineVideoClip.MaxStaticClipDurationUs)
+        ? Math.Clamp(DurationUs / SequenceImagePaths.Count, TimelineVideoClip.MinPictureUs, TimelineVideoClip.MaxStaticClipDurationUs)
         : 100_000L;
 
     /// <summary>双文件实况照片配对视频路径（MotionPath 的语义别名）</summary>

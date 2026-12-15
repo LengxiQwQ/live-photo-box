@@ -167,8 +167,8 @@
           <Color x:Key="LpbDangerColor">#D63636</Color>
           <Color x:Key="LpbDangerHoverColor">#E54848</Color>
           <Color x:Key="LpbDangerPressColor">#B82828</Color>
-          <Color x:Key="LpbPopoverBgColor">#2C2C2C</Color>
-          <Color x:Key="LpbPopoverBorderColor">#464646</Color>
+          <Color x:Key="LpbPopoverBgColor">#2F2F2F</Color>
+          <Color x:Key="LpbPopoverBorderColor">#484848</Color>
           <Color x:Key="LpbPopoverFooterBgColor">#242424</Color>
           <Color x:Key="LpbTourScrimColor">#78000000</Color>
           <Color x:Key="LpbTourGlowColor">#3060CDFF</Color>

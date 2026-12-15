@@ -153,6 +153,7 @@ public partial class EditPage : UserControl
     }
 
     private DispatcherTimer? _staticClipPlaybackTimer;
+    private bool _allPictures;
     private long _staticClipPlaybackStartTicks;
     private long _staticClipPlaybackStartEffectiveUs;
     private int _activePlayingClipIndex = -1;
@@ -978,7 +979,8 @@ public partial class EditPage : UserControl
         bool fastKeyframeHint = ViewModel.TotalDurationUs > 5_000_000L && dtMs < 35.0 && jumpUs > 900_000L;
 
         // 若当前剪辑态已有就绪的预览代理，直接用代理按有效时间轴 Scrub（零切文件重开，彻底消除播放后拖动卡顿与竞态！）
-        bool useProxyForScrub = ViewModel.TryGetCachedCompositeProxyPath(out string? cachedProxyPath);
+        string? cachedProxyPath = null;
+        bool useProxyForScrub = !ViewModel.ShowingCover && ViewModel.TryGetCachedCompositeProxyPath(out cachedProxyPath);
         string? desiredPath = useProxyForScrub ? cachedProxyPath : ViewModel.ActivePlayableVideoPath;
         long scrubUs = useProxyForScrub ? Math.Max(0L, ViewModel.PlayheadEffectiveUs) : targetPtsUs;
 
@@ -1207,7 +1209,7 @@ public partial class EditPage : UserControl
 
             bool allStaticClips = proj.VideoClips.All(vc => vc.Clip.IsStatic || vc.Clip.FrameImagePath is not null);
             bool isCompositeProxy = false;
-            if (!allStaticClips)
+            if (!allStaticClips || proj.AudioClips.Any(a => !a.Clip.IsSilenceSpacer))
             {
                 var (videoPath, proxyFlag) = await ViewModel.GetEffectivePlayableVideoForPreviewAsync(ct);
                 if (ct.IsCancellationRequested || string.IsNullOrWhiteSpace(videoPath) || !File.Exists(videoPath))
@@ -1322,6 +1324,7 @@ public partial class EditPage : UserControl
             StagePhotoViewer.IsVisible = true;
             ViewModel.SeekEffectiveTimelineUs(clampedEffUs, emitPreview: true);
 
+            _allPictures = proj.VideoClips.All(p => p.Clip.IsStatic || p.Clip.FrameImagePath != null);
             _staticClipPlaybackStartTicks = System.Diagnostics.Stopwatch.GetTimestamp();
             _staticClipPlaybackStartEffectiveUs = clampedEffUs;
             _staticClipPlaybackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
@@ -1372,7 +1375,29 @@ public partial class EditPage : UserControl
         double elapsedSec = (System.Diagnostics.Stopwatch.GetTimestamp() - _staticClipPlaybackStartTicks) / (double)System.Diagnostics.Stopwatch.Frequency;
         long nextEffUs = _staticClipPlaybackStartEffectiveUs + (long)Math.Round(elapsedSec * 1_000_000.0);
 
-        if (nextEffUs >= pc.TimelineEndUs)
+        // Keep a single clock across pictures. Restarting at every boundary accumulates
+        // up to one dispatcher interval per picture, especially at 24 and 60 fps.
+        if (_allPictures && proj.EffectiveVideoDurationUs > 0)
+        {
+            if (nextEffUs >= proj.EffectiveVideoDurationUs)
+            {
+                if (!ViewModel.IsLoopPlaybackEnabled)
+                {
+                    StopStaticClipPlaybackTimer();
+                    FinishPlaybackAtLastFrame();
+                    return;
+                }
+                nextEffUs %= proj.EffectiveVideoDurationUs;
+            }
+            if ((nextEffUs < pc.TimelineStartUs || nextEffUs >= pc.TimelineEndUs) &&
+                proj.MapTimelineToSource(nextEffUs, ViewModel.GetCachedTimelineFrameStartUs(), ViewModel.TotalDurationUs) is { } frame)
+            {
+                _activePlayingClipIndex = frame.ClipIndex;
+                UpdateRealtimeAudioForEffectiveUs(nextEffUs);
+                ViewModel.SeekEffectiveTimelineUs(nextEffUs, emitPreview: true);
+            }
+        }
+        else if (nextEffUs >= pc.TimelineEndUs)
         {
             StopStaticClipPlaybackTimer();
             _ = AdvanceToNextClipOrFinishAsync(_activePlayingClipIndex + 1);

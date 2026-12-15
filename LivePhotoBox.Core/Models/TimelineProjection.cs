@@ -179,6 +179,8 @@ public sealed partial class TimelineProjection
         long localOffsetUs = Math.Clamp(clampedUs - target.TimelineStartUs, 0L, target.DurationUs);
         if (target.Clip.Kind == TimelineClipKind.FreezeFrame)
         {
+            if (target.Clip.Original is { Kind: TimelineClipKind.ExternalVideo } external)
+                return new TimelinePositionMapping(target.Index, target.Clip, clampedUs, external.Start, -1, IsStaticClip: true);
             int idx = Math.Clamp(target.Clip.FreezeSourceFrameIndex, 0, Math.Max(0, sourceFrameStartUs.Count - 1));
             long srcUs = sourceFrameStartUs.Count > 0 ? sourceFrameStartUs[idx] : 0L;
             return new TimelinePositionMapping(target.Index, target.Clip, clampedUs, srcUs, idx, IsStaticClip: true);
@@ -278,6 +280,8 @@ public sealed partial class TimelineProjection
         if (preferredClipId.HasValue)
         {
             var pref = FindVideoClip(preferredClipId.Value);
+            if (pref is { } held && held.Clip.Kind == TimelineClipKind.FreezeFrame && held.Clip.FreezeSourceFrameIndex == sourceFrameIndex)
+                return new(held.Clip.ClipId, held.Index, sourceFrameIndex, held.TimelineStartUs, frameStart);
             if (pref.HasValue && pref.Value.Clip.Kind == TimelineClipKind.VideoSource &&
                 frameMid >= pref.Value.Clip.SourceStartUs && frameMid <= pref.Value.Clip.SourceEndUs)
             {
@@ -291,6 +295,8 @@ public sealed partial class TimelineProjection
         for (int i = 0; i < VideoClips.Count; i++)
         {
             var p = VideoClips[i];
+            if (p.Clip.Kind == TimelineClipKind.FreezeFrame && p.Clip.Original.HasValue && p.Clip.FreezeSourceFrameIndex == sourceFrameIndex)
+                return new(p.Clip.ClipId, p.Index, sourceFrameIndex, p.TimelineStartUs, frameStart);
             if (p.Clip.Kind != TimelineClipKind.VideoSource)
                 continue;
             if (frameMid >= p.Clip.SourceStartUs && frameMid <= p.Clip.SourceEndUs)
@@ -305,14 +311,47 @@ public sealed partial class TimelineProjection
         return null;
     }
 
+    internal TimelineCoverMapping? PictureAt(long time, IReadOnlyList<long> pts, long duration, double fps)
+    {
+        if (time < 0 || time >= EffectiveVideoDurationUs ||
+            !TrySnapEffectiveUsToFrameSpan(time, pts, duration, fps, out var start, out _, out var index) ||
+            MapTimelineToSource(start, pts, duration) is not { } mapped) return null;
+        return new(mapped.Clip.ClipId, mapped.ClipIndex, index, start, mapped.SourceUs);
+    }
+
+    // A clip can be split, moved, held, shortened, or restored. Match the
+    // occurrence and its source interval, never a nearby frame or another copy.
+    internal TimelineCoverMapping? FollowPicture(ProjectedVideoClip old, TimelineCoverMapping picture,
+        IReadOnlyList<long> pts, long duration, double fps)
+    {
+        long source = old.Clip.Original?.Start ??
+            (old.Clip.SourceStartUs + picture.TimelineUs - old.TimelineStartUs);
+        foreach (var current in VideoClips)
+        {
+            var clip = current.Clip;
+            if (clip.OccurrenceId != old.Clip.OccurrenceId) continue;
+            long offset = 0;
+            if ((clip.Original?.Kind ?? clip.Kind) is TimelineClipKind.VideoSource or TimelineClipKind.ExternalVideo)
+            {
+                long begin = clip.Original?.Start ?? clip.SourceStartUs;
+                long end = clip.Original?.End ?? clip.SourceEndUs;
+                if (source < begin || source >= end) continue;
+                if (!clip.IsStatic) offset = source - begin;
+            }
+            return PictureAt(current.TimelineStartUs + offset, pts, duration, fps);
+        }
+        return null;
+    }
+
     internal int? GetCoverFrameOrdinal(TimelineCoverMapping cover, IReadOnlyList<long> sourceFrameStartUs,
         long sourceTotalDurationUs, double fallbackFps)
     {
-        if (sourceFrameStartUs.Count == 0 || cover.ClipIndex < 0 || cover.ClipIndex >= VideoClips.Count)
+        if (cover.ClipIndex < 0 || cover.ClipIndex >= VideoClips.Count)
             return null;
         for (int i = 0; i <= cover.ClipIndex; i++)
         {
             var clip = VideoClips[i].Clip;
+            if (clip.Kind == TimelineClipKind.VideoSource && sourceFrameStartUs.Count == 0) return null;
             if (clip.Kind == TimelineClipKind.ExternalVideo && clip.ExternalFrameStartUs.IsDefaultOrEmpty)
                 return null;
         }
@@ -706,7 +745,8 @@ public sealed partial class TimelineProjection
         bool isStartEdge,
         long deltaUs,
         bool isAudioLinked,
-        long minClipDurationUs = DefaultMinClipDurationUs)
+        long minClipDurationUs = DefaultMinClipDurationUs,
+        IReadOnlyList<long>? sourceFrameStartUs = null)
     {
         int idx = videoClips.FindIndex(c => c.ClipId == clipId);
         if (idx < 0 || deltaUs == 0L)
@@ -729,8 +769,11 @@ public sealed partial class TimelineProjection
         TimelineVideoClip updated;
         long appliedDeltaUs;
 
-        if (orig.IsStatic)
+        bool replacement = orig.Kind == TimelineClipKind.VideoSource && orig.FrameImagePath != null &&
+            sourceFrameStartUs is { Count: > 0 };
+        if (orig.IsStatic || replacement)
         {
+            minClipDurationUs = TimelineVideoClip.MinPictureUs;
             long newDur = Math.Clamp(
                 orig.DurationUs + (isStartEdge ? -deltaUs : deltaUs),
                 minClipDurationUs,
@@ -738,7 +781,9 @@ public sealed partial class TimelineProjection
             appliedDeltaUs = isStartEdge ? (orig.DurationUs - newDur) : (newDur - orig.DurationUs);
             if (newDur == orig.DurationUs)
                 return new TimelineEditResult(videoClips, audioClips, clipId, null, 0L, Changed: false);
-            updated = orig with { SourceStartUs = 0L, SourceEndUs = newDur };
+            int index = replacement ? FindFrameIndexAtTimestampUs(sourceFrameStartUs!, orig.SourceStartUs)
+                : orig.FreezeSourceFrameIndex;
+            updated = WithPictureDuration(orig, newDur, index);
         }
         else if (isStartEdge)
         {
@@ -1248,17 +1293,17 @@ public sealed partial class TimelineProjection
                 long rightDur = pClip.DurationUs - localCutEnd;
 
                 // 保证至少保留最后一帧可播放内容，不清空整条视频
-                if (leftDur <= 1_000L && rightDur <= 1_000L && workingVideos.Count <= 1)
+                if (leftDur <= 0 && rightDur <= 0 && workingVideos.Count <= 1)
                     continue;
 
                 var retained = new List<(TimelineVideoClip Clip, long OldOffsetUs)>(2);
-                if (leftDur > 1_000L)
+                if (leftDur > 0L)
                     retained.Add((pClip.Clip with
                     {
                         ClipId = Guid.NewGuid(), EditGroupId = pClip.Clip.LogicalClipId,
                         SourceEndUs = pClip.Clip.SourceStartUs + leftDur
                     }, 0));
-                if (rightDur > 1_000L)
+                if (rightDur > 0L)
                     retained.Add((pClip.Clip with
                     {
                         ClipId = Guid.NewGuid(), EditGroupId = pClip.Clip.LogicalClipId,
@@ -1491,7 +1536,15 @@ public sealed partial class TimelineProjection
             long clipSourceDuration = external ? pc.Clip.SourceDurationUs : sourceTotalDurationUs;
             if (pc.Clip.IsStatic || pc.Clip.FrameImagePath is not null)
             {
-                int fIdx = pc.Clip.Kind == TimelineClipKind.FreezeFrame ? pc.Clip.FreezeSourceFrameIndex : -1;
+                // A replacement hides the source picture but does not remove it. Keep
+                // the index so removing the artwork after retiming reveals the same frame.
+                int fIdx = pc.Clip.Kind switch
+                {
+                    TimelineClipKind.FreezeFrame => pc.Clip.FreezeSourceFrameIndex,
+                    TimelineClipKind.VideoSource when clipFrames.Count > 0 =>
+                        FindFrameIndexAtTimestampUs(clipFrames, pc.Clip.SourceStartUs),
+                    _ => -1
+                };
                 slices.Add((pc.TimelineStartUs, pc.TimelineEndUs, fIdx, ci));
                 continue;
             }
@@ -1696,30 +1749,12 @@ public sealed partial class TimelineProjection
     {
         if (clips.Count == 0 || !double.IsFinite(seconds) || clips.Any(c => c.Kind != TimelineClipKind.ExternalImage))
             return clips;
-        const long min = 20_000L, max = TimelineVideoClip.MaxStaticClipDurationUs;
-        long total = (long)Math.Round(Math.Clamp(seconds * 1_000_000d, min * clips.Count, max * clips.Count));
-        if (total == clips.Sum(c => c.DurationUs)) return clips;
-
-        // Solve for one common scale, clamping only frames that hit an endpoint.
-        double lo = 0, hi = (double)max / Math.Max(1L, clips.Min(c => c.DurationUs));
-        for (int n = 0; n < 48; n++)
-        {
-            double mid = (lo + hi) / 2;
-            if (clips.Sum(c => Math.Clamp(c.DurationUs * mid, min, max)) < total) lo = mid;
-            else hi = mid;
-        }
+        var durations = clips.Select(c => c.DurationUs).ToArray();
+        var scaled = ScaleDurations(durations, seconds, minimum: 20_000);
+        if (scaled.SequenceEqual(durations)) return clips;
         var result = clips.ToBuilder();
-        long remaining = total;
-        double carry = 0;
         for (int i = 0; i < clips.Count; i++)
-        {
-            int left = clips.Count - i - 1;
-            double exact = Math.Clamp(clips[i].DurationUs * hi, min, max) + carry;
-            long dur = Math.Clamp((long)Math.Round(exact), Math.Max(min, remaining - max * left), Math.Min(max, remaining - min * left));
-            result[i] = clips[i] with { SourceStartUs = 0L, SourceEndUs = dur };
-            carry = exact - dur;
-            remaining -= dur;
-        }
+            result[i] = clips[i] with { SourceStartUs = 0L, SourceEndUs = scaled[i] };
         return result.ToImmutable();
     }
 

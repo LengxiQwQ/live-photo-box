@@ -76,7 +76,7 @@ public sealed class TimelinePreviewProxyService : IDisposable
               .Append(vc.SourceEndUs).Append(',')
               .Append(vc.FreezeSourceFrameIndex).Append(',')
               .Append(vc.AssetPath?.ToLowerInvariant() ?? string.Empty).Append(',')
-              .Append(vc.FrameImagePath?.ToLowerInvariant() ?? string.Empty).Append(';');
+              .Append(vc.DisplayImagePath?.ToLowerInvariant() ?? string.Empty).Append(';');
         }
         sb.Append("]|A[");
         foreach (var audio in TimelineProjection.Build(draft.VideoClips, draft.AudioClips).AudioClips)

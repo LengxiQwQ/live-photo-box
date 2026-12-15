@@ -31,6 +31,19 @@ public sealed record TimelineVideoClip
 
     internal Guid? EditGroupId { get; init; }
 
+    public const long MinPictureUs = 1_000L;
+    // Original source bounds never change when the presentation time changes.
+    internal readonly record struct OriginalPicture(TimelineClipKind Kind, long Start, long End, int Index);
+    internal OriginalPicture? Original { get; init; }
+    internal string? HeldImagePath { get; init; }
+    internal double? BasePeriodUs { get; init; }
+    internal double DefaultPeriodUs => BasePeriodUs ?? OriginalDurationUs;
+    internal long OriginalDurationUs => Original is { } original ? original.End - original.Start : DurationUs;
+    internal bool HasCustomTime => Original.HasValue;
+    // Cuts retain this identity, while duplicating/importing a picture creates
+    // a distinct occurrence even if both show the same source timestamp.
+    internal Guid OccurrenceId { get; init; } = Guid.NewGuid();
+    internal Guid? FrameOrigin { get; init; }
     internal Guid LogicalClipId => EditGroupId ?? ClipId;
 
     /// <summary>片段类型</summary>
@@ -42,7 +55,7 @@ public sealed record TimelineVideoClip
     /// <summary>Replacement image for this occurrence of a frame, while retaining its source and duration.</summary>
     public string? FrameImagePath { get; init; }
 
-    public string? DisplayImagePath => FrameImagePath ?? (Kind == TimelineClipKind.ExternalImage ? AssetPath : null);
+    public string? DisplayImagePath => FrameImagePath ?? HeldImagePath ?? (Kind == TimelineClipKind.ExternalImage ? AssetPath : null);
 
     internal ImmutableArray<long> ExternalFrameStartUs { get; init; }
 
@@ -81,7 +94,7 @@ public sealed record TimelineVideoClip
 
     public static TimelineVideoClip CreateFreezeFrame(int sourceFrameIndex, long durationUs = 500_000L, Guid? clipId = null)
     {
-        long dur = Math.Clamp(durationUs, 33_333L, MaxStaticClipDurationUs);
+        long dur = Math.Clamp(durationUs, MinPictureUs, MaxStaticClipDurationUs);
         return new TimelineVideoClip
         {
             ClipId = clipId ?? Guid.NewGuid(),
@@ -97,7 +110,7 @@ public sealed record TimelineVideoClip
     {
         if (string.IsNullOrWhiteSpace(imagePath))
             throw new ArgumentException("Image path cannot be empty.", nameof(imagePath));
-        long dur = Math.Clamp(durationUs, 33_333L, MaxStaticClipDurationUs);
+        long dur = Math.Clamp(durationUs, MinPictureUs, MaxStaticClipDurationUs);
         return new TimelineVideoClip
         {
             ClipId = clipId ?? Guid.NewGuid(),
@@ -132,7 +145,9 @@ public sealed record TimelineVideoClip
         if (ReferenceEquals(this, other)) return true;
         if (other is null) return false;
         return ClipId == other.ClipId &&
-               EditGroupId == other.EditGroupId &&
+               EditGroupId == other.EditGroupId && FrameOrigin == other.FrameOrigin &&
+               Original == other.Original && BasePeriodUs == other.BasePeriodUs &&
+               StringComparer.OrdinalIgnoreCase.Equals(HeldImagePath, other.HeldImagePath) &&
                Kind == other.Kind &&
                StringComparer.OrdinalIgnoreCase.Equals(AssetPath, other.AssetPath) &&
                StringComparer.OrdinalIgnoreCase.Equals(FrameImagePath, other.FrameImagePath) &&
@@ -145,7 +160,7 @@ public sealed record TimelineVideoClip
     public override int GetHashCode()
     {
         return HashCode.Combine(
-            HashCode.Combine(ClipId, EditGroupId),
+            HashCode.Combine(ClipId, EditGroupId, FrameOrigin, Original, BasePeriodUs),
             Kind,
             AssetPath is null ? 0 : StringComparer.OrdinalIgnoreCase.GetHashCode(AssetPath),
             FrameImagePath is null ? 0 : StringComparer.OrdinalIgnoreCase.GetHashCode(FrameImagePath),

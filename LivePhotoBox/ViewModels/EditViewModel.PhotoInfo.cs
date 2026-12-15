@@ -38,21 +38,14 @@ public sealed partial class EditViewModel
     {
         get
         {
-            if (!string.IsNullOrEmpty(CurrentDraft.ReplacedCoverPath) ||
-                (CurrentDocument?.MediaKind == EditMediaKind.Photo && !CurrentDraft.SelectedCoverFrameIndex.HasValue))
-                return ResourceService.GetString("EditPage_InfoStaticCover");
-            if (CurrentDocument?.CurrentKeyPhoto == null && !CurrentDraft.SelectedCoverFrameIndex.HasValue &&
-                !CurrentDraft.SelectedCoverTimestampUs.HasValue)
-                return ResourceService.GetString("EditPage_InfoFrameUnknown");
             var mapping = GetEffectiveCoverMapping();
             if (mapping is { } cover)
                 return CurrentTimelineProjection.GetCoverFrameOrdinal(cover, GetCachedTimelineFrameStartUs(),
                     TotalDurationUs, EffectiveTimelineFps) is int ordinal
                     ? ResourceService.Format("EditPage_InfoFrameAndTime", ordinal, cover.TimelineUs / 1_000_000d)
                     : ResourceService.Format("EditPage_InfoFrameUnknownAt", cover.TimelineUs / 1_000_000d);
-            return CurrentDocument?.CurrentKeyPhoto is { } source
-                ? ResourceService.Format("EditPage_InfoFrameUnknownAt", source.TimestampSeconds)
-                : ResourceService.GetString("EditPage_InfoFrameUnknown");
+            return HasEffectiveMotionVideo ? (CoverZh ? "未指定对应画面" : "No matching frame set")
+                : ResourceService.GetString("EditPage_InfoStaticCover");
         }
     }
 
@@ -255,6 +248,8 @@ public sealed partial class EditViewModel
                 _infoReplacement = photo;
                 _replacementPhotoColor = color;
                 _infoReplacementSize = size;
+                OnPropertyChanged(nameof(CurrentCoverStatusText));
+                OnPropertyChanged(nameof(SetCoverButtonTooltip));
                 _infoDraft = null;
                 RefreshPhotoInfo();
                 OnPropertyChanged(nameof(PhotoResolutionDetail));

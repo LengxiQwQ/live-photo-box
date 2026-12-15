@@ -119,6 +119,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             RunOnUi(() =>
             {
                 RefreshFilmstripThumbnail();
+                RefreshCoverFrameThumbnail();
                 NotifyTimelineVisualChanged();
             });
         _frameCache.WaveformUpdated += _ =>
@@ -274,7 +275,8 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     private bool _isPreviewLoading;
 
     public bool IsOriginalCoverAvailable =>
-        CurrentDocument?.SourceProtocol == SourceProtocol.OppoLivePhoto;
+        CurrentDocument is { SourceProtocol: SourceProtocol.OppoLivePhoto, OriginalKeyPhoto.TimestampUs: >= 0 } &&
+        CurrentDraft.ReplacedVideoPath == null && _cachedOriginalCoverFrameIndex >= 0;
 
     public string? ActivePlayableVideoPath => _activePlayableVideoPath;
 
@@ -290,6 +292,12 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             return;
         }
 
+        _showingCover = false;
+        var previousOriginal = _originalCoverThumbLease;
+        _originalCoverThumbLease = null;
+        OnPropertyChanged(nameof(OriginalCoverThumbnail));
+        OnPropertyChanged(nameof(HasOriginalCoverThumbnail));
+        previousOriginal?.Dispose();
         _selectedFrameSliceIndices.Clear();
         _primarySelectedSliceIndex = _anchorSelectedSliceIndex = -1;
         SyncDraftForDocument(value);
@@ -319,7 +327,9 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         if (value != null && SessionState == EditSessionState.Ready && value.MediaKind != EditMediaKind.Video &&
             string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath))
         {
+            _showingCover = true;
             RequestCanvasPreview(new CanvasPreviewRequest(CanvasPreviewKind.StaticImagePath, value.PrimaryPath, ResetTransform: true));
+            NotifyPreviewKind();
         }
 
         NotifyTimelineVisualChanged();
@@ -422,7 +432,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 
     public bool HasEffectiveLivePhoto => HasEffectiveCoverPhoto && HasEffectiveMotionVideo;
     public bool IsComposingLivePhoto => HasEffectiveLivePhoto && !IsSelectedLivePhoto;
-    public bool CanUseVideoFrameAsCover => HasDocument && IsSelectedFileVideo && HasTimelineFrames && SelectedTimelineFrame != null;
+    public bool CanUseVideoFrameAsCover => IsSelectedFileVideo && CanPickPicture;
     public bool IsExportMenuEnabled => HasDocument && (HasEffectiveLivePhoto || HasTimelineFrames || HasEffectiveCoverPhoto);
     public bool IsPhotoRowVisible => HasEffectiveCoverPhoto;
     public bool IsVideoRowVisible => HasEffectiveMotionVideo;
@@ -544,6 +554,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 
     private (uint Width, uint Height) EffectivePhotoDimensions =>
         !string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath) ? _infoReplacementSize :
+        CurrentDraft.SelectedCoverFrameIndex.HasValue ? (_probedVideoWidth, _probedVideoHeight) :
             (CurrentDocument?.Width is > 0 and uint width ? width : _probedCoverWidth,
              CurrentDocument?.Height is > 0 and uint height ? height : _probedCoverHeight);
 
@@ -553,8 +564,6 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         {
             if (CurrentDocument == null || SessionState != EditSessionState.Ready || !HasEffectiveCoverPhoto)
                 return string.Empty;
-            if (IsSelectedFileVideo && !HasExplicitCoverImage)
-                return GetLocalizedOrFallback("EditPage_VideoFrameCoverSpec", "来自视频抽帧");
             var (w, h) = EffectivePhotoDimensions;
             if (w == 0 || h == 0)
                 return ResourceService.GetString("EditPage_InfoUnknown");
@@ -587,7 +596,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
                 try { repSize = FileSizeFormatter.Format(new FileInfo(CurrentDraft.ReplacedCoverPath).Length); } catch { }
                 return $"{repExt} · {repSize}";
             }
-            if (IsSelectedFileVideo)
+            if (CurrentDraft.SelectedCoverFrameIndex.HasValue || IsSelectedFileVideo)
                 return GetLocalizedOrFallback("EditPage_VideoFrameCoverHint", "保存副本时从当前视频帧生成");
             string ext = Path.GetExtension(CurrentDocument.PrimaryPath).TrimStart('.').ToUpperInvariant();
             return $"{ext} · {GetPhotoSizeDisplay(CurrentDocument)}";
@@ -874,16 +883,8 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     {
         if (!HasDocument || IsTimelinePlaying)
             return;
-        if (PlayheadTimelineFrame is { } phFrame)
-        {
-            EmitCanvasPreviewForFrame(phFrame);
-            return;
-        }
-        string? path = !string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath) && File.Exists(CurrentDraft.ReplacedCoverPath)
-            ? CurrentDraft.ReplacedCoverPath
-            : CurrentDocument?.PrimaryPath;
-        if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
-            RequestCanvasPreview(new CanvasPreviewRequest(CanvasPreviewKind.StaticImagePath, path, ResetTransform: false));
+        if ((_showingCover || !HasTimelineFrames) && HasEffectiveCoverPhoto) PreviewCover();
+        else if (HasTimelineFrames) PreviewMotion();
     }
 
     [ObservableProperty] private TimelineState _timelineState = TimelineState.NotLoaded;
@@ -893,7 +894,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 
     public bool HasSelectedTimelineFrame => SelectedTimelineFrame != null;
     public bool HasOriginalPhotoFrame => _cachedHasOriginalPhotoFrame;
-    public bool IsGoToOriginalPhotoEnabled => PlayheadTimelineFrame != null && !PlayheadTimelineFrame.IsOriginalPhoto && HasOriginalPhotoFrame;
+    public bool IsGoToOriginalPhotoEnabled => HasOriginalPhotoFrame && HasTimelineFrames;
 
     public bool CanNavigatePreviousFrame
     {
@@ -962,7 +963,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         {
             playheadPart = ResourceService.Format("EditPage_TimelineFrameOriginalPhoto", total);
         }
-        else if (ph.IsStillPhoto && _selectedFrameIndices.Count == 0)
+        else if (IsPlayheadOnEffectiveCover && _selectedFrameIndices.Count == 0)
         {
             playheadPart = ResourceService.Format("EditPage_TimelineFrameKeyPhoto", total);
         }
@@ -1061,6 +1062,8 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 
         if (emitPlayheadPreview && !IsTimelinePlaying && PlayheadTimelineFrame is { } playheadFrame)
         {
+            _showingCover = false;
+            NotifyPreviewKind();
             EmitCanvasPreviewForFrame(playheadFrame);
         }
 
@@ -1390,16 +1393,16 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             RequestScrollToPlayhead?.Invoke();
             return;
         }
-        var cover = TimelineFrames.FirstOrDefault(f => f.IsStillPhoto);
-        if (cover != null) SelectTimelineFrameProgrammatically(cover);
     }
 
     [RelayCommand]
     public void GoToOriginalPhoto()
     {
-        var orig = TimelineFrames.FirstOrDefault(f => f.IsOriginalPhoto)
-            ?? TimelineFrames.FirstOrDefault(f => f.IsSourceStillFrame);
-        if (orig != null) SelectTimelineFrameProgrammatically(orig);
+        if (CurrentTimelineProjection.MapSourceFrameToTimeline(OriginalCoverFrameIndex,
+            GetCachedTimelineFrameStartUs(), TotalDurationUs) is not { } target) return;
+        StopPlaybackRequested?.Invoke();
+        SeekEffectiveTimelineUs(target.TimelineUs);
+        RequestScrollToPlayhead?.Invoke();
     }
 
     internal void NotifyTimelineVisualChanged() => TimelineVisualStateChanged?.Invoke();
@@ -1409,18 +1412,12 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 
     public bool IsFrameRenderedViaVideoMonitor(TimelineFrame? frame)
     {
-        if (frame == null) return false;
+        if (frame == null || _showingCover || PlayheadPicture is { } picture &&
+            CurrentTimelineProjection.VideoClips[picture.ClipIndex].Clip.DisplayImagePath != null) return false;
         if (IsComparingOriginalCover && CurrentDocument != null && !IsSelectedFileVideo && File.Exists(CurrentDocument.PrimaryPath))
             return false;
         if (CurrentDraft.ExternallyEditedFrames.TryGetValue(frame.FrameIndex, out string? extPath) &&
             !string.IsNullOrWhiteSpace(extPath) && File.Exists(extPath))
-            return false;
-        if (frame.IsStillPhoto && !string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath) && File.Exists(CurrentDraft.ReplacedCoverPath))
-            return false;
-        if (!IsSelectedFileVideo && frame.IsSourceStillFrame && !DraftEvaluation.HasCoverChange &&
-            !string.IsNullOrWhiteSpace(CurrentDocument?.PrimaryPath) && File.Exists(CurrentDocument.PrimaryPath))
-            return false;
-        if (frame.IsOriginalPhoto && !string.IsNullOrWhiteSpace(CurrentDocument?.PrimaryPath))
             return false;
         return true;
     }
@@ -1440,30 +1437,13 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             return;
         }
 
-        if (frame.IsStillPhoto && !string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath) && File.Exists(CurrentDraft.ReplacedCoverPath))
-        {
-            RequestCanvasPreview(new CanvasPreviewRequest(CanvasPreviewKind.StaticImagePath, CurrentDraft.ReplacedCoverPath, frame.FrameIndex, ResetTransform: false));
-            return;
-        }
-
-        if (!IsSelectedFileVideo && frame.IsSourceStillFrame && !DraftEvaluation.HasCoverChange &&
-            !string.IsNullOrWhiteSpace(CurrentDocument?.PrimaryPath) && File.Exists(CurrentDocument.PrimaryPath))
-        {
-            RequestCanvasPreview(new CanvasPreviewRequest(CanvasPreviewKind.StaticImagePath, CurrentDocument.PrimaryPath, frame.FrameIndex, ResetTransform: false));
-            return;
-        }
-
-        if (frame.IsOriginalPhoto && !string.IsNullOrWhiteSpace(CurrentDocument?.PrimaryPath))
-        {
-            RequestCanvasPreview(new CanvasPreviewRequest(CanvasPreviewKind.OppoOriginalPhoto, CurrentDocument.PrimaryPath, frame.FrameIndex, ResetTransform: false));
-            return;
-        }
-
         RequestCanvasPreview(new CanvasPreviewRequest(CanvasPreviewKind.VideoFrameIndex, null, frame.FrameIndex, ResetTransform: false));
     }
 
     private void ResetTimelineCollections()
     {
+        _coverFrameThumbnail?.Dispose();
+        _coverFrameThumbnail = null;
         _frameCache.ResetSession();
         _activePlayableVideoPath = null;
         _probedDurationUs = 0;
@@ -1475,6 +1455,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         _selectionAnchorFrameIndex = -1;
         _selectedAudioRange = TimelineAudioRange.Empty;
         _cachedFrameStartUs = Array.Empty<long>();
+        _sourceCoverIndex = -1;
         _cachedCurrentCoverFrameIndex = -1;
         _cachedOriginalCoverFrameIndex = -1;
         _cachedHasOriginalPhotoFrame = false;
@@ -1557,11 +1538,11 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             int sourceCoverIdx = -1;
             int originalCoverIdx = -1;
 
-            if (doc.MediaKind != EditMediaKind.Video && string.IsNullOrWhiteSpace(overrideVideoPath))
+            if (doc.CurrentKeyPhoto is { TimestampUs: >= 0 } && doc.MediaKind != EditMediaKind.Video && string.IsNullOrWhiteSpace(overrideVideoPath))
             {
                 long coverPtsUs = doc.CurrentKeyPhoto?.TimestampUs ?? 0L;
                 sourceCoverIdx = EditTimelineMetrics.FindNearestFrameIndex(probe.FramePtsUs, Math.Max(0L, coverPtsUs));
-                if (doc.SourceProtocol == SourceProtocol.OppoLivePhoto && doc.OriginalKeyPhoto is { } origKey)
+                if (doc.SourceProtocol == SourceProtocol.OppoLivePhoto && doc.OriginalKeyPhoto is { TimestampUs: >= 0 } origKey)
                 {
                     originalCoverIdx = EditTimelineMetrics.FindNearestFrameIndex(probe.FramePtsUs, Math.Max(0L, origKey.TimestampUs));
                 }
@@ -1627,6 +1608,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
                 }
 
                 _cachedFrameStartUs = ptsCopy;
+                _sourceCoverIndex = sourceCoverIdx;
                 _cachedHasOriginalPhotoFrame = builtFrames.Any(f => f.IsOriginalPhoto || f.IsSourceStillFrame);
                 _cachedOriginalCoverFrameIndex = -1;
                 for (int i = 0; i < builtFrames.Count; i++)
@@ -1662,6 +1644,9 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
                     ? TimelineFrames[_cachedCurrentCoverFrameIndex]
                     : TimelineFrames[0];
                 SelectTimelineFrameProgrammatically(initialFrame);
+                if (HasEffectiveCoverPhoto && !IsFrameGridMode) PreviewCover();
+                if (IsOriginalCoverAvailable && _originalCoverThumbLease == null)
+                    _ = LoadOriginalCoverThumbnailAsync(doc, token);
                 NotifyAllDocumentPropertiesChanged();
                 RefreshAllDraftBindings();
                 VideoPlaybackSourceInvalidated?.Invoke();
@@ -1936,12 +1921,13 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     //  槽位缩略图（严格 BitmapLease 生命周期管理）
     // ══════════════════════════════════════════════════════════════
 
-    public Bitmap? CurrentCoverThumbnail => _coverThumbLease is { IsDisposed: false } ? _coverThumbLease.Bitmap : null;
+    public Bitmap? CurrentCoverThumbnail => _coverFrameThumbnail?.Bitmap ??
+        (_coverThumbLease is { IsDisposed: false } ? _coverThumbLease.Bitmap : null);
     public bool HasCurrentCoverThumbnail => CurrentCoverThumbnail != null;
 
     public Bitmap? OriginalCoverThumbnail => _originalCoverThumbLease is { IsDisposed: false }
         ? _originalCoverThumbLease.Bitmap
-        : CurrentCoverThumbnail;
+        : null;
     public bool HasOriginalCoverThumbnail => OriginalCoverThumbnail != null;
 
     public Bitmap? CurrentVideoThumbnail
@@ -1978,10 +1964,14 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             return;
         }
 
+        RefreshCoverFrameThumbnail();
+        if (CurrentDraft.SelectedCoverFrameIndex is int index && _coverFrameThumbnail == null &&
+            index >= 0 && index < TimelineFrames.Count)
+            _frameCache.RequestFilmstripRange(new TimelineFrameRange(index, index));
         string? coverPath = !string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath) && File.Exists(CurrentDraft.ReplacedCoverPath)
             ? CurrentDraft.ReplacedCoverPath
             : ResolveSelectedCoverClipImagePath()
-              ?? (doc.MediaKind != EditMediaKind.Video && File.Exists(doc.PrimaryPath) ? doc.PrimaryPath : null);
+              ?? (CurrentDraft.SelectedCoverFrameIndex == null && doc.MediaKind != EditMediaKind.Video && File.Exists(doc.PrimaryPath) ? doc.PrimaryPath : null);
 
         if (!string.Equals(_lastCoverThumbPath, coverPath, StringComparison.OrdinalIgnoreCase))
         {
@@ -2059,6 +2049,8 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 
     private void ReleaseSlotThumbnails()
     {
+        _coverFrameThumbnail?.Dispose();
+        _coverFrameThumbnail = null;
         _lastCoverThumbPath = null;
         _lastVideoThumbPath = null;
         var filmstripThumb = _filmstripThumbLease;
