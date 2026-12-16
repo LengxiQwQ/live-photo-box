@@ -34,7 +34,7 @@
 
 ---
 
-> 📌 **The rebuilt Live Photo Box 3.0 is in public beta** · [Go to the Beta 1 release page](https://github.com/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.1)
+> 📌 **The rebuilt Live Photo Box 3.0 is in public beta** · [Go to the Beta 2 release page](https://github.com/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.2)
 
 ---
 

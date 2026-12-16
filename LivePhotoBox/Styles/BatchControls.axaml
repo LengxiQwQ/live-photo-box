@@ -1,0 +1,113 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ic="using:FluentIcons.Avalonia.Fluent"
+        xmlns:models="using:LivePhotoBox.Models"
+        xmlns:ctrl="using:LivePhotoBox.Controls">
+
+  <!-- Reserve the same space when a command switches to its stop state. -->
+  <Style Selector="Button.lpb-batch-secondary">
+    <Setter Property="MinWidth" Value="116" />
+    <Setter Property="Padding" Value="14,0" />
+  </Style>
+  <Style Selector="Button.lpb-batch-primary">
+    <Setter Property="MinWidth" Value="118" />
+    <Setter Property="Padding" Value="16,0" />
+  </Style>
+
+  <!-- Keep room for the heading when the navigation pane is expanded.
+       The repair bar also has a folder toggle, so give its actions a full row. -->
+  <Style Selector="Border.lpb-command-bar">
+    <Setter Property="Container.Sizing" Value="Width" />
+  </Style>
+  <Style Selector="StackPanel.lpb-repair-actions">
+    <Setter Property="Grid.Column" Value="1" />
+  </Style>
+  <ContainerQuery Query="max-width: 880">
+    <Style Selector="Button.lpb-batch-secondary, Button.lpb-batch-primary">
+      <Setter Property="MinWidth" Value="106" />
+    </Style>
+    <Style Selector="Grid.lpb-repair-heading, StackPanel.lpb-repair-actions">
+      <Setter Property="Grid.ColumnSpan" Value="2" />
+    </Style>
+    <Style Selector="StackPanel.lpb-repair-actions">
+      <Setter Property="Grid.Column" Value="0" />
+      <Setter Property="Grid.Row" Value="1" />
+      <Setter Property="HorizontalAlignment" Value="Right" />
+      <Setter Property="Margin" Value="0,8,0,0" />
+    </Style>
+  </ContainerQuery>
+
+  <!-- WinUI used shorter folder actions and slightly taller fields. -->
+  <Style Selector="Border.lpb-parameters Button.lpb-compact">
+    <Setter Property="Height" Value="26" />
+    <Setter Property="MinHeight" Value="0" />
+  </Style>
+  <Style Selector="Border.lpb-parameters Button.lpb-compact.lpb-stretch">
+    <Setter Property="Height" Value="28" />
+    <Setter Property="Padding" Value="6,0" />
+  </Style>
+  <Style Selector="Border.lpb-parameters ComboBox, Border.lpb-parameters TextBox[AcceptsReturn=False]">
+    <Setter Property="Height" Value="28" />
+    <Setter Property="MinHeight" Value="28" />
+    <Setter Property="FontSize" Value="{x:Static ctrl:LpbTypography.Caption}" />
+  </Style>
+  <Style Selector="Border.lpb-parameters TextBox[AcceptsReturn=False]">
+    <Setter Property="Padding" Value="10,0" />
+  </Style>
+
+  <!-- The Fluent switch grid uses 10/Auto/10 rows around the 20 DIP track.
+       Remove the unused header gap and center that grid in the row
+       so the knob travels at its native size and stays inside the hit area. -->
+  <Style Selector="ToggleSwitch.lpb-batch-switch">
+    <Setter Property="Height" Value="28" />
+    <Setter Property="ClipToBounds" Value="True" />
+    <Setter Property="FontSize" Value="{x:Static ctrl:LpbTypography.Caption}" />
+  </Style>
+  <Style Selector="ToggleSwitch.lpb-batch-switch /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Margin" Value="0" />
+  </Style>
+  <Style Selector="ToggleSwitch.lpb-batch-switch /template/ Grid > Grid">
+    <Setter Property="MinHeight" Value="40" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.lpb-parameters ToggleSwitch.lpb-batch-switch">
+    <Setter Property="Width" Value="40" />
+  </Style>
+
+  <!-- BatchSelectOption has one compact selection and an optional detail line
+       in the menu. Both templates keep warning indicators next to the name. -->
+  <Style Selector="ComboBox.lpb-batch-option">
+    <Setter Property="Padding" Value="10,0,0,0" />
+    <Setter Property="SelectionBoxItemTemplate">
+      <DataTemplate x:DataType="models:BatchSelectOption">
+        <Grid ColumnDefinitions="Auto,*">
+          <ic:SymbolIcon Symbol="Warning" FontSize="12" Foreground="{DynamicResource LpbWarnTextBrush}"
+                         IsVisible="{Binding HasWarning}" Margin="0,0,5,0" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1" Classes="lpb-caption" Text="{Binding DisplayName}"
+                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+        </Grid>
+      </DataTemplate>
+    </Setter>
+    <Setter Property="ItemTemplate">
+      <DataTemplate x:DataType="models:BatchSelectOption">
+        <StackPanel Spacing="2" MaxWidth="260">
+          <Grid ColumnDefinitions="Auto,*">
+            <ic:SymbolIcon Symbol="Warning" FontSize="12" Foreground="{DynamicResource LpbWarnTextBrush}"
+                           IsVisible="{Binding HasWarning}" Margin="0,0,5,0" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Classes="lpb-text-primary" Text="{Binding DisplayName}"
+                       Classes.lpb-caption="{Binding !HasHint}" Classes.lpb-body-compact="{Binding HasHint}"
+                       Classes.lpb-strong="{Binding HasHint}"
+                       TextTrimming="CharacterEllipsis" />
+          </Grid>
+          <TextBlock Classes="lpb-micro lpb-text-tertiary" FontWeight="Normal" Text="{Binding Hint}"
+                     TextWrapping="Wrap" IsVisible="{Binding HasHint}" />
+        </StackPanel>
+      </DataTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="ComboBox.lpb-batch-option ComboBoxItem">
+    <Setter Property="FontSize" Value="{x:Static ctrl:LpbTypography.Caption}" />
+    <Setter Property="MinHeight" Value="28" />
+    <Setter Property="Padding" Value="8,4" />
+  </Style>
+</Styles>

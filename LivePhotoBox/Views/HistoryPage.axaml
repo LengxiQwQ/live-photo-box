@@ -8,7 +8,7 @@
              x:Class="LivePhotoBox.Views.HistoryPage"
              x:DataType="vm:HistoryViewModel">
 
-  <Grid RowDefinitions="Auto,*" Margin="28,16,28,20" RowSpacing="16">
+  <Grid RowDefinitions="Auto,*" Margin="28,16,28,0" RowSpacing="16">
 
     <!-- Section 1: User-Readable Product Operation Timeline -->
     <Border Grid.Row="0" Classes="lpb-card" Padding="16,14">
@@ -80,11 +80,7 @@
                         <Border Classes="lpb-badge-ok" IsVisible="{Binding IsSuccess}" VerticalAlignment="Center">
                           <TextBlock Classes="lpb-body-compact" Text="{Binding StatusLabel}" Foreground="{DynamicResource LpbOkTextBrush}" />
                         </Border>
-                        <Border Background="{DynamicResource LpbErrBgBrush}"
-                                BorderBrush="{DynamicResource LpbErrBorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="4"
-                                Padding="6,2"
+                        <Border Classes="lpb-badge-err"
                                 IsVisible="{Binding IsFailed}"
                                 VerticalAlignment="Center">
                           <TextBlock Classes="lpb-body-compact" Text="{Binding StatusLabel}" Foreground="{DynamicResource LpbErrTextBrush}" />
@@ -99,7 +95,10 @@
                       </StackPanel>
                     </Grid>
 
-                    <Border Classes="lpb-card"
+                    <Border Background="{DynamicResource LpbSurfaceBrush}"
+                            BorderBrush="{DynamicResource LpbDividerBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
                             Padding="10,8"
                             Margin="40,2,0,0"
                             IsVisible="{Binding #TechDetailToggle.IsChecked}">
@@ -171,7 +170,7 @@
                ItemsSource="{Binding Files}"
                Background="Transparent"
                BorderThickness="0"
-               Padding="0,0,14,0"
+               Padding="0,0,14,20"
                ScrollViewer.HorizontalScrollBarVisibility="Disabled">
         <ListBox.ItemsPanel>
           <ItemsPanelTemplate>
@@ -206,9 +205,7 @@
                     <Border Grid.Column="0"
                             Width="38" Height="38"
                             CornerRadius="8"
-                            Background="{DynamicResource LpbSurfaceSubtleBrush}"
-                            BorderBrush="{DynamicResource LpbBorderBrush}"
-                            BorderThickness="1">
+                            Background="{DynamicResource LpbSurfaceSubtleBrush}">
                       <ic:SymbolIcon Symbol="Image" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
 

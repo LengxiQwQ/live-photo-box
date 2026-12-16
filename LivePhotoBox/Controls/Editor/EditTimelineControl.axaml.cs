@@ -71,7 +71,11 @@ public partial class EditTimelineControl : UserControl
 
         DetachedFromVisualTree += (_, _) => HoverLoupeChanged?.Invoke(null);
 
-        TimelineScrollViewer.ScrollChanged += (_, _) => UpdateCanvasViewport(prefetchTiles: true);
+        TimelineScrollViewer.ScrollChanged += (_, e) =>
+        {
+            UpdateCanvasViewport(prefetchTiles: true);
+            if (e.ViewportDelta.X != 0) UpdateZoomVisuals();
+        };
         TimelineToolbar.SizeChanged += OnToolbarGroupSizeChanged;
         EditTools.SizeChanged += OnToolbarGroupSizeChanged;
         ViewTools.SizeChanged += OnToolbarGroupSizeChanged;
@@ -190,8 +194,10 @@ public partial class EditTimelineControl : UserControl
     {
         double width = TimelineToolbar.Bounds.Width;
         if (width <= 0) return;
-        bool wrap = EditTools.DesiredSize.Width + ViewTools.DesiredSize.Width
-            + 2 * TimelineToolbar.ColumnSpacing > width;
+        // The two column gaps remain even when the view controls span the next row.
+        double available = Math.Max(0, width - 2 * TimelineToolbar.ColumnSpacing);
+        EditTools.MaxWidth = available;
+        bool wrap = EditTools.DesiredSize.Width + ViewTools.DesiredSize.Width > available;
         if (wrap == (Grid.GetRow(ViewTools) == 1)) return;
 
         Grid.SetRow(ViewTools, wrap ? 1 : 0);
@@ -202,21 +208,16 @@ public partial class EditTimelineControl : UserControl
 
     private void ApplyCompactToolbarLayout(double width)
     {
-        if (width <= 0) return;
-
+        bool labels = _vm?.ShowTimelineButtonLabels == true;
+        TimelineToolbar.Classes.Set("icon-only", !labels);
         bool isFrames = TimelineCanvas.DisplayMode == TimelineDisplayMode.FrameProportional;
         bool zh = LocalizationService.Instance.IsChineseUi;
-        bool compactZoom = width < (zh ? 1040 : 1140);
+        bool compactZoom = width < (labels ? (zh ? 1160 : 1280) : 800);
         TimelineZoomHost.IsVisible = !isFrames && !compactZoom;
         CompactZoomHost.IsVisible = !isFrames && compactZoom;
-        // 优先保留动作文字和音量范围，先收起重复说明文字的图标。
-        TrimStartIcon.IsVisible = TrimEndIcon.IsVisible = width >= (zh ? 850 : 930);
-        bool compactHold = width < (zh ? 845 : 965);
-        FrameClockIcon.IsVisible = !compactHold;
-        FrameDurationButton.Width = compactHold ? 114 : 136;
-        VolumeScopeText.IsVisible = width >= (zh ? 780 : 950);
-        CompactVolumeScopeText.IsVisible = !VolumeScopeText.IsVisible;
-        TimelineVolumeButton.Width = VolumeScopeText.IsVisible ? (zh ? 136 : 176) : (zh ? 110 : 126);
+        bool compactVolume = width < (zh ? 900 : 1050);
+        VolumeScopeText.IsVisible = labels && !compactVolume;
+        CompactVolumeScopeText.IsVisible = labels && compactVolume;
         ZoomSlider.Width = width >= 1100 ? 72 : 52;
     }
 
@@ -305,6 +306,7 @@ public partial class EditTimelineControl : UserControl
         }
 
         _vm = vm;
+        ApplyCompactToolbarLayout(TrackHostGrid.Bounds.Width);
         TimelineCanvas.AttachViewModel(vm);
 
         if (_vm != null)
@@ -389,9 +391,9 @@ public partial class EditTimelineControl : UserControl
     {
         UpdateToolbarIcons();
         UpdateDisplayModeVisual();
-        UpdateZoomVisuals();
         UpdateEmptyState();
         SyncCanvasWidth();
+        UpdateZoomVisuals();
         UpdateCanvasViewport(prefetchTiles: true);
         TimelineCanvas.InvalidateVisual();
     }
@@ -409,6 +411,8 @@ public partial class EditTimelineControl : UserControl
     {
         if (_vm == null) return;
         string? name = e.PropertyName;
+        if (name == nameof(EditViewModel.ShowTimelineButtonLabels))
+            ApplyCompactToolbarLayout(TrackHostGrid.Bounds.Width);
         if (name == nameof(EditViewModel.IsFrameGridMode))
             ApplyDisplayModeSwitch(_vm.IsFrameGridMode ? TimelineDisplayMode.FrameProportional : TimelineDisplayMode.FitToWidth);
         if (name is nameof(EditViewModel.TimelineVolumePercent) or nameof(EditViewModel.DraftVolumePercent) or nameof(EditViewModel.DraftRemoveAudio))
@@ -566,8 +570,8 @@ public partial class EditTimelineControl : UserControl
         ToolTip.SetTip(
             ZoomSlider,
             isZh
-                ? $"时间轴缩放：{zoomText}（Ctrl+滚轮缩放 · 双击恢复默认比例）"
-                : $"Timeline scale: {zoomText} (Ctrl+Wheel · Double-click to reset)");
+                ? $"时间轴缩放：{zoomText}（Ctrl+滚轮缩放 · 双击适合宽度）"
+                : $"Timeline scale: {zoomText} (Ctrl+Wheel · Double-click to fit width)");
 
         double targetSliderVal = ZoomToSlider(zoom);
         _isSyncingZoomSlider = true;
@@ -582,43 +586,15 @@ public partial class EditTimelineControl : UserControl
         }
 
         bool hasFrames = _vm?.HasTimelineFrames == true;
-        bool isFitted = hasFrames && TimelineCanvas.IsFittedToViewport();
-        bool isDefault100 = Math.Abs(zoom - 1.0) <= 0.015;
         bool canOut = hasFrames && zoom > MinZoom + 0.001;
         bool canIn = hasFrames && zoom < MaxZoom - 0.001;
-
-        string action = ResourceService.GetString(isFitted && !isDefault100 ? "EditTimeline_ResetZoom" : "EditTimeline_FitWidth");
-        ZoomFitToggleButton.Content = CompactZoomFitToggleButton.Content = action;
-
-        string toggleTip;
-        if (isFitted && !isDefault100)
-        {
-            toggleTip = isZh
-                ? $"当前已适合宽度 ({zoomText}) · 点击切换至 100%"
-                : $"Fitted to width ({zoomText}) · Click for 100%";
-        }
-        else if (isFitted)
-        {
-            toggleTip = isZh
-                ? "当前为 100%（已适合宽度）"
-                : "Currently at 100% (fitted to width)";
-        }
-        else
-        {
-            toggleTip = isZh
-                ? $"当前缩放 {zoomText} · 点击切换至适合宽度 (\\)"
-                : $"Current scale {zoomText} · Click to fit width (\\)";
-        }
-        ToolTip.SetTip(ZoomFitToggleButton, toggleTip);
-        ToolTip.SetTip(CompactZoomFitToggleButton, toggleTip);
+        ZoomFitButton.IsVisible = hasFrames && _vm?.IsFrameGridMode == false && !TimelineCanvas.IsFittedToViewport();
 
         ZoomOutButton.IsEnabled = canOut;
         ZoomInButton.IsEnabled = canIn;
         ZoomSlider.IsEnabled = hasFrames;
-        ZoomFitToggleButton.IsEnabled = hasFrames && !(isFitted && isDefault100);
         CompactZoomOutButton.IsEnabled = canOut;
         CompactZoomInButton.IsEnabled = canIn;
-        CompactZoomFitToggleButton.IsEnabled = ZoomFitToggleButton.IsEnabled;
     }
 
     private void UpdateEmptyState()
@@ -731,7 +707,7 @@ public partial class EditTimelineControl : UserControl
     {
         if (_vm == null || !_vm.HasTimelineFrames)
             return;
-        OnZoomResetClicked(sender, e);
+        FitTimelineToViewport();
         e.Handled = true;
     }
 
@@ -746,22 +722,7 @@ public partial class EditTimelineControl : UserControl
         }
     }
 
-    private void OnZoomFitToggleClicked(object? sender, RoutedEventArgs e)
-    {
-        if (_vm == null || !_vm.HasTimelineFrames)
-            return;
-
-        bool isFitted = TimelineCanvas.IsFittedToViewport();
-        bool isDefault100 = Math.Abs(TimelineCanvas.ZoomFactor - 1.0) <= 0.015;
-        if (isFitted && !isDefault100)
-        {
-            AnchorZoomAtPlayhead(1.0);
-        }
-        else
-        {
-            FitTimelineToViewport();
-        }
-    }
+    private void OnZoomFitClicked(object? sender, RoutedEventArgs e) => FitTimelineToViewport();
 
     private void OnZoomOutClicked(object? sender, RoutedEventArgs e)
     {
@@ -771,14 +732,6 @@ public partial class EditTimelineControl : UserControl
     private void OnZoomInClicked(object? sender, RoutedEventArgs e)
     {
         AnchorZoomAtPlayhead(TimelineCanvas.ZoomFactor * ZoomGeometricStepRatio);
-    }
-
-    private void OnZoomResetClicked(object? sender, RoutedEventArgs e)
-    {
-        TimelineCanvas.ResetZoomToDefault100();
-        SyncCanvasWidth();
-        UpdateZoomVisuals();
-        UpdateCanvasViewport(prefetchTiles: true);
     }
 
     private void OnVideoClipContextMenuRequested(ProjectedVideoClip clip, long clickEffectiveUs, Point canvasPos)

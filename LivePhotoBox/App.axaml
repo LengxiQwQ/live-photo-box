@@ -9,5 +9,6 @@
                              PreferUserAccentColor="True" />
     <StyleInclude Source="/Styles/DesignTokens.axaml" />
     <StyleInclude Source="/Styles/CommonControls.axaml" />
+    <StyleInclude Source="/Styles/BatchControls.axaml" />
   </Application.Styles>
 </Application>

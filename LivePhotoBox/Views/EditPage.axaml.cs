@@ -58,6 +58,7 @@ public partial class EditPage : UserControl
         };
         DataContext = ViewModel;
         InitializeComponent();
+        PlaybackRateButton.SizeChanged += OnPlaybackRateSizeChanged;
         _captureTimeSegments = [CaptureYearBox, CaptureMonthBox, CaptureDayBox,
             CaptureHourBox, CaptureMinuteBox, CaptureSecondBox];
         foreach (TextBox segment in _captureTimeSegments)
@@ -123,13 +124,6 @@ public partial class EditPage : UserControl
         CompareOriginalButton.AddHandler(KeyUpEvent, OnCompareKey, RoutingStrategies.Tunnel);
         CompareOriginalButton.LostFocus += (_, _) => ViewModel.EndCompareOriginalCover();
         StageMediaViewport.SizeChanged += (_, _) => ApplyImageCanvas();
-        StageCardBorder.SizeChanged += (_, e) =>
-        {
-            // 窄预览区的状态标记独占下一行，避免与缩放工具竞争宽度。
-            bool narrow = e.NewSize.Width < 485;
-            Grid.SetColumnSpan(StageStatusBadge, narrow ? 2 : 1);
-            StageStatusBadge.Margin = narrow ? new Thickness(0, 38, 0, 0) : default;
-        };
         StageTransportBar.SizeChanged += (_, _) => UpdateStageReadoutLayout();
         HeaderStatusArea.SizeChanged += (_, _) => UpdateHeaderLayout();
         HeaderDraftPillHost.SizeChanged += (_, _) => UpdateHeaderLayout();
@@ -164,6 +158,14 @@ public partial class EditPage : UserControl
             - DiagnosticBadgeButton.Bounds.Width - 3 * HeaderStatusArea.ColumnSpacing;
         HeaderProtocolHost.IsVisible = remaining >= 100;
         HeaderProtocolHost.MaxWidth = Math.Max(0, remaining);
+    }
+
+    private void OnPlaybackRateSizeChanged(object? sender, SizeChangedEventArgs e)
+    {
+        // Center the visible border on the button. The flyout shadow sits outside it.
+        const double chrome = 2 * (12 + 1); // FlyoutPresenter padding and border
+        if (PlaybackRateButton.Flyout is Flyout { Content: Control panel })
+            panel.Width = Math.Max(196, e.NewSize.Width - chrome);
     }
 
     private void OnPlaybackRateOpened(object? sender, EventArgs e)
@@ -213,17 +215,18 @@ public partial class EditPage : UserControl
         RateApply.IsEnabled = rate is >= 0.1 and <= 1000 && !ViewModel.IsExportInProgress;
         if (!RateApply.IsEnabled)
         {
-            RateImpact.Text = !edited ? (zh ? "可直接输入帧率或总时长，两者会自动换算。" : "Enter either value to calculate the other.")
-                : (zh ? "帧率范围为 0.1 至 1000 FPS。" : "Enter a rate from 0.1 to 1000 FPS.");
+            RateImpact.IsVisible = edited;
+            RateImpact.Text = zh ? "请输入 0.1 至 1000 FPS 之间的帧率。" : "Enter a frame rate from 0.1 to 1000 FPS.";
             return;
         }
+        RateImpact.IsVisible = true;
         double before = ViewModel.EffectiveTimelineDurationUs / 1e6;
         double after = ViewModel.PlaybackPictureCount / rate;
-        string impact = zh ? $"整段时长  {before:0.###} 秒 → {after:0.###} 秒"
+        string impact = zh ? $"时长  {before:0.###} 秒 → {after:0.###} 秒"
                            : $"Duration  {before:0.###} s → {after:0.###} s";
         if (ViewModel.HasEditableTimelineAudio && !ViewModel.DraftRemoveAudio)
         {
-            impact += zh ? "\n原声不变速，过长会截短，不足会补静音。" : "\nAudio keeps its speed and is trimmed or padded with silence to fit.";
+            impact += zh ? "\n音频保持原速，超出部分将裁剪，不足部分以静音补齐。" : "\nAudio keeps its speed and is trimmed or padded with silence to fit.";
         }
         RateImpact.Text = impact;
     }
@@ -560,7 +563,7 @@ public partial class EditPage : UserControl
                 case Key.NumPad0:
                     if (!ViewModel.IsFrameGridMode)
                     {
-                        TimelineControl.AdjustZoom(1.0 - TimelineControl.CanvasControl.ZoomFactor);
+                        TimelineControl.FitTimelineToViewport();
                         e.Handled = true;
                     }
                     return;
@@ -873,7 +876,8 @@ public partial class EditPage : UserControl
             if (e.PropertyName == nameof(EditViewModel.IsMuted)) SyncPlayerLoopAndAudio();
             UpdateStageTransportIcons();
         }
-        else if (e.PropertyName is nameof(EditViewModel.HasTimelineFrames) or nameof(EditViewModel.HasLiveDurationAdvisory))
+        else if (e.PropertyName is nameof(EditViewModel.HasTimelineFrames) or nameof(EditViewModel.HasLiveDurationAdvisory) or
+                 nameof(EditViewModel.ShowPreviewSwitcher))
         {
             UpdateStageReadoutLayout();
         }
@@ -886,12 +890,12 @@ public partial class EditPage : UserControl
 
     private void UpdateStageReadoutLayout()
     {
-        // 拖宽检查器时，预览区可以缩到 340px。优先保留当前时间、播放和定位。
+        // 拖宽检查器时，预览区可以缩到 340px。优先保留当前时间、播放和预览切换。
         double width = StageTransportBar.Bounds.Width;
         StageTimeSeparator.IsVisible = StageTotalTimecode.IsVisible = width >= (ViewModel.HasLiveDurationAdvisory ? 625 : 545);
-        StageFrameReadout.IsVisible = width >= 500 && ViewModel.HasTimelineFrames;
-        StageJumpIcon.IsVisible = StageCoverPosition.IsVisible = width >= 500;
-        StageShortJump.IsVisible = !StageCoverPosition.IsVisible;
+        StageFrameReadout.IsVisible = width >= 500 && ViewModel.HasTimelineFrames && !ViewModel.ShowPreviewSwitcher;
+        StageCoverLabel.IsVisible = StageFrameLabel.IsVisible = width >= 580;
+        StageFrameNumber.IsVisible = width is >= 420 and < 580;
     }
 
     private void UpdateStageChromeLayout()

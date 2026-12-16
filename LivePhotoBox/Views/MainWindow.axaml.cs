@@ -103,6 +103,10 @@ public partial class MainWindow : FAAppWindow
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPlacement(nint hWnd, [In] ref WINDOWPLACEMENT lpwndpl);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetWindowRect(nint hWnd, out RECT lpRect);
 
     [DllImport("user32.dll")]
@@ -124,9 +128,9 @@ public partial class MainWindow : FAAppWindow
     private bool _userPreferredPaneOpen = true;
     private bool _isUpdatingPaneProgrammatically;
     private bool _isWindowOpened;
+    private global::Avalonia.Animation.IPageTransition? _configuredPageTransition;
     internal bool CanInstallUpdate => _editPage?.ViewModel.IsDraftDirty != true &&
         _editPage?.ViewModel.IsExporting != true && !BatchWorkCoordinator.Instance.IsAnyWorkbenchBusy;
-    private bool _pendingStartupMaximize;
     private bool _skipLayoutSaveOnClose;
     private bool _isOffscreenAuditMode;
     private bool _isCloseConfirmationOpen;
@@ -201,14 +205,26 @@ public partial class MainWindow : FAAppWindow
         RestoreWindowLayout();
         ApplyBackdrop();
         UpdateLocalizedShellChrome();
+        NavView.TemplateApplied += (_, e) =>
+        {
+            // In Left mode FluentAvalonia applies CompactInline and the pane lengths
+            // after first measure. Avoid laying out home with the default 320/0 widths.
+            if (NavView.PaneDisplayMode == FANavigationViewPaneDisplayMode.Left &&
+                e.NameScope.Find<SplitView>("RootSplitView") is { } split)
+            {
+                split.SetCurrentValue(SplitView.OpenPaneLengthProperty, NavView.OpenPaneLength);
+                split.SetCurrentValue(SplitView.CompactPaneLengthProperty, NavView.CompactPaneLength);
+                split.SetCurrentValue(SplitView.DisplayModeProperty, SplitViewDisplayMode.CompactInline);
+            }
+            UpdateSettingsItemLabel();
+        };
 
-        // Suppress page transition on initial cold landing page (matches WinUI 3 SuppressNavigationTransitionInfo)
-        var configuredTransition = PageHost.PageTransition;
+        // Keep PageTransition disabled until after the first frame is presented so
+        // TransitioningContentControl never plays a cold-start +8px entrance twitch.
+        _configuredPageTransition = PageHost.PageTransition;
         PageHost.PageTransition = null;
         NavigateToTag("Home");
         ApplyResponsiveNavPane(Width);
-        if (!_isOffscreenAuditMode)
-            PageHost.PageTransition = configuredTransition;
     }
 
     private void OnWindowOpened(object? sender, EventArgs e)
@@ -217,24 +233,44 @@ public partial class MainWindow : FAAppWindow
         if (hwnd is { } handle && handle != nint.Zero)
             NotificationService.Instance.SetWindowHandle(handle);
 
-        if (!_isOffscreenAuditMode)
+        if (!_isOffscreenAuditMode && WindowState == WindowState.Normal)
         {
-            // Re-center precisely using real HWND outer bounds so Win11 invisible resize shadow
-            // and per-monitor DPI scaling never shift the window off center, and rcNormalPosition stays centered.
-            CenterWindowOnActiveWorkArea(hwnd ?? nint.Zero);
-
-            if (_pendingStartupMaximize)
-            {
-                _pendingStartupMaximize = false;
-                WindowState = WindowState.Maximized;
-            }
+            // Only adjust position after show if the window landed significantly off-center
+            // (e.g. cross-DPI launch), avoiding a visible 7-14px post-show twitch from Win11 invisible borders.
+            CenterWindowOnActiveWorkArea(hwnd ?? nint.Zero, onlyIfSignificantlyOff: true);
+        }
+        else if (!_isOffscreenAuditMode && WindowState == WindowState.Maximized && hwnd is { } maxHandle && maxHandle != nint.Zero)
+        {
+            EnsureMaximizedNormalPositionCentered(maxHandle);
         }
 
         ApplyResponsiveNavPane(ClientSize.Width > 0 ? ClientSize.Width : Width);
         _isWindowOpened = true;
         ApplyWindowOpacity();
         UpdateSettingsItemLabel();
-        Dispatcher.UIThread.Post(ApplyBackdrop, DispatcherPriority.Loaded);
+
+        if (!_isOffscreenAuditMode)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_isOffscreenAuditMode)
+                    return;
+
+                bool needsMicaRetry = _settings.BackdropIndex == 0 && ActualTransparencyLevel != WindowTransparencyLevel.Mica;
+                bool needsAcrylicRetry = _settings.BackdropIndex == 1 && ActualTransparencyLevel != WindowTransparencyLevel.AcrylicBlur;
+                if (needsMicaRetry || needsAcrylicRetry)
+                    ApplyBackdrop();
+            }, DispatcherPriority.Loaded);
+        }
+
+        if (!_isOffscreenAuditMode && _configuredPageTransition != null)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!_isOffscreenAuditMode && PageHost.PageTransition == null)
+                    PageHost.PageTransition = _configuredPageTransition;
+            }, DispatcherPriority.Background);
+        }
     }
 
     private void OnWindowResized(object? sender, WindowResizedEventArgs e)
@@ -1080,10 +1116,11 @@ public partial class MainWindow : FAAppWindow
         ApplyResponsiveNavPane(w);
 
         CenterWindowOnActiveWorkArea(nint.Zero);
-        _pendingStartupMaximize = WindowLayoutMemoryService.ReadSaved(WndKeyMax, false);
+        if (WindowLayoutMemoryService.ReadSaved(WndKeyMax, false))
+            WindowState = WindowState.Maximized;
     }
 
-    internal void CenterWindowOnActiveWorkArea(nint hwnd)
+    internal void CenterWindowOnActiveWorkArea(nint hwnd, bool onlyIfSignificantlyOff = false)
     {
         Screen? screen = (hwnd != nint.Zero ? Screens.ScreenFromWindow(this) : null)
                          ?? ResolveTargetLaunchScreen();
@@ -1114,8 +1151,52 @@ public partial class MainWindow : FAAppWindow
         int x = wa.X + Math.Max(0, (wa.Width - physW) / 2);
         int y = wa.Y + Math.Max(0, (wa.Height - physH) / 2);
 
+        if (onlyIfSignificantlyOff && Math.Abs(Position.X - x) <= 24 && Math.Abs(Position.Y - y) <= 24)
+            return;
+
         WindowStartupLocation = WindowStartupLocation.Manual;
         Position = new PixelPoint(x, y);
+    }
+
+    private void EnsureMaximizedNormalPositionCentered(nint hwnd)
+    {
+        Screen? screen = Screens.ScreenFromWindow(this) ?? ResolveTargetLaunchScreen();
+        if (screen == null)
+            return;
+
+        var placement = new WINDOWPLACEMENT { Length = Marshal.SizeOf<WINDOWPLACEMENT>() };
+        if (!GetWindowPlacement(hwnd, ref placement) || placement.ShowCmd != SW_MAXIMIZE)
+            return;
+
+        PixelRect wa = screen.WorkingArea;
+        double scale = screen.Scaling > 0 ? screen.Scaling : (RenderScaling > 0 ? RenderScaling : 1.0);
+        int physW = (int)Math.Round(_lastNormalSize.Width * scale);
+        int physH = (int)Math.Round(_lastNormalSize.Height * scale);
+
+        // WINDOWPLACEMENT.NormalPosition uses workspace coordinates (offset by taskbar origin).
+        int workspaceX = screen.Bounds.X + Math.Max(0, (wa.Width - physW) / 2);
+        int workspaceY = screen.Bounds.Y + Math.Max(0, (wa.Height - physH) / 2);
+
+        RECT cur = placement.NormalPosition;
+        int curW = cur.Right - cur.Left;
+        int curH = cur.Bottom - cur.Top;
+
+        if (Math.Abs(cur.Left - workspaceX) <= 24 &&
+            Math.Abs(cur.Top - workspaceY) <= 24 &&
+            Math.Abs(curW - physW) <= 32 &&
+            Math.Abs(curH - physH) <= 32)
+        {
+            return;
+        }
+
+        placement.NormalPosition = new RECT
+        {
+            Left = workspaceX,
+            Top = workspaceY,
+            Right = workspaceX + physW,
+            Bottom = workspaceY + physH
+        };
+        SetWindowPlacement(hwnd, ref placement);
     }
 
     private Screen? ResolveTargetLaunchScreen()

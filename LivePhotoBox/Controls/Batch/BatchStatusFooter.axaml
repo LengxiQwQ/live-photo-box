@@ -6,7 +6,7 @@
     <Grid RowDefinitions="Auto,Auto" RowSpacing="5">
       <!-- Row 0: Slim 4px progress bar over neutral track -->
       <Grid Grid.Row="0" Height="4" Margin="0,2,0,1">
-        <Border CornerRadius="2" Background="{DynamicResource ControlFillColorSecondaryBrush}" />
+        <Border CornerRadius="2" Background="{DynamicResource LpbProgressTrackBrush}" />
         <ProgressBar x:Name="FooterProgressBar"
                      Height="4"
                      MinHeight="4"

@@ -19,8 +19,8 @@
                Classes="lpb-page-title lpb-text-primary"
                Margin="28,18,28,14" />
 
-    <ScrollViewer x:Name="PageScrollViewer" Grid.Row="1" Padding="28,0,28,28">
-      <StackPanel Spacing="24" MaxWidth="1120" HorizontalAlignment="Stretch">
+    <ScrollViewer x:Name="PageScrollViewer" Grid.Row="1">
+      <StackPanel Margin="28,0,28,28" Spacing="24" MaxWidth="1120" HorizontalAlignment="Stretch">
 
         <!-- ══════════════════════════════════════════════════ -->
         <!-- 1. 外观与个性化                                    -->
@@ -129,6 +129,19 @@
             </ui:FASettingsExpander.Footer>
           </ui:FASettingsExpander>
 
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_TimelineLabels_Header.Text}"
+                                 Description="{loc:Loc SettingsPage_TimelineLabels_Desc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="Timeline" FontSize="16" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <ToggleSwitch IsChecked="{Binding ShowTimelineButtonLabels, Mode=TwoWay}"
+                            AutomationProperties.Name="{loc:Loc SettingsPage_TimelineLabels_Header.Text}"
+                            OnContent="{loc:Loc Toggle_OnOff.OnContent}"
+                            OffContent="{loc:Loc Toggle_OnOff.OffContent}" />
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+
           <!-- Home Banner Expander -->
           <ui:FASettingsExpander Header="{loc:Loc SettingsPage_Banner_Header.Text}"
                                  Description="{loc:Loc SettingsPage_Banner_Desc.Text}">
@@ -148,7 +161,7 @@
               <ui:FASettingsExpanderItem>
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="16" Margin="0,6">
                   <Border Grid.Column="0" CornerRadius="8" Width="280" Height="118" ClipToBounds="True"
-                          BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                          BorderBrush="{DynamicResource LpbBorderBrush}" BorderThickness="1">
                     <Grid>
                       <Image Source="{Binding CurrentBannerBitmap}" Stretch="UniformToFill" />
                       <Button Classes="lpb-overlay-btn"
@@ -289,7 +302,7 @@
           </ui:FASettingsExpander>
           <ui:FASettingsExpander Header="{loc:Loc SettingsPage_GeoLocation_Region}" IsEnabled="{Binding IsGeoLocationEnabled}">
             <ui:FASettingsExpander.Footer>
-              <ComboBox SelectedIndex="{Binding GeoLocationRegionIndex, Mode=TwoWay}">
+              <ComboBox SelectedIndex="{Binding GeoLocationRegionIndex, Mode=TwoWay}" MinWidth="210">
                 <ComboBoxItem Content="{loc:Loc SettingsPage_GeoLocation_Auto}" />
                 <ComboBoxItem Content="{loc:Loc SettingsPage_GeoLocation_Mainland}" />
                 <ComboBoxItem Content="{loc:Loc SettingsPage_GeoLocation_Overseas}" />
@@ -486,7 +499,7 @@
                     Classes="lpb-btn-danger"
                     Command="{Binding RestoreDefaultSettingsCommand}">
               <StackPanel Orientation="Horizontal" Spacing="6">
-                <ic:SymbolIcon Symbol="ArrowReset" FontSize="14" />
+                <ic:SymbolIcon Symbol="ArrowCounterclockwise" FontSize="14" />
                 <TextBlock Text="{loc:Loc SettingsPage_Restore_Button_Text.Text}" VerticalAlignment="Center" />
               </StackPanel>
             </Button>

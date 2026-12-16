@@ -65,7 +65,7 @@ public sealed partial class EditViewModel
     public bool CanCompareOriginalCover =>
         HasDocument && !IsSelectedFileVideo && HasEffectiveLivePhoto && !IsSelectedPairIncomplete;
 
-    public bool ShowCanvasPreviewBadge => HasDocument && !IsTimelinePlaying &&
+    public bool ShowCanvasPreviewBadge => HasDocument && !IsTimelinePlaying && !ShowPreviewSwitcher &&
         (IsComparingOriginalCover || _showingCover || HasTimelineFrames);
 
     public string CanvasPreviewBadgeText
@@ -436,7 +436,6 @@ public sealed partial class EditViewModel
         SyncPhotoMotionFrames();
         OnPropertyChanged(nameof(IsImageSequenceDocument));
         OnPropertyChanged(nameof(HasEffectiveMotionVideo));
-        OnPropertyChanged(nameof(ShowTimelineWorkspace));
         OnPropertyChanged(nameof(CanPlayLivePhoto));
         OnPropertyChanged(nameof(CanExportMultiFrame));
         SyncTimelineCoverMarkersFromDraft();

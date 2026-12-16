@@ -3,62 +3,78 @@
              xmlns:ic="using:FluentIcons.Avalonia.Fluent"
              xmlns:loc="using:LivePhotoBox.Services"
              xmlns:vm="using:LivePhotoBox.ViewModels"
+             xmlns:ctrl="using:LivePhotoBox.Controls"
              xmlns:ed="using:LivePhotoBox.Controls.Editor"
              xmlns:ui="using:FluentAvalonia.UI.Controls"
              x:Class="LivePhotoBox.Controls.Editor.EditTimelineControl"
              x:DataType="vm:EditViewModel">
 
+  <UserControl.Styles>
+    <Style Selector="Grid#TimelineToolbar Button">
+      <Setter Property="ToolTip.ShowOnDisabled" Value="True" />
+    </Style>
+    <Style Selector="Grid#TimelineToolbar RadioButton">
+      <Setter Property="ToolTip.ShowOnDisabled" Value="True" />
+    </Style>
+    <Style Selector="Grid#TimelineToolbar.icon-only TextBlock.timeline-label">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Grid#TimelineToolbar Button.timeline-action">
+      <Setter Property="MinWidth" Value="28" />
+      <Setter Property="Padding" Value="6,0" />
+    </Style>
+  </UserControl.Styles>
+
   <Border Classes="lpb-card">
     <Grid RowDefinitions="Auto,1,Auto">
 
       <!-- 常驻封面、模式工具、弹性选区、视图控制。选区变化不移动编辑按钮。 -->
-      <Grid x:Name="TimelineToolbar" Grid.Row="0" RowDefinitions="40,Auto" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" Margin="9,0"
-            IsVisible="{Binding HasTimelineFrames}">
-        <StackPanel x:Name="EditTools" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-          <Button x:Name="SetCoverButton" Classes="lpb-btn lpb-selected lpb-compact"
+      <Grid x:Name="TimelineToolbar" Grid.Row="0" RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" Margin="9,0">
+        <WrapPanel x:Name="EditTools" ItemSpacing="5" LineSpacing="5" Margin="0,6" VerticalAlignment="Center">
+          <Button x:Name="SetCoverButton" Classes="lpb-btn lpb-selected lpb-compact timeline-action"
                   Classes.lpb-cover-current="{Binding IsCurrentCoverFrame}"
-                  AutomationProperties.Name="{Binding SetCoverButtonLabel}" MinWidth="90" Padding="4,0"
+                  AutomationProperties.Name="{Binding SetCoverButtonLabel}"
                   Command="{Binding ChooseCoverFrameCommand}" IsEnabled="{Binding CanMarkSelectedFrameAsCover}"
                   ToolTip.Tip="{Binding SetCoverButtonTooltip}" ToolTip.ShowOnDisabled="True">
             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
               <ic:SymbolIcon x:Name="SetCoverIcon" Symbol="Star" FontSize="14" VerticalAlignment="Center" />
-              <TextBlock Text="{Binding CoverActionText}" VerticalAlignment="Center" />
+              <TextBlock Classes="timeline-label" Text="{Binding CoverActionText}" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
           <Border Classes="lpb-vdivider" Height="16" Margin="0" VerticalAlignment="Center" />
 
           <StackPanel Orientation="Horizontal" Spacing="5" IsVisible="{Binding !IsFrameGridMode}">
-            <Button x:Name="SplitClipButton" Classes="lpb-btn lpb-compact lpb-tool"
+            <Button x:Name="SplitClipButton" Classes="lpb-btn-ghost lpb-compact timeline-action"
                     Command="{Binding SplitAtPlayheadCommand}" IsEnabled="{Binding CanSplitAtPlayhead}"
                     AutomationProperties.Name="{loc:Loc EditTimeline_Split.Text}" ToolTip.Tip="{loc:Loc EditTimeline_Split.ToolTip}">
               <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                 <ic:SymbolIcon Symbol="Cut" FontSize="14" VerticalAlignment="Center" />
-                <TextBlock Text="{loc:Loc EditTimeline_Split.Text}" VerticalAlignment="Center" />
+                <TextBlock Classes="timeline-label" Text="{loc:Loc EditTimeline_Split.Text}" VerticalAlignment="Center" />
               </StackPanel>
             </Button>
-            <Button x:Name="TrimStartButton" Classes="lpb-btn lpb-compact lpb-tool"
+            <Button x:Name="TrimStartButton" Classes="lpb-btn-ghost lpb-compact timeline-action"
                     Command="{Binding TrimClipStartToPlayheadCommand}" IsEnabled="{Binding CanTrimClipStartToPlayhead}"
                     AutomationProperties.Name="{loc:Loc EditTimeline_TrimStart.Text}" ToolTip.Tip="{loc:Loc EditTimeline_TrimStart.ToolTip}">
               <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                <ic:SymbolIcon x:Name="TrimStartIcon" Symbol="PanelLeftContract" FontSize="14" VerticalAlignment="Center" />
-                <TextBlock Text="{loc:Loc EditTimeline_TrimStart.Text}" VerticalAlignment="Center" />
+                <ic:SymbolIcon Symbol="PanelLeftContract" FontSize="14" VerticalAlignment="Center" />
+                <TextBlock Classes="timeline-label" Text="{loc:Loc EditTimeline_TrimStart.Text}" VerticalAlignment="Center" />
               </StackPanel>
             </Button>
-            <Button x:Name="TrimEndButton" Classes="lpb-btn lpb-compact lpb-tool"
+            <Button x:Name="TrimEndButton" Classes="lpb-btn-ghost lpb-compact timeline-action"
                     Command="{Binding TrimClipEndToPlayheadCommand}" IsEnabled="{Binding CanTrimClipEndToPlayhead}"
                     AutomationProperties.Name="{loc:Loc EditTimeline_TrimEnd.Text}" ToolTip.Tip="{loc:Loc EditTimeline_TrimEnd.ToolTip}">
               <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                <ic:SymbolIcon x:Name="TrimEndIcon" Symbol="PanelRightContract" FontSize="14" VerticalAlignment="Center" />
-                <TextBlock Text="{loc:Loc EditTimeline_TrimEnd.Text}" VerticalAlignment="Center" />
+                <ic:SymbolIcon Symbol="PanelRightContract" FontSize="14" VerticalAlignment="Center" />
+                <TextBlock Classes="timeline-label" Text="{loc:Loc EditTimeline_TrimEnd.Text}" VerticalAlignment="Center" />
               </StackPanel>
             </Button>
             <Button x:Name="InsertClipButton"
-                    Classes="lpb-btn lpb-compact lpb-tool"
+                    Classes="lpb-btn-ghost lpb-compact timeline-action"
                     IsEnabled="{Binding HasTimelineFrames}"
-                    ToolTip.Tip="{loc:Loc EditTimeline_Insert.ToolTip}">
+                    AutomationProperties.Name="{loc:Loc EditTimeline_Insert.Text}" ToolTip.Tip="{loc:Loc EditTimeline_Insert.ToolTip}">
               <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                 <ic:SymbolIcon Symbol="Add" FontSize="14" VerticalAlignment="Center" />
-                <TextBlock Text="{loc:Loc EditTimeline_Insert.Text}" VerticalAlignment="Center" />
+                <TextBlock Classes="timeline-label" Text="{loc:Loc EditTimeline_Insert.Text}" VerticalAlignment="Center" />
                 <ic:SymbolIcon Symbol="ChevronDown" FontSize="10" VerticalAlignment="Center" />
               </StackPanel>
               <Button.Flyout>
@@ -77,29 +93,36 @@
             </Button>
           </StackPanel>
 
-          <StackPanel Orientation="Horizontal" Spacing="5" IsVisible="{Binding IsFrameGridMode}">
-            <Button x:Name="FrameInsertButton" Classes="lpb-btn lpb-compact lpb-tool"
+          <StackPanel Orientation="Horizontal" Spacing="5" IsVisible="{Binding IsFrameGridMode}" IsEnabled="{Binding HasTimelineFrames}">
+            <Button x:Name="FrameInsertButton" Classes="lpb-btn-ghost lpb-compact timeline-action"
                     Command="{Binding InsertExternalImageAfterSelectedFrameCommand}" IsEnabled="{Binding HasTimelineFrames}"
                     AutomationProperties.Name="{loc:Loc EditTimeline_ChooseInsert}" ToolTip.Tip="{loc:Loc EditTimeline_FrameInsertImage.Header}">
               <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                 <ic:SymbolIcon Symbol="Add" FontSize="14" VerticalAlignment="Center" />
-                <TextBlock Text="{loc:Loc EditTimeline_ChooseInsert}" VerticalAlignment="Center" />
+                <TextBlock Classes="timeline-label" Text="{loc:Loc EditTimeline_ChooseInsert}" VerticalAlignment="Center" />
               </StackPanel>
             </Button>
-            <Button x:Name="FrameReplaceButton" Classes="lpb-btn lpb-compact lpb-tool"
+            <Button x:Name="FrameReplaceButton" Classes="lpb-btn-ghost lpb-compact timeline-action"
                     Command="{Binding ReplaceSelectedFrameWithImageCommand}" IsEnabled="{Binding CanReplaceSelectedFrame}"
                     AutomationProperties.Name="{loc:Loc EditTimeline_ChooseReplace}" ToolTip.Tip="{Binding FrameGridReplaceTooltip}">
               <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                 <ic:SymbolIcon Symbol="ImageEdit" FontSize="14" VerticalAlignment="Center" />
-                <TextBlock Text="{loc:Loc EditTimeline_ChooseReplace}" VerticalAlignment="Center" />
+                <TextBlock Classes="timeline-label" Text="{loc:Loc EditTimeline_ChooseReplace}" VerticalAlignment="Center" />
               </StackPanel>
             </Button>
-            <Button x:Name="FrameDurationButton" Classes="lpb-btn" Width="136" Height="28" MinHeight="28" Padding="3,0"
-                    IsEnabled="{Binding !IsExportInProgress}" ToolTip.Tip="{loc:Loc EditTimeline_FrameDuration.ToolTip}">
+            <Button x:Name="FrameDurationButton" Classes="lpb-btn lpb-compact timeline-action"
+                    AutomationProperties.Name="{loc:Loc EditTimeline_FrameDuration.ToolTip}"
+                    IsEnabled="{Binding !IsExportInProgress}">
+              <ToolTip.Tip>
+                <MultiBinding StringFormat="{}{0} · {1}">
+                  <Binding Path="#FrameDurationButton.(AutomationProperties.Name)" />
+                  <Binding Path="#FrameDurationValue.Text" />
+                </MultiBinding>
+              </ToolTip.Tip>
               <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                <ic:SymbolIcon x:Name="FrameClockIcon" Symbol="Clock" FontSize="13" VerticalAlignment="Center" />
-                <TextBlock Text="{loc:Loc EditTimeline_HoldLabel}" />
-                <TextBlock Classes="lpb-tabular" Text="{Binding SelectedFrameDurationDisplay}" />
+                <ic:SymbolIcon Symbol="Clock" FontSize="13" VerticalAlignment="Center" />
+                <TextBlock Classes="timeline-label" Text="{loc:Loc EditTimeline_HoldLabel}" />
+                <TextBlock x:Name="FrameDurationValue" Classes="lpb-tabular timeline-label" Text="{Binding SelectedFrameDurationDisplay}" />
                 <ic:SymbolIcon Symbol="ChevronDown" FontSize="10" VerticalAlignment="Center" />
               </StackPanel>
               <Button.Flyout>
@@ -125,8 +148,8 @@
                     <Slider x:Name="HoldSlider" Minimum="1" Maximum="500" ValueChanged="OnHoldSlide" />
                     <TextBlock Classes="lpb-body-compact" x:Name="HoldImpact" TextWrapping="Wrap" />
                     <Grid ColumnDefinitions="*,Auto">
-                      <Button Classes="lpb-btn" HorizontalAlignment="Left" Content="{Binding RestoreTimingLabel}" Click="OnHoldReset" />
-                      <Button Grid.Column="1" x:Name="HoldApply" Classes="lpb-btn-accent" Click="OnHoldApply" />
+                      <Button Classes="lpb-btn" HorizontalAlignment="Left" ContentTemplate="{ctrl:ActionIcon Symbol=ArrowCounterclockwise}" Content="{Binding RestoreTimingLabel}" Click="OnHoldReset" />
+                      <Button Grid.Column="1" Classes="lpb-btn-accent" ContentTemplate="{ctrl:ActionIcon Symbol=Checkmark}" Content="{loc:Loc EditPage_InfoApply}" Click="OnHoldApply" />
                     </Grid>
                   </StackPanel>
                 </Flyout>
@@ -134,20 +157,19 @@
             </Button>
           </StackPanel>
 
-          <Button x:Name="TimelineVolumeButton" Classes="lpb-btn"
-                  Width="142" Height="28" MinHeight="28" Padding="4,0" VerticalAlignment="Center"
+          <Button x:Name="TimelineVolumeButton" Classes="lpb-btn lpb-compact timeline-action"
                   IsEnabled="{Binding CanAdjustTimelineVolume}" ToolTip.ShowOnDisabled="True"
                   AutomationProperties.Name="{Binding TimelineVolumeLabel}" ToolTip.Tip="{Binding VolumeActionHint}">
             <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
               <ic:SymbolIcon x:Name="VolumeIcon" Symbol="Speaker2" FontSize="14" VerticalAlignment="Center" />
               <TextBlock x:Name="VolumeScopeText" Text="{Binding TimelineVolumeLabel}" VerticalAlignment="Center" />
               <TextBlock x:Name="CompactVolumeScopeText" Text="{Binding CompactVolumeLabel}" VerticalAlignment="Center" />
-              <TextBlock x:Name="VolumePercentText" Classes="lpb-tabular" VerticalAlignment="Center" />
+              <TextBlock x:Name="VolumePercentText" Classes="lpb-tabular timeline-label" VerticalAlignment="Center" />
               <ic:SymbolIcon Symbol="ChevronDown" FontSize="10" VerticalAlignment="Center" />
             </StackPanel>
             <Button.Flyout>
               <Flyout Placement="TopEdgeAlignedLeft">
-                <StackPanel Width="218" Spacing="7">
+                <StackPanel Width="246" Spacing="7">
                   <Grid ColumnDefinitions="*,Auto">
                     <TextBlock Classes="lpb-card-title lpb-text-primary" Text="{Binding TimelineVolumeLabel}" />
                     <TextBlock Grid.Column="1" x:Name="TimelineVolumeText" Classes="lpb-tabular" Foreground="{DynamicResource LpbAccentTextBrush}" />
@@ -164,9 +186,9 @@
                   </StackPanel>
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                     <Button Classes="lpb-btn lpb-compact lpb-tool" HorizontalAlignment="Left"
-                            Content="{loc:Loc EditTimeline_Mute}" Click="OnMuteVolumeClicked" />
+                            ContentTemplate="{ctrl:ActionIcon Symbol=SpeakerMute}" Content="{loc:Loc EditTimeline_Mute}" Click="OnMuteVolumeClicked" />
                     <Button Grid.Column="1" Classes="lpb-btn lpb-compact lpb-tool"
-                            Content="{loc:Loc EditTimeline_DefaultVolume}" Click="OnResetVolumeClicked" />
+                            ContentTemplate="{ctrl:ActionIcon Symbol=ArrowCounterclockwise}" Content="{loc:Loc EditTimeline_DefaultVolume}" Click="OnResetVolumeClicked" />
                   </Grid>
                   <TextBlock Text="{loc:Loc EditTimeline_VolumeHint}" Classes="lpb-caption lpb-text-tertiary" TextWrapping="Wrap" />
                 </StackPanel>
@@ -176,17 +198,23 @@
           <Border Classes="lpb-vdivider" Height="16" Margin="0" VerticalAlignment="Center" />
           <StackPanel Orientation="Horizontal" Spacing="5" IsVisible="{Binding !IsFrameGridMode}">
             <Button x:Name="DeleteClipButton"
-                    Classes="lpb-btn-ghost lpb-danger-hover lpb-icon lpb-compact" AutomationProperties.Name="{loc:Loc EditTimeline_Delete}"
+                    Classes="lpb-btn-ghost lpb-danger-hover lpb-compact timeline-action" AutomationProperties.Name="{loc:Loc EditTimeline_Delete}"
                     Command="{Binding DeleteSelectedClipCommand}"
                     IsEnabled="{Binding CanDeleteSelectedClip}"
                     ToolTip.Tip="{Binding DeleteSelectedClipButtonLabel}">
-              <ic:SymbolIcon Symbol="Delete" FontSize="14" VerticalAlignment="Center" />
+              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <ic:SymbolIcon Symbol="Delete" FontSize="14" VerticalAlignment="Center" />
+                <TextBlock Classes="timeline-label" Text="{loc:Loc EditTimeline_Delete}" VerticalAlignment="Center" />
+              </StackPanel>
             </Button>
             <Button x:Name="MoreActionsButton"
-                    Classes="lpb-btn-ghost lpb-icon lpb-compact" AutomationProperties.Name="{loc:Loc EditTimeline_MoreButton}"
+                    Classes="lpb-btn-ghost lpb-compact timeline-action" AutomationProperties.Name="{loc:Loc EditTimeline_MoreButton}"
                     IsEnabled="{Binding HasEffectiveMotionVideo}"
                     ToolTip.Tip="{loc:Loc EditTimeline_MoreActions.ToolTip}">
-              <ic:SymbolIcon Symbol="MoreHorizontal" FontSize="14" VerticalAlignment="Center" />
+              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <ic:SymbolIcon Symbol="MoreHorizontal" FontSize="14" VerticalAlignment="Center" />
+                <TextBlock Classes="timeline-label" Text="{loc:Loc EditTimeline_MoreButton}" VerticalAlignment="Center" />
+              </StackPanel>
               <Button.Flyout>
                 <MenuFlyout Placement="TopEdgeAlignedLeft">
                   <MenuItem Header="{Binding UnlinkSoundLabel}" Command="{Binding UnlinkSoundCommand}" IsEnabled="{Binding CanUnlinkSound}" />
@@ -201,15 +229,22 @@
           </StackPanel>
           <StackPanel Orientation="Horizontal" Spacing="5" IsVisible="{Binding IsFrameGridMode}">
             <Button x:Name="FrameDeleteButton"
-                    Classes="lpb-btn-ghost lpb-danger-hover lpb-icon lpb-compact" AutomationProperties.Name="{loc:Loc EditTimeline_Delete}"
+                    Classes="lpb-btn-ghost lpb-danger-hover lpb-compact timeline-action" AutomationProperties.Name="{loc:Loc EditTimeline_Delete}"
                     Command="{Binding DeleteSelectedFrameSlicesCommand}"
                     IsEnabled="{Binding CanDeleteSelectedFrameSlices}"
                     ToolTip.Tip="{Binding FrameGridDeleteTooltip}">
-              <ic:SymbolIcon Symbol="Delete" FontSize="14" VerticalAlignment="Center" />
+              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <ic:SymbolIcon Symbol="Delete" FontSize="14" VerticalAlignment="Center" />
+                <TextBlock Classes="timeline-label" Text="{loc:Loc EditTimeline_Delete}" VerticalAlignment="Center" />
+              </StackPanel>
             </Button>
-            <Button Classes="lpb-btn-ghost lpb-icon lpb-compact" AutomationProperties.Name="{loc:Loc EditTimeline_MoreButton}"
+            <Button Classes="lpb-btn-ghost lpb-compact timeline-action" AutomationProperties.Name="{loc:Loc EditTimeline_MoreButton}"
+                    IsEnabled="{Binding HasTimelineFrames}"
                     ToolTip.Tip="{loc:Loc EditTimeline_MoreActions.ToolTip}">
-              <ic:SymbolIcon Symbol="MoreHorizontal" FontSize="14" VerticalAlignment="Center" />
+              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <ic:SymbolIcon Symbol="MoreHorizontal" FontSize="14" VerticalAlignment="Center" />
+                <TextBlock Classes="timeline-label" Text="{loc:Loc EditTimeline_MoreButton}" VerticalAlignment="Center" />
+              </StackPanel>
               <Button.Flyout>
                 <MenuFlyout Placement="TopEdgeAlignedLeft">
                   <MenuItem Header="{Binding DuplicateFrameLabel}" Command="{Binding DuplicateSelectedFrameCommand}"
@@ -233,7 +268,7 @@
               </Button.Flyout>
             </Button>
           </StackPanel>
-        </StackPanel>
+        </WrapPanel>
 
         <Grid x:Name="SelectionInfoHost" Grid.Column="1" VerticalAlignment="Center"
               ToolTip.Tip="{Binding TimelineToolbarSelectionText}">
@@ -247,11 +282,20 @@
                     Spacing="4"
                     HorizontalAlignment="Right"
                     VerticalAlignment="Center"
-                    IsVisible="{Binding HasTimelineFrames}">
+                    IsEnabled="{Binding HasTimelineFrames}">
+
+          <!-- 按钮位于滑块左侧，显示或隐藏时不移动用户正在拖动的滑块。 -->
+          <Button x:Name="ZoomFitButton" Classes="lpb-btn lpb-compact timeline-action" IsVisible="False"
+                  AutomationProperties.Name="{loc:Loc EditTimeline_FitWidth}" ToolTip.Tip="{loc:Loc EditTimeline_ZoomReset.ToolTip}" Click="OnZoomFitClicked">
+            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+              <ic:SymbolIcon Symbol="ArrowAutofitWidth" FontSize="14" VerticalAlignment="Center" />
+              <TextBlock Text="{loc:Loc EditTimeline_FitWidth}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
 
           <StackPanel x:Name="TimelineZoomHost" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
 
-            <!-- A. 连续模式专属：缩放控件（滑块 + 适合宽度/100% 二合一切换） -->
+            <!-- A. 连续模式专属：缩放控件（滑块与当前倍率） -->
             <StackPanel x:Name="ContinuousZoomControlsHost"
                         Orientation="Horizontal"
                         Spacing="2"
@@ -260,11 +304,14 @@
               <Border Classes="lpb-vdivider" Height="16" Margin="0" VerticalAlignment="Center" />
 
               <Button x:Name="ZoomOutButton"
-                      Classes="lpb-btn-ghost"
-                      Width="24" Height="26" MinHeight="26" Padding="0"
+                      Classes="lpb-btn-ghost lpb-compact timeline-action"
+                      AutomationProperties.Name="{loc:Loc EditTimeline_ZoomOut.Text}"
                       Click="OnZoomOutClicked"
                       ToolTip.Tip="{loc:Loc EditTimeline_ZoomOut.ToolTip}">
-                <ic:SymbolIcon Symbol="Subtract" FontSize="12" VerticalAlignment="Center" />
+                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                  <ic:SymbolIcon Symbol="Subtract" FontSize="12" VerticalAlignment="Center" />
+                  <TextBlock Classes="timeline-label" Text="{loc:Loc EditTimeline_ZoomOut.Text}" VerticalAlignment="Center" />
+                </StackPanel>
               </Button>
 
               <Slider x:Name="ZoomSlider"
@@ -281,39 +328,42 @@
                       DoubleTapped="OnZoomSliderDoubleTapped" />
 
               <Button x:Name="ZoomInButton"
-                      Classes="lpb-btn-ghost"
-                      Width="24" Height="26" MinHeight="26" Padding="0"
+                      Classes="lpb-btn-ghost lpb-compact timeline-action"
+                      AutomationProperties.Name="{loc:Loc EditTimeline_ZoomIn.Text}"
                       Click="OnZoomInClicked"
                       ToolTip.Tip="{loc:Loc EditTimeline_ZoomIn.ToolTip}">
-                <ic:SymbolIcon Symbol="Add" FontSize="12" VerticalAlignment="Center" />
+                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                  <ic:SymbolIcon Symbol="Add" FontSize="12" VerticalAlignment="Center" />
+                  <TextBlock Classes="timeline-label" Text="{loc:Loc EditTimeline_ZoomIn.Text}" VerticalAlignment="Center" />
+                </StackPanel>
               </Button>
 
               <TextBlock x:Name="ZoomPercentText" Classes="lpb-tabular lpb-caption" Width="40" TextAlignment="Center" VerticalAlignment="Center" />
-              <Button x:Name="ZoomFitToggleButton" Classes="lpb-btn lpb-compact" MinWidth="78" Click="OnZoomFitToggleClicked" />
             </StackPanel>
           </StackPanel>
 
           <!-- 超窄宽度回退紧凑弹出面板 -->
           <StackPanel x:Name="CompactZoomHost" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" IsVisible="False">
-            <Button x:Name="CompactZoomButton" Classes="lpb-btn" Width="41" Height="28" MinHeight="28" Padding="0"
+            <Button x:Name="CompactZoomButton" Classes="lpb-btn lpb-compact timeline-action"
+                    AutomationProperties.Name="{loc:Loc EditTimeline_Zoom.ToolTip}"
                     ToolTip.Tip="{loc:Loc EditTimeline_Zoom.ToolTip}">
               <StackPanel Orientation="Horizontal" Spacing="4">
                 <ic:SymbolIcon Symbol="ZoomIn" FontSize="14" VerticalAlignment="Center" />
+                <TextBlock Classes="timeline-label" Text="{loc:Loc EditTimeline_Zoom.Text}" VerticalAlignment="Center" />
                 <ic:SymbolIcon Symbol="ChevronDown" FontSize="10" VerticalAlignment="Center" />
               </StackPanel>
               <Button.Flyout>
                 <Flyout Placement="TopEdgeAlignedRight">
                   <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                     <Button x:Name="CompactZoomOutButton" Classes="lpb-btn-ghost lpb-icon lpb-compact" Click="OnZoomOutClicked"
-                            AutomationProperties.Name="{loc:Loc EditTimeline_ZoomOut.ToolTip}">
+                            AutomationProperties.Name="{loc:Loc EditTimeline_ZoomOut.Text}" ToolTip.Tip="{loc:Loc EditTimeline_ZoomOut.ToolTip}">
                       <ic:SymbolIcon Symbol="Subtract" FontSize="12" />
                     </Button>
                     <TextBlock x:Name="CompactZoomResetText" Classes="lpb-tabular lpb-caption" Width="44" TextAlignment="Center" VerticalAlignment="Center" />
                     <Button x:Name="CompactZoomInButton" Classes="lpb-btn-ghost lpb-icon lpb-compact" Click="OnZoomInClicked"
-                            AutomationProperties.Name="{loc:Loc EditTimeline_ZoomIn.ToolTip}">
+                            AutomationProperties.Name="{loc:Loc EditTimeline_ZoomIn.Text}" ToolTip.Tip="{loc:Loc EditTimeline_ZoomIn.ToolTip}">
                       <ic:SymbolIcon Symbol="Add" FontSize="12" />
                     </Button>
-                    <Button x:Name="CompactZoomFitToggleButton" Classes="lpb-btn lpb-compact" MinWidth="78" Click="OnZoomFitToggleClicked" />
                   </StackPanel>
                 </Flyout>
               </Button.Flyout>
@@ -329,8 +379,12 @@
                              Classes="lpb-seg-item"
                              IsChecked="True"
                              Click="OnModeTimeClicked"
+                             AutomationProperties.Name="{loc:Loc EditTimeline_ModeTime.Text}"
                              ToolTip.Tip="{loc:Loc EditTimeline_ModeTime.ToolTip}">
-                  <TextBlock Text="{loc:Loc EditTimeline_ModeTime.Text}" VerticalAlignment="Center" />
+                  <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <ic:SymbolIcon Symbol="Timeline" FontSize="14" VerticalAlignment="Center" />
+                    <TextBlock Text="{loc:Loc EditTimeline_ModeTime.Text}" VerticalAlignment="Center" />
+                  </StackPanel>
                 </RadioButton>
 
                 <RadioButton x:Name="ModeFramesRadio"
@@ -338,8 +392,12 @@
                              GroupName="TimelineDisplayModeGroup"
                              Classes="lpb-seg-item"
                              Click="OnModeFramesClicked"
+                             AutomationProperties.Name="{loc:Loc EditTimeline_ModeFrames.Text}"
                              ToolTip.Tip="{loc:Loc EditTimeline_ModeFrames.ToolTip}">
-                  <TextBlock Text="{loc:Loc EditTimeline_ModeFrames.Text}" VerticalAlignment="Center" />
+                  <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <ic:SymbolIcon Symbol="Filmstrip" FontSize="14" VerticalAlignment="Center" />
+                    <TextBlock Text="{loc:Loc EditTimeline_ModeFrames.Text}" VerticalAlignment="Center" />
+                  </StackPanel>
                 </RadioButton>
               </Grid>
             </Border>

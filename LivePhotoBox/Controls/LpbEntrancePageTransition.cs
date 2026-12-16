@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Animation.Easings;
+using Avalonia.Controls.Presenters;
 using Avalonia.Media;
 using Avalonia.Styling;
 
@@ -17,11 +18,21 @@ namespace LivePhotoBox.Controls;
 public sealed class LpbEntrancePageTransition : IPageTransition
 {
     private static readonly Easing EntranceEasing = new CubicEaseOut();
+    private static readonly IPageTransition EditorFade = new CrossFade(TimeSpan.FromMilliseconds(130));
 
     public async Task Start(Visual? from, Visual? to, bool forward, CancellationToken cancellationToken)
     {
         if (cancellationToken.IsCancellationRequested)
             return;
+
+        // Keep the editor's media surface at its final pixel coordinates throughout
+        // navigation. The host passes the two page presenters to the transition.
+        if (to is ContentPresenter { Child: Views.EditPage } ||
+            from is ContentPresenter { Child: Views.EditPage })
+        {
+            await EditorFade.Start(from, to, forward, cancellationToken);
+            return;
+        }
 
         if (from != null)
         {

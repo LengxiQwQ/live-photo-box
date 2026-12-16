@@ -56,7 +56,7 @@
           <Border Classes="lpb-vdivider" Height="20" VerticalAlignment="Center" />
 
           <Button x:Name="AddFilesButton"
-                  Classes="lpb-btn"
+                  Classes="lpb-btn lpb-command"
                   IsEnabled="{Binding CanEditInputConfiguration}"
                   Click="OnAddFilesClicked">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -66,8 +66,7 @@
           </Button>
 
           <Button x:Name="SecondaryActionButton"
-                  Classes="lpb-btn"
-                  MinWidth="96"
+                  Classes="lpb-btn lpb-batch-secondary"
                   Command="{Binding ToggleSecondaryActionCommand}"
                   IsEnabled="{Binding IsNotScanning}">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -77,9 +76,8 @@
           </Button>
 
           <Button x:Name="StartSplitButton"
-                  Classes="lpb-btn-accent"
+                  Classes="lpb-btn-accent lpb-batch-primary"
                   Classes.lpb-btn-danger="{Binding IsProcessing}"
-                  MinWidth="106"
                   Command="{Binding ToggleProcessCommand}"
                   IsEnabled="{Binding IsProcessingAllowed}">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -102,13 +100,13 @@
       <!-- ▼ Left Column: Configuration & Custom Naming Template ▼ -->
       <Border x:Name="LeftConfigSurface"
               Grid.Column="0"
-              Classes="lpb-card"
+              Classes="lpb-card lpb-parameters"
               DragDrop.AllowDrop="True">
         <Grid>
           <ScrollViewer x:Name="LeftConfigScroll"
                         VerticalScrollBarVisibility="Auto"
                         HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Margin="12,10,16,14" Spacing="10">
+            <StackPanel Margin="12,12,16,14" Spacing="14">
 
               <!-- 1. Directory Selection -->
               <StackPanel x:Name="InputOutputSection" Spacing="8">
@@ -130,13 +128,14 @@
                 <!-- Input Dir -->
                 <StackPanel Spacing="4">
                   <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
-                    <TextBlock Classes="lpb-body-compact lpb-text-secondary" Grid.Column="0"
+                    <TextBlock Classes="lpb-caption lpb-text-secondary" Grid.Column="0"
                                Text="{loc:Loc SplitPage_InputLabel.Text}"
                                VerticalAlignment="Center" />
-                    <Button Grid.Column="1"
-                            Classes="lpb-btn lpb-compact"
-                            Command="{Binding OpenSplitInputFolderCommand}"
-                            Content="{loc:Loc SplitPage_OpenInputBtn.Content}" />
+                    <Button Grid.Column="1" Classes="lpb-btn-ghost lpb-icon lpb-compact"
+                            Command="{Binding OpenSplitInputFolderCommand}" ToolTip.ShowOnDisabled="True"
+                            ToolTip.Tip="{loc:Loc Batch_OpenInputFolder}" AutomationProperties.Name="{loc:Loc Batch_OpenInputFolder}">
+                      <ic:SymbolIcon Symbol="Open" FontSize="14" VerticalAlignment="Center" />
+                    </Button>
                     <Button x:Name="BrowseInputButton"
                             Grid.Column="2"
                             Classes="lpb-btn lpb-compact"
@@ -154,13 +153,14 @@
                 <!-- Output Dir -->
                 <StackPanel Spacing="4">
                   <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
-                    <TextBlock Classes="lpb-body-compact lpb-text-secondary" Grid.Column="0"
+                    <TextBlock Classes="lpb-caption lpb-text-secondary" Grid.Column="0"
                                Text="{loc:Loc SplitPage_OutputLabel.Text}"
                                VerticalAlignment="Center" />
-                    <Button Grid.Column="1"
-                            Classes="lpb-btn lpb-compact"
-                            Command="{Binding OpenSplitOutputFolderCommand}"
-                            Content="{loc:Loc SplitPage_OpenOutputBtn.Content}" />
+                    <Button Grid.Column="1" Classes="lpb-btn-ghost lpb-icon lpb-compact"
+                            Command="{Binding OpenSplitOutputFolderCommand}" ToolTip.ShowOnDisabled="True"
+                            ToolTip.Tip="{loc:Loc Batch_OpenOutputFolder}" AutomationProperties.Name="{loc:Loc Batch_OpenOutputFolder}">
+                      <ic:SymbolIcon Symbol="Open" FontSize="14" VerticalAlignment="Center" />
+                    </Button>
                     <Button x:Name="BrowseOutputButton"
                             Grid.Column="2"
                             Classes="lpb-btn lpb-compact"
@@ -177,41 +177,16 @@
 
                 <!-- Match Protocol -->
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                  <TextBlock Classes="lpb-body-compact lpb-text-secondary" Grid.Column="0"
+                  <TextBlock Classes="lpb-caption lpb-text-secondary" Grid.Column="0"
                              Text="{loc:Loc SplitPage_MatchMethodLabel.Text}"
                              VerticalAlignment="Center" />
-                  <ComboBox x:Name="MatchProtocolComboBox"
+                  <ComboBox Classes="lpb-batch-option" x:Name="MatchProtocolComboBox"
                             Grid.Column="1"
                             ItemsSource="{Binding MatchProtocolOptions}"
                             SelectedItem="{Binding SelectedMatchProtocolOption, Mode=TwoWay}"
                             IsEnabled="{Binding CanEditInputConfiguration}"
                             HorizontalAlignment="Stretch"
-                            VerticalAlignment="Center">
-                    <ComboBox.SelectionBoxItemTemplate>
-                      <DataTemplate x:DataType="models:BatchSelectOption">
-                        <Grid ColumnDefinitions="Auto,*">
-                          <ic:SymbolIcon Symbol="Warning" FontSize="12" Foreground="{DynamicResource LpbWarnTextBrush}" IsVisible="{Binding HasWarning}" Margin="0,0,5,0" VerticalAlignment="Center" />
-                          <TextBlock Classes="lpb-body-compact" Grid.Column="1" Text="{Binding DisplayName}"
-                                     TextTrimming="CharacterEllipsis"
-                                     VerticalAlignment="Center" />
-                        </Grid>
-                      </DataTemplate>
-                    </ComboBox.SelectionBoxItemTemplate>
-                    <ComboBox.ItemTemplate>
-                      <DataTemplate x:DataType="models:BatchSelectOption">
-                        <StackPanel Spacing="2" Margin="0,2" MaxWidth="260">
-                          <Grid ColumnDefinitions="Auto,*">
-                            <ic:SymbolIcon Symbol="Warning" FontSize="12" Foreground="{DynamicResource LpbWarnTextBrush}" IsVisible="{Binding HasWarning}" Margin="0,0,5,0" VerticalAlignment="Center" />
-                            <TextBlock Classes="lpb-body-compact lpb-text-primary" Grid.Column="1" Text="{Binding DisplayName}"
-                                       TextTrimming="CharacterEllipsis" />
-                          </Grid>
-                          <TextBlock Classes="lpb-caption lpb-text-secondary" Text="{Binding Hint}"
-                                     TextWrapping="Wrap"
-                                     IsVisible="{Binding HasHint}" />
-                        </StackPanel>
-                      </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                  </ComboBox>
+                            VerticalAlignment="Center" />
                 </Grid>
               </StackPanel>
 
@@ -227,68 +202,30 @@
 
                 <!-- Output Protocol -->
                 <StackPanel Spacing="4">
-                  <TextBlock Classes="lpb-body-compact lpb-text-secondary"
+                  <TextBlock Classes="lpb-caption lpb-text-secondary"
                              Text="{loc:Loc SplitPage_ProtocolLabel.Text}"
                              VerticalAlignment="Center" />
-                  <ComboBox x:Name="ProtocolComboBox"
+                  <ComboBox Classes="lpb-batch-option" x:Name="ProtocolComboBox"
                             ItemsSource="{Binding ProtocolOptions}"
                             SelectedItem="{Binding SelectedProtocolOption, Mode=TwoWay}"
                             ToolTip.Tip="{Binding SelectedProtocolOption.DisplayName}"
                             IsEnabled="{Binding CanEditSelectedMode}"
                             HorizontalAlignment="Stretch"
-                            VerticalAlignment="Center">
-                    <ComboBox.SelectionBoxItemTemplate>
-                      <DataTemplate x:DataType="models:BatchSelectOption">
-                        <TextBlock Classes="lpb-body-compact" Text="{Binding DisplayName}"
-                                   TextTrimming="CharacterEllipsis"
-                                   VerticalAlignment="Center" />
-                      </DataTemplate>
-                    </ComboBox.SelectionBoxItemTemplate>
-                    <ComboBox.ItemTemplate>
-                      <DataTemplate x:DataType="models:BatchSelectOption">
-                        <StackPanel Spacing="2" Margin="0,2" MaxWidth="260">
-                          <TextBlock Classes="lpb-body-compact lpb-text-primary" Text="{Binding DisplayName}"
-                                     TextTrimming="CharacterEllipsis" />
-                          <TextBlock Classes="lpb-caption lpb-text-secondary" Text="{Binding Hint}"
-                                     TextWrapping="Wrap"
-                                     IsVisible="{Binding HasHint}" />
-                        </StackPanel>
-                      </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                  </ComboBox>
+                            VerticalAlignment="Center" />
                 </StackPanel>
 
                 <!-- Output Format -->
                 <StackPanel Spacing="4">
-                  <TextBlock Classes="lpb-body-compact lpb-text-secondary"
+                  <TextBlock Classes="lpb-caption lpb-text-secondary"
                              Text="{loc:Loc SplitPage_OutputFormatLabel.Text}"
                              VerticalAlignment="Center" />
-                  <ComboBox x:Name="OutputFormatComboBox"
+                  <ComboBox Classes="lpb-batch-option" x:Name="OutputFormatComboBox"
                             ItemsSource="{Binding AvailableOutputFormats}"
                             SelectedItem="{Binding SelectedOutputFormat, Mode=TwoWay}"
                             ToolTip.Tip="{Binding SelectedOutputFormat.DisplayName}"
                             IsEnabled="{Binding CanEditSelectedMode}"
                             HorizontalAlignment="Stretch"
-                            VerticalAlignment="Center">
-                    <ComboBox.SelectionBoxItemTemplate>
-                      <DataTemplate x:DataType="models:BatchSelectOption">
-                        <TextBlock Classes="lpb-body-compact" Text="{Binding DisplayName}"
-                                   TextTrimming="CharacterEllipsis"
-                                   VerticalAlignment="Center" />
-                      </DataTemplate>
-                    </ComboBox.SelectionBoxItemTemplate>
-                    <ComboBox.ItemTemplate>
-                      <DataTemplate x:DataType="models:BatchSelectOption">
-                        <StackPanel Spacing="2" Margin="0,2" MaxWidth="260">
-                          <TextBlock Classes="lpb-body-compact lpb-text-primary" Text="{Binding DisplayName}"
-                                     TextTrimming="CharacterEllipsis" />
-                          <TextBlock Classes="lpb-caption lpb-text-secondary" Text="{Binding Hint}"
-                                     TextWrapping="Wrap"
-                                     IsVisible="{Binding HasHint}" />
-                        </StackPanel>
-                      </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                  </ComboBox>
+                            VerticalAlignment="Center" />
                 </StackPanel>
 
                 <!-- Format hint banner (if available) -->
@@ -302,7 +239,7 @@
                                    Foreground="{DynamicResource LpbInfoTextBrush}"
                                    VerticalAlignment="Top"
                                    Margin="0,1,0,0" />
-                    <TextBlock Classes="lpb-format-hint lpb-caption" Grid.Column="1"
+                    <TextBlock Classes="lpb-format-hint lpb-micro" Grid.Column="1"
                                Text="{Binding SelectedOutputFormat.Hint}"
                                TextWrapping="Wrap" />
                   </Grid>
@@ -317,7 +254,7 @@
                                TextWrapping="Wrap" />
                     <Button x:Name="NamingClearButton"
                             Grid.Column="1"
-                            Classes="lpb-btn lpb-compact"
+                            Classes="lpb-btn-ghost lpb-compact"
                             IsEnabled="{Binding CanEditSelectedMode}"
                             Click="OnNamingClearClicked">
                       <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
@@ -327,7 +264,7 @@
                     </Button>
                     <Button x:Name="NamingResetButton"
                             Grid.Column="2"
-                            Classes="lpb-btn lpb-compact"
+                            Classes="lpb-btn-ghost lpb-compact"
                             IsEnabled="{Binding CanEditSelectedMode}"
                             Click="OnNamingResetClicked">
                       <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
@@ -347,12 +284,7 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                           <DataTemplate x:DataType="coreModels:NamingSegment">
-                            <Border Background="{DynamicResource ControlFillColorDefaultBrush}"
-                                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="4"
-                                    Padding="4,4,8,4"
-                                    MinHeight="30">
+                            <Border Classes="lpb-reorder-row">
                               <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="4">
                                 <Border x:Name="DragGrip"
                                         Grid.Column="0"
@@ -408,8 +340,7 @@
                   <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
                     <Button x:Name="AddSegmentButton"
                             Grid.Column="0"
-                            Classes="lpb-btn lpb-compact"
-                            HorizontalAlignment="Stretch"
+                            Classes="lpb-btn lpb-compact lpb-stretch"
                             IsEnabled="{Binding CanEditSelectedMode}">
                       <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                         <ic:SymbolIcon Symbol="Add" FontSize="12" />
@@ -434,8 +365,7 @@
 
                     <Button x:Name="PresetsButton"
                             Grid.Column="1"
-                            Classes="lpb-btn lpb-compact"
-                            HorizontalAlignment="Stretch"
+                            Classes="lpb-btn lpb-compact lpb-stretch"
                             IsEnabled="{Binding CanEditSelectedMode}">
                       <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                         <ic:SymbolIcon Symbol="AppsList" FontSize="12" />
@@ -454,21 +384,15 @@
 
                   <!-- Separator -->
                   <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                    <TextBlock Classes="lpb-body-compact lpb-text-secondary" Grid.Column="0"
+                    <TextBlock Classes="lpb-caption lpb-text-secondary" Grid.Column="0"
                                Text="{loc:Loc SplitPage_NamingTemplate_SeparatorLabel.Text}"
                                VerticalAlignment="Center" />
-                    <ComboBox Grid.Column="1"
+                    <ComboBox Classes="lpb-batch-option" Grid.Column="1"
                               ItemsSource="{Binding SeparatorOptions}"
                               SelectedIndex="{Binding NamingSeparatorIndex, Mode=TwoWay}"
                               IsEnabled="{Binding CanEditSelectedMode}"
                               HorizontalAlignment="Stretch"
-                              VerticalAlignment="Center">
-                      <ComboBox.ItemTemplate>
-                        <DataTemplate x:DataType="models:BatchSelectOption">
-                          <TextBlock Classes="lpb-body-compact" Text="{Binding DisplayName}" />
-                        </DataTemplate>
-                      </ComboBox.ItemTemplate>
-                    </ComboBox>
+                              VerticalAlignment="Center" />
                   </Grid>
 
                   <!-- Live Naming Preview -->
@@ -484,13 +408,13 @@
 
                 <!-- Overwrite Existing -->
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,2,0,0">
-                  <TextBlock Classes="lpb-body-compact lpb-text-secondary" Grid.Column="0"
+                  <TextBlock Classes="lpb-caption lpb-text-secondary" Grid.Column="0"
                              Text="{loc:Loc SplitPage_OverwriteExisting_Label.Text}"
                              VerticalAlignment="Center" />
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <TextBlock Classes="lpb-caption lpb-text-secondary" Text="{Binding OverwriteStatusText}"
                                VerticalAlignment="Center" />
-                    <ToggleSwitch IsChecked="{Binding OverwriteExisting, Mode=TwoWay}"
+                    <ToggleSwitch Classes="lpb-batch-switch" IsChecked="{Binding OverwriteExisting, Mode=TwoWay}"
                                   IsEnabled="{Binding CanEditSelectedMode}"
                                   OnContent=""
                                   OffContent=""
@@ -501,33 +425,28 @@
 
                 <!-- After Completion -->
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                  <TextBlock Classes="lpb-body-compact lpb-text-secondary" Grid.Column="0"
+                  <TextBlock Classes="lpb-caption lpb-text-secondary" Grid.Column="0"
                              Text="{loc:Loc SplitPage_AfterCompletionLabel.Text}"
                              VerticalAlignment="Center" />
-                  <ComboBox Grid.Column="1"
+                  <ComboBox Classes="lpb-batch-option" Grid.Column="1"
                             ItemsSource="{Binding AfterCompletionOptions}"
                             SelectedIndex="{Binding AfterCompletionActionIndex, Mode=TwoWay}"
                             IsEnabled="{Binding CanEditSelectedMode}"
                             HorizontalAlignment="Stretch"
-                            VerticalAlignment="Center">
-                    <ComboBox.ItemTemplate>
-                      <DataTemplate x:DataType="models:BatchSelectOption">
-                        <TextBlock Classes="lpb-body-compact" Text="{Binding DisplayName}" />
-                      </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                  </ComboBox>
+                            VerticalAlignment="Center" />
                 </Grid>
 
                 <!-- Original File Move Directory (only when AfterCompletion == MoveToDir) -->
                 <StackPanel Spacing="4" IsVisible="{Binding IsOriginalDirSectionVisible}">
                   <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
-                    <TextBlock Classes="lpb-body-compact lpb-text-secondary" Grid.Column="0"
+                    <TextBlock Classes="lpb-caption lpb-text-secondary" Grid.Column="0"
                                Text="{loc:Loc SplitPage_OriginalDirHeader.Text}"
                                VerticalAlignment="Center" />
-                    <Button Grid.Column="1"
-                            Classes="lpb-btn lpb-compact"
-                            Command="{Binding OpenSplitOriginalDirCommand}"
-                            Content="{loc:Loc SplitPage_OpenOriginalDirBtn.Content}" />
+                    <Button Grid.Column="1" Classes="lpb-btn-ghost lpb-icon lpb-compact"
+                            Command="{Binding OpenSplitOriginalDirCommand}" ToolTip.ShowOnDisabled="True"
+                            ToolTip.Tip="{loc:Loc Batch_OpenOriginalFolder}" AutomationProperties.Name="{loc:Loc Batch_OpenOriginalFolder}">
+                      <ic:SymbolIcon Symbol="Open" FontSize="14" VerticalAlignment="Center" />
+                    </Button>
                     <Button Grid.Column="2"
                             Classes="lpb-btn lpb-compact"
                             IsEnabled="{Binding CanEditSelectedMode}"
@@ -562,16 +481,17 @@
         <Grid>
           <Grid RowDefinitions="Auto,Auto,*">
             <!-- Row 0: Queue Toolbar (Title + Stats + Search + Sort + Filter) -->
-            <Border Grid.Row="0"
-                    BorderBrush="{DynamicResource LpbDividerBrush}"
-                    BorderThickness="0,0,0,1"
-                    Padding="12,7">
+            <Border Grid.Row="0" Padding="12,8">
               <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="6">
-                <Grid Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="8" VerticalAlignment="Center">
+                <Grid Grid.Column="0" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8" VerticalAlignment="Center">
                   <TextBlock Classes="lpb-card-title lpb-text-primary" Grid.Column="0"
                              Text="{loc:Loc SplitPage_QueueHeader.Text}"
                              VerticalAlignment="Center" />
-                  <TextBlock Grid.Column="1"
+                  <TextBlock Grid.Column="1" Classes="lpb-caption lpb-strong"
+                             Foreground="{DynamicResource LpbAccentTextBrush}"
+                             Text="{Binding FilterBadgeText}" IsVisible="{Binding IsFilterActive}"
+                             VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="2"
                              Classes="lpb-tabular lpb-caption lpb-text-tertiary"
                              Text="{Binding ScanStatsText}"
                              TextTrimming="CharacterEllipsis"
@@ -589,37 +509,29 @@
                          Text="{Binding SearchFilterText, Mode=TwoWay}"
                          IsEnabled="{Binding CanEditSelectedMode}" />
 
-                <ComboBox Classes="lpb-compact" Grid.Column="2"
+                <ComboBox Classes="lpb-compact lpb-batch-option" Grid.Column="2"
                           ItemsSource="{Binding SortOptions}"
                           SelectedIndex="{Binding SortIndex, Mode=TwoWay}"
                           IsEnabled="{Binding CanEditSelectedMode}"
                           MinWidth="84"
-                          VerticalAlignment="Center">
-                  <ComboBox.ItemTemplate>
-                    <DataTemplate x:DataType="models:BatchSelectOption">
-                      <TextBlock Classes="lpb-body-compact" Text="{Binding DisplayName}" />
-                    </DataTemplate>
-                  </ComboBox.ItemTemplate>
-                </ComboBox>
+                          VerticalAlignment="Center" />
 
                 <Button Grid.Column="3"
                         Classes="lpb-btn lpb-icon lpb-compact"
                         IsEnabled="{Binding CanEditSelectedMode}"
                         Command="{Binding ToggleSortDirectionCommand}"
+                        AutomationProperties.Name="{loc:Loc Batch_SortDirection.ToolTip}"
                         ToolTip.Tip="{loc:Loc Batch_SortDirection.ToolTip}">
-                  <ic:SymbolIcon Symbol="{Binding SortDirectionSymbol}" FontSize="13" Foreground="{DynamicResource LpbText2Brush}" />
+                  <ic:SymbolIcon Symbol="{Binding SortDirectionSymbol}" FontSize="14" />
                 </Button>
 
                 <Button Grid.Column="4"
-                        Classes="lpb-btn lpb-compact"
+                        Classes="lpb-btn lpb-icon lpb-compact"
+                        Classes.lpb-selected="{Binding IsFilterActive}"
                         IsEnabled="{Binding CanEditSelectedMode}"
+                        AutomationProperties.Name="{loc:Loc Batch_StatusFilter.ToolTip}"
                         ToolTip.Tip="{loc:Loc Batch_StatusFilter.ToolTip}">
-                  <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                    <ic:SymbolIcon Symbol="Filter" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" />
-                    <TextBlock Classes="lpb-caption" Text="{Binding FilterBadgeText}"
-                               IsVisible="{Binding IsFilterActive}"
-                               VerticalAlignment="Center" />
-                  </StackPanel>
+                  <ic:SymbolIcon Symbol="Filter" FontSize="14" />
                   <Button.Flyout>
                     <MenuFlyout Placement="BottomEdgeAlignedRight">
                       <MenuItem Header="{loc:Loc SplitPage_Filter_All.Text}" Tag="All" Click="OnQueueFilterClicked" />
@@ -633,11 +545,7 @@
             </Border>
 
             <!-- Row 1: Column Headers -->
-            <Border Grid.Row="1"
-                    Background="{DynamicResource LpbSurfaceSubtleBrush}"
-                    BorderBrush="{DynamicResource LpbDividerBrush}"
-                    BorderThickness="0,0,0,1"
-                    Padding="18,6,22,6">
+            <Border Grid.Row="1" Classes="lpb-column-header">
               <Grid ColumnDefinitions="26,52,*,60,82,60" ColumnSpacing="6">
                 <TextBlock Classes="lpb-caption lpb-strong lpb-text-secondary" Grid.Column="0" Text="{loc:Loc SplitPage_ColSeq.Text}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 <TextBlock Classes="lpb-caption lpb-strong lpb-text-secondary" Grid.Column="1" Grid.ColumnSpan="2" Text="{loc:Loc SplitPage_ColFile.Text}" VerticalAlignment="Center" />
@@ -664,6 +572,7 @@
                 </ListBox.ItemsPanel>
                 <ListBox.ItemTemplate>
                   <DataTemplate x:DataType="models:SplitTaskItem">
+                    <Grid>
                     <Border Padding="8,5"
                             Height="62"
                             CornerRadius="6"
@@ -797,6 +706,8 @@
                         </StackPanel>
                       </Grid>
                     </Border>
+                    <Border Classes="lpb-row-divider" />
+                    </Grid>
                   </DataTemplate>
                 </ListBox.ItemTemplate>
               </ListBox>
@@ -964,18 +875,18 @@
                                  VerticalAlignment="Center" />
                 </Border>
                 <StackPanel Spacing="6" HorizontalAlignment="Center">
-                  <TextBlock Classes="lpb-card-title lpb-text-primary" Text="{loc:Loc SplitPage_EmptyQueueTitle.Text}"
+                  <TextBlock Classes="lpb-section-title lpb-text-primary" Text="{loc:Loc SplitPage_EmptyQueueTitle.Text}"
                              TextAlignment="Center"
                              TextWrapping="Wrap"
                              MaxWidth="420" />
-                  <TextBlock Classes="lpb-caption lpb-text-secondary" Text="{loc:Loc SplitPage_EmptyQueueDesc.Text}"
+                  <TextBlock Classes="lpb-body-compact lpb-text-secondary" Text="{loc:Loc SplitPage_EmptyQueueDesc.Text}"
                              TextAlignment="Center"
                              TextWrapping="Wrap"
                              MaxWidth="420" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" Margin="0,4,0,0">
-                  <ic:SymbolIcon Symbol="QuestionCircle" FontSize="13" Foreground="{DynamicResource LpbText3Brush}" />
-                  <TextBlock Classes="lpb-caption lpb-text-tertiary" Text="{loc:Loc SplitPage_EmptyTutorialHint.Text}"
+                  <ic:SymbolIcon Symbol="QuestionCircle" FontSize="14" Foreground="{DynamicResource LpbText3Brush}" />
+                  <TextBlock Classes="lpb-body-compact lpb-text-tertiary" Text="{loc:Loc SplitPage_EmptyTutorialHint.Text}"
                              VerticalAlignment="Center" />
                 </StackPanel>
               </StackPanel>

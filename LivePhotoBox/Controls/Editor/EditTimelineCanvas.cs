@@ -266,7 +266,7 @@ public sealed class EditTimelineCanvas : Control
     {
         if (!TryComputeFitZoomFactor(out double fitZoom))
             return false;
-        return Math.Abs(_zoomFactor - fitZoom) <= Math.Max(0.012, fitZoom * 0.025);
+        return Math.Abs(_zoomFactor - fitZoom) < 0.001;
     }
 
     private bool TryComputeFitZoomFactor(out double fitZoom)
@@ -289,13 +289,6 @@ public sealed class EditTimelineCanvas : Control
             fitZoom = Math.Clamp((targetTrackW / effSec) / BasePixelsPerSecond, MinZoomFactor, MaxZoomFactor);
         }
         return true;
-    }
-
-    public void ResetZoomToDefault100()
-    {
-        _zoomFactor = 1.0;
-        _needsInitialFit = false;
-        InvalidateVisual();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -1871,31 +1864,32 @@ public sealed class EditTimelineCanvas : Control
         ctx.DrawText(ft, new Point(pill.X + 4.0, pill.Y + (pill.Height - ft.Height) * 0.5));
     }
 
+    private (double? Current, double? Original) GetCoverPinPositions(EditViewModel vm, TimelineProjection proj)
+    {
+        double? currentX = vm.GetEffectiveCoverMapping() is { } current
+            ? EffectiveUsToCanvasX(current.TimelineUs) : null;
+        if (vm.IsOriginalCoverAvailable && vm.OriginalCoverFrameIndex >= 0 &&
+            proj.MapSourceFrameToTimeline(vm.OriginalCoverFrameIndex, vm.GetCachedTimelineFrameStartUs(), vm.TotalDurationUs) is { } original)
+        {
+            double originalX = EffectiveUsToCanvasX(original.TimelineUs);
+            if (!currentX.HasValue || Math.Abs(originalX - currentX.Value) >= 4.0)
+                return (currentX, originalX);
+        }
+        return (currentX, null);
+    }
+
     private void DrawCoverMarker(DrawingContext ctx, EditViewModel vm, Palette p)
     {
-        var cov = vm.GetEffectiveCoverMapping();
-        double? covX = cov.HasValue ? EffectiveUsToCanvasX(cov.Value.TimelineUs) : null;
-
-        // OPPO 原始封面次级星标（与当前封面相距 >= 4px 或已替换外部封面时显示）
-        if (vm.IsOriginalCoverAvailable && vm.OriginalCoverFrameIndex >= 0)
+        var (covX, originalX) = GetCoverPinPositions(vm, vm.CurrentTimelineProjection);
+        if (originalX is double ox)
         {
-            var origCov = vm.CurrentTimelineProjection.MapSourceFrameToTimeline(
-                vm.OriginalCoverFrameIndex, vm.GetCachedTimelineFrameStartUs(), vm.TotalDurationUs);
-            if (origCov.HasValue)
+            const double rOrig = 5.5;
+            var origFill = new SolidColorBrush(Color.FromArgb(46, 100, 116, 139));
+            var origStroke = new Pen(new SolidColorBrush(Color.FromRgb(100, 116, 139)), 1.4);
+            ctx.DrawEllipse(origFill, origStroke, new Point(ox, CoverPinCenterY), rOrig, rOrig);
+            using (ctx.PushTransform(Matrix.CreateScale(3.0, 3.0) * Matrix.CreateTranslation(ox, CoverPinCenterY)))
             {
-                double ox = EffectiveUsToCanvasX(origCov.Value.TimelineUs);
-                bool farFromCurrent = !covX.HasValue || Math.Abs(ox - covX.Value) >= 4.0;
-                if (farFromCurrent)
-                {
-                    const double rOrig = 5.5;
-                    var origFill = new SolidColorBrush(Color.FromArgb(46, 100, 116, 139));
-                    var origStroke = new Pen(new SolidColorBrush(Color.FromRgb(100, 116, 139)), 1.4);
-                    ctx.DrawEllipse(origFill, origStroke, new Point(ox, CoverPinCenterY), rOrig, rOrig);
-                    using (ctx.PushTransform(Matrix.CreateScale(3.0, 3.0) * Matrix.CreateTranslation(ox, CoverPinCenterY)))
-                    {
-                        ctx.DrawGeometry(new SolidColorBrush(Color.FromRgb(100, 116, 139)), null, UnitFivePointStarGeometry);
-                    }
-                }
+                ctx.DrawGeometry(new SolidColorBrush(Color.FromRgb(100, 116, 139)), null, UnitFivePointStarGeometry);
             }
         }
 
@@ -2035,42 +2029,25 @@ public sealed class EditTimelineCanvas : Control
         bool ctrlMod = mods.HasFlag(KeyModifiers.Control);
         bool shiftMod = mods.HasFlag(KeyModifiers.Shift);
 
-        // 0. 点击封面星标 / OPPO 原始封面星标（±8px）：一键精准跳转，不误触发随机拖拽
-        if (pos.Y <= FilmstripTop + 6.0)
-        {
-            var covPin = vm.GetEffectiveCoverMapping();
-            if (covPin.HasValue && Math.Abs(pos.X - EffectiveUsToCanvasX(covPin.Value.TimelineUs)) <= 8.0)
-            {
-                UserSeekStarted?.Invoke();
-                vm.MarkPlayheadMovedByUser();
-                vm.GoToKeyPhoto();
-                e.Handled = true;
-                return;
-            }
-            if (vm.IsOriginalCoverAvailable && vm.OriginalCoverFrameIndex >= 0)
-            {
-                var origPin = proj.MapSourceFrameToTimeline(vm.OriginalCoverFrameIndex, vm.GetCachedTimelineFrameStartUs(), vm.TotalDurationUs);
-                if (origPin.HasValue && Math.Abs(pos.X - EffectiveUsToCanvasX(origPin.Value.TimelineUs)) <= 8.0)
-                {
-                    UserSeekStarted?.Invoke();
-                    vm.MarkPlayheadMovedByUser();
-                    vm.GoToOriginalPhoto();
-                    e.Handled = true;
-                    return;
-                }
-            }
-        }
-
-        // 1. 标尺区或任意高度直接命中播放头白线（±6px，且不抢占片段裁剪边缘）：拖动播放头
+        // 星标和播放头可以重叠。按下先精确定位，继续拖动沿用标尺的播放头捕获。
+        var pin = HitTestCoverPin(vm, proj, pos);
         double playheadX = EffectiveUsToCanvasX(vm.PlayheadEffectiveUs);
-        if (pos.Y < FilmstripTop || (!HitTestAnyClipEdge(proj, pos) && Math.Abs(pos.X - playheadX) <= 6.0))
+        if (pin != CoverPin.None || pos.Y < FilmstripTop ||
+            (Math.Abs(pos.X - playheadX) <= 6.0 && !HitTestAnyClipEdge(proj, pos)))
         {
             UserSeekStarted?.Invoke();
             vm.MarkPlayheadMovedByUser();
-            long snappedUs = ApplyMagneticSnap(CanvasXToEffectiveUs(pos.X), proj, vm, out double? snapX, bypassSnap);
-            _activeSnapGuideX = snapX;
             _dragKind = CanvasDragKind.ScrubPlayhead;
-            vm.SeekEffectiveTimelineUs(snappedUs, emitPreview: true);
+            if (pin == CoverPin.Current)
+                vm.GoToKeyPhoto();
+            else if (pin == CoverPin.Original)
+                vm.GoToOriginalPhoto();
+            else
+            {
+                long snappedUs = ApplyMagneticSnap(CanvasXToEffectiveUs(pos.X), proj, vm, out double? snapX, bypassSnap);
+                _activeSnapGuideX = snapX;
+                vm.SeekEffectiveTimelineUs(snappedUs, emitPreview: true);
+            }
             CapturePointerSafe(e.Pointer);
             e.Handled = true;
             return;
@@ -2545,6 +2522,22 @@ public sealed class EditTimelineCanvas : Control
         e.Handled = true;
     }
 
+    private enum CoverPin { None, Current, Original }
+
+    private CoverPin HitTestCoverPin(EditViewModel vm, TimelineProjection proj, Point pos)
+    {
+        const double radius = 8.0;
+        double dy = pos.Y - CoverPinCenterY;
+        if (Math.Abs(dy) > radius) return CoverPin.None;
+
+        var (currentX, originalX) = GetCoverPinPositions(vm, proj);
+        double currentDx = Math.Abs(pos.X - (currentX ?? double.PositiveInfinity));
+        double originalDx = Math.Abs(pos.X - (originalX ?? double.PositiveInfinity));
+        double dx = Math.Min(currentDx, originalDx);
+        if (dx * dx + dy * dy > radius * radius) return CoverPin.None;
+        return originalDx < currentDx ? CoverPin.Original : CoverPin.Current;
+    }
+
     private void UpdateHoverState(EditViewModel vm, TimelineProjection proj, Point pos)
     {
         _hoveredVideoClipId = null;
@@ -2553,29 +2546,18 @@ public sealed class EditTimelineCanvas : Control
         bool isZh = LocalizationService.Instance.IsChineseUi;
         long hoverUs = CanvasXToEffectiveUs(pos.X);
 
-        if (pos.Y <= FilmstripTop + 6.0)
+        var pin = HitTestCoverPin(vm, proj, pos);
+        if (pin != CoverPin.None)
         {
-            var covPin = vm.GetEffectiveCoverMapping();
-            if (covPin.HasValue && Math.Abs(pos.X - EffectiveUsToCanvasX(covPin.Value.TimelineUs)) <= 8.0)
-            {
-                Cursor = new Cursor(StandardCursorType.Hand);
-                HoverReadoutChanged?.Invoke(!vm.CoverFollowsFrame
-                    ? (isZh ? "封面照片对应位置 · 点击定位" : "Photo position · Click to jump")
-                    : (isZh ? "当前封面 · 点击定位" : "Current Cover · Click to Jump"));
-                HoverLoupeChanged?.Invoke(null);
-                return;
-            }
-            if (vm.IsOriginalCoverAvailable && vm.OriginalCoverFrameIndex >= 0)
-            {
-                var origPin = proj.MapSourceFrameToTimeline(vm.OriginalCoverFrameIndex, vm.GetCachedTimelineFrameStartUs(), vm.TotalDurationUs);
-                if (origPin.HasValue && Math.Abs(pos.X - EffectiveUsToCanvasX(origPin.Value.TimelineUs)) <= 8.0)
-                {
-                    Cursor = new Cursor(StandardCursorType.Hand);
-                    HoverReadoutChanged?.Invoke(isZh ? "OPPO 原始封面 · 点击定位" : "OPPO Original Cover · Click to Jump");
-                    HoverLoupeChanged?.Invoke(null);
-                    return;
-                }
-            }
+            Cursor = new Cursor(StandardCursorType.Hand);
+            string label = pin == CoverPin.Original
+                ? (isZh ? "原始封面" : "Original cover")
+                : vm.CoverFollowsFrame
+                    ? (isZh ? "当前封面" : "Current cover")
+                    : (isZh ? "封面照片对应位置" : "Photo position");
+            HoverReadoutChanged?.Invoke(label + (isZh ? " · 点击定位，拖动播放头" : " · Click to jump or drag to scrub"));
+            HoverLoupeChanged?.Invoke(null);
+            return;
         }
 
         if (pos.Y >= FilmstripTop && pos.Y <= FilmstripBottom)

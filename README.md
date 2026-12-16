@@ -34,7 +34,7 @@
 
 ---
 
-> 📌 **Live Photo Box 3.0 重构版已开放测试** · [前往 Beta 1 下载页](https://github.com/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.1)
+> 📌 **Live Photo Box 3.0 重构版已开放测试** · [前往 Beta 2 下载页](https://github.com/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.2)
 
 ---
 

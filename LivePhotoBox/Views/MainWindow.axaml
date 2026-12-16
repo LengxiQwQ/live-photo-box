@@ -91,6 +91,7 @@
                          IsSettingsVisible="True"
                          OpenPaneLength="200"
                          CompactPaneLength="48"
+                         ExpandedModeThresholdWidth="1008"
                          Background="Transparent"
                          SelectionChanged="OnNavSelectionChanged"
                          PaneOpened="OnNavPaneOpened"
@@ -100,6 +101,7 @@
         <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="Transparent" />
         <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="Transparent" />
         <SolidColorBrush x:Key="NavigationViewTopPaneBackground" Color="Transparent" />
+        <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent" />
         <Thickness x:Key="NavigationViewContentMargin">0</Thickness>
         <x:Double x:Key="NavigationViewItemOnLeftIconBoxHeight">16</x:Double>
       </ui:FANavigationView.Resources>

@@ -100,6 +100,15 @@ public sealed partial class SettingsViewModel : ObservableObject
         AppSettingsService.SetValue(nameof(IsRememberWindowLayout), value);
     }
 
+    [ObservableProperty]
+    private bool _showTimelineButtonLabels;
+
+    partial void OnShowTimelineButtonLabelsChanged(bool value)
+    {
+        if (_isInitializing) return;
+        AppSettingsService.SetValue(nameof(ShowTimelineButtonLabels), value);
+    }
+
     // ── Home Banner ───────────────────────────────────────────────
 
     public IReadOnlyList<BannerPreset> BannerPresets { get; } =
@@ -515,6 +524,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             BannerPresetIndex = AppSettingsService.GetValue(nameof(BannerPresetIndex), 0);
             IsBannerRandomEnabled = AppSettingsService.GetValue(nameof(IsBannerRandomEnabled), false);
             IsRememberWindowLayout = AppSettingsService.GetValue(nameof(IsRememberWindowLayout), true);
+            ShowTimelineButtonLabels = AppSettingsService.GetValue(nameof(ShowTimelineButtonLabels), false);
 
             IsRecursiveScanEnabled = AppSettingsService.GetValue(nameof(IsRecursiveScanEnabled), false);
             IsOutputPreserveSubfolderStructure = AppSettingsService.GetValue(nameof(IsOutputPreserveSubfolderStructure), true);

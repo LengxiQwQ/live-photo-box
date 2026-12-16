@@ -16,9 +16,9 @@
 
     <!-- ═══════════ Row 0: Unified Top Command Bar (aligned with SplitPage & MergePage) ═══════════ -->
     <Border Grid.Row="0" Classes="lpb-card lpb-command-bar">
-      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="12">
         <!-- Left Title & Subtitle -->
-        <Grid Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="12" VerticalAlignment="Center">
+        <Grid Classes="lpb-repair-heading" Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="12" VerticalAlignment="Center">
           <Border Grid.Column="0"
                   Classes="lpb-command-icon">
             <ic:SymbolIcon Symbol="Wrench"
@@ -38,7 +38,7 @@
         </Grid>
 
         <!-- Right Controls: Dir Toggle + Help/Settings + Scan + Secondary + Primary Start -->
-        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+        <StackPanel Classes="lpb-repair-actions" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
           <ToggleButton x:Name="DirPanelToggle"
                         Classes="lpb-toggle-btn"
                         IsChecked="{Binding IsDirectoryPanelOpen, Mode=TwoWay}">
@@ -66,13 +66,13 @@
           <Border Classes="lpb-vdivider" Height="20" VerticalAlignment="Center" />
 
           <Button x:Name="ScanButton"
-                  Classes="lpb-btn-accent"
+                  Classes="lpb-btn lpb-command"
                   Classes.lpb-btn-danger="{Binding IsScanning}"
                   Command="{Binding ScanDirectoryCommand}"
                   IsEnabled="{Binding IsNotProcessing}"
                   Content="{Binding ScanButtonText}" />
 
-          <Button Classes="lpb-btn" MinWidth="92"
+          <Button Classes="lpb-btn lpb-batch-secondary"
                   Command="{Binding ToggleSecondaryActionCommand}"
                   IsEnabled="{Binding IsNotScanning}">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -82,8 +82,8 @@
           </Button>
 
           <Button x:Name="StartRepairButton"
-                  Classes="lpb-btn-accent"
-                  Classes.lpb-btn-danger="{Binding IsProcessing}" MinWidth="106"
+                  Classes="lpb-btn-accent lpb-batch-primary"
+                  Classes.lpb-btn-danger="{Binding IsProcessing}"
                   Command="{Binding ToggleProcessCommand}"
                   IsEnabled="{Binding IsProcessingAllowed}">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -105,11 +105,11 @@
             ColumnSpacing="6"
             RowSpacing="6">
         <!-- Row 0: Input Directory + Output Mode Switch -->
-        <TextBlock Classes="lpb-body-compact lpb-text-secondary" Grid.Row="0" Grid.Column="0"
+        <TextBlock Classes="lpb-caption lpb-text-secondary" Grid.Row="0" Grid.Column="0"
                    Text="{loc:Loc RepairPage_InputLabel.Text}"
                    IsVisible="{Binding IsOutputToDirectory}"
                    VerticalAlignment="Center" />
-        <TextBlock Classes="lpb-body-compact lpb-text-secondary" Grid.Row="0" Grid.Column="0"
+        <TextBlock Classes="lpb-caption lpb-text-secondary" Grid.Row="0" Grid.Column="0"
                    Text="{loc:Loc RepairPage_InputOutputLabel.Text}"
                    IsVisible="{Binding IsInPlaceMode}"
                    VerticalAlignment="Center" />
@@ -126,19 +126,19 @@
                 Content="{loc:Loc RepairPage_BrowseBtn1.Content}" />
 
         <Button Grid.Row="0" Grid.Column="3"
-                Classes="lpb-btn lpb-compact"
+                Classes="lpb-btn-ghost lpb-compact"
                 Command="{Binding OpenRepairInputFolderCommand}"
                 IsVisible="{Binding IsOutputToDirectory}"
                 Content="{loc:Loc RepairPage_OpenInputBtn.Content}" />
         <Button Grid.Row="0" Grid.Column="3"
-                Classes="lpb-btn lpb-compact"
+                Classes="lpb-btn-ghost lpb-compact"
                 Command="{Binding OpenRepairInputFolderCommand}"
                 IsVisible="{Binding IsInPlaceMode}"
                 Content="{loc:Loc RepairPage_OpenInputOutputBtn.Content}" />
 
         <StackPanel Grid.Row="0" Grid.Column="4" Orientation="Horizontal" Spacing="6" Margin="6,0,0,0" VerticalAlignment="Center">
-          <TextBlock Classes="lpb-body-compact lpb-text-secondary" Text="{loc:Loc RepairPage_OutputModeLabel.Text}" VerticalAlignment="Center" />
-          <ToggleSwitch IsChecked="{Binding IsOutputToDirectory, Mode=TwoWay}"
+          <TextBlock Classes="lpb-caption lpb-text-secondary" Text="{loc:Loc RepairPage_OutputModeLabel.Text}" VerticalAlignment="Center" />
+          <ToggleSwitch Classes="lpb-batch-switch" IsChecked="{Binding IsOutputToDirectory, Mode=TwoWay}"
                         IsEnabled="{Binding IsNotProcessing}"
                         OnContent="{loc:Loc RepairPage_OutputSwitch.OnContent}"
                         OffContent="{loc:Loc RepairPage_OutputSwitch.OffContent}"
@@ -147,7 +147,7 @@
         </StackPanel>
 
         <!-- Row 1: Output Directory (only when IsOutputToDirectory == true) -->
-        <TextBlock Classes="lpb-body-compact lpb-text-secondary" Grid.Row="1" Grid.Column="0"
+        <TextBlock Classes="lpb-caption lpb-text-secondary" Grid.Row="1" Grid.Column="0"
                    Text="{loc:Loc RepairPage_OutputLabel.Text}"
                    IsVisible="{Binding IsOutputToDirectory}"
                    VerticalAlignment="Center" />
@@ -166,7 +166,7 @@
                 Content="{loc:Loc RepairPage_BrowseBtn2.Content}" />
 
         <Button Grid.Row="1" Grid.Column="3"
-                Classes="lpb-btn lpb-compact"
+                Classes="lpb-btn-ghost lpb-compact"
                 Command="{Binding OpenRepairOutputFolderCommand}"
                 IsVisible="{Binding IsOutputToDirectory}"
                 Content="{loc:Loc RepairPage_OpenOutputBtn.Content}" />
@@ -181,10 +181,7 @@
       <Grid>
         <Grid RowDefinitions="Auto,Auto,*">
           <!-- Row 0: Queue Toolbar (Inline Diagnostic Counters + Filter) -->
-          <Border Grid.Row="0"
-                  BorderBrush="{DynamicResource LpbDividerBrush}"
-                  BorderThickness="0,0,0,1"
-                  Padding="14,7">
+          <Border Grid.Row="0" Padding="14,8">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
               <!-- Compact Single-Line Diagnostic Summary -->
               <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
@@ -240,7 +237,7 @@
                   </Button.Flyout>
                 </Button>
 
-                <Button Classes="lpb-btn lpb-icon lpb-compact"
+                <Button Classes="lpb-btn-ghost lpb-icon lpb-compact"
                         Command="{Binding ResetFilterCommand}"
                         IsEnabled="{Binding IsFilterEnabled}"
                         ToolTip.Tip="{loc:Loc RepairPage_ResetFilterBtn.ToolTipService.ToolTip}">
@@ -251,11 +248,7 @@
           </Border>
 
           <!-- Row 1: Fixed Column Headers -->
-          <Border Grid.Row="1"
-                  Background="{DynamicResource LpbSurfaceSubtleBrush}"
-                  BorderBrush="{DynamicResource LpbDividerBrush}"
-                  BorderThickness="0,0,0,1"
-                  Padding="18,6,22,6">
+          <Border Grid.Row="1" Classes="lpb-column-header">
             <Grid ColumnDefinitions="36,54,2.1*,1.4*,0.95*,62" ColumnSpacing="8">
               <TextBlock Classes="lpb-caption lpb-strong lpb-text-secondary" Grid.Column="0" Text="{loc:Loc RepairPage_ColSeq.Text}" HorizontalAlignment="Center" VerticalAlignment="Center" />
               <TextBlock Classes="lpb-caption lpb-strong lpb-text-secondary" Grid.Column="1" Grid.ColumnSpan="2" Text="{loc:Loc RepairPage_ColFile.Text}" VerticalAlignment="Center" />
@@ -281,6 +274,7 @@
             </ListBox.ItemsPanel>
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="models:RepairTaskItem">
+                <Grid>
                 <Border Padding="8,7"
                         CornerRadius="6"
                         Background="Transparent">
@@ -457,6 +451,8 @@
                     </StackPanel>
                   </Grid>
                 </Border>
+                <Border Classes="lpb-row-divider" />
+                </Grid>
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
@@ -482,14 +478,14 @@
             <Border Width="56" Height="56" CornerRadius="28" Background="{DynamicResource LpbAccentSoftBrush}" HorizontalAlignment="Center">
               <ic:SymbolIcon Symbol="Wrench" FontSize="26" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Border>
-            <TextBlock Classes="lpb-card-title lpb-text-primary" Text="{loc:Loc RepairPage_EmptyQueueTitle.Text}"
+            <TextBlock Classes="lpb-section-title lpb-text-primary" Text="{loc:Loc RepairPage_EmptyQueueTitle.Text}"
                        HorizontalAlignment="Center" />
-            <TextBlock Classes="lpb-caption lpb-text-secondary" Text="{loc:Loc RepairPage_EmptyQueueDesc.Text}"
+            <TextBlock Classes="lpb-body-compact lpb-text-secondary" Text="{loc:Loc RepairPage_EmptyQueueDesc.Text}"
                        TextAlignment="Center" TextWrapping="Wrap"
                        MaxWidth="520" />
             <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" Margin="0,4,0,0">
-              <ic:SymbolIcon Symbol="FolderOpen" FontSize="13" Foreground="{DynamicResource LpbText3Brush}" />
-              <TextBlock Classes="lpb-caption lpb-text-tertiary" Text="{loc:Loc RepairPage_EmptyQueueDragHint.Text}" VerticalAlignment="Center" />
+              <ic:SymbolIcon Symbol="FolderOpen" FontSize="14" Foreground="{DynamicResource LpbText3Brush}" />
+              <TextBlock Classes="lpb-body-compact lpb-text-tertiary" Text="{loc:Loc RepairPage_EmptyQueueDragHint.Text}" VerticalAlignment="Center" />
             </StackPanel>
           </StackPanel>
         </Grid>

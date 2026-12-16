@@ -7,15 +7,16 @@
              x:Class="LivePhotoBox.Views.HomePage"
              x:DataType="vm:HomeViewModel">
 
-  <ScrollViewer x:Name="RootScrollViewer" Padding="28,16,28,28">
-    <StackPanel Spacing="18" MaxWidth="1280" HorizontalAlignment="Stretch">
+  <ScrollViewer x:Name="RootScrollViewer">
+    <StackPanel Margin="28,16,28,28" Spacing="18" MaxWidth="1280" HorizontalAlignment="Stretch">
 
       <!-- Hero Banner -->
       <Border CornerRadius="12"
               Height="276"
               ClipToBounds="True"
-              BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+              BorderBrush="{DynamicResource LpbBorderBrush}"
               BorderThickness="1"
+              BoxShadow="{DynamicResource LpbCardShadow}"
               Background="{DynamicResource LpbCanvasBgBrush}">
         <Grid>
           <Image Source="{Binding BannerImage}"
@@ -213,7 +214,7 @@
               <ItemsControl ItemsSource="{Binding Recent}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:HomeStatRow">
-                    <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" Padding="0,9">
+                    <Border BorderBrush="{DynamicResource LpbRowDividerBrush}" BorderThickness="0,1,0,0" Padding="0,9">
                       <DockPanel>
                         <TextBlock DockPanel.Dock="Right" Classes="lpb-body-compact lpb-text-secondary" Text="{Binding Outcome}" />
                         <StackPanel Spacing="3" Margin="0,0,12,0">

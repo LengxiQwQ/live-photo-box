@@ -601,7 +601,9 @@ public sealed partial class EditViewModel
         : (TimelineVolumeClipId.HasValue ? "Clip" : "Overall");
 
     public string VolumeActionHint => CanAdjustTimelineVolume
-        ? (LocalizationService.Instance.IsChineseUi ? $"调整{TimelineVolumeLabel}，更改会应用到导出的视频" : $"Adjust {TimelineVolumeLabel.ToLowerInvariant()} for export")
+        ? (LocalizationService.Instance.IsChineseUi
+            ? $"调整{TimelineVolumeLabel}（当前 {TimelineVolumePercent}%），更改会应用到导出的视频"
+            : $"Adjust {TimelineVolumeLabel.ToLowerInvariant()} for export (currently {TimelineVolumePercent}%)")
         : IsExportInProgress ? (LocalizationService.Instance.IsChineseUi ? "导出时无法调整音量" : "Volume is locked during export")
         : !HasEditableTimelineAudio ? (LocalizationService.Instance.IsChineseUi ? "没有可调节的音轨" : "No editable audio track")
         : (LocalizationService.Instance.IsChineseUi ? "请选择单个有声片段，或取消选择调整整段音量" : "Select one audio clip or clear the selection for overall volume");
@@ -2218,7 +2220,7 @@ public sealed partial class EditViewModel
                 _liveEdgeTrimState = new LiveEdgeTrimState(
                     clipId, linkedAudioId, IsAudioPrimary: false, isStartEdge,
                     appliedDeltaUs, basePc.Value.TimelineEndUs, previewEdgeTimelineUs, previewSourceUs);
-                EmitEdgeTrimMonitorPreview(nextClip, previewSourceUs);
+                EmitClipPreview(nextClip, previewSourceUs);
             }
         }
 
@@ -2271,7 +2273,7 @@ public sealed partial class EditViewModel
                 if (nextV != null)
                 {
                     long vSrcUs = isStartEdge ? nextV.SourceStartUs : Math.Max(nextV.SourceStartUs, nextV.SourceEndUs - 1L);
-                    EmitEdgeTrimMonitorPreview(nextV, vSrcUs);
+                    EmitClipPreview(nextV, vSrcUs);
                 }
             }
         }
@@ -2280,7 +2282,7 @@ public sealed partial class EditViewModel
         NotifyTimelineVisualChanged();
     }
 
-    private void EmitEdgeTrimMonitorPreview(TimelineVideoClip clip, long sourceUs)
+    private void EmitClipPreview(TimelineVideoClip clip, long sourceUs, int? mappedFrameIndex = null)
     {
         if (clip.DisplayImagePath is { Length: > 0 } imagePath)
         {
@@ -2292,6 +2294,11 @@ public sealed partial class EditViewModel
         {
             RequestCanvasPreview(new CanvasPreviewRequest(
                 CanvasPreviewKind.ExternalVideoFrame, clip.AssetPath, FrameIndex: -1, ResetTransform: false, TimestampUs: sourceUs));
+            return;
+        }
+        if (mappedFrameIndex is int index && index >= 0 && index < TimelineFrames.Count)
+        {
+            EmitCanvasPreviewForFrame(TimelineFrames[index]);
             return;
         }
         if (clip.Kind == TimelineClipKind.FreezeFrame && clip.FreezeSourceFrameIndex >= 0 && clip.FreezeSourceFrameIndex < TimelineFrames.Count)

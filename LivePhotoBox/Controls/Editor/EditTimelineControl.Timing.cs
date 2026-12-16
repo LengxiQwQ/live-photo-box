@@ -31,7 +31,6 @@ public partial class EditTimelineControl
         HoldOriginal.Text = HoldZh
             ? $"当前合计 {_holdTimes.Sum()/1000d:0.###} ms · 倍数按原时长计算"
             : $"Total {_holdTimes.Sum()/1000d:0.###} ms · Multipliers use original timing";
-        HoldApply.Content = HoldZh ? "应用" : "Apply";
         HoldUnit.ItemsSource = HoldZh
             ? new[] { "每帧 (ms)", "帧率 (FPS)", "原时长倍数", "合计 (ms)" }
             : new[] { "Each (ms)", "Rate (FPS)", "Hold factor", "Total (ms)" };

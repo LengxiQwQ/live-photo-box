@@ -154,6 +154,10 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         {
             RunOnUi(() => OnPropertyChanged(nameof(IsDebugSamplesVisible)));
         }
+        else if (e.PropertyName == nameof(SettingsViewModel.ShowTimelineButtonLabels))
+        {
+            RunOnUi(() => OnPropertyChanged(nameof(ShowTimelineButtonLabels)));
+        }
         else if (e.PropertyName is nameof(SettingsViewModel.IsGeoLocationEnabled) or nameof(SettingsViewModel.GeoLocationRegionIndex))
         {
             RunOnUi(() => RefreshPhotoAddress(force: true));
@@ -161,6 +165,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     }
 
     public bool IsDebugSamplesVisible => SettingsViewModel.Instance.IsTestToolsVisible && QuickSamples.Count > 0;
+    public bool ShowTimelineButtonLabels => SettingsViewModel.Instance.ShowTimelineButtonLabels;
 
     private void OnLanguageChanged(object? sender, string language)
     {
@@ -226,7 +231,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     private bool _inspectorOpenBeforeMaximize = true;
 
     public bool IsMaximizedFramePositionVisible => IsCanvasMaximized && HasSelectedTimelineFrame;
-    public bool ShowTimelineWorkspace => HasEffectiveMotionVideo && !IsCanvasMaximized;
+    public bool ShowTimelineWorkspace => !IsCanvasMaximized;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanvasZoomPercentText))]
@@ -376,7 +381,6 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         OnPropertyChanged(nameof(IsUsingVideoFrameAsCover));
         OnPropertyChanged(nameof(HasEffectiveCoverPhoto));
         OnPropertyChanged(nameof(HasEffectiveMotionVideo));
-        OnPropertyChanged(nameof(ShowTimelineWorkspace));
         OnPropertyChanged(nameof(HasEffectiveLivePhoto));
         OnPropertyChanged(nameof(IsComposingLivePhoto));
         OnPropertyChanged(nameof(CanUseVideoFrameAsCover));
@@ -895,7 +899,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         if (!HasDocument || IsTimelinePlaying)
             return;
         if ((_showingCover || !HasTimelineFrames) && HasEffectiveCoverPhoto) PreviewCover();
-        else if (HasTimelineFrames) PreviewMotion();
+        else if (HasTimelineFrames) ShowPlayheadFrame();
     }
 
     [ObservableProperty] private TimelineState _timelineState = TimelineState.NotLoaded;
@@ -945,6 +949,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 
     partial void OnHasTimelineFramesChanged(bool value)
     {
+        NotifyPreviewKind();
         OnPropertyChanged(nameof(CanExportMultiFrame));
         OnPropertyChanged(nameof(CanUseVideoFrameAsCover));
         NotifyTimelineVisualChanged();

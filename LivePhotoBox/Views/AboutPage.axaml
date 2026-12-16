@@ -16,6 +16,16 @@
     <ImageBrush x:Key="MicrosoftStoreMark" Source="avares://LivePhotoBox/Assets/Icons/Social/store-microsoft.png" Stretch="Uniform" />
   </UserControl.Resources>
   <UserControl.Styles>
+    <!-- Match the WinUI label baseline for both Chinese and Latin link captions. -->
+    <Style Selector="WrapPanel.lpb-about-actions > Button.lpb-btn">
+      <Setter Property="MinHeight" Value="30" />
+    </Style>
+    <Style Selector="WrapPanel.lpb-about-actions > Button.lpb-btn > StackPanel">
+      <Setter Property="Spacing" Value="8" />
+    </Style>
+    <Style Selector="WrapPanel.lpb-about-actions > Button.lpb-btn > StackPanel > TextBlock">
+      <Setter Property="FontFamily" Value="{x:Static ctrl:LpbTypography.ReadingFontFamily}" />
+    </Style>
     <Style Selector="Border.lpb-brand-mark">
       <Setter Property="Width" Value="16" />
       <Setter Property="Height" Value="16" />
@@ -24,8 +34,8 @@
     </Style>
   </UserControl.Styles>
 
-  <ScrollViewer Padding="28,16,28,28">
-    <StackPanel Spacing="20" MaxWidth="1220" HorizontalAlignment="Stretch">
+  <ScrollViewer>
+    <StackPanel Margin="28,16,28,28" Spacing="20" MaxWidth="1220" HorizontalAlignment="Stretch">
 
       <!-- ═══════════════ Hero Card ═══════════════ -->
       <Border Classes="lpb-card" Padding="28">
@@ -39,29 +49,23 @@
           <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="10">
             <TextBlock Classes="lpb-display lpb-text-primary" Text="{loc:Loc AboutPage_Title.Text}" />
 
-            <Button Classes="lpb-btn-text"
-                    Padding="0"
-                    MinHeight="24"
-                    HorizontalAlignment="Left"
-                    Command="{Binding OpenLinkCommand}"
-                    CommandParameter="https://github.com/LengxiQwQ/live-photo-box/releases">
-              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                <TextBlock Classes="lpb-text-secondary" Text="{loc:Loc AboutPage_VersionLabel.Text}" />
-                <TextBlock Text="{Binding AppVersion}" Classes="lpb-tabular" Foreground="{DynamicResource LpbAccentTextBrush}" />
-                <TextBlock Classes="lpb-text-tertiary" Text="·" />
-                <TextBlock Classes="lpb-text-secondary" Text="{Binding AppDistribution}" />
-              </StackPanel>
-            </Button>
+            <Grid HorizontalAlignment="Left">
+              <TextBlock x:Name="VersionLine" Classes="lpb-body-compact lpb-tabular lpb-text-secondary"
+                         Text="{Binding VersionLine}" TextTrimming="CharacterEllipsis" />
+              <Button x:Name="VersionLink" Classes="lpb-btn-text" Padding="0" MinHeight="0"
+                      HorizontalAlignment="Left" Cursor="Hand" AutomationProperties.Name="{Binding AppVersion}"
+                      Command="{Binding OpenLinkCommand}" CommandParameter="https://github.com/LengxiQwQ/live-photo-box/releases" />
+            </Grid>
 
             <TextBlock Text="{loc:Loc AboutPage_Description.Text}"
                        Classes="lpb-reading lpb-text-secondary"
                        TextWrapping="Wrap" />
 
-            <WrapPanel Orientation="Horizontal" Margin="0,6,0,0">
+            <WrapPanel Classes="lpb-about-actions" Orientation="Horizontal" Margin="0,6,0,0">
               <Button Classes="lpb-btn" Margin="0,0,8,8"
                       Command="{Binding OpenLinkCommand}"
                       CommandParameter="https://github.com/LengxiQwQ/live-photo-box">
-                <StackPanel Orientation="Horizontal" Spacing="6">
+                <StackPanel Orientation="Horizontal">
                   <Border Classes="lpb-brand-mark" OpacityMask="{StaticResource GitHubMark}" />
                   <TextBlock Text="{loc:Loc AboutPage_GitHubButton.Content}" VerticalAlignment="Center" />
                 </StackPanel>
@@ -70,7 +74,7 @@
               <Button Classes="lpb-btn" Margin="0,0,8,8"
                       Command="{Binding OpenLinkCommand}"
                       CommandParameter="ms-windows-store://pdp/?ProductId=9N3D1QNRTVCH">
-                <StackPanel Orientation="Horizontal" Spacing="6">
+                <StackPanel Orientation="Horizontal">
                   <Border Classes="lpb-brand-mark" OpacityMask="{StaticResource MicrosoftStoreMark}" />
                   <TextBlock Text="{loc:Loc AboutPage_StoreButton.Content}" VerticalAlignment="Center" />
                 </StackPanel>
@@ -79,7 +83,7 @@
               <Button Classes="lpb-btn" Margin="0,0,8,8"
                       Command="{Binding CheckUpdateCommand}"
                       IsEnabled="{Binding !IsCheckingUpdate}">
-                <StackPanel Orientation="Horizontal" Spacing="6">
+                <StackPanel Orientation="Horizontal">
                   <ic:SymbolIcon Symbol="ArrowSync" FontSize="14" />
                   <TextBlock Text="{loc:Loc AboutPage_CheckUpdateButton.Content}" VerticalAlignment="Center" />
                 </StackPanel>
@@ -87,7 +91,7 @@
 
               <Button Classes="lpb-btn" Margin="0,0,8,8"
                       Command="{Binding ShowChangelogCommand}">
-                <StackPanel Orientation="Horizontal" Spacing="6">
+                <StackPanel Orientation="Horizontal">
                   <ic:SymbolIcon Symbol="History" FontSize="14" />
                   <TextBlock Text="{loc:Loc AboutPage_ChangelogButton.Content}" VerticalAlignment="Center" />
                 </StackPanel>
@@ -95,7 +99,7 @@
 
               <Button Classes="lpb-btn" Margin="0,0,8,8"
                       Command="{Binding OpenInstallFolderCommand}">
-                <StackPanel Orientation="Horizontal" Spacing="6">
+                <StackPanel Orientation="Horizontal">
                   <ic:SymbolIcon Symbol="FolderOpen" FontSize="14" />
                   <TextBlock Text="{loc:Loc AboutPage_OpenInstallFolderButton.Content}" VerticalAlignment="Center" />
                 </StackPanel>
@@ -103,7 +107,7 @@
 
               <Button Classes="lpb-btn" Margin="0,0,8,8"
                       Command="{Binding ShowCliManualCommand}">
-                <StackPanel Orientation="Horizontal" Spacing="6">
+                <StackPanel Orientation="Horizontal">
                   <ic:SymbolIcon Symbol="WindowConsole" FontSize="14" />
                   <TextBlock Text="{loc:Loc AboutPage_CliManualButton.Content}" VerticalAlignment="Center" />
                 </StackPanel>
@@ -112,7 +116,7 @@
               <Button Classes="lpb-btn" Margin="0,0,8,8"
                       Command="{Binding OpenLinkCommand}"
                       CommandParameter="https://github.com/LengxiQwQ/live-photo-box/issues">
-                <StackPanel Orientation="Horizontal" Spacing="6">
+                <StackPanel Orientation="Horizontal">
                   <ic:SymbolIcon Symbol="Bug" FontSize="14" />
                   <TextBlock Text="{loc:Loc AboutPage_IssueButton.Content}" VerticalAlignment="Center" />
                 </StackPanel>
@@ -121,7 +125,7 @@
               <Button Classes="lpb-btn" Margin="0,0,0,8"
                       Command="{Binding OpenLinkCommand}"
                       CommandParameter="ms-windows-store://review/?ProductId=9N3D1QNRTVCH">
-                <StackPanel Orientation="Horizontal" Spacing="6">
+                <StackPanel Orientation="Horizontal">
                   <ic:SymbolIcon Symbol="StarEmphasis" FontSize="14" />
                   <TextBlock Text="{loc:Loc AboutPage_RateButton.Content}" VerticalAlignment="Center" />
                 </StackPanel>
@@ -190,19 +194,18 @@
 
         <Border Classes="lpb-card" Padding="20">
           <StackPanel Spacing="14">
-            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="18">
-              <Border Grid.Column="0"
-                      Width="68" Height="68"
-                      CornerRadius="34"
-                      ClipToBounds="True"
-                      Background="{DynamicResource LpbAccentSoftBrush}"
-                      BorderBrush="{DynamicResource LpbBorderBrush}"
-                      BorderThickness="1">
-                <Grid>
-                  <ic:SymbolIcon Symbol="Person" FontSize="28" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding HasNoAvatar}" />
-                  <Image Source="{Binding AvatarBitmap}" Stretch="UniformToFill" IsVisible="{Binding !HasNoAvatar}" />
-                </Grid>
-              </Border>
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="22">
+              <Grid Grid.Column="0" Width="82" Height="82" VerticalAlignment="Center">
+                <Ellipse Width="80" Height="80" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Ellipse.Fill>
+                    <ImageBrush Source="{Binding AvatarBitmap}" Stretch="UniformToFill" />
+                  </Ellipse.Fill>
+                </Ellipse>
+                <ic:SymbolIcon Symbol="Person" FontSize="28" Foreground="{DynamicResource LpbAccentBrush}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding HasNoAvatar}" />
+                <Border CornerRadius="42" BorderThickness="1" IsHitTestVisible="False"
+                        BorderBrush="{DynamicResource ControlStrongStrokeColorDisabledBrush}" />
+              </Grid>
 
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
                 <TextBlock Classes="lpb-section-title lpb-text-primary" Text="{loc:Loc AboutPage_DeveloperName.Text}"
@@ -212,31 +215,31 @@
             </Grid>
 
             <Grid ColumnDefinitions="*,Auto">
-              <WrapPanel Grid.Column="0" Orientation="Horizontal">
+              <WrapPanel Classes="lpb-about-actions" Grid.Column="0" Orientation="Horizontal">
                 <Button Classes="lpb-btn" Margin="0,0,8,4"
                         Command="{Binding OpenLinkCommand}" CommandParameter="https://lengxiqwq.com/">
-                  <StackPanel Orientation="Horizontal" Spacing="6">
+                  <StackPanel Orientation="Horizontal">
                     <ic:SymbolIcon Symbol="Globe" FontSize="15" />
                     <TextBlock Text="{loc:Loc AboutPage_DevWebsite.Text}" VerticalAlignment="Center" />
                   </StackPanel>
                 </Button>
                 <Button Classes="lpb-btn" Margin="0,0,8,4"
                         Command="{Binding OpenLinkCommand}" CommandParameter="https://github.com/LengxiQwQ">
-                  <StackPanel Orientation="Horizontal" Spacing="6">
+                  <StackPanel Orientation="Horizontal">
                     <Border Classes="lpb-brand-mark" OpacityMask="{StaticResource GitHubMark}" />
                     <TextBlock Text="GitHub" VerticalAlignment="Center" />
                   </StackPanel>
                 </Button>
                 <Button Classes="lpb-btn" Margin="0,0,8,4"
                         Command="{Binding OpenLinkCommand}" CommandParameter="https://space.bilibili.com/477811145">
-                  <StackPanel Orientation="Horizontal" Spacing="6">
+                  <StackPanel Orientation="Horizontal">
                     <Border Classes="lpb-brand-mark" OpacityMask="{StaticResource BilibiliMark}" />
                     <TextBlock Text="bilibili" VerticalAlignment="Center" />
                   </StackPanel>
                 </Button>
                 <Button Classes="lpb-btn" Margin="0,0,0,4"
                         Command="{Binding OpenLinkCommand}" CommandParameter="https://www.youtube.com/@lengxiya">
-                  <StackPanel Orientation="Horizontal" Spacing="6">
+                  <StackPanel Orientation="Horizontal">
                     <Border Classes="lpb-brand-mark" OpacityMask="{StaticResource YouTubeMark}" />
                     <TextBlock Text="YouTube" VerticalAlignment="Center" />
                   </StackPanel>
