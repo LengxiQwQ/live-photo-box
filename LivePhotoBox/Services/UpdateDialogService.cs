@@ -1,16 +1,16 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using Avalonia.Controls.ApplicationLifetimes;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Layout;
 using Avalonia.Media;
 using FluentAvalonia.UI.Controls;
 using LivePhotoBox.Models;
 using LivePhotoBox.Views;
-using LivePhotoBox.Services;
 
 namespace LivePhotoBox.Services;
 
@@ -30,15 +30,126 @@ public static class UpdateDialogService
 
     public static async Task PerformUpdateCheckAndShowDialogAsync(GitHubReleaseResponse? discovered = null)
     {
-        var contentHost = new Border
-        {
-            MinWidth = 560,
-            MaxWidth = 740,
-            MinHeight = 180,
-            MaxHeight = 460,
-            Child = ChangelogDialogService.BuildLoadingPanel(ResourceService.GetString("Update_CheckLoading"))
-        };
+        bool isPackaged = UpdateService.IsPackagedMode;
+        string updater = Path.Combine(AppContext.BaseDirectory, "livephotobox-boot.exe");
+        bool localUpdater = !isPackaged && File.Exists(updater);
 
+        GitHubReleaseResponse? foundRelease = null;
+        if (discovered != null)
+        {
+            if (UpdateService.CompareWithLatest(discovered) != UpdateRelation.UpdateAvailable)
+            {
+                string msg = UpdateService.CompareWithLatest(discovered) == UpdateRelation.Ahead
+                    ? ResourceService.Format("Update_AheadVersion_Message", AppInfo.DisplayVersion, discovered.TagName.TrimStart('v', 'V'))
+                    : ResourceService.Format("Update_NoNewVersion_Message", AppInfo.DisplayVersion);
+                await ShowSingleCloseDialogAsync(BuildCenteredMessage(msg));
+                return;
+            }
+
+            UpdateService.ClearSkippedVersion();
+            foundRelease = discovered;
+        }
+        else
+        {
+            var contentHost = new Border
+            {
+                MinWidth = 560,
+                MaxWidth = 740,
+                MinHeight = 180,
+                MaxHeight = 460,
+                Child = ChangelogDialogService.BuildLoadingPanel(ResourceService.GetString("Update_CheckLoading"))
+            };
+
+            var loadingDialog = new FAContentDialog
+            {
+                Content = BuildDialogRoot(contentHost),
+                CloseButtonText = ResourceService.GetString("Msg_GotIt"),
+                DefaultButton = FAContentDialogButton.Close
+            };
+
+            using var cts = new CancellationTokenSource();
+            loadingDialog.Closed += (_, _) =>
+            {
+                if (foundRelease == null)
+                    cts.Cancel();
+            };
+
+            _ = Task.Run(async () =>
+            {
+                ReleaseFetchResult fetch = await UpdateService.FetchLatestReleaseResultAsync(ct: cts.Token, manual: true).ConfigureAwait(false);
+                if (cts.IsCancellationRequested)
+                    return;
+
+                GitHubReleaseResponse? release = fetch.Release;
+                if (release == null)
+                {
+                    string key = fetch.IsNetworkError ? "Update_NetworkError_Message" : "Update_CheckFailed_Message";
+                    UiDispatcher.Instance.Post(() =>
+                    {
+                        if (!cts.IsCancellationRequested)
+                            contentHost.Child = BuildCenteredMessage(ResourceService.GetString(key));
+                    });
+                    return;
+                }
+
+                UpdateRelation relation = UpdateService.CompareWithLatest(release);
+                if (relation != UpdateRelation.UpdateAvailable)
+                {
+                    string msg = relation == UpdateRelation.Ahead
+                        ? ResourceService.Format("Update_AheadVersion_Message", AppInfo.DisplayVersion, release.TagName.TrimStart('v', 'V'))
+                        : ResourceService.Format("Update_NoNewVersion_Message", AppInfo.DisplayVersion);
+                    UiDispatcher.Instance.Post(() =>
+                    {
+                        if (!cts.IsCancellationRequested)
+                            contentHost.Child = BuildCenteredMessage(msg);
+                    });
+                    return;
+                }
+
+                UpdateService.ClearSkippedVersion();
+                UiDispatcher.Instance.Post(() =>
+                {
+                    if (cts.IsCancellationRequested)
+                        return;
+                    // FAContentDialog only evaluates Primary/Secondary button visibility on initial load,
+                    // so transition cleanly to a fresh dialog with all action buttons configured upfront.
+                    foundRelease = release;
+                    loadingDialog.Hide();
+                });
+            });
+
+            await DialogService.Instance.ShowCustomAsync(loadingDialog);
+            if (foundRelease == null)
+                return;
+        }
+
+        FAContentDialog updateDialog = BuildAvailableUpdateDialog(foundRelease, isPackaged, localUpdater);
+        FAContentDialogResult result = await DialogService.Instance.ShowCustomAsync(updateDialog);
+        if (result == FAContentDialogResult.Primary)
+        {
+            if (isPackaged && !foundRelease.Prerelease)
+            {
+                bool ok = await FilePickerService.Instance.OpenUriAsync(UpdateService.StorePageProtocolUri);
+                if (!ok) await FilePickerService.Instance.OpenUriAsync(UpdateService.StorePageUrl);
+            }
+            else if (localUpdater)
+            {
+                await StartUpdateAsync(updater, foundRelease.TagName);
+            }
+            else
+            {
+                await FilePickerService.Instance.OpenUriAsync(
+                    string.IsNullOrWhiteSpace(foundRelease.HtmlUrl) ? UpdateService.ReleasesUrl : foundRelease.HtmlUrl);
+            }
+        }
+        else if (result == FAContentDialogResult.Secondary)
+        {
+            UpdateService.SkipVersion(foundRelease.TagName);
+        }
+    }
+
+    private static StackPanel BuildDialogRoot(Control contentHost)
+    {
         var headerGrid = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("*,Auto"),
@@ -63,111 +174,79 @@ public static class UpdateDialogService
         var root = new StackPanel { Spacing = 8 };
         root.Children.Add(headerGrid);
         root.Children.Add(contentHost);
+        return root;
+    }
 
+    private static Task ShowSingleCloseDialogAsync(Control body)
+    {
+        var contentHost = new Border
+        {
+            MinWidth = 560,
+            MaxWidth = 740,
+            MinHeight = 180,
+            MaxHeight = 460,
+            Child = body
+        };
         var dialog = new FAContentDialog
         {
-            Content = root,
+            Content = BuildDialogRoot(contentHost),
             CloseButtonText = ResourceService.GetString("Msg_GotIt"),
             DefaultButton = FAContentDialogButton.Close
         };
+        return DialogService.Instance.ShowCustomAsync(dialog);
+    }
 
-        GitHubReleaseResponse? foundRelease = null;
-        bool isPackaged = UpdateService.IsPackagedMode;
-        string updater = Path.Combine(AppContext.BaseDirectory, "livephotobox-boot.exe");
-        bool localUpdater = !isPackaged && File.Exists(updater);
+    private static FAContentDialog BuildAvailableUpdateDialog(GitHubReleaseResponse release, bool isPackaged, bool localUpdater)
+    {
+        string latest = release.TagName.TrimStart('v', 'V');
+        string baseUrl = $"https://github.com/LengxiQwQ/live-photo-box/blob/v{latest}/";
+        bool useStore = isPackaged && !release.Prerelease;
 
-        _ = Task.Run(async () =>
+        var stack = new StackPanel { Spacing = 10 };
+        string headerKey = useStore ? "Update_NewVersion_Store_Message" :
+            localUpdater ? "Update_NewVersion_Message" : "Update_NewVersion_GitHub_Message";
+        string headerMsg = ResourceService.GetString(headerKey)
+            .Replace("{0}", latest, StringComparison.Ordinal)
+            .Replace("{1}", AppInfo.DisplayVersion, StringComparison.Ordinal);
+        stack.Children.Add(new TextBlock
         {
-            ReleaseFetchResult fetch = discovered == null
-                ? await UpdateService.FetchLatestReleaseResultAsync(manual: true).ConfigureAwait(false)
-                : new(discovered, false, null);
-            GitHubReleaseResponse? release = fetch.Release;
-            if (release == null)
-            {
-                string key = fetch.IsNetworkError ? "Update_NetworkError_Message" : "Update_CheckFailed_Message";
-                UiDispatcher.Instance.Post(() => contentHost.Child = BuildCenteredMessage(ResourceService.GetString(key)));
-                return;
-            }
-
-            UpdateRelation relation = UpdateService.CompareWithLatest(release);
-            if (relation != UpdateRelation.UpdateAvailable)
-            {
-                string msg = relation == UpdateRelation.Ahead
-                    ? ResourceService.Format("Update_AheadVersion_Message", AppInfo.DisplayVersion, release.TagName.TrimStart('v', 'V'))
-                    : ResourceService.Format("Update_NoNewVersion_Message", AppInfo.DisplayVersion);
-                UiDispatcher.Instance.Post(() => contentHost.Child = BuildCenteredMessage(msg));
-                return;
-            }
-
-            UpdateService.ClearSkippedVersion();
-            foundRelease = release;
-            string latest = release.TagName.TrimStart('v', 'V');
-            string baseUrl = $"https://github.com/LengxiQwQ/live-photo-box/blob/v{latest}/";
-
-            UiDispatcher.Instance.Post(() =>
-            {
-                bool useStore = isPackaged && !release.Prerelease;
-                dialog.PrimaryButtonText = ResourceService.GetString(useStore ? "Update_Btn_StoreUpdate" : localUpdater ? "Update_Btn_DownloadInstall" : "Update_GitHubLink");
-                dialog.SecondaryButtonText = ResourceService.GetString("Update_Btn_SkipVersion");
-                dialog.DefaultButton = FAContentDialogButton.Primary;
-
-                var stack = new StackPanel { Spacing = 10 };
-                string headerKey = useStore ? "Update_NewVersion_Store_Message" :
-                    localUpdater ? "Update_NewVersion_Message" : "Update_NewVersion_GitHub_Message";
-                string headerMsg = ResourceService.GetString(headerKey)
-                    .Replace("{0}", latest, StringComparison.Ordinal)
-                    .Replace("{1}", AppInfo.DisplayVersion, StringComparison.Ordinal);
-                stack.Children.Add(new TextBlock
-                {
-                    Text = headerMsg,
-                    Classes = { "lpb-body-compact" },
-                    TextWrapping = TextWrapping.Wrap
-                });
-
-                if (!string.IsNullOrWhiteSpace(release.Body))
-                {
-                    var mdHost = new Border
-                    {
-                        Height = 360,
-                        CornerRadius = new CornerRadius(6),
-                        BorderThickness = new Thickness(1),
-                        Padding = new Thickness(12, 8),
-                        Child = MarkdownRenderService.RenderToControl(release.Body, baseUrl)
-                    };
-                    mdHost.Bind(Border.BackgroundProperty, mdHost.GetResourceObservable("LpbSurfaceSubtleBrush"));
-                    mdHost.Bind(Border.BorderBrushProperty, mdHost.GetResourceObservable("LpbBorderBrush"));
-                    stack.Children.Add(mdHost);
-                }
-
-                contentHost.Child = stack;
-            });
+            Text = headerMsg,
+            Classes = { "lpb-body-compact" },
+            TextWrapping = TextWrapping.Wrap
         });
 
-        FAContentDialogResult result = await DialogService.Instance.ShowCustomAsync(dialog);
-        if (foundRelease != null)
+        if (!string.IsNullOrWhiteSpace(release.Body))
         {
-            if (result == FAContentDialogResult.Primary)
+            var mdHost = new Border
             {
-                if (isPackaged && !foundRelease.Prerelease)
-                {
-                    bool ok = await FilePickerService.Instance.OpenUriAsync(UpdateService.StorePageProtocolUri);
-                    if (!ok) await FilePickerService.Instance.OpenUriAsync(UpdateService.StorePageUrl);
-                }
-                else if (localUpdater)
-                {
-                    await StartUpdateAsync(updater, foundRelease.TagName);
-                }
-                else
-                {
-                    await FilePickerService.Instance.OpenUriAsync(
-                        string.IsNullOrWhiteSpace(foundRelease.HtmlUrl) ? UpdateService.ReleasesUrl : foundRelease.HtmlUrl);
-                }
-            }
-            else if (result == FAContentDialogResult.Secondary)
-            {
-                UpdateService.SkipVersion(foundRelease.TagName);
-            }
+                Height = 360,
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 8),
+                Child = MarkdownRenderService.RenderToControl(release.Body, baseUrl)
+            };
+            mdHost.Bind(Border.BackgroundProperty, mdHost.GetResourceObservable("LpbSurfaceSubtleBrush"));
+            mdHost.Bind(Border.BorderBrushProperty, mdHost.GetResourceObservable("LpbBorderBrush"));
+            stack.Children.Add(mdHost);
         }
+
+        var contentHost = new Border
+        {
+            MinWidth = 560,
+            MaxWidth = 740,
+            MinHeight = 180,
+            MaxHeight = 460,
+            Child = stack
+        };
+
+        return new FAContentDialog
+        {
+            Content = BuildDialogRoot(contentHost),
+            PrimaryButtonText = ResourceService.GetString(useStore ? "Update_Btn_StoreUpdate" : localUpdater ? "Update_Btn_DownloadInstall" : "Update_GitHubLink"),
+            SecondaryButtonText = ResourceService.GetString("Update_Btn_SkipVersion"),
+            CloseButtonText = ResourceService.GetString("Msg_GotIt"),
+            DefaultButton = FAContentDialogButton.Primary
+        };
     }
 
     private static async Task StartUpdateAsync(string updater, string tag)
