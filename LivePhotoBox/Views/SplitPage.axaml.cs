@@ -260,14 +260,13 @@ public partial class SplitPage : UserControl
         var input = new TextBox
         {
             PlaceholderText = ResourceService.GetString("SplitPage_NamingTemplate_AddLiteral_Placeholder"),
-            FontSize = 13,
             MinHeight = 32
         };
 
         var help = new TextBlock
         {
             Text = ResourceService.GetString("SplitPage_NamingTemplate_HelpText"),
-            FontSize = 12,
+            Classes = { "lpb-caption" },
             Opacity = 0.72,
             TextWrapping = TextWrapping.Wrap,
             MaxWidth = 420

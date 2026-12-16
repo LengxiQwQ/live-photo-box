@@ -5,6 +5,8 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
@@ -394,12 +396,17 @@ internal static class UiVisualAuditor
             (string Label, double Scale, double DipW, double DipH)[] dpiProfiles =
             [
                 ("dpi125", 1.25, 1222, 731),
-                ("dpi150", 1.50, 1200, 646)
+                ("dpi150", 1.50, 1200, 646),
+                ("dpi175", 1.75, 1080, 620),
+                ("dpi200", 2.00, 960, 600),
+                ("alternate-language", 1.00, 1000, 650)
             ];
 
+            string originalLanguage = LocalizationService.Instance.CurrentLanguage;
             foreach (var (dpiLabel, dpiScale, dipW, dipH) in dpiProfiles)
             {
-                win.ApplyTypographyScale(dpiScale);
+                if (dpiLabel == "alternate-language")
+                    LocalizationService.Instance.SetLanguage(LocalizationService.Instance.IsChineseUi ? "en-US" : "zh-Hans");
                 foreach (string tag in new[] { "Home", "Edit", "Split", "Merge", "Repair", "History", "About", "Settings" })
                 {
                     win.NavigateToTag(tag);
@@ -422,8 +429,8 @@ internal static class UiVisualAuditor
                 }
             }
 
+            LocalizationService.Instance.SetLanguage(originalLanguage);
             // Restore standard window size before exit
-            win.ApplyTypographyScale(win.RenderScaling);
             LayoutWindow(win, 1222, 731);
 
             report.AppendLine("---");
@@ -519,6 +526,18 @@ internal static class UiVisualAuditor
             }
 
             string rel = Path.GetRelativePath(repoRoot, file);
+            // SymbolIcon uses FontSize for geometry. Text and form controls share the app scale.
+            var document = XDocument.Load(file, LoadOptions.SetLineInfo);
+            foreach (var element in document.Descendants())
+            {
+                if (element.Name.LocalName is "SymbolIcon" or "SymbolIconSource") continue;
+                var size = element.Attribute("FontSize");
+                if (element.Name.LocalName == "Setter" && element.Attribute("Property")?.Value == "FontSize")
+                    size = element.Attribute("Value");
+                if (size != null && double.TryParse(size.Value, System.Globalization.CultureInfo.InvariantCulture, out _))
+                    violations.Add($"{rel}:{((IXmlLineInfo)size).LineNumber} uses a literal text size. Use a shared typography role.");
+            }
+
             string[] lines = File.ReadAllLines(file);
             for (int i = 0; i < lines.Length; i++)
             {
@@ -570,8 +589,7 @@ internal static class UiVisualAuditor
         header.Children.Add(new TextBlock
         {
             Text = "CLI 命令行使用手册",
-            FontSize = 17,
-            FontWeight = FontWeight.Normal,
+            Classes = { "lpb-section-title" },
             VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Center
         });
         var extBtn = new Button

@@ -3379,7 +3379,7 @@ public sealed class EditTimelineCanvas : Control
         var key = (text, isDark);
         if (!_rulerTextCache.TryGetValue(key, out var ft))
         {
-            ft = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, UiTypeface, 10.0, brush);
+            ft = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, UiTypeface, LpbTypography.Micro, brush);
             if (_rulerTextCache.Count > 256) _rulerTextCache.Clear();
             _rulerTextCache[key] = ft;
         }
@@ -3391,7 +3391,7 @@ public sealed class EditTimelineCanvas : Control
         var key = (text, isDark);
         if (!_badgeTextCache.TryGetValue(key, out var ft))
         {
-            ft = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, UiSemiBoldTypeface, 9.5, brush);
+            ft = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, UiSemiBoldTypeface, LpbTypography.Micro, brush);
             if (_badgeTextCache.Count > 256) _badgeTextCache.Clear();
             _badgeTextCache[key] = ft;
         }

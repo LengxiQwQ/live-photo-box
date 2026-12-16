@@ -53,10 +53,7 @@
                Width="16"
                Height="16"
                Stretch="Uniform" />
-        <TextBlock Text="{loc:Loc MainWindow_Title.Text}"
-                   FontSize="12"
-                   FontWeight="SemiBold"
-                   Foreground="{DynamicResource LpbTextBrush}"
+        <TextBlock Classes="lpb-caption lpb-strong lpb-text-primary" Text="{loc:Loc MainWindow_Title.Text}"
                    VerticalAlignment="Center" />
       </StackPanel>
 
@@ -69,10 +66,8 @@
             VerticalAlignment="Center"
             IsVisible="False"
             IsHitTestVisible="False">
-        <TextBlock Grid.Column="0"
+        <TextBlock Classes="lpb-caption lpb-text-tertiary" Grid.Column="0"
                    Text="—"
-                   FontSize="12"
-                   Foreground="{DynamicResource LpbText3Brush}"
                    VerticalAlignment="Center" />
         <Ellipse x:Name="TitleBarDirtyDot"
                  Grid.Column="1"
@@ -81,11 +76,8 @@
                  Fill="{DynamicResource LpbAccentBrush}"
                  IsVisible="False"
                  VerticalAlignment="Center" />
-        <TextBlock x:Name="TitleBarDocumentText"
+        <TextBlock Classes="lpb-caption lpb-text-secondary" x:Name="TitleBarDocumentText"
                    Grid.Column="2"
-                   FontSize="12"
-                   FontWeight="Normal"
-                   Foreground="{DynamicResource LpbText2Brush}"
                    TextTrimming="CharacterEllipsis"
                    VerticalAlignment="Center" />
       </Grid>
@@ -228,9 +220,7 @@
                          FontSize="32"
                          Foreground="{DynamicResource LpbAccentBrush}"
                          HorizontalAlignment="Center" />
-          <TextBlock x:Name="DragDropOverlayText"
-                     FontSize="14"
-                     FontWeight="Normal"
+          <TextBlock Classes="lpb-body lpb-text-primary" x:Name="DragDropOverlayText"
                      HorizontalAlignment="Center" />
         </StackPanel>
       </Border>

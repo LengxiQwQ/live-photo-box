@@ -19,6 +19,7 @@ public sealed class TimelineProjectionTests
         var slices = TimelineProjection.Build(video, audio).ComputeEffectiveFrameSlices(pts, duration, 30);
         var hold = TimelineProjection.FinishFrameEdit(video, audio, TimelineProjection.RetimePictures(
             video, audio, slices, new Dictionary<int, long> { [15] = 50_000 }, 15, false));
+        Assert.Single(hold.VideoClips.Select(c => c.LogicalClipId).Distinct());
         var after = TimelineProjection.Build(hold.VideoClips, hold.AudioClips);
         var frames = after.ComputeEffectiveFrameSlices(pts, duration, 30);
         Assert.Equal(60, frames.Count);
@@ -35,6 +36,53 @@ public sealed class TimelineProjectionTests
                 new Dictionary<int, long> { [15] = 33_333 }, 15, true));
         Assert.Single(restore.VideoClips.Select(c => c.LogicalClipId).Distinct());
         Assert.Equal(duration, restore.VideoClips.Sum(c => c.DurationUs));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RetimeAllPictures_KeepsSourceTogetherAndPreservesManualCuts(bool external)
+    {
+        long[] pts = [0, 40_000, 80_000, 120_000];
+        var source = external
+            ? TimelineVideoClip.CreateExternalVideo("clip.mp4", 160_000) with { ExternalFrameStartUs = [.. pts] }
+            : TimelineVideoClip.CreateSource(0, 160_000, 160_000);
+        var slices = TimelineProjection.Build([source], []).ComputeEffectiveFrameSlices(pts, 160_000, 25);
+        var targets = Enumerable.Range(0, 4).ToDictionary(i => i, _ => 50_000L);
+        var snapshots = external ? targets.Keys.ToDictionary(i => i, i => $"frame-{i}.jpg") : null;
+        var timed = TimelineProjection.FinishFrameEdit([source], [], TimelineProjection.RetimePictures(
+            [source], [], slices, targets, 2, false, snapshots)).VideoClips;
+        Assert.Equal(4, timed.Count);
+        Assert.Single(timed.Select(c => c.LogicalClipId).Distinct());
+
+        var cut = TimelineProjection.SplitAt(timed, [], 100_000, false);
+        Assert.True(cut.Changed);
+        var frames = TimelineProjection.Build(cut.VideoClips, []).ComputeEffectiveFrameSlices(pts, 160_000, 25);
+        var restored = TimelineProjection.FinishFrameEdit(cut.VideoClips, [], TimelineProjection.RetimePictures(
+            cut.VideoClips, [], frames, targets.Keys.ToDictionary(i => i, _ => 40_000L), 2, true));
+        Assert.Equal(new[] { 2, 2 }, restored.VideoClips.GroupBy(c => c.LogicalClipId).Select(g => g.Count()));
+        Assert.All(restored.VideoClips, c => Assert.Equal(source.Kind, c.Kind));
+    }
+
+    [Fact]
+    public void RetimedPictures_KeepCutsForReorderingGapsDuplicatesAndReplacements()
+    {
+        long[] pts = [0, 40_000, 80_000, 120_000];
+        var source = TimelineVideoClip.CreateSource(0, 160_000, 160_000);
+        var slices = TimelineProjection.Build([source], []).ComputeEffectiveFrameSlices(pts, 160_000, 25);
+        var timed = TimelineProjection.FinishFrameEdit([source], [], TimelineProjection.RetimePictures(
+            [source], [], slices, Enumerable.Range(0, 4).ToDictionary(i => i, _ => 50_000L), 1, false)).VideoClips;
+
+        int[] Groups(TimelineEditResult edit) => TimelineProjection.FinishFrameEdit(timed, [], edit)
+            .VideoClips.GroupBy(c => c.LogicalClipId).Select(g => g.Count()).ToArray();
+
+        Assert.Equal(new[] { 1, 1, 1, 1 }, Groups(TimelineProjection.MovePictures(
+            timed, [], [(50_000, 100_000)], 150_000, 0)));
+        var copy = timed[1] with { ClipId = Guid.NewGuid(), OccurrenceId = Guid.NewGuid() };
+        Assert.Equal(new[] { 2, 1, 2 }, Groups(TimelineProjection.InsertFrameClip(timed, [], 100_000, copy, false)));
+        var replaced = timed.SetItem(1, timed[1] with { FrameImagePath = "replacement.png" });
+        Assert.Equal(new[] { 1, 1, 2 }, Groups(new(replaced, [], null, null, 0, true)));
+        Assert.Equal(new[] { 1, 2 }, Groups(new(timed.RemoveAt(1), [], null, null, 0, true)));
     }
 
     [Theory]

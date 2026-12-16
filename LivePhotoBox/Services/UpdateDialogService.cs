@@ -47,8 +47,7 @@ public static class UpdateDialogService
         headerGrid.Children.Add(new TextBlock
         {
             Text = ResourceService.GetString("Update_CheckDialog_Title"),
-            FontSize = 17,
-            FontWeight = FontWeight.SemiBold,
+            Classes = { "lpb-section-title" },
             VerticalAlignment = VerticalAlignment.Center
         });
         var releasesBtn = new Button
@@ -121,7 +120,7 @@ public static class UpdateDialogService
                 stack.Children.Add(new TextBlock
                 {
                     Text = headerMsg,
-                    FontSize = 13,
+                    Classes = { "lpb-body-compact" },
                     TextWrapping = TextWrapping.Wrap
                 });
 
@@ -211,8 +210,7 @@ public static class UpdateDialogService
         return new TextBlock
         {
             Text = message,
-            FontSize = 14,
-            FontWeight = FontWeight.Normal,
+            Classes = { "lpb-body" },
             TextWrapping = TextWrapping.Wrap,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,

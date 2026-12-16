@@ -23,9 +23,7 @@
                        FontSize="30"
                        Foreground="{DynamicResource AccentFillColorDefaultBrush}"
                        HorizontalAlignment="Center" />
-        <TextBlock x:Name="OverlayText"
-                   FontSize="13"
-                   FontWeight="Normal"
+        <TextBlock Classes="lpb-body-compact" x:Name="OverlayText"
                    Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                    HorizontalAlignment="Center"
                    TextAlignment="Center"

@@ -37,7 +37,7 @@
                  VerticalAlignment="Center" />
 
           <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="10">
-            <TextBlock Text="{loc:Loc AboutPage_Title.Text}" FontSize="26" FontWeight="SemiBold" />
+            <TextBlock Classes="lpb-display lpb-text-primary" Text="{loc:Loc AboutPage_Title.Text}" />
 
             <Button Classes="lpb-btn-text"
                     Padding="0"
@@ -46,16 +46,15 @@
                     Command="{Binding OpenLinkCommand}"
                     CommandParameter="https://github.com/LengxiQwQ/live-photo-box/releases">
               <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                <TextBlock Text="{loc:Loc AboutPage_VersionLabel.Text}" FontSize="13" Foreground="{DynamicResource LpbText2Brush}" />
-                <TextBlock Text="{Binding AppVersion}" Classes="lpb-tabular" FontSize="13" FontWeight="Normal" Foreground="{DynamicResource LpbAccentTextBrush}" />
-                <TextBlock Text="·" FontSize="13" Foreground="{DynamicResource LpbText3Brush}" />
-                <TextBlock Text="{Binding AppDistribution}" FontSize="13" Foreground="{DynamicResource LpbText2Brush}" />
+                <TextBlock Classes="lpb-text-secondary" Text="{loc:Loc AboutPage_VersionLabel.Text}" />
+                <TextBlock Text="{Binding AppVersion}" Classes="lpb-tabular" Foreground="{DynamicResource LpbAccentTextBrush}" />
+                <TextBlock Classes="lpb-text-tertiary" Text="·" />
+                <TextBlock Classes="lpb-text-secondary" Text="{Binding AppDistribution}" />
               </StackPanel>
             </Button>
 
             <TextBlock Text="{loc:Loc AboutPage_Description.Text}"
-                       Classes="lpb-body"
-                       Foreground="{DynamicResource LpbText2Brush}"
+                       Classes="lpb-reading lpb-text-secondary"
                        TextWrapping="Wrap" />
 
             <WrapPanel Orientation="Horizontal" Margin="0,6,0,0">
@@ -136,7 +135,7 @@
       <StackPanel Spacing="10">
         <StackPanel Orientation="Horizontal" Spacing="8">
           <ic:SymbolIcon Symbol="Apps" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" />
-          <TextBlock Text="{loc:Loc AboutPage_FeaturesTitle.Text}" Classes="lpb-section-title" />
+          <TextBlock Text="{loc:Loc AboutPage_FeaturesTitle.Text}" Classes="lpb-section-title lpb-text-primary" />
         </StackPanel>
 
         <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="12">
@@ -144,8 +143,8 @@
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
               <ic:SymbolIcon Symbol="Edit" FontSize="24" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" Spacing="3">
-                <TextBlock Text="{loc:Loc AboutPage_FeatureEditTitle.Text}" FontSize="14" FontWeight="SemiBold" />
-                <TextBlock Text="{loc:Loc AboutPage_FeatureEditDesc.Text}" Classes="lpb-caption" TextWrapping="Wrap" />
+                <TextBlock Classes="lpb-card-title lpb-text-primary" Text="{loc:Loc AboutPage_FeatureEditTitle.Text}" />
+                <TextBlock Text="{loc:Loc AboutPage_FeatureEditDesc.Text}" Classes="lpb-body-compact lpb-text-secondary" TextWrapping="Wrap" />
               </StackPanel>
             </Grid>
           </Border>
@@ -154,8 +153,8 @@
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
               <ic:SymbolIcon Symbol="{x:Static ctrl:LpbIcons.Merge}" FontSize="24" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" Spacing="3">
-                <TextBlock Text="{loc:Loc AboutPage_FeatureMergeTitle.Text}" FontSize="14" FontWeight="SemiBold" />
-                <TextBlock Text="{loc:Loc AboutPage_FeatureMergeDesc.Text}" Classes="lpb-caption" TextWrapping="Wrap" />
+                <TextBlock Classes="lpb-card-title lpb-text-primary" Text="{loc:Loc AboutPage_FeatureMergeTitle.Text}" />
+                <TextBlock Text="{loc:Loc AboutPage_FeatureMergeDesc.Text}" Classes="lpb-body-compact lpb-text-secondary" TextWrapping="Wrap" />
               </StackPanel>
             </Grid>
           </Border>
@@ -164,8 +163,8 @@
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
               <ic:SymbolIcon Symbol="{x:Static ctrl:LpbIcons.Split}" FontSize="24" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" Spacing="3">
-                <TextBlock Text="{loc:Loc AboutPage_FeatureSplitTitle.Text}" FontSize="14" FontWeight="SemiBold" />
-                <TextBlock Text="{loc:Loc AboutPage_FeatureSplitDesc.Text}" Classes="lpb-caption" TextWrapping="Wrap" />
+                <TextBlock Classes="lpb-card-title lpb-text-primary" Text="{loc:Loc AboutPage_FeatureSplitTitle.Text}" />
+                <TextBlock Text="{loc:Loc AboutPage_FeatureSplitDesc.Text}" Classes="lpb-body-compact lpb-text-secondary" TextWrapping="Wrap" />
               </StackPanel>
             </Grid>
           </Border>
@@ -174,8 +173,8 @@
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
               <ic:SymbolIcon Symbol="Wrench" FontSize="24" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" Spacing="3">
-                <TextBlock Text="{loc:Loc AboutPage_FeatureRepairTitle.Text}" FontSize="14" FontWeight="SemiBold" />
-                <TextBlock Text="{loc:Loc AboutPage_FeatureRepairDesc.Text}" Classes="lpb-caption" TextWrapping="Wrap" />
+                <TextBlock Classes="lpb-card-title lpb-text-primary" Text="{loc:Loc AboutPage_FeatureRepairTitle.Text}" />
+                <TextBlock Text="{loc:Loc AboutPage_FeatureRepairDesc.Text}" Classes="lpb-body-compact lpb-text-secondary" TextWrapping="Wrap" />
               </StackPanel>
             </Grid>
           </Border>
@@ -186,7 +185,7 @@
       <StackPanel Spacing="10">
         <StackPanel Orientation="Horizontal" Spacing="8">
           <ic:SymbolIcon Symbol="Person" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" />
-          <TextBlock Text="{loc:Loc AboutPage_DeveloperTitle.Text}" Classes="lpb-section-title" />
+          <TextBlock Text="{loc:Loc AboutPage_DeveloperTitle.Text}" Classes="lpb-section-title lpb-text-primary" />
         </StackPanel>
 
         <Border Classes="lpb-card" Padding="20">
@@ -206,10 +205,9 @@
               </Border>
 
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
-                <TextBlock Text="{loc:Loc AboutPage_DeveloperName.Text}" FontSize="17" FontWeight="Normal"
-                           Padding="0" MinHeight="24" HorizontalAlignment="Left"
-                           Foreground="{DynamicResource LpbTextBrush}" />
-                <TextBlock Text="{loc:Loc AboutPage_DeveloperBio.Text}" Classes="lpb-caption" />
+                <TextBlock Classes="lpb-section-title lpb-text-primary" Text="{loc:Loc AboutPage_DeveloperName.Text}"
+                           Padding="0" MinHeight="24" HorizontalAlignment="Left" />
+                <TextBlock Text="{loc:Loc AboutPage_DeveloperBio.Text}" Classes="lpb-body-compact lpb-text-secondary" />
               </StackPanel>
             </Grid>
 
@@ -256,18 +254,18 @@
                     <Flyout Placement="Left">
                       <StackPanel Spacing="12" Width="280">
                         <StackPanel Spacing="4">
-                          <TextBlock Text="{loc:Loc AboutPage_ContactEmail.Text}" Classes="lpb-caption" />
+                          <TextBlock Text="{loc:Loc AboutPage_ContactEmail.Text}" Classes="lpb-body-compact lpb-text-secondary" />
                           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                            <SelectableTextBlock Text="me@lengxiqwq.com" FontFamily="{DynamicResource LpbMonospaceFontFamily}" FontSize="13" VerticalAlignment="Center" />
+                            <SelectableTextBlock Classes="lpb-body-compact" Text="me@lengxiqwq.com" FontFamily="{DynamicResource LpbMonospaceFontFamily}" VerticalAlignment="Center" />
                             <Button Grid.Column="1" Classes="lpb-btn-accent" Click="OnCopyEmailClicked">
                               <TextBlock Text="{loc:Loc AboutPage_CopyEmail.Text}" />
                             </Button>
                           </Grid>
                         </StackPanel>
                         <StackPanel Spacing="4">
-                          <TextBlock Text="{loc:Loc AboutPage_ContactQQ.Text}" Classes="lpb-caption" />
+                          <TextBlock Text="{loc:Loc AboutPage_ContactQQ.Text}" Classes="lpb-body-compact lpb-text-secondary" />
                           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                            <SelectableTextBlock Text="3197635836" FontFamily="{DynamicResource LpbMonospaceFontFamily}" FontSize="13" VerticalAlignment="Center" />
+                            <SelectableTextBlock Classes="lpb-body-compact" Text="3197635836" FontFamily="{DynamicResource LpbMonospaceFontFamily}" VerticalAlignment="Center" />
                             <Button Grid.Column="1" Classes="lpb-btn-accent" Click="OnCopyQqClicked">
                               <TextBlock Text="{loc:Loc AboutPage_CopyQQ.Text}" />
                             </Button>
@@ -275,7 +273,7 @@
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding ShowCopiedFeedback}">
                           <ic:SymbolIcon Symbol="CheckmarkCircle" FontSize="13" Foreground="{DynamicResource LpbOkTextBrush}" VerticalAlignment="Center" />
-                          <TextBlock Text="{loc:Loc AboutPage_EmailCopied.Text}" FontSize="12" Foreground="{DynamicResource LpbOkTextBrush}" VerticalAlignment="Center" />
+                          <TextBlock Classes="lpb-caption" Text="{loc:Loc AboutPage_EmailCopied.Text}" Foreground="{DynamicResource LpbOkTextBrush}" VerticalAlignment="Center" />
                         </StackPanel>
                       </StackPanel>
                     </Flyout>
@@ -291,7 +289,7 @@
                   <Button.Flyout>
                     <Flyout Placement="Left">
                       <StackPanel Spacing="10" Width="240">
-                        <TextBlock Text="{loc:Loc AboutPage_Sponsor_Title.Text}" FontSize="14" FontWeight="SemiBold" />
+                        <TextBlock Classes="lpb-card-title lpb-text-primary" Text="{loc:Loc AboutPage_Sponsor_Title.Text}" />
                         <Button Classes="lpb-btn-accent" HorizontalAlignment="Stretch"
                                 Command="{Binding OpenLinkCommand}"
                                 CommandParameter="https://github.com/sponsors/LengxiQwQ">
@@ -309,7 +307,7 @@
                           </StackPanel>
                         </Button>
                         <StackPanel Spacing="6" HorizontalAlignment="Center">
-                          <TextBlock Text="{loc:Loc AboutPage_Sponsor_WeChat.Text}" Classes="lpb-muted" HorizontalAlignment="Center" />
+                          <TextBlock Text="{loc:Loc AboutPage_Sponsor_WeChat.Text}" Classes="lpb-caption lpb-text-tertiary" HorizontalAlignment="Center" />
                           <Border Classes="lpb-card-subtle" Padding="4">
                             <Image Source="avares://LivePhotoBox/Assets/Sponsor/wechat-sponsor.jpg"
                                    Width="180" Height="180" Stretch="Uniform" />
@@ -329,7 +327,7 @@
       <StackPanel Spacing="10">
         <StackPanel Orientation="Horizontal" Spacing="8">
           <ic:SymbolIcon Symbol="Heart" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" />
-          <TextBlock Text="{loc:Loc AboutPage_OpenSourceTitle.Text}" Classes="lpb-section-title" />
+          <TextBlock Text="{loc:Loc AboutPage_OpenSourceTitle.Text}" Classes="lpb-section-title lpb-text-primary" />
         </StackPanel>
 
         <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="10">
@@ -337,8 +335,8 @@
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
               <Image Source="avares://LivePhotoBox/Assets/Credits/ffmpeg.png" Width="34" Height="34" VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                <TextBlock Text="{loc:Loc AboutPage_CreditFFmpegName.Text}" FontWeight="Normal" FontSize="14" TextTrimming="CharacterEllipsis" />
-                <TextBlock Text="{loc:Loc AboutPage_CreditFFmpegDesc.Text}" Classes="lpb-muted" TextWrapping="Wrap" MaxLines="2" />
+                <TextBlock Classes="lpb-body lpb-text-primary" Text="{loc:Loc AboutPage_CreditFFmpegName.Text}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{loc:Loc AboutPage_CreditFFmpegDesc.Text}" Classes="lpb-body-compact lpb-text-secondary" TextWrapping="Wrap" />
               </StackPanel>
               <ic:SymbolIcon Grid.Column="2" Symbol="Open" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
             </Grid>
@@ -348,8 +346,8 @@
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
               <Image Source="avares://LivePhotoBox/Assets/Credits/libheif.png" Width="34" Height="34" VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                <TextBlock Text="{loc:Loc AboutPage_CreditLibheifName.Text}" FontWeight="Normal" FontSize="14" TextTrimming="CharacterEllipsis" />
-                <TextBlock Text="{loc:Loc AboutPage_CreditLibheifDesc.Text}" Classes="lpb-muted" TextWrapping="Wrap" MaxLines="2" />
+                <TextBlock Classes="lpb-body lpb-text-primary" Text="{loc:Loc AboutPage_CreditLibheifName.Text}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{loc:Loc AboutPage_CreditLibheifDesc.Text}" Classes="lpb-body-compact lpb-text-secondary" TextWrapping="Wrap" />
               </StackPanel>
               <ic:SymbolIcon Grid.Column="2" Symbol="Open" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
             </Grid>
@@ -359,8 +357,8 @@
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
               <Image Source="avares://LivePhotoBox/Assets/Credits/jpegtran.png" Width="34" Height="34" VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                <TextBlock Text="{loc:Loc AboutPage_CreditLibjpegTurboName.Text}" FontWeight="Normal" FontSize="14" TextTrimming="CharacterEllipsis" />
-                <TextBlock Text="{loc:Loc AboutPage_CreditLibjpegTurboDesc.Text}" Classes="lpb-muted" TextWrapping="Wrap" MaxLines="2" />
+                <TextBlock Classes="lpb-body lpb-text-primary" Text="{loc:Loc AboutPage_CreditLibjpegTurboName.Text}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{loc:Loc AboutPage_CreditLibjpegTurboDesc.Text}" Classes="lpb-body-compact lpb-text-secondary" TextWrapping="Wrap" />
               </StackPanel>
               <ic:SymbolIcon Grid.Column="2" Symbol="Open" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
             </Grid>
@@ -370,8 +368,8 @@
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
               <Image Source="avares://LivePhotoBox/Assets/Credits/magicscaler.png" Width="34" Height="34" VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                <TextBlock Text="{loc:Loc AboutPage_CreditMagicScalerName.Text}" FontWeight="Normal" FontSize="14" TextTrimming="CharacterEllipsis" />
-                <TextBlock Text="{loc:Loc AboutPage_CreditMagicScalerDesc.Text}" Classes="lpb-muted" TextWrapping="Wrap" MaxLines="2" />
+                <TextBlock Classes="lpb-body lpb-text-primary" Text="{loc:Loc AboutPage_CreditMagicScalerName.Text}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{loc:Loc AboutPage_CreditMagicScalerDesc.Text}" Classes="lpb-body-compact lpb-text-secondary" TextWrapping="Wrap" />
               </StackPanel>
               <ic:SymbolIcon Grid.Column="2" Symbol="Open" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
             </Grid>
@@ -381,8 +379,8 @@
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
               <Image Source="avares://LivePhotoBox/Assets/Credits/avalonia.png" Width="34" Height="34" VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                <TextBlock Text="Avalonia UI &amp; FluentAvalonia" FontWeight="Normal" FontSize="14" TextTrimming="CharacterEllipsis" />
-                <TextBlock Text="{loc:Loc AboutPage_CreditAvaloniaDesc.Text}" Classes="lpb-muted" TextWrapping="Wrap" MaxLines="2" />
+                <TextBlock Classes="lpb-body lpb-text-primary" Text="Avalonia UI &amp; FluentAvalonia" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{loc:Loc AboutPage_CreditAvaloniaDesc.Text}" Classes="lpb-body-compact lpb-text-secondary" TextWrapping="Wrap" />
               </StackPanel>
               <ic:SymbolIcon Grid.Column="2" Symbol="Open" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
             </Grid>
@@ -392,8 +390,8 @@
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
               <Image Source="avares://LivePhotoBox/Assets/Credits/communitytoolkit.png" Width="34" Height="34" VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                <TextBlock Text="{loc:Loc AboutPage_CreditCommunityToolkitName.Text}" FontWeight="Normal" FontSize="14" TextTrimming="CharacterEllipsis" />
-                <TextBlock Text="{loc:Loc AboutPage_CreditCommunityToolkitDesc.Text}" Classes="lpb-muted" TextWrapping="Wrap" MaxLines="2" />
+                <TextBlock Classes="lpb-body lpb-text-primary" Text="{loc:Loc AboutPage_CreditCommunityToolkitName.Text}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{loc:Loc AboutPage_CreditCommunityToolkitDesc.Text}" Classes="lpb-body-compact lpb-text-secondary" TextWrapping="Wrap" />
               </StackPanel>
               <ic:SymbolIcon Grid.Column="2" Symbol="Open" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
             </Grid>
@@ -403,8 +401,8 @@
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
               <Image Source="avares://LivePhotoBox/Assets/Credits/fluenticons.png" Width="34" Height="34" VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                <TextBlock Text="{loc:Loc AboutPage_CreditFluentIconsName.Text}" FontWeight="Normal" FontSize="14" TextTrimming="CharacterEllipsis" />
-                <TextBlock Text="{loc:Loc AboutPage_CreditFluentIconsDesc.Text}" Classes="lpb-muted" TextWrapping="Wrap" MaxLines="2" />
+                <TextBlock Classes="lpb-body lpb-text-primary" Text="{loc:Loc AboutPage_CreditFluentIconsName.Text}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{loc:Loc AboutPage_CreditFluentIconsDesc.Text}" Classes="lpb-body-compact lpb-text-secondary" TextWrapping="Wrap" />
               </StackPanel>
               <ic:SymbolIcon Grid.Column="2" Symbol="Open" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
             </Grid>
@@ -414,8 +412,8 @@
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
               <Image Source="avares://LivePhotoBox/Assets/Credits/markdig.png" Width="34" Height="34" VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                <TextBlock Text="{loc:Loc AboutPage_CreditMarkdigName.Text}" FontWeight="Normal" FontSize="14" TextTrimming="CharacterEllipsis" />
-                <TextBlock Text="{loc:Loc AboutPage_CreditMarkdigDesc.Text}" Classes="lpb-muted" TextWrapping="Wrap" MaxLines="2" />
+                <TextBlock Classes="lpb-body lpb-text-primary" Text="{loc:Loc AboutPage_CreditMarkdigName.Text}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{loc:Loc AboutPage_CreditMarkdigDesc.Text}" Classes="lpb-body-compact lpb-text-secondary" TextWrapping="Wrap" />
               </StackPanel>
               <ic:SymbolIcon Grid.Column="2" Symbol="Open" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
             </Grid>
@@ -427,17 +425,17 @@
       <StackPanel Spacing="10">
         <StackPanel Orientation="Horizontal" Spacing="8">
           <ic:SymbolIcon Symbol="ShieldCheckmark" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" />
-          <TextBlock Text="{loc:Loc AboutPage_LegalTitle.Text}" Classes="lpb-section-title" />
+          <TextBlock Text="{loc:Loc AboutPage_LegalTitle.Text}" Classes="lpb-section-title lpb-text-primary" />
         </StackPanel>
 
         <Border Classes="lpb-card" Padding="16">
           <StackPanel Spacing="8">
             <StackPanel Orientation="Horizontal" Spacing="8">
               <ic:SymbolIcon Symbol="LockClosed" FontSize="15" Foreground="{DynamicResource LpbAccentBrush}" />
-              <TextBlock Text="{loc:Loc AboutPage_PrivacyTitle.Text}" FontWeight="SemiBold" FontSize="14" />
+              <TextBlock Classes="lpb-card-title lpb-text-primary" Text="{loc:Loc AboutPage_PrivacyTitle.Text}" />
             </StackPanel>
-            <TextBlock Text="{loc:Loc AboutPage_Privacy_Local.Text}" Classes="lpb-caption" TextWrapping="Wrap" LineHeight="20" />
-            <TextBlock Text="{loc:Loc AboutPage_Privacy_NoCollect.Text}" Classes="lpb-caption" TextWrapping="Wrap" LineHeight="20" />
+            <TextBlock Text="{loc:Loc AboutPage_Privacy_Local.Text}" Classes="lpb-reading lpb-text-secondary" TextWrapping="Wrap" />
+            <TextBlock Text="{loc:Loc AboutPage_Privacy_NoCollect.Text}" Classes="lpb-reading lpb-text-secondary" TextWrapping="Wrap" />
           </StackPanel>
         </Border>
 
@@ -445,9 +443,9 @@
           <StackPanel Spacing="8">
             <StackPanel Orientation="Horizontal" Spacing="8">
               <ic:SymbolIcon Symbol="Info" FontSize="15" Foreground="{DynamicResource LpbAccentBrush}" />
-              <TextBlock Text="{loc:Loc AboutPage_DisclaimerHeader.Text}" FontWeight="SemiBold" FontSize="14" />
+              <TextBlock Classes="lpb-card-title lpb-text-primary" Text="{loc:Loc AboutPage_DisclaimerHeader.Text}" />
             </StackPanel>
-            <TextBlock Text="{loc:Loc AboutPage_DisclaimerBody.Text}" Classes="lpb-caption" TextWrapping="Wrap" LineHeight="20" />
+            <TextBlock Text="{loc:Loc AboutPage_DisclaimerBody.Text}" Classes="lpb-reading lpb-text-secondary" TextWrapping="Wrap" />
           </StackPanel>
         </Border>
 
@@ -458,18 +456,16 @@
             <StackPanel Spacing="6">
               <StackPanel Orientation="Horizontal" Spacing="8">
                 <ic:SymbolIcon Symbol="Scales" FontSize="15" Foreground="{DynamicResource LpbAccentBrush}" />
-                <TextBlock Text="{loc:Loc AboutPage_LicenseTitle.Text}" FontWeight="SemiBold" FontSize="14" />
+                <TextBlock Classes="lpb-card-title lpb-text-primary" Text="{loc:Loc AboutPage_LicenseTitle.Text}" />
               </StackPanel>
-              <TextBlock Text="{loc:Loc AboutPage_LicenseDesc.Text}" Classes="lpb-caption" TextWrapping="Wrap" LineHeight="20" />
+              <TextBlock Text="{loc:Loc AboutPage_LicenseDesc.Text}" Classes="lpb-reading lpb-text-secondary" TextWrapping="Wrap" />
             </StackPanel>
             <ic:SymbolIcon Grid.Column="1" Symbol="Open" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
           </Grid>
         </Button>
       </StackPanel>
 
-      <TextBlock Text="{loc:Loc SettingsPage_Footer.Text}"
-                 FontSize="12"
-                 Foreground="{DynamicResource LpbText3Brush}"
+      <TextBlock Classes="lpb-caption lpb-text-tertiary" Text="{loc:Loc SettingsPage_Footer.Text}"
                  HorizontalAlignment="Center"
                  Margin="0,12,0,12" />
     </StackPanel>

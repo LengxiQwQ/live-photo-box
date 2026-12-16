@@ -38,14 +38,27 @@ public sealed partial class TimelineProjection
             var origin = piece.FrameOrigin ?? piece.LogicalClipId;
             var prev = i > 0 ? result[i - 1] : null;
             bool contiguous = prev != null && (prev.FrameOrigin ?? prev.LogicalClipId) == origin &&
-                prev.Kind == piece.Kind && (piece.Kind == TimelineClipKind.ExternalImage ||
-                (!piece.IsStatic && prev.SourceEndUs == piece.SourceStartUs &&
-                 prev.FrameImagePath == null && piece.FrameImagePath == null &&
-                 StringComparer.OrdinalIgnoreCase.Equals(prev.AssetPath, piece.AssetPath)));
+                ContinuesSource(prev, piece);
             Guid group = contiguous ? prev!.LogicalClipId : used.Add(origin) ? origin : Guid.NewGuid();
             result[i] = piece with { FrameOrigin = origin, EditGroupId = group };
         }
         return edit with { VideoClips = result.ToImmutable(), AudioClips = sound };
+
+        static bool ContinuesSource(TimelineVideoClip left, TimelineVideoClip right)
+        {
+            if (left.Kind == TimelineClipKind.ExternalImage && right.Kind == TimelineClipKind.ExternalImage)
+                return true;
+
+            // A retimed video frame is stored as a freeze starting at zero. Its
+            // original interval still identifies its neighbours in the source.
+            var kind = left.Original?.Kind ?? left.Kind;
+            return kind is TimelineClipKind.VideoSource or TimelineClipKind.ExternalVideo &&
+                kind == (right.Original?.Kind ?? right.Kind) &&
+                left.OccurrenceId == right.OccurrenceId &&
+                left.FrameImagePath == null && right.FrameImagePath == null &&
+                StringComparer.OrdinalIgnoreCase.Equals(left.AssetPath, right.AssetPath) &&
+                (left.Original?.End ?? left.SourceEndUs) == (right.Original?.Start ?? right.SourceStartUs);
+        }
     }
 
     public static TimelineEditResult IsolateFrame(

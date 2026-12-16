@@ -351,7 +351,6 @@ public sealed partial class EditViewModel
     // Permission to follow existing links. Detached tracks have no video owner.
     public bool IsAudioLinked => !IsFrameGridMode && CurrentDraft.IsAudioLinked;
 
-    public string FrameSoundLabel => LocalizationService.Instance.IsChineseUi ? "保持原声" : "Keep audio";
     public string UnlinkSoundLabel => LocalizationService.Instance.IsChineseUi ? "解除音画联动" : "Unlink audio";
     public string LinkSoundLabel => LocalizationService.Instance.IsChineseUi ? "关联同范围的声音" : "Link matching audio";
 
@@ -418,7 +417,8 @@ public sealed partial class EditViewModel
         if (edit.Changed) CommitBinding(edit);
     }
 
-    public bool ShowClipTrimInspector => !IsFrameGridMode && HasEffectiveMotionVideo;
+    public bool ShowClipTrimInspector => !IsFrameGridMode && HasEffectiveMotionVideo &&
+        (_selectedVideoClipIds.Count == 1 || CanResetTrimRange);
     public bool CanResetTrimRange => CurrentDraft.TrimStartUs.HasValue || CurrentDraft.TrimEndUs.HasValue;
     public string ResetTimelineLabel => LocalizationService.Instance.IsChineseUi
         ? "重置时间轴上的全部编辑…" : "Reset all timeline edits…";
@@ -596,6 +596,16 @@ public sealed partial class EditViewModel
         ? (TimelineVolumeClipId.HasValue ? "片段音量" : "整段音量")
         : (TimelineVolumeClipId.HasValue ? "Clip volume" : "Overall volume");
 
+    public string CompactVolumeLabel => LocalizationService.Instance.IsChineseUi
+        ? (TimelineVolumeClipId.HasValue ? "片段" : "整段")
+        : (TimelineVolumeClipId.HasValue ? "Clip" : "Overall");
+
+    public string VolumeActionHint => CanAdjustTimelineVolume
+        ? (LocalizationService.Instance.IsChineseUi ? $"调整{TimelineVolumeLabel}，更改会应用到导出的视频" : $"Adjust {TimelineVolumeLabel.ToLowerInvariant()} for export")
+        : IsExportInProgress ? (LocalizationService.Instance.IsChineseUi ? "导出时无法调整音量" : "Volume is locked during export")
+        : !HasEditableTimelineAudio ? (LocalizationService.Instance.IsChineseUi ? "没有可调节的音轨" : "No editable audio track")
+        : (LocalizationService.Instance.IsChineseUi ? "请选择单个有声片段，或取消选择调整整段音量" : "Select one audio clip or clear the selection for overall volume");
+
     public void CommitTimelineVolume(int percent, Guid? audioClipId)
     {
         if (!audioClipId.HasValue)
@@ -631,6 +641,8 @@ public sealed partial class EditViewModel
         OnPropertyChanged(nameof(HasEditableTimelineAudio));
         OnPropertyChanged(nameof(CanAdjustTimelineVolume));
         OnPropertyChanged(nameof(TimelineVolumeLabel));
+        OnPropertyChanged(nameof(CompactVolumeLabel));
+        OnPropertyChanged(nameof(VolumeActionHint));
         OnPropertyChanged(nameof(TimelineVolumePercent));
     }
 
@@ -669,15 +681,18 @@ public sealed partial class EditViewModel
     public bool IsPlayheadOnEffectiveCover => GetEffectiveCoverMapping() is { } cover &&
         PlayheadPicture is { } picture && cover.TimelineUs == picture.TimelineUs;
 
-    public string SetCoverButtonLabel => IsPlayheadOnEffectiveCover && CoverFollowsFrame
+    public string SetCoverButtonLabel => IsCurrentCoverFrame
         ? (CoverZh ? "当前封面照片" : "Current cover")
+        : ShowCoverChooser ? (CoverZh ? "从视频选封面" : "Pick a video frame")
         : (CoverZh ? "将此帧设为封面照片" : "Use frame as cover");
 
     public string SetCoverButtonTooltip
     {
         get
         {
-            if (IsPlayheadOnEffectiveCover && CoverFollowsFrame) return SetCoverButtonLabel;
+            if (HasMultipleCoverCandidates) return CoverZh ? "请选择单帧作为封面" : "Select a single frame to use as the cover";
+            if (IsCurrentCoverFrame) return SetCoverButtonLabel;
+            if (ShowCoverChooser) return CoverZh ? "先查看视频画面，选好后点击「设为封面」" : "Preview a video frame, then choose Set cover.";
             string action = CoverZh ? "将此帧设为封面照片 (K)，视频画面不变" : "Use frame as cover (K). Video stays unchanged.";
             if (!HasEffectiveCoverPhoto || _probedVideoWidth == 0 || _probedVideoHeight == 0 ||
                 PlayheadPicture is not { SourceFrameIndex: >= 0 } picture ||
@@ -686,8 +701,8 @@ public sealed partial class EditViewModel
             var (width, height) = EffectivePhotoDimensions;
             if ((long)width * height <= (long)_probedVideoWidth * _probedVideoHeight) return action;
             return action + Environment.NewLine + (CoverZh
-                ? $"此帧为 {_probedVideoWidth} × {_probedVideoHeight}，分辨率低于当前封面。可在下拉菜单中仅设置对应位置。"
-                : $"This frame ({_probedVideoWidth} × {_probedVideoHeight}) has a lower resolution. Choose ‘Set position only’ to keep the photo.");
+                ? $"此帧为 {_probedVideoWidth} × {_probedVideoHeight}，分辨率低于当前封面。要保留照片，请在右侧「封面照片」中仅更改对应帧。"
+                : $"This frame ({_probedVideoWidth} × {_probedVideoHeight}) has a lower resolution. To keep the photo, change only the matching frame in the Cover photo panel.");
         }
     }
 
@@ -766,16 +781,16 @@ public sealed partial class EditViewModel
                 var vc = proj.FindVideoClip(_selectedVideoClipId.Value);
                 if (vc.HasValue)
                 {
-                    bool multiTotal = proj.VideoClips.Count > 1;
-                    string fracSuffix = multiTotal ? $" {vc.Value.Index + 1}/{proj.VideoClips.Count}" : string.Empty;
-                    return vc.Value.Clip.Kind switch
+                    var groups = proj.VideoClips.Select(v => v.Clip.LogicalClipId).Distinct().ToList();
+                    string fracSuffix = groups.Count > 1 ? $" {groups.IndexOf(vc.Value.Clip.LogicalClipId) + 1}/{groups.Count}" : string.Empty;
+                    return (vc.Value.Clip.Original?.Kind ?? vc.Value.Clip.Kind) switch
                     {
                         TimelineClipKind.FreezeFrame => (isZh ? "定格" : "Freeze") + fracSuffix,
                         TimelineClipKind.ExternalImage => (isZh ? "图片" : "Image") + fracSuffix,
                         TimelineClipKind.ExternalVideo => (isZh ? "视频" : "Video") + fracSuffix,
-                        _ => multiTotal
-                            ? (isZh ? $"片段 {vc.Value.Index + 1}/{proj.VideoClips.Count}" : $"Clip {vc.Value.Index + 1}/{proj.VideoClips.Count}")
-                            : (isZh ? "已选" : "Clip")
+                        _ => groups.Count > 1
+                            ? (isZh ? "片段" : "Clip") + fracSuffix
+                            : (isZh ? "视频片段" : "Video clip")
                     };
                 }
             }
@@ -836,13 +851,15 @@ public sealed partial class EditViewModel
                     : $"{validCount}f · {sumUs / 1_000_000.0:F2}s";
             }
 
-            if (_selectedVideoClipIds.Count > 1)
+            if (_selectedVideoClipIds.Count > 0)
             {
+                var groups = proj.VideoClips.Where(p => _selectedVideoClipIds.Contains(p.Clip.ClipId))
+                    .Select(p => p.Clip.LogicalClipId).ToHashSet();
                 var idxSet = new HashSet<int>();
                 long sumUs = 0L;
                 for (int i = 0; i < proj.VideoClips.Count; i++)
                 {
-                    if (_selectedVideoClipIds.Contains(proj.VideoClips[i].Clip.ClipId))
+                    if (groups.Contains(proj.VideoClips[i].Clip.LogicalClipId))
                     {
                         idxSet.Add(proj.VideoClips[i].Index);
                         sumUs += proj.VideoClips[i].DurationUs;
@@ -852,19 +869,6 @@ public sealed partial class EditViewModel
                 return isZh
                     ? $"{frames}帧 · {sumUs / 1_000_000.0:F2}s"
                     : $"{frames}f · {sumUs / 1_000_000.0:F2}s";
-            }
-
-            if (_selectedVideoClipId.HasValue)
-            {
-                var vc = proj.FindVideoClip(_selectedVideoClipId.Value);
-                if (vc.HasValue)
-                {
-                    int frames = Math.Max(1, slices.Count(s => s.ClipIndex == vc.Value.Index));
-                    double durSec = vc.Value.DurationUs / 1_000_000.0;
-                    return isZh
-                        ? $"{frames}帧 · {durSec:F2}s"
-                        : $"{frames}f · {durSec:F2}s";
-                }
             }
 
             if (_selectedAudioClipIds.Count > 1)
@@ -921,11 +925,9 @@ public sealed partial class EditViewModel
     internal void NotifyTimelineTelemetryChanged()
     {
         NotifyPreviewKind();
-        OnPropertyChanged(nameof(CanSetCoverPosition));
-        OnPropertyChanged(nameof(IsPlayheadOnEffectiveCover));
-        OnPropertyChanged(nameof(CanMarkSelectedFrameAsCover));
-        OnPropertyChanged(nameof(SetCoverButtonLabel));
-        OnPropertyChanged(nameof(SetCoverButtonTooltip));
+        NotifyCoverSelection();
+        OnPropertyChanged(nameof(PlaybackFrameText));
+        OnPropertyChanged(nameof(TimelineSelectionLabel));
         OnPropertyChanged(nameof(TimelineToolbarSelectionText));
         OnPropertyChanged(nameof(ShowClipTrimInspector));
         OnPropertyChanged(nameof(CanResetTrimRange));
@@ -1903,22 +1905,24 @@ public sealed partial class EditViewModel
         CommitFrameEdit(res);
     }
 
-    public string TimelineToolbarSelectionText
+    public string PlaybackFrameText => CoverZh
+        ? $"第 {TimelineFrameReadoutCurrentText} 帧"
+        : $"Frame {TimelineFrameReadoutCurrentText}";
+
+    public string TimelineSelectionLabel
     {
         get
         {
             bool isZh = LocalizationService.Instance.IsChineseUi;
             if (HasMultiFrameSliceSelection || HasTransferredFrames)
                 return isZh ? $"已选 {_selectedFrameSliceIndices.Count} 帧" : $"{_selectedFrameSliceIndices.Count} selected";
-            if (!IsFrameGridMode && HasTimelineSelectionPill)
-                return TimelineSelectionPillPrefixText + " " + TimelineSelectionPillMetricsText;
-            var slices = GetCurrentEffectiveSlices();
-            string current = IsFrameGridMode && _primarySelectedSliceIndex >= 0 && _primarySelectedSliceIndex < slices.Count
-                ? (_primarySelectedSliceIndex + 1).ToString(CultureInfo.InvariantCulture)
-                : TimelineFrameReadoutCurrentText;
-            return isZh ? $"第 {current} {TimelineFrameReadoutTotalText} 帧" : $"Frame {current} {TimelineFrameReadoutTotalText}";
+            return !IsFrameGridMode ? TimelineSelectionPillPrefixText : string.Empty;
         }
     }
+
+    public string TimelineToolbarSelectionText => !IsFrameGridMode && HasTimelineSelectionPill && !HasTransferredFrames
+        ? $"{TimelineSelectionLabel} · {TimelineSelectionPillMetricsText}"
+        : TimelineSelectionLabel;
 
     public string OrderedFrameInsertLabel => LocalizationService.Instance.IsChineseUi
         ? "批量插入并排序…" : "Insert and reorder images…";
@@ -2799,6 +2803,7 @@ public sealed partial class EditViewModel
 
     private void NotifyClipBindingsChanged()
     {
+        NotifyTimelineAudioControls();
         OnPropertyChanged(nameof(SelectedVideoClipId));
         OnPropertyChanged(nameof(SelectedAudioClipId));
         OnPropertyChanged(nameof(HasSelectedVideoClip));

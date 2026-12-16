@@ -265,12 +265,14 @@ public sealed partial class EditViewModel
             if (!string.IsNullOrWhiteSpace(CurrentDraft.ReplacedVideoPath))
             {
                 string vidName = Path.GetFileName(CurrentDraft.ReplacedVideoPath);
+                if (ShowPlaybackRate) return vidName;
                 if (_replacedVideoFacts is { DurationSeconds: > 0 } rf)
                     return $"{vidName} · {rf.DurationSeconds:F2}s";
                 return ResourceService.Format("EditPage_VideoReplacedStatus", vidName);
             }
             if (IsImageSequenceDocument || (CurrentDraft.VideoClips.Count > 0 && CurrentDraft.VideoClips.All(c => c.Kind == TimelineClipKind.ExternalImage)))
             {
+                if (ShowPlaybackRate) return CoverZh ? "图片序列" : "Image sequence";
                 int frameCount = EffectiveVideoClips.Count;
                 double totalSec = EffectiveTimelineDurationUs / 1_000_000.0;
                 return LocalizationService.Instance.IsChineseUi
@@ -434,6 +436,7 @@ public sealed partial class EditViewModel
         SyncPhotoMotionFrames();
         OnPropertyChanged(nameof(IsImageSequenceDocument));
         OnPropertyChanged(nameof(HasEffectiveMotionVideo));
+        OnPropertyChanged(nameof(ShowTimelineWorkspace));
         OnPropertyChanged(nameof(CanPlayLivePhoto));
         OnPropertyChanged(nameof(CanExportMultiFrame));
         SyncTimelineCoverMarkersFromDraft();
@@ -1063,26 +1066,25 @@ public sealed partial class EditViewModel
     public bool HasTrimDraft => HasModifiedTimelineClips || (TotalDurationUs > 0 && (EffectiveTrimStartUs > 0 || EffectiveTrimEndUs < TotalDurationUs));
     public bool CanEditTrim => HasDocument && !IsSelectedPairIncomplete && HasEffectiveMotionVideo && HasTimelineFrames && TotalDurationUs > 0;
 
+    private (long Start, long End) InspectorClipBounds
+    {
+        get
+        {
+            var projection = GetTelemetryTimelineProjection();
+            if (_selectedVideoClipId is not Guid id || projection.FindVideoClip(id) is not { } selected)
+                return (EffectiveTrimStartUs, EffectiveTrimEndUs);
+            var group = selected.Clip.LogicalClipId;
+            return (projection.VideoClips.First(p => p.Clip.LogicalClipId == group).TimelineStartUs,
+                    projection.VideoClips.Last(p => p.Clip.LogicalClipId == group).TimelineEndUs);
+        }
+    }
+
     public string TrimSummaryText
     {
         get
         {
-            long total = TotalDurationUs;
-            if (total <= 0) return "—";
-            var proj = CurrentTimelineProjection;
-            if (proj.VideoClips.Count == 1 && proj.VideoClips[0].Clip.Kind == TimelineClipKind.VideoSource)
-            {
-                var vc = proj.VideoClips[0].Clip;
-                return $"{vc.SourceStartUs / 1_000_000.0:F2}s → {vc.SourceEndUs / 1_000_000.0:F2}s";
-            }
-            if (proj.VideoClips.Count > 0)
-            {
-                bool isZh = LocalizationService.Instance.IsChineseUi;
-                return isZh
-                    ? $"{proj.VideoClips.Count} 段片段（源 {total / 1_000_000.0:F2}s）"
-                    : $"{proj.VideoClips.Count} clips (Src {total / 1_000_000.0:F2}s)";
-            }
-            return $"{EffectiveTrimStartUs / 1_000_000.0:F2}s → {EffectiveTrimEndUs / 1_000_000.0:F2}s";
+            var (start, end) = InspectorClipBounds;
+            return $"{start / 1e6:F2}s → {end / 1e6:F2}s";
         }
     }
 
@@ -1090,9 +1092,8 @@ public sealed partial class EditViewModel
     {
         get
         {
-            long total = TotalDurationUs;
-            if (total <= 0) return "—";
-            return $"{EffectiveTimelineDurationUs / 1_000_000.0:F2}s";
+            var (start, end) = InspectorClipBounds;
+            return $"{(end - start) / 1e6:F2}s";
         }
     }
 

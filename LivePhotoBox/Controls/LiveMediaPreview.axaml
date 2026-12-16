@@ -48,10 +48,8 @@
                        Symbol="Live"
                        FontSize="11"
                        Foreground="#FFFFFF" />
-        <TextBlock x:Name="LiveBadgeText"
+        <TextBlock Classes="lpb-micro" x:Name="LiveBadgeText"
                    Text="LIVE"
-                   FontSize="10"
-                   FontWeight="Normal"
                    Foreground="#FFFFFF"
                    VerticalAlignment="Center" />
       </StackPanel>

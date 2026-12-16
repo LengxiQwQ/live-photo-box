@@ -119,8 +119,7 @@ public static class BatchDiagnosticDialog
             {
                 Text = detailText,
                 TextWrapping = TextWrapping.Wrap,
-                FontSize = 12,
-                LineHeight = 20
+                Classes = { "lpb-body-compact" }
             }
         };
 
@@ -239,8 +238,7 @@ public static class BatchDiagnosticDialog
 
             _titleText = new TextBlock
             {
-                FontSize = 13,
-                FontWeight = FontWeight.SemiBold,
+                Classes = { "lpb-card-title" },
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
@@ -248,8 +246,7 @@ public static class BatchDiagnosticDialog
 
             _statusPillText = new TextBlock
             {
-                FontSize = 11,
-                FontWeight = FontWeight.Normal,
+                Classes = { "lpb-caption" },
                 VerticalAlignment = VerticalAlignment.Center
             };
             _statusPill = new Border
@@ -270,7 +267,7 @@ public static class BatchDiagnosticDialog
 
             _subjectText = new TextBlock
             {
-                FontSize = 12,
+                Classes = { "lpb-body-compact" },
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = 270
             };
@@ -285,12 +282,7 @@ public static class BatchDiagnosticDialog
 
             var closeBtn = new Button
             {
-                Classes = { "lpb-btn-ghost" },
-                Width = 26,
-                Height = 26,
-                MinHeight = 26,
-                Padding = new Thickness(0),
-                CornerRadius = new CornerRadius(6),
+                Classes = { "lpb-btn-ghost", "lpb-icon", "lpb-compact" },
                 VerticalAlignment = VerticalAlignment.Top,
                 Content = new SymbolIcon { Symbol = Symbol.Dismiss, FontSize = 12 }
             };
@@ -329,15 +321,12 @@ public static class BatchDiagnosticDialog
             _copyBtnText = new TextBlock
             {
                 Text = Resolve("Batch_Diag_Copy.Content", "复制详情"),
-                FontSize = 12,
+                Classes = { "lpb-body-compact" },
                 VerticalAlignment = VerticalAlignment.Center
             };
             _copyBtn = new Button
             {
-                Classes = { "lpb-btn" },
-                Height = 28,
-                MinHeight = 28,
-                Padding = new Thickness(10, 0),
+                Classes = { "lpb-btn", "lpb-compact" },
                 Content = new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
@@ -349,10 +338,7 @@ public static class BatchDiagnosticDialog
 
             _revealBtn = new Button
             {
-                Classes = { "lpb-btn-accent" },
-                Height = 28,
-                MinHeight = 28,
-                Padding = new Thickness(10, 0),
+                Classes = { "lpb-btn-accent", "lpb-compact" },
                 Content = new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
@@ -363,7 +349,7 @@ public static class BatchDiagnosticDialog
                         new TextBlock
                         {
                             Text = ResourceService.GetString("SplitPage_Menu_ShowInFolder.Text"),
-                            FontSize = 12,
+                            Classes = { "lpb-body-compact" },
                             VerticalAlignment = VerticalAlignment.Center
                         }
                     }
@@ -752,8 +738,7 @@ public static class BatchDiagnosticDialog
                 {
                     Text = line,
                     TextWrapping = TextWrapping.Wrap,
-                    FontSize = 12,
-                    LineHeight = 19
+                    Classes = { "lpb-body-compact" }
                 };
                 tb.Bind(TextBlock.ForegroundProperty, tb.GetResourceObservable("LpbTextBrush"));
                 _bodyContent.Children.Add(tb);
@@ -765,8 +750,7 @@ public static class BatchDiagnosticDialog
                 {
                     Text = request.DetailText,
                     TextWrapping = TextWrapping.Wrap,
-                    FontSize = 12,
-                    LineHeight = 19
+                    Classes = { "lpb-body-compact" }
                 };
                 fallback.Bind(TextBlock.ForegroundProperty, fallback.GetResourceObservable("LpbTextBrush"));
                 _bodyContent.Children.Add(fallback);
@@ -778,8 +762,7 @@ public static class BatchDiagnosticDialog
             var labelText = new TextBlock
             {
                 Text = label,
-                FontSize = 11,
-                FontWeight = FontWeight.Normal,
+                Classes = { "lpb-caption" },
                 Margin = new Thickness(0, 1, 0, 0)
             };
             labelText.Bind(TextBlock.ForegroundProperty, labelText.GetResourceObservable("LpbText3Brush"));
@@ -788,8 +771,7 @@ public static class BatchDiagnosticDialog
             {
                 Text = value,
                 TextWrapping = TextWrapping.Wrap,
-                FontSize = 12,
-                LineHeight = 18
+                Classes = { "lpb-body-compact" }
             };
             valueText.Bind(TextBlock.ForegroundProperty, valueText.GetResourceObservable("LpbTextBrush"));
 
@@ -810,8 +792,7 @@ public static class BatchDiagnosticDialog
                 var lbl = new TextBlock
                 {
                     Text = label,
-                    FontSize = 11,
-                    FontWeight = FontWeight.Normal
+                    Classes = { "lpb-caption" }
                 };
                 lbl.Bind(TextBlock.ForegroundProperty, lbl.GetResourceObservable("LpbText3Brush"));
                 innerStack.Children.Add(lbl);
@@ -830,8 +811,7 @@ public static class BatchDiagnosticDialog
             {
                 Text = path,
                 TextWrapping = TextWrapping.Wrap,
-                FontSize = 12,
-                LineHeight = 17
+                Classes = { "lpb-body-compact" }
             };
             pathText.Bind(TextBlock.ForegroundProperty, pathText.GetResourceObservable("LpbText2Brush"));
 

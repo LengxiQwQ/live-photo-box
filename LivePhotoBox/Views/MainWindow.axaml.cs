@@ -146,8 +146,6 @@ public partial class MainWindow : FAAppWindow
             _skipLayoutSaveOnClose = true;
 
         InitializeComponent();
-        ApplyTypographyScale(RenderScaling);
-        ScalingChanged += (_, _) => ApplyTypographyScale(RenderScaling);
         RenderOptions.SetBitmapInterpolationMode(this, global::Avalonia.Media.Imaging.BitmapInterpolationMode.MediumQuality);
 
         // Configure native Win11 custom title bar with Snap Layouts
@@ -215,7 +213,6 @@ public partial class MainWindow : FAAppWindow
 
     private void OnWindowOpened(object? sender, EventArgs e)
     {
-        ApplyTypographyScale(RenderScaling);
         nint? hwnd = TryGetPlatformHandle()?.Handle;
         if (hwnd is { } handle && handle != nint.Zero)
             NotificationService.Instance.SetWindowHandle(handle);
@@ -631,9 +628,6 @@ public partial class MainWindow : FAAppWindow
     /// Prepares this window instance for offscreen --ui-audit rendering without stealing focus,
     /// appearing on screen, or overwriting the user's saved window geometry.
     /// </summary>
-    internal void ApplyTypographyScale(double scale)
-        => Classes.Set("lpb-typography-125", Math.Abs(scale - 1.25) < 0.001);
-
     internal void EnableOffscreenAuditMode()
     {
         _isOffscreenAuditMode = true;

@@ -167,6 +167,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         RunOnUi(() =>
         {
             RebuildLocalizedTargetSelectors();
+            NotifyTimingLanguageChanged();
             _infoDraft = null;
             RefreshAllDraftBindings();
             RefreshTimelineAndCanvasBindings();
@@ -219,11 +220,13 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsMaximizedFramePositionVisible))]
+    [NotifyPropertyChangedFor(nameof(ShowTimelineWorkspace))]
     private bool _isCanvasMaximized;
 
     private bool _inspectorOpenBeforeMaximize = true;
 
     public bool IsMaximizedFramePositionVisible => IsCanvasMaximized && HasSelectedTimelineFrame;
+    public bool ShowTimelineWorkspace => HasEffectiveMotionVideo && !IsCanvasMaximized;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanvasZoomPercentText))]
@@ -282,6 +285,13 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 
     partial void OnCurrentDocumentChanged(EditDocument? value)
     {
+        if (IsExporting && !IsExportInProgress)
+        {
+            IsExporting = false;
+            IsShowingSaveComplete = IsShowingSaveError = IsShowingSaveWarning = false;
+            LastExportOutputDir = LastExportError = null;
+            ExportProgressText = string.Empty;
+        }
         _timelineCts?.Cancel();
         _timelineCts?.Dispose();
         _timelineCts = null;
@@ -366,6 +376,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         OnPropertyChanged(nameof(IsUsingVideoFrameAsCover));
         OnPropertyChanged(nameof(HasEffectiveCoverPhoto));
         OnPropertyChanged(nameof(HasEffectiveMotionVideo));
+        OnPropertyChanged(nameof(ShowTimelineWorkspace));
         OnPropertyChanged(nameof(HasEffectiveLivePhoto));
         OnPropertyChanged(nameof(IsComposingLivePhoto));
         OnPropertyChanged(nameof(CanUseVideoFrameAsCover));
@@ -732,7 +743,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             if (codec != VideoCodec.Unknown)
                 parts.Add(codec switch { VideoCodec.H264 => "H.264", VideoCodec.Hevc => "H.265", _ => codec.ToString() });
             double dur = EffectiveVideoDurationSeconds;
-            if (dur > 0) parts.Add($"{dur:F2}s");
+            if (!ShowPlaybackRate && dur > 0) parts.Add($"{dur:F2}s");
             return string.Join(" · ", parts);
         }
     }
@@ -2267,14 +2278,18 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     {
         if (!await EnsureAssetsAvailableAsync()) return;
         string? videoPath = _activePlayableVideoPath ?? await GetPlayableMotionVideoAsync();
-        var selCopy = _selectedFrameIndices.Count > 0 ? new HashSet<int>(_selectedFrameIndices) : null;
-        await _exportService.ExportAllFramesAsync(
+        var selection = _selectedFrameSliceIndices.Count > 1
+            ? new EditExportService.FrameSliceSelection(
+                CurrentTimelineProjection, GetCurrentEffectiveSlices(), _selectedFrameSliceIndices.Order().ToArray())
+            : null;
+        await _exportService.ExportBatchFramesAsync(
             CurrentDocument,
             CurrentDraft,
             TimelineFrames.ToList(),
             videoPath,
             this,
-            selectedFrameIndices: selCopy);
+            selectedFrameIndices: selection == null ? _selectedFrameIndices.ToHashSet() : null,
+            selection: selection);
     }
 
     [RelayCommand]
@@ -2348,6 +2363,10 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     {
         OnPropertyChanged(nameof(IsSpinnerVisible));
         OnPropertyChanged(nameof(IsExportInProgress));
+        OnPropertyChanged(nameof(CanMarkSelectedFrameAsCover));
+        OnPropertyChanged(nameof(CanSetCoverPosition));
+        OnPropertyChanged(nameof(CanUseVideoFrameAsCover));
+        NotifyTimelineAudioControls();
         OnPropertyChanged(nameof(IsCompletionWithOutputDir));
         OnPropertyChanged(nameof(IsCompletionWithError));
         OnPropertyChanged(nameof(CanUndo));

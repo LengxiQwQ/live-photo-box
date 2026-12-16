@@ -238,8 +238,7 @@ public sealed class BatchTutorialCoach
         // ── Header ──
         _stepBadgeText = new TextBlock
         {
-            FontSize = 11,
-            FontWeight = FontWeight.Normal,
+            Classes = { "lpb-caption" },
             VerticalAlignment = VerticalAlignment.Center
         };
         _stepBadgeText.Bind(TextBlock.ForegroundProperty, _stepBadgeText.GetResourceObservable("LpbAccentBrush"));
@@ -256,12 +255,7 @@ public sealed class BatchTutorialCoach
 
         var closeBtn = new Button
         {
-            Classes = { "lpb-btn-ghost" },
-            Width = 26,
-            Height = 26,
-            MinHeight = 26,
-            Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(6),
+            Classes = { "lpb-btn-ghost", "lpb-icon", "lpb-compact" },
             Content = new SymbolIcon { Symbol = Symbol.Dismiss, FontSize = 12 }
         };
         closeBtn.Click += (_, _) => Dismiss();
@@ -278,8 +272,7 @@ public sealed class BatchTutorialCoach
 
         _titleText = new TextBlock
         {
-            FontSize = 14,
-            FontWeight = FontWeight.Normal,
+            Classes = { "lpb-body" },
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 6, 0, 0)
         };
@@ -345,15 +338,12 @@ public sealed class BatchTutorialCoach
         _prevButtonText = new TextBlock
         {
             Text = Resolve("Batch_Tutorial_Prev", "上一步"),
-            FontSize = 12,
+            Classes = { "lpb-body-compact" },
             VerticalAlignment = VerticalAlignment.Center
         };
         _prevButton = new Button
         {
             Classes = { "lpb-btn" },
-            Height = 30,
-            MinHeight = 30,
-            Padding = new Thickness(10, 0),
             Content = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -370,8 +360,7 @@ public sealed class BatchTutorialCoach
         _nextButtonText = new TextBlock
         {
             Text = Resolve(_nextKey, "下一步"),
-            FontSize = 12,
-            FontWeight = FontWeight.Normal,
+            Classes = { "lpb-body-compact" },
             VerticalAlignment = VerticalAlignment.Center
         };
         _nextButtonIcon = new SymbolIcon
@@ -383,9 +372,6 @@ public sealed class BatchTutorialCoach
         _nextButton = new Button
         {
             Classes = { "lpb-btn-accent" },
-            Height = 30,
-            MinHeight = 30,
-            Padding = new Thickness(12, 0),
             Content = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -772,8 +758,7 @@ public sealed class BatchTutorialCoach
             var tb = new SelectableTextBlock
             {
                 TextWrapping = TextWrapping.Wrap,
-                FontSize = 12,
-                LineHeight = 20
+                Classes = { "lpb-body-compact" }
             };
             tb.Bind(TextBlock.ForegroundProperty, tb.GetResourceObservable("LpbText2Brush"));
             AppendSemiBoldRuns(tb, para);

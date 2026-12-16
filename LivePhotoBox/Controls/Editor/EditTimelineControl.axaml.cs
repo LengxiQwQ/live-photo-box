@@ -72,6 +72,15 @@ public partial class EditTimelineControl : UserControl
         DetachedFromVisualTree += (_, _) => HoverLoupeChanged?.Invoke(null);
 
         TimelineScrollViewer.ScrollChanged += (_, _) => UpdateCanvasViewport(prefetchTiles: true);
+        TimelineToolbar.SizeChanged += OnToolbarGroupSizeChanged;
+        EditTools.SizeChanged += OnToolbarGroupSizeChanged;
+        ViewTools.SizeChanged += OnToolbarGroupSizeChanged;
+        SelectionInfoHost.SizeChanged += (_, e) =>
+        {
+            double available = e.NewSize.Width;
+            TimelineSelectionText.IsVisible = available >= 145;
+            CompactSelectionText.IsVisible = available is >= 50 and < 145;
+        };
         TrackHostGrid.SizeChanged += (_, e) =>
         {
             ApplyCompactToolbarLayout(e.NewSize.Width);
@@ -176,20 +185,44 @@ public partial class EditTimelineControl : UserControl
         e.Handled = true;
     }
 
+    // Keep the mode switch accessible when the localized actions no longer fit in one row.
+    private void OnToolbarGroupSizeChanged(object? sender, SizeChangedEventArgs e)
+    {
+        double width = TimelineToolbar.Bounds.Width;
+        if (width <= 0) return;
+        bool wrap = EditTools.DesiredSize.Width + ViewTools.DesiredSize.Width
+            + 2 * TimelineToolbar.ColumnSpacing > width;
+        if (wrap == (Grid.GetRow(ViewTools) == 1)) return;
+
+        Grid.SetRow(ViewTools, wrap ? 1 : 0);
+        Grid.SetColumn(ViewTools, wrap ? 0 : 2);
+        Grid.SetColumnSpan(ViewTools, wrap ? 3 : 1);
+        ViewTools.Margin = wrap ? new Thickness(0, 0, 0, 6) : default;
+    }
+
     private void ApplyCompactToolbarLayout(double width)
     {
         if (width <= 0) return;
 
         bool isFrames = TimelineCanvas.DisplayMode == TimelineDisplayMode.FrameProportional;
-        TimelineZoomHost.IsVisible = !isFrames && width >= 820;
-        CompactZoomHost.IsVisible = !isFrames && width < 820;
-
-        ZoomSlider.Width = width >= 940 ? 72 : 58;
-        TimelineSelectionText.MaxWidth = width < 760 ? 128 : (width < 900 ? 168 : 210);
+        bool zh = LocalizationService.Instance.IsChineseUi;
+        bool compactZoom = width < (zh ? 1040 : 1140);
+        TimelineZoomHost.IsVisible = !isFrames && !compactZoom;
+        CompactZoomHost.IsVisible = !isFrames && compactZoom;
+        // 优先保留动作文字和音量范围，先收起重复说明文字的图标。
+        TrimStartIcon.IsVisible = TrimEndIcon.IsVisible = width >= (zh ? 850 : 930);
+        bool compactHold = width < (zh ? 845 : 965);
+        FrameClockIcon.IsVisible = !compactHold;
+        FrameDurationButton.Width = compactHold ? 114 : 136;
+        VolumeScopeText.IsVisible = width >= (zh ? 780 : 950);
+        CompactVolumeScopeText.IsVisible = !VolumeScopeText.IsVisible;
+        TimelineVolumeButton.Width = VolumeScopeText.IsVisible ? (zh ? 136 : 176) : (zh ? 110 : 126);
+        ZoomSlider.Width = width >= 1100 ? 72 : 52;
     }
 
     private void UpdateLocalizedLabels()
     {
+        ApplyCompactToolbarLayout(TrackHostGrid.Bounds.Width);
         UpdateDisplayModeVisual();
         UpdateZoomVisuals();
     }
@@ -403,7 +436,8 @@ public partial class EditTimelineControl : UserControl
             else
                 HoverLoupeChanged?.Invoke(null);
             UpdateToolbarIcons();
-            UpdateZoomVisuals();
+            if (name == nameof(EditViewModel.EffectiveTimelineDurationUs))
+                UpdateZoomVisuals();
             TimelineCanvas.InvalidateVisual();
         }
         else if (name is nameof(EditViewModel.HasTimelineFrames) or nameof(EditViewModel.IsTimelineLoading) or
@@ -417,11 +451,9 @@ public partial class EditTimelineControl : UserControl
     {
         if (_vm == null) return;
         SyncAudioControls();
-        IconVariant starVariant = _vm.CoverFollowsFrame && _vm.IsPlayheadOnEffectiveCover
+        SetCoverIcon.IconVariant = _vm.IsCurrentCoverFrame
             ? IconVariant.Filled
             : IconVariant.Regular;
-        ContinuousSetCoverIcon.IconVariant = starVariant;
-        FrameSetCoverIcon.IconVariant = starVariant;
     }
 
     private void SyncAudioControls()
@@ -429,10 +461,21 @@ public partial class EditTimelineControl : UserControl
         if (_vm == null) return;
         if (_isDraggingVolumeSlider) return;
         _isSyncingVolumeSlider = true;
-        TimelineVolumeSlider.Value = _vm.TimelineVolumePercent;
-        TimelineVolumeText.Text = $"{_vm.TimelineVolumePercent}%";
+        int percent = _vm.TimelineVolumePercent;
+        TimelineVolumeSlider.Value = percent;
+        UpdateVolumeReadout(percent);
         _isSyncingVolumeSlider = false;
     }
+
+    private void UpdateVolumeReadout(int percent)
+    {
+        TimelineVolumeText.Text = $"{percent}%";
+        VolumePercentText.Text = _vm?.CanAdjustTimelineVolume == true ? TimelineVolumeText.Text : "—";
+        VolumeIcon.Symbol = percent == 0 ? Symbol.SpeakerMute : Symbol.Speaker2;
+    }
+
+    private void OnMuteVolumeClicked(object? sender, RoutedEventArgs e) => TimelineVolumeSlider.Value = 0;
+    private void OnResetVolumeClicked(object? sender, RoutedEventArgs e) => TimelineVolumeSlider.Value = 100;
 
     private void OnVolumePointerPressed(object? sender, PointerPressedEventArgs e)
     {
@@ -504,7 +547,7 @@ public partial class EditTimelineControl : UserControl
     {
         if (_isSyncingVolumeSlider || _vm?.CanAdjustTimelineVolume != true) return;
         int percent = (int)Math.Round(e.NewValue);
-        TimelineVolumeText.Text = $"{percent}%";
+        UpdateVolumeReadout(percent);
         if (!_isDraggingVolumeSlider)
             _vm.CommitTimelineVolume(percent, _vm.TimelineVolumeClipId);
         else if (!_volumeDragClipId.HasValue)
@@ -544,8 +587,8 @@ public partial class EditTimelineControl : UserControl
         bool canOut = hasFrames && zoom > MinZoom + 0.001;
         bool canIn = hasFrames && zoom < MaxZoom - 0.001;
 
-        ZoomFitToggleButton.Classes.Set("is-active", isFitted);
-        CompactZoomFitToggleButton.Classes.Set("is-active", isFitted);
+        string action = ResourceService.GetString(isFitted && !isDefault100 ? "EditTimeline_ResetZoom" : "EditTimeline_FitWidth");
+        ZoomFitToggleButton.Content = CompactZoomFitToggleButton.Content = action;
 
         string toggleTip;
         if (isFitted && !isDefault100)
@@ -572,10 +615,10 @@ public partial class EditTimelineControl : UserControl
         ZoomOutButton.IsEnabled = canOut;
         ZoomInButton.IsEnabled = canIn;
         ZoomSlider.IsEnabled = hasFrames;
-        ZoomFitToggleButton.IsEnabled = hasFrames;
+        ZoomFitToggleButton.IsEnabled = hasFrames && !(isFitted && isDefault100);
         CompactZoomOutButton.IsEnabled = canOut;
         CompactZoomInButton.IsEnabled = canIn;
-        CompactZoomFitToggleButton.IsEnabled = hasFrames;
+        CompactZoomFitToggleButton.IsEnabled = ZoomFitToggleButton.IsEnabled;
     }
 
     private void UpdateEmptyState()
@@ -747,7 +790,7 @@ public partial class EditTimelineControl : UserControl
         menu.Items.Add(new MenuItem
         {
             Header = _vm.SetCoverButtonLabel,
-            Command = _vm.MarkSelectedFrameAsCoverCommand,
+            Command = _vm.ChooseCoverFrameCommand,
             IsEnabled = _vm.CanMarkSelectedFrameAsCover
         });
         if (_vm.HasEffectiveCoverPhoto)
@@ -787,8 +830,8 @@ public partial class EditTimelineControl : UserControl
             menu.Items.Add(new MenuItem
             {
                 Header = _vm.IsTargetAudioClipMuted
-                    ? (isZh ? "取消静音此片段音频 (M)" : "Unmute Clip Audio (M)")
-                    : (isZh ? "静音此片段音频 (M)" : "Mute Clip Audio (M)"),
+                    ? (isZh ? "取消静音此片段音频 (Shift+M)" : "Unmute Clip Audio (Shift+M)")
+                    : (isZh ? "静音此片段音频 (Shift+M)" : "Mute Clip Audio (Shift+M)"),
                 Command = _vm.ToggleMuteSelectedAudioClipCommand
             });
         }
@@ -854,8 +897,8 @@ public partial class EditTimelineControl : UserControl
             menu.Items.Add(new MenuItem
             {
                 Header = clip.Clip.IsMuted
-                    ? (isZh ? "取消静音此音频段 (M)" : "Unmute Audio Clip (M)")
-                    : (isZh ? "静音此音频段 (M)" : "Mute Audio Clip (M)"),
+                    ? (isZh ? "取消静音此音频段 (Shift+M)" : "Unmute Audio Clip (Shift+M)")
+                    : (isZh ? "静音此音频段 (Shift+M)" : "Mute Audio Clip (Shift+M)"),
                 Command = _vm.ToggleMuteSelectedAudioClipCommand
             });
         }
@@ -872,7 +915,7 @@ public partial class EditTimelineControl : UserControl
         menu.Items.Add(new MenuItem
         {
             Header = _vm.SetCoverButtonLabel,
-            Command = _vm.MarkSelectedFrameAsCoverCommand,
+            Command = _vm.ChooseCoverFrameCommand,
             IsEnabled = _vm.CanMarkSelectedFrameAsCover
         });
         if (_vm.HasEffectiveCoverPhoto)
@@ -930,9 +973,10 @@ public partial class EditTimelineControl : UserControl
         menu.Items.Add(new Separator());
         menu.Items.Add(new MenuItem
         {
-            Header = ResourceService.GetString("EditPage_ExportFrame.Text"),
-            Command = _vm.ExportCurrentFrameCommand,
-            IsEnabled = _vm.CanExportCurrentFrame
+            Header = ResourceService.GetString(_vm.HasMultiFrameSliceSelection
+                ? "EditPage_ExportSelectedFrames" : "EditPage_ExportFrame.Text"),
+            Command = _vm.HasMultiFrameSliceSelection ? _vm.ExportAllFramesCommand : _vm.ExportCurrentFrameCommand,
+            IsEnabled = _vm.HasMultiFrameSliceSelection ? _vm.CanExportMultiFrame : _vm.CanExportCurrentFrame
         });
 
         menu.ShowAt(TimelineCanvas, showAtPointer: true);

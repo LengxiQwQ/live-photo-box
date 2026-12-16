@@ -33,9 +33,7 @@
             </Border.Background>
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
               <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Bottom">
-                <TextBlock Text="{loc:Loc HomePage_WelcomeTitle.Text}"
-                           FontSize="20"
-                           FontWeight="SemiBold"
+                <TextBlock Classes="lpb-page-title" Text="{loc:Loc HomePage_WelcomeTitle.Text}"
                            Foreground="#FFFFFF"
                            TextWrapping="Wrap" />
               </StackPanel>
@@ -60,18 +58,12 @@
               </Border>
               <ic:SymbolIcon Grid.Column="2" Symbol="ChevronRight" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
             </Grid>
-            <TextBlock Grid.Row="1"
+            <TextBlock Classes="lpb-card-title lpb-text-primary" Grid.Row="1"
                        Margin="0,10,0,4"
                        Text="{loc:Loc Nav_KeyPhoto.Content}"
-                       FontSize="14"
-                       FontWeight="SemiBold"
-                       Foreground="{DynamicResource LpbTextBrush}"
                        TextTrimming="CharacterEllipsis" />
-            <TextBlock Grid.Row="2"
+            <TextBlock Classes="lpb-body-compact lpb-text-secondary" Grid.Row="2"
                        Text="{loc:Loc AboutPage_FeatureEditDesc.Text}"
-                       FontSize="12"
-                       LineHeight="17"
-                       Foreground="{DynamicResource LpbText2Brush}"
                        TextWrapping="Wrap"
                        MaxLines="2"
                        TextTrimming="CharacterEllipsis" />
@@ -92,18 +84,12 @@
               </Border>
               <ic:SymbolIcon Grid.Column="2" Symbol="ChevronRight" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
             </Grid>
-            <TextBlock Grid.Row="1"
+            <TextBlock Classes="lpb-card-title lpb-text-primary" Grid.Row="1"
                        Margin="0,10,0,4"
                        Text="{loc:Loc Nav_Merge.Content}"
-                       FontSize="14"
-                       FontWeight="SemiBold"
-                       Foreground="{DynamicResource LpbTextBrush}"
                        TextTrimming="CharacterEllipsis" />
-            <TextBlock Grid.Row="2"
+            <TextBlock Classes="lpb-body-compact lpb-text-secondary" Grid.Row="2"
                        Text="{loc:Loc AboutPage_FeatureMergeDesc.Text}"
-                       FontSize="12"
-                       LineHeight="17"
-                       Foreground="{DynamicResource LpbText2Brush}"
                        TextWrapping="Wrap"
                        MaxLines="2"
                        TextTrimming="CharacterEllipsis" />
@@ -124,18 +110,12 @@
               </Border>
               <ic:SymbolIcon Grid.Column="2" Symbol="ChevronRight" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
             </Grid>
-            <TextBlock Grid.Row="1"
+            <TextBlock Classes="lpb-card-title lpb-text-primary" Grid.Row="1"
                        Margin="0,10,0,4"
                        Text="{loc:Loc Nav_Split.Content}"
-                       FontSize="14"
-                       FontWeight="SemiBold"
-                       Foreground="{DynamicResource LpbTextBrush}"
                        TextTrimming="CharacterEllipsis" />
-            <TextBlock Grid.Row="2"
+            <TextBlock Classes="lpb-body-compact lpb-text-secondary" Grid.Row="2"
                        Text="{loc:Loc AboutPage_FeatureSplitDesc.Text}"
-                       FontSize="12"
-                       LineHeight="17"
-                       Foreground="{DynamicResource LpbText2Brush}"
                        TextWrapping="Wrap"
                        MaxLines="2"
                        TextTrimming="CharacterEllipsis" />
@@ -156,18 +136,12 @@
               </Border>
               <ic:SymbolIcon Grid.Column="2" Symbol="ChevronRight" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
             </Grid>
-            <TextBlock Grid.Row="1"
+            <TextBlock Classes="lpb-card-title lpb-text-primary" Grid.Row="1"
                        Margin="0,10,0,4"
                        Text="{loc:Loc Nav_Repair.Content}"
-                       FontSize="14"
-                       FontWeight="SemiBold"
-                       Foreground="{DynamicResource LpbTextBrush}"
                        TextTrimming="CharacterEllipsis" />
-            <TextBlock Grid.Row="2"
+            <TextBlock Classes="lpb-body-compact lpb-text-secondary" Grid.Row="2"
                        Text="{loc:Loc AboutPage_FeatureRepairDesc.Text}"
-                       FontSize="12"
-                       LineHeight="17"
-                       Foreground="{DynamicResource LpbText2Brush}"
                        TextWrapping="Wrap"
                        MaxLines="2"
                        TextTrimming="CharacterEllipsis" />
@@ -178,16 +152,10 @@
       <!-- Welcome Intro -->
       <Border Classes="lpb-card" Padding="22,18">
         <StackPanel Spacing="12">
-          <TextBlock Text="{loc:Loc HomePage_Intro1.Text}"
-                     TextWrapping="Wrap"
-                     LineHeight="22"
-                     FontSize="13"
-                     Foreground="{DynamicResource LpbText2Brush}" />
-          <TextBlock Text="{loc:Loc HomePage_Intro2.Text}"
-                     TextWrapping="Wrap"
-                     LineHeight="22"
-                     FontSize="13"
-                     Foreground="{DynamicResource LpbText2Brush}" />
+          <TextBlock Classes="lpb-reading lpb-text-secondary" Text="{loc:Loc HomePage_Intro1.Text}"
+                     TextWrapping="Wrap" />
+          <TextBlock Classes="lpb-reading lpb-text-secondary" Text="{loc:Loc HomePage_Intro2.Text}"
+                     TextWrapping="Wrap" />
         </StackPanel>
       </Border>
 
@@ -197,29 +165,29 @@
             <ComboBoxItem Content="{loc:Loc HomeStats_Week}" />
             <ComboBoxItem Content="{loc:Loc HomeStats_Month}" />
           </ComboBox>
-          <TextBlock Classes="lpb-section-title" Text="{loc:Loc HomeStats_Title}" VerticalAlignment="Center" />
+          <TextBlock Classes="lpb-section-title lpb-text-primary" Text="{loc:Loc HomeStats_Title}" VerticalAlignment="Center" />
         </DockPanel>
 
         <Border Classes="lpb-card" Padding="18">
           <StackPanel Spacing="18">
             <WrapPanel Orientation="Horizontal" ItemWidth="155">
               <StackPanel Margin="0,0,12,10">
-                <TextBlock Classes="lpb-caption" Text="{loc:Loc HomeStats_Exported}" />
-                <TextBlock FontSize="28" FontWeight="SemiBold" Text="{Binding Exported}" />
+                <TextBlock Classes="lpb-body-compact lpb-text-secondary" Text="{loc:Loc HomeStats_Exported}" />
+                <TextBlock Classes="lpb-display lpb-text-primary" Text="{Binding Exported}" />
               </StackPanel>
               <StackPanel Margin="0,0,12,10">
-                <TextBlock Classes="lpb-caption" Text="{loc:Loc HomeStats_Failed}" />
-                <TextBlock FontSize="28" FontWeight="SemiBold" Text="{Binding Failed}" />
+                <TextBlock Classes="lpb-body-compact lpb-text-secondary" Text="{loc:Loc HomeStats_Failed}" />
+                <TextBlock Classes="lpb-display lpb-text-primary" Text="{Binding Failed}" />
               </StackPanel>
               <StackPanel Margin="0,0,12,10">
-                <TextBlock Classes="lpb-caption" Text="{loc:Loc HomeStats_Tasks}" />
-                <TextBlock FontSize="28" FontWeight="SemiBold" Text="{Binding Tasks}" />
+                <TextBlock Classes="lpb-body-compact lpb-text-secondary" Text="{loc:Loc HomeStats_Tasks}" />
+                <TextBlock Classes="lpb-display lpb-text-primary" Text="{Binding Tasks}" />
               </StackPanel>
             </WrapPanel>
-            <TextBlock Classes="lpb-caption" IsVisible="{Binding IsEmpty}" TextWrapping="Wrap"
+            <TextBlock Classes="lpb-body-compact lpb-text-secondary" IsVisible="{Binding IsEmpty}" TextWrapping="Wrap"
                        Text="{loc:Loc HomeStats_Empty}" />
             <StackPanel IsVisible="{Binding !IsEmpty}" Spacing="12">
-              <TextBlock FontWeight="SemiBold" Text="{loc:Loc HomeStats_Trend}" />
+              <TextBlock Classes="lpb-card-title lpb-text-primary" Text="{loc:Loc HomeStats_Trend}" />
               <ItemsControl ItemsSource="{Binding Chart}">
                 <ItemsControl.ItemsPanel>
                   <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
@@ -227,30 +195,30 @@
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:HomeStatBar">
                     <StackPanel Width="39" Spacing="3" Margin="0,0,4,8">
-                      <TextBlock Text="{Binding Count}" HorizontalAlignment="Center" Classes="lpb-caption" />
+                      <TextBlock Text="{Binding Count}" HorizontalAlignment="Center" Classes="lpb-body-compact lpb-text-secondary" />
                       <Grid Height="48">
                         <Border Margin="7,0" VerticalAlignment="Bottom" Height="{Binding Height}" CornerRadius="3,3,0,0"
                                 Background="{DynamicResource AccentFillColorDefaultBrush}" />
                       </Grid>
-                      <TextBlock Text="{Binding Date}" HorizontalAlignment="Center" FontSize="10" />
+                      <TextBlock Classes="lpb-caption" Text="{Binding Date}" HorizontalAlignment="Center" />
                     </StackPanel>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
               <DockPanel>
-                <Button DockPanel.Dock="Right" Content="{loc:Loc HomeStats_History}"
+                <Button Classes="lpb-btn-text accent" DockPanel.Dock="Right" Content="{loc:Loc HomeStats_History}"
                         Command="{Binding NavigateToCommand}" CommandParameter="History" />
-                <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Text="{loc:Loc HomeStats_Recent}" />
+                <TextBlock Classes="lpb-card-title lpb-text-primary" VerticalAlignment="Center" Text="{loc:Loc HomeStats_Recent}" />
               </DockPanel>
               <ItemsControl ItemsSource="{Binding Recent}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:HomeStatRow">
                     <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" Padding="0,9">
                       <DockPanel>
-                        <TextBlock DockPanel.Dock="Right" Classes="lpb-caption" Text="{Binding Outcome}" />
+                        <TextBlock DockPanel.Dock="Right" Classes="lpb-body-compact lpb-text-secondary" Text="{Binding Outcome}" />
                         <StackPanel Spacing="3" Margin="0,0,12,0">
                           <TextBlock Text="{Binding Operation}" TextWrapping="Wrap" />
-                          <TextBlock Text="{Binding Timestamp}" Classes="lpb-caption" />
+                          <TextBlock Text="{Binding Timestamp}" Classes="lpb-body-compact lpb-text-secondary" />
                         </StackPanel>
                       </DockPanel>
                     </Border>
@@ -258,7 +226,7 @@
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
             </StackPanel>
-            <TextBlock Classes="lpb-caption" Text="{loc:Loc HomeStats_Local}" />
+            <TextBlock Classes="lpb-body-compact lpb-text-secondary" Text="{loc:Loc HomeStats_Local}" />
           </StackPanel>
         </Border>
       </StackPanel>

@@ -26,14 +26,30 @@ public sealed partial class EditViewModel
         (IsImageSequenceDocument && CurrentDraft.ReplacedCoverPath == null);
     public bool HasCoverPosition => GetEffectiveCoverMapping().HasValue;
     public bool CanSetCoverPosition => CanPickPicture && HasEffectiveCoverPhoto && !IsPlayheadOnEffectiveCover;
-    private bool CanPickPicture => HasDocument && HasEffectiveMotionVideo && !IsMultiFrameSelection &&
-        !HasMultiFrameSliceSelection && !IsExportInProgress && PlayheadPicture.HasValue;
-    public bool CanMarkSelectedFrameAsCover => CanPickPicture && !(CoverFollowsFrame && IsPlayheadOnEffectiveCover);
-
-    public string RestoreCoverLabel => IsSelectedFileVideo ? (CoverZh ? "移除封面照片" : "Remove cover photo") :
-        (CoverZh ? "还原导入时的封面" : "Restore imported cover");
-    public string SetCoverPositionLabel => CoverZh ? "仅设置封面对应位置" : "Set position only";
-    public string SetCoverPositionHint => CoverZh ? "对应到当前画面，保留封面照片" : "Keep the photo and match it to the current frame";
+    private bool HasMultipleCoverCandidates => IsMultiFrameSelection || _selectedFrameSliceIndices.Count > 1;
+    private bool CanPickPicture => HasDocument && HasEffectiveMotionVideo && !HasMultipleCoverCandidates &&
+        !IsExportInProgress && PlayheadPicture.HasValue;
+    public bool IsCurrentCoverFrame => !HasMultipleCoverCandidates && CoverFollowsFrame && IsPlayheadOnEffectiveCover;
+    public bool CanMarkSelectedFrameAsCover => CanPickPicture && !IsCurrentCoverFrame;
+    public bool ShowCoverChooser => _showingCover && HasEffectiveCoverPhoto && HasEffectiveMotionVideo &&
+        !HasMultipleCoverCandidates && !IsCurrentCoverFrame;
+    public string CoverActionText => IsCurrentCoverFrame
+        ? (CoverZh ? "已设封面" : "Cover set")
+        : ShowCoverChooser ? (CoverZh ? "选封面帧" : "Pick frame") : (CoverZh ? "设为封面" : "Set cover");
+    public string SetCoverPositionLabel => CoverZh ? "保留封面照片，仅更改对应帧" : "Keep photo, remap frame";
+    public string MatchFrameActionText => CoverZh ? "只改对应帧" : "Link frame only";
+    public string SetCoverPositionHint => CoverZh ? "将封面照片关联到当前帧，照片本身不变" : "Keep the photo and match it to the current frame";
+    public string CoverJumpText
+    {
+        get
+        {
+            if (GetEffectiveCoverMapping() is not { } cover) return string.Empty;
+            return CurrentTimelineProjection.GetCoverFrameOrdinal(cover, GetCachedTimelineFrameStartUs(),
+                TotalDurationUs, EffectiveTimelineFps) is int ordinal
+                ? (CoverZh ? $"跳到封面帧 #{ordinal}" : $"Go to cover #{ordinal}")
+                : (CoverZh ? $"跳到封面帧 {cover.TimelineUs / 1e6:0.##}s" : $"Go to cover {cover.TimelineUs / 1e6:0.##}s");
+        }
+    }
     public string NoCoverPositionHint => CoverZh
         ? "未指定对应画面。导出时可能使用首帧时间，封面照片不变。"
         : "No position set. Export may use the first frame time and keep the still photo.";
@@ -121,6 +137,16 @@ public sealed partial class EditViewModel
     }
 
     [RelayCommand]
+    public void ChooseCoverFrame()
+    {
+        if (!CanMarkSelectedFrameAsCover) return;
+        // While the still is displayed, let the user see the candidate before
+        // replacing the photo. A frame already on the canvas takes one click.
+        if (ShowCoverChooser) PreviewMotion();
+        else MarkSelectedFrameAsCover();
+    }
+
+    [RelayCommand]
     private void PreviewMotion()
     {
         if (!HasTimelineFrames) return;
@@ -142,6 +168,7 @@ public sealed partial class EditViewModel
         else
             RequestCanvasPreview(new(CanvasPreviewKind.StaticImagePath, path ?? CurrentDocument.PrimaryPath));
         NotifyPreviewKind();
+        NotifyCoverSelection();
     }
 
     private void NotifyPreviewKind()
@@ -193,10 +220,22 @@ public sealed partial class EditViewModel
 
     private void NotifyCoverActions()
     {
-        OnPropertyChanged(nameof(RestoreCoverLabel));
+        OnPropertyChanged(nameof(SetCoverPositionLabel));
+        OnPropertyChanged(nameof(MatchFrameActionText));
+        OnPropertyChanged(nameof(SetCoverPositionHint));
+        OnPropertyChanged(nameof(FrameGridJumpToCoverTooltip));
         OnPropertyChanged(nameof(HasCoverPosition));
         OnPropertyChanged(nameof(CoverLocationLabel));
+        OnPropertyChanged(nameof(CoverJumpText));
         OnPropertyChanged(nameof(CoverFollowsFrame));
+        NotifyCoverSelection();
+    }
+
+    private void NotifyCoverSelection()
+    {
+        OnPropertyChanged(nameof(IsCurrentCoverFrame));
+        OnPropertyChanged(nameof(ShowCoverChooser));
+        OnPropertyChanged(nameof(CoverActionText));
         OnPropertyChanged(nameof(CanSetCoverPosition));
         OnPropertyChanged(nameof(CanUseVideoFrameAsCover));
         OnPropertyChanged(nameof(CanMarkSelectedFrameAsCover));

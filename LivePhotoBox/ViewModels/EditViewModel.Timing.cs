@@ -15,7 +15,9 @@ namespace LivePhotoBox.ViewModels;
 public sealed partial class EditViewModel
 {
     private static bool ZhTiming => LocalizationService.Instance.IsChineseUi;
-    public string RhythmLabel => ZhTiming ? "播放节奏" : "Playback timing";
+    public string RhythmLabel => CanSortFrameSequence
+        ? (ZhTiming ? "图片序列" : "Image sequence")
+        : (ZhTiming ? "当前图片组" : "Current picture group");
     public string BaseFpsLabel => ZhTiming ? "基础帧率 (FPS)" : "Base rate (FPS)";
     public string DefaultTimeLabel => ZhTiming ? "每张默认停留 (ms)" : "Default hold (ms)";
     public string UnifyLabel => ZhTiming ? "全部恢复为基础帧率" : "Reset all to base rate";
@@ -41,18 +43,29 @@ public sealed partial class EditViewModel
     }
 
     public bool ShowTimingSequence => TimingSequence.Count > 0;
-    public bool ShowVideoTiming => HasDocument && HasEffectiveMotionVideo && !ShowTimingSequence;
-    public bool CanResetVideoTime => HasDocument && EffectiveVideoClips.Any(c => c.Original?.Kind is
-        TimelineClipKind.VideoSource or TimelineClipKind.ExternalVideo);
-    public string VideoTimingSummary
+    // The source FPS is used to look up source pictures. The edited rate is based
+    // on the actual timeline, including cuts, inserted stills and variable holds.
+    public int PlaybackPictureCount => HasDocument && HasTimelineFrames ? GetCurrentEffectiveSlices().Count : 0;
+    public bool ShowPlaybackRate => PlaybackPictureCount > 1;
+    public double PlaybackRate => EffectiveTimelineDurationUs > 0
+        ? PlaybackPictureCount * 1e6 / EffectiveTimelineDurationUs : 0;
+    public string PlaybackRateText
     {
         get
         {
-            int count = EffectiveVideoClips.Count(c => c.Original?.Kind is TimelineClipKind.VideoSource or TimelineClipKind.ExternalVideo);
-            return ZhTiming ? $"源视频 {EffectiveTimelineFps:0.###} FPS · 当前 {EffectiveTimelineDurationUs / 1e6:0.###} 秒 · 已调 {count} 帧"
-                : $"Source {EffectiveTimelineFps:0.###} FPS · {EffectiveTimelineDurationUs / 1e6:0.###} s · {count} adjusted";
+            if (!ShowPlaybackRate) return string.Empty;
+            var frames = GetCurrentEffectiveSlices();
+            double period = (double)EffectiveTimelineDurationUs / frames.Count;
+            bool variable = frames.Any(s => Math.Abs(s.TimelineEndUs - s.TimelineStartUs - period) >= 1);
+            string prefix = variable ? (ZhTiming ? "平均 " : "Avg. ") : string.Empty;
+            return $"{prefix}{PlaybackRate:0.###} FPS";
         }
     }
+    public string PlaybackLengthText => ZhTiming
+        ? $"{PlaybackPictureCount} 帧 · {EffectiveTimelineDurationUs / 1e6:0.###} 秒"
+        : $"{PlaybackPictureCount} frames · {EffectiveTimelineDurationUs / 1e6:0.###} s";
+    public bool CanResetVideoTime => HasDocument && EffectiveVideoClips.Any(c => c.Original?.Kind is
+        TimelineClipKind.VideoSource or TimelineClipKind.ExternalVideo);
     public string SequenceTimingSummary
     {
         get
@@ -95,12 +108,6 @@ public sealed partial class EditViewModel
             }
             CommitImageSequence(EffectiveVideoClips.ConvertAll(c => updates.GetValueOrDefault(c.ClipId, c)), EffectiveAudioClips);
         }
-    }
-
-    [RelayCommand]
-    private void SetBaseRate(string rate)
-    {
-        if (int.TryParse(rate, out int fps)) SequenceFps = fps;
     }
 
     [RelayCommand]
@@ -153,7 +160,19 @@ public sealed partial class EditViewModel
     [RelayCommand]
     private Task ResetVideoTimeAsync() => ApplyPictureTimingAsync("resetVideo", 1);
 
-    public async Task ApplyPictureTimingAsync(string mode, double value)
+    [RelayCommand]
+    private async Task SetPlaybackRateAsync(double fps)
+    {
+        if (IsExportInProgress || !double.IsFinite(fps) || fps is < 0.1 or > 1000 || !ShowPlaybackRate) return;
+        if (CanSortFrameSequence)
+        {
+            SetPeriod(1e6 / fps, true);
+            return;
+        }
+        await ApplyPictureTimingAsync("fps", fps, entireTimeline: true);
+    }
+
+    public async Task ApplyPictureTimingAsync(string mode, double value, bool entireTimeline = false)
     {
         if (!HasDocument || IsExportInProgress || !double.IsFinite(value) || value <= 0) return;
         var before = CurrentDraft;
@@ -163,13 +182,16 @@ public sealed partial class EditViewModel
         var slices = GetCurrentEffectiveSlices();
         bool resetVideo = mode == "resetVideo";
         bool restore = resetVideo || mode == "restore" || (mode == "factor" && value == 1);
-        var indices = resetVideo ? Enumerable.Range(0, slices.Count).Where(i =>
+        var indices = entireTimeline ? Enumerable.Range(0, slices.Count).ToArray()
+            : resetVideo ? Enumerable.Range(0, slices.Count).Where(i =>
             video[slices[i].ClipIndex].Original?.Kind is TimelineClipKind.VideoSource or TimelineClipKind.ExternalVideo).ToArray()
             : TimingIndices(slices.Count);
-        if (indices.Length == 0 || (!resetVideo && !IsFrameGridMode)) return;
+        bool whole = entireTimeline || resetVideo;
+        if (indices.Length == 0 || (!whole && !IsFrameGridMode)) return;
         StopPlaybackRequested?.Invoke();
-        int focus = resetVideo ? Math.Clamp(FindCurrentEffectiveSliceIndex(slices), 0, slices.Count - 1)
+        int focus = whole ? Math.Clamp(FindCurrentEffectiveSliceIndex(slices), 0, slices.Count - 1)
             : indices.Contains(_primarySelectedSliceIndex) ? _primarySelectedSliceIndex : indices[0];
+        var selected = whole ? _selectedFrameSliceIndices.ToArray() : indices;
         var targets = new Dictionary<int, long>();
         var snapshots = new Dictionary<int, string>();
         var scaled = mode == "total" ? TimelineProjection.ScaleDurations(indices.Select(i =>
@@ -217,7 +239,7 @@ public sealed partial class EditViewModel
                 var result = await NativeMediaService.TryExtractVideoFrameAsync(clip.AssetPath!, path,
                     ImageContainer.Jpeg, timestamp, -1, null, 0, 98);
                 if (!result.Succeeded) throw new IOException(result.Diagnostic);
-                if (!ReferenceEquals(CurrentDraft, before) || !ReferenceEquals(CurrentDocument, doc))
+                if (_disposed || IsExportInProgress || !ReferenceEquals(CurrentDraft, before) || !ReferenceEquals(CurrentDocument, doc))
                 {
                     DeleteCoverSnapshot(path);
                     return;
@@ -233,8 +255,8 @@ public sealed partial class EditViewModel
             }
         }
         var edit = TimelineProjection.RetimePictures(video, audio, slices, targets, focus, restore, snapshots);
-        if (!CommitFrameEdit(edit) || resetVideo || indices.Length < 2) return;
-        _selectedFrameSliceIndices.UnionWith(indices);
+        if (!CommitFrameEdit(edit) || !IsFrameGridMode || selected.Length < 2) return;
+        _selectedFrameSliceIndices.UnionWith(selected);
         _primarySelectedSliceIndex = focus;
         NotifyClipBindingsChanged();
         NotifyTimelineVisualChanged();
@@ -244,6 +266,34 @@ public sealed partial class EditViewModel
     private Guid? _lastTimingGroup;
     private double _lastTimingFps;
     private bool _lastTimingAllImages;
+    private bool _lastHasFrames;
+
+    private void NotifyPlaybackRateChanged()
+    {
+        OnPropertyChanged(nameof(CurrentVideoStatusText));
+        OnPropertyChanged(nameof(ShowPlaybackRate));
+        OnPropertyChanged(nameof(PlaybackRateText));
+        OnPropertyChanged(nameof(PlaybackLengthText));
+    }
+
+    private void NotifyTimingLanguageChanged()
+    {
+        OnPropertyChanged(nameof(RhythmLabel));
+        OnPropertyChanged(nameof(BaseFpsLabel));
+        OnPropertyChanged(nameof(DefaultTimeLabel));
+        OnPropertyChanged(nameof(TotalTimeLabel));
+        OnPropertyChanged(nameof(UnifyLabel));
+        OnPropertyChanged(nameof(RestoreTimingLabel));
+        OnPropertyChanged(nameof(ResetVideoTimeLabel));
+        NotifyPlaybackRateChanged();
+        OnPropertyChanged(nameof(SequenceTimingSummary));
+        OnPropertyChanged(nameof(OrderedFrameInsertLabel));
+        OnPropertyChanged(nameof(AppendFrameInsertLabel));
+        OnPropertyChanged(nameof(DuplicateFrameLabel));
+        OnPropertyChanged(nameof(LinkSoundLabel));
+        OnPropertyChanged(nameof(UnlinkSoundLabel));
+        OnPropertyChanged(nameof(ResetTimelineLabel));
+    }
 
     private void NotifyTimingChanged()
     {
@@ -254,14 +304,15 @@ public sealed partial class EditViewModel
         if (changed) _lastTimingAllImages = CanSortFrameSequence;
         Guid? group = video != null && !_lastTimingAllImages &&
             CurrentTimingClip is { Kind: TimelineClipKind.ExternalImage } image ? image.LogicalClipId : null;
-        if (!changed && _lastTimingGroup == group && _lastTimingFps == EffectiveTimelineFps) return;
+        if (!changed && _lastTimingGroup == group && _lastTimingFps == EffectiveTimelineFps && _lastHasFrames == HasTimelineFrames) return;
         _lastTimingVideo = video;
+        _lastHasFrames = HasTimelineFrames;
         _lastTimingGroup = group;
         _lastTimingFps = EffectiveTimelineFps;
         OnPropertyChanged(nameof(ShowTimingSequence));
-        OnPropertyChanged(nameof(ShowVideoTiming));
+        OnPropertyChanged(nameof(RhythmLabel));
         OnPropertyChanged(nameof(CanResetVideoTime));
-        OnPropertyChanged(nameof(VideoTimingSummary));
+        NotifyPlaybackRateChanged();
         OnPropertyChanged(nameof(SequenceTimingSummary));
         OnPropertyChanged(nameof(HasTimingOverrides));
         OnPropertyChanged(nameof(DefaultMilliseconds));
