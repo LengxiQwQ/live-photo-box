@@ -250,10 +250,10 @@ python scripts/testing/run-cli-integration-test.py
 <!-- INSIGHTS:START -->
 **📊 仓库流量**
 
-访问次数：**6,675** ｜ 不重复访客：**231**（近 14 天） ｜ 仓库克隆：**9,566** ｜ 不重复克隆：**210**（近 14 天）
+访问次数：**6,773** ｜ 不重复访客：**236**（近 14 天） ｜ 仓库克隆：**9,777** ｜ 不重复克隆：**238**（近 14 天）
 
-**热门来源（近 14 天）：** github.com · Google · Bing · wx.mail.qq.com · lengxiqwq.com · yandex.ru  
-**热门内容（近 14 天）：** releases · releases/tag/v2.2.1 · issues/11 · issues
+**热门来源（近 14 天）：** github.com · Google · Bing · lengxiqwq.com · wx.mail.qq.com · yandex.ru  
+**热门内容（近 14 天）：** releases · releases/tag/v2.2.1 · issues · releases/tag/v3.0.0-beta.1
 
 > 数据开始：2026-08-02 · 最后更新：2026-12-16 (UTC+8)
 <!-- INSIGHTS:END -->
