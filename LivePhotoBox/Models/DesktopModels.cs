@@ -254,4 +254,7 @@ public sealed class GitHubAsset
 
     [JsonPropertyName("content_type")]
     public string ContentType { get; init; } = string.Empty;
+
+    [JsonPropertyName("digest")]
+    public string? Digest { get; init; }
 }

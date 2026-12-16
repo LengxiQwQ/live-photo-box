@@ -24,6 +24,7 @@ internal static class ApplicationShutdown
     private static ShutdownDeadline? _deadline;
     private static string _stage = "running";
     private static string[]? _reopenArgs;
+    private static Func<Task>? _pendingExitHook;
     private static readonly object ActivationGate = new();
 
     public static bool IsShuttingDown => Volatile.Read(ref _started) != 0;
@@ -72,6 +73,16 @@ internal static class ApplicationShutdown
             foreach (var window in new System.Collections.Generic.List<Window>(desktop.Windows))
                 if (System.Linq.Enumerable.Contains(desktop.Windows, window)) window.Close();
         _ = DrainAndFinishAsync(desktop, restartAfterDrain, cleanupUiResourcesAction, elapsed);
+    }
+
+    internal static void RegisterPendingExitHook(Func<Task> hook)
+    {
+        lock (ActivationGate) _pendingExitHook = hook;
+    }
+
+    internal static void ClearPendingExitHook()
+    {
+        lock (ActivationGate) _pendingExitHook = null;
     }
 
     internal static bool DeferActivation(string[] args)
@@ -154,6 +165,24 @@ internal static class ApplicationShutdown
             }
 
             _deadline?.ProcessExiting();
+
+            Func<Task>? exitHook;
+            lock (ActivationGate)
+            {
+                exitHook = _pendingExitHook;
+                _pendingExitHook = null;
+            }
+            if (!restartAfterDrain && exitHook != null)
+            {
+                try
+                {
+                    await exitHook().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    LogService.Error("Pending exit hook failed.", ex, LogSource.App);
+                }
+            }
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {

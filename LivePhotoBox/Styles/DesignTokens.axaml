@@ -130,6 +130,9 @@
           <SolidColorBrush x:Key="FlyoutPresenterBackground" Color="{StaticResource LpbPopoverBgColor}" />
           <SolidColorBrush x:Key="FlyoutPresenterBorderBrush" Color="{StaticResource LpbPopoverBorderColor}" />
           <SolidColorBrush x:Key="SurfaceStrokeColorFlyoutBrush" Color="{StaticResource LpbPopoverBorderColor}" />
+          <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="{StaticResource LpbPopoverBgColor}" />
+          <SolidColorBrush x:Key="ContentDialogBackground" Color="{StaticResource LpbPopoverFooterBgColor}" />
+          <SolidColorBrush x:Key="ContentDialogBorderBrush" Color="{StaticResource LpbPopoverBorderColor}" />
           <SolidColorBrush x:Key="LpbTourScrimBrush" Color="{StaticResource LpbTourScrimColor}" />
           <SolidColorBrush x:Key="LpbTourGlowBrush" Color="{StaticResource LpbTourGlowColor}" />
         </ResourceDictionary>
@@ -259,6 +262,9 @@
           <SolidColorBrush x:Key="FlyoutPresenterBackground" Color="{StaticResource LpbPopoverBgColor}" />
           <SolidColorBrush x:Key="FlyoutPresenterBorderBrush" Color="{StaticResource LpbPopoverBorderColor}" />
           <SolidColorBrush x:Key="SurfaceStrokeColorFlyoutBrush" Color="{StaticResource LpbPopoverBorderColor}" />
+          <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="{StaticResource LpbPopoverBgColor}" />
+          <SolidColorBrush x:Key="ContentDialogBackground" Color="{StaticResource LpbPopoverFooterBgColor}" />
+          <SolidColorBrush x:Key="ContentDialogBorderBrush" Color="{StaticResource LpbPopoverBorderColor}" />
           <SolidColorBrush x:Key="LpbTourScrimBrush" Color="{StaticResource LpbTourScrimColor}" />
           <SolidColorBrush x:Key="LpbTourGlowBrush" Color="{StaticResource LpbTourGlowColor}" />
         </ResourceDictionary>
