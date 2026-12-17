@@ -254,7 +254,7 @@ Views: **6,773** ｜ Uniques: **236** (14-day) ｜ Clones: **9,777** ｜ Cloners
 **Top referrers (14-day):** github.com · Google · Bing · lengxiqwq.com · wx.mail.qq.com · yandex.ru  
 **Top content (14-day):** releases · releases/tag/v2.2.1 · issues · releases/tag/v3.0.0-beta.1
 
-> Data since 2026-08-02 · Last updated: 2026-12-16 (UTC+8)
+> Data since 2026-08-02 · Last updated: 2026-12-17 (UTC+8)
 <!-- INSIGHTS:END -->
 
 ---
