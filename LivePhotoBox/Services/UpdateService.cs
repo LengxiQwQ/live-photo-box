@@ -120,7 +120,7 @@ public static class UpdateService
 
             AppSettingsService.RemoveValue(LegacyGitHubTokenSettingsKey);
             AppSettingsService.Flush();
-            LogService.Info("UpdateService: migrated legacy GitHub token to Windows Credential Manager.", LogSource.System);
+            LogService.Info("UpdateService: saved the legacy GitHub token to Windows Credential Manager.", LogSource.System);
         }
 
         lock (TokenLock)
@@ -316,8 +316,7 @@ public static class UpdateService
             throw new InvalidOperationException(ResourceService.GetString("Update_NoAssetAvailable"));
 
         ApplicationShutdown.ClearPendingExitHook();
-        string tempDir = Path.Combine(Path.GetTempPath(), "LivePhotoBox_Update");
-        CleanupUpdateTempFiles();
+        string tempDir = Path.Combine(Path.GetTempPath(), "LivePhotoBox_Update", $"{Environment.ProcessId}-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
         string destPath = Path.Combine(tempDir, fileName);
 
@@ -400,28 +399,28 @@ public static class UpdateService
         catch (OperationCanceledException)
         {
             LogService.Info("UpdateService: Download cancelled.", LogSource.System);
-            CleanupUpdateTempFiles();
+            CleanupUpdateTempFiles(tempDir);
             throw;
         }
         catch (Exception ex)
         {
             LogService.Error($"UpdateService: Download failed: {ex.Message}", ex, LogSource.System);
-            CleanupUpdateTempFiles();
+            CleanupUpdateTempFiles(tempDir);
             throw;
         }
     }
 
-    public static string PrepareInstaller(string downloadedPath, bool isSetup, bool restartAfterUpdate)
+    internal static string PrepareInstaller(string downloadedPath, bool isSetup)
     {
         if (isSetup)
             return downloadedPath;
 
-        return PreparePortableUpdater(downloadedPath, restartAfterUpdate);
+        return PreparePortableUpdater(downloadedPath);
     }
 
     public static void LaunchInstaller(string downloadedPath, bool isSetup, bool restartAfterUpdate = true)
     {
-        string prepared = PrepareInstaller(downloadedPath, isSetup, restartAfterUpdate);
+        string prepared = PrepareInstaller(downloadedPath, isSetup);
         ExecutePreparedInstaller(prepared, isSetup, restartAfterUpdate);
     }
 
@@ -433,7 +432,7 @@ public static class UpdateService
             return;
         }
 
-        LaunchPortableScript(preparedPath);
+        LaunchPortableScript(preparedPath, restartAfterUpdate);
     }
 
     private static void LaunchSetupInstaller(string setupPath, bool restartAfterUpdate)
@@ -463,7 +462,7 @@ public static class UpdateService
         });
     }
 
-    private static string PreparePortableUpdater(string zipPath, bool restartAfterUpdate)
+    private static string PreparePortableUpdater(string zipPath)
     {
         string tempDir = Path.GetDirectoryName(zipPath)!;
         string extractDir = Path.Combine(tempDir, "extracted");
@@ -482,6 +481,7 @@ public static class UpdateService
         string namesLiteral = "@(" + string.Join(",", Array.ConvertAll(processNames, PsQuote)) + ")";
 
         var sb = new StringBuilder();
+        sb.AppendLine("param([switch]$RestartAfterUpdate)");
         sb.AppendLine("$ErrorActionPreference = 'Stop'");
         sb.AppendLine($"$appDir = {PsQuote(appDir)}");
         sb.AppendLine($"$extractDir = {PsQuote(extractDir)}");
@@ -495,6 +495,7 @@ public static class UpdateService
         sb.AppendLine("    if ($running.Count -eq 0) { break }");
         sb.AppendLine("    Start-Sleep -Seconds 1");
         sb.AppendLine("  }");
+        sb.AppendLine("  if ($running.Count -ne 0) { throw 'Live Photo Box is still running; no update files were applied.' }");
         sb.AppendLine("  Get-ChildItem -LiteralPath $extractDir -Force | ForEach-Object {");
         sb.AppendLine("    Copy-Item -LiteralPath $_.FullName -Destination $appDir -Recurse -Force");
         sb.AppendLine("  }");
@@ -504,13 +505,12 @@ public static class UpdateService
         sb.AppendLine("      if (Test-Path -LiteralPath $old -PathType Leaf) { Remove-Item -LiteralPath $old -Force }");
         sb.AppendLine("    }");
         sb.AppendLine("  }");
-        if (restartAfterUpdate)
-        {
-            sb.AppendLine("  $newExe = Join-Path $appDir 'Live Photo Box.exe'");
-            sb.AppendLine("  if (Test-Path -LiteralPath $newExe -PathType Leaf) {");
-            sb.AppendLine("    Start-Process -FilePath $newExe -WorkingDirectory $appDir");
-            sb.AppendLine("  }");
-        }
+        sb.AppendLine("  if ($RestartAfterUpdate) {");
+        sb.AppendLine("    $newExe = Join-Path $appDir 'Live Photo Box.exe'");
+        sb.AppendLine("    if (Test-Path -LiteralPath $newExe -PathType Leaf) {");
+        sb.AppendLine("      Start-Process -FilePath $newExe -WorkingDirectory $appDir");
+        sb.AppendLine("    }");
+        sb.AppendLine("  }");
         sb.AppendLine("} finally {");
         sb.AppendLine("  Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue");
         sb.AppendLine("}");
@@ -520,30 +520,28 @@ public static class UpdateService
         return scriptPath;
     }
 
-    private static void LaunchPortableScript(string scriptPath)
+    private static void LaunchPortableScript(string scriptPath, bool restartAfterUpdate)
     {
         LogService.Info($"UpdateService: Launching portable updater script ({scriptPath})...", LogSource.System);
         Process.Start(new ProcessStartInfo
         {
             FileName = "powershell.exe",
-            Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"",
+            Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"" +
+                (restartAfterUpdate ? " -RestartAfterUpdate" : string.Empty),
             UseShellExecute = false,
             CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden
         });
     }
 
-    public static void CleanupUpdateTempFiles()
+    internal static void CleanupUpdateTempFiles(string tempDir)
     {
-        try
+        // Only remove the staging directory returned by this download, never the shared parent.
+        try { Directory.Delete(tempDir, recursive: true); }
+        catch (DirectoryNotFoundException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            string tempDir = Path.Combine(Path.GetTempPath(), "LivePhotoBox_Update");
-            if (Directory.Exists(tempDir))
-                Directory.Delete(tempDir, recursive: true);
-        }
-        catch
-        {
-            // Ignore cleanup errors.
+            LogService.Debug($"Update staging cleanup deferred: {ex.Message}", LogSource.System);
         }
     }
 }

@@ -462,7 +462,8 @@ public static class UpdateDialogService
 
         if (userCancelled)
         {
-            UpdateService.CleanupUpdateTempFiles();
+            if (downloadedPath != null)
+                UpdateService.CleanupUpdateTempFiles(Path.GetDirectoryName(downloadedPath)!);
             LogService.Info("Update UI: User cancelled download.", LogSource.System);
             return;
         }
@@ -496,39 +497,41 @@ public static class UpdateDialogService
         if (restartResult != FAContentDialogResult.Primary)
         {
             LogService.Info("Update UI: User chose 'Update on close'. Preparing in background...", LogSource.System);
-            string? preparedPath = null;
-            Task prepareTask = Task.Run(() =>
-            {
-                preparedPath = UpdateService.PrepareInstaller(downloadedPath, isSetup, restartAfterUpdate: false);
-            });
+            Task<string> prepareTask = Task.Run(() =>
+                UpdateService.PrepareInstaller(downloadedPath, isSetup));
 
-            ApplicationShutdown.RegisterPendingExitHook(async () =>
+            ApplicationShutdown.RegisterPendingExitHook(async restart =>
             {
-                await prepareTask.ConfigureAwait(false);
-                if (preparedPath != null)
-                    UpdateService.ExecutePreparedInstaller(preparedPath, isSetup, restartAfterUpdate: false);
+                string preparedPath = await prepareTask.ConfigureAwait(false);
+                UpdateService.ExecutePreparedInstaller(preparedPath, isSetup, restartAfterUpdate: restart);
             });
             return;
         }
 
         LogService.Info("Update UI: User chose 'Restart now'.", LogSource.System);
-        ApplicationShutdown.ClearPendingExitHook();
+        string prepared;
         try
         {
-            string prepared = await Task.Run(() =>
-                UpdateService.PrepareInstaller(downloadedPath, isSetup, restartAfterUpdate: true));
-            UpdateService.ExecutePreparedInstaller(prepared, isSetup, restartAfterUpdate: true);
+            prepared = await Task.Run(() =>
+                UpdateService.PrepareInstaller(downloadedPath, isSetup));
         }
         catch (Exception ex)
         {
-            LogService.Error($"Update UI: Failed to launch installer: {ex.Message}", ex, LogSource.System);
+            LogService.Error($"Update UI: Failed to prepare installer: {ex.Message}", ex, LogSource.System);
             await DialogService.Instance.ShowInfoAsync(
                 ResourceService.GetString("Update_DownloadFailed_Title"),
                 ResourceService.Format("Update_DownloadFailed_Message", ex.Message));
             return;
         }
 
-        mainWindow?.Close();
+        if (mainWindow is not MainWindow window ||
+            !window.TryRestartForUpdate(() => UpdateService.ExecutePreparedInstaller(prepared, isSetup, restartAfterUpdate: true)))
+        {
+            if (!ApplicationShutdown.IsShuttingDown)
+                await DialogService.Instance.ShowInfoAsync(
+                    ResourceService.GetString("Update_CheckDialog_Title"),
+                    ResourceService.GetString("Update_FinishWorkFirst"));
+        }
     }
 
     private static Control BuildCenteredMessage(string message)

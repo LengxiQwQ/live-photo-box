@@ -11,6 +11,7 @@ using LivePhotoBox.Interop;
 using LivePhotoBox.Media.Models;
 using LivePhotoBox.Models;
 using LivePhotoBox.Services;
+using LivePhotoBox.ViewModels;
 
 namespace LivePhotoBox.Media;
 
@@ -45,8 +46,7 @@ public sealed class TimelinePreviewProxyService : IDisposable
     public TimelinePreviewProxyService()
     {
         _sessionDir = Path.Combine(
-            Path.GetTempPath(),
-            "LivePhotoBox",
+            PreviewTempFiles.CurrentSession,
             "timeline-preview-cache",
             Guid.NewGuid().ToString("N")[..12]);
     }
@@ -143,7 +143,7 @@ public sealed class TimelinePreviewProxyService : IDisposable
 
             _bgCts?.Cancel();
             _bgCts?.Dispose();
-            var cts = new CancellationTokenSource();
+            var cts = CancellationTokenSource.CreateLinkedTokenSource(BatchWorkCoordinator.Instance.Work.Token);
             _bgCts = cts;
             _inFlightHash = hash;
             _inFlightTask = RenderCoreAsync(sourceVideoPath, draft, hash, debounce: true, cts.Token);
@@ -181,7 +181,7 @@ public sealed class TimelinePreviewProxyService : IDisposable
             {
                 _bgCts?.Cancel();
                 _bgCts?.Dispose();
-                var cts = new CancellationTokenSource();
+                var cts = CancellationTokenSource.CreateLinkedTokenSource(BatchWorkCoordinator.Instance.Work.Token);
                 _bgCts = cts;
                 _inFlightHash = hash;
                 task = RenderCoreAsync(sourceVideoPath, draft, hash, debounce: false, cts.Token);
@@ -199,8 +199,10 @@ public sealed class TimelinePreviewProxyService : IDisposable
         bool debounce,
         CancellationToken ct)
     {
+        using var lease = BatchWorkCoordinator.Instance.Work.TryBegin("TimelinePreview");
         try
         {
+            if (lease == null) return null;
             if (debounce)
                 await Task.Delay(DebounceMs, ct).ConfigureAwait(false);
 

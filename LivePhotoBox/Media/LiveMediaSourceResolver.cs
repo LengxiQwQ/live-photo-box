@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using LivePhotoBox.Models;
 using LivePhotoBox.Media.Inspection;
 using LivePhotoBox.Services;
+using LivePhotoBox.ViewModels;
 
 namespace LivePhotoBox.Media;
 
@@ -17,14 +18,10 @@ namespace LivePhotoBox.Media;
 /// </summary>
 public static class LiveMediaSourceResolver
 {
-    private static readonly string SessionTempRoot = Path.Combine(
-        Path.GetTempPath(),
-        "LivePhotoBox",
-        "live-preview",
-        Environment.ProcessId.ToString());
+    private static readonly string SessionTempRoot = Path.Combine(PreviewTempFiles.CurrentSession, "live-preview");
 
     private static readonly ConcurrentDictionary<string, string> ExtractedVideoCache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly ConcurrentDictionary<string, Task<string?>> InFlightExtractions = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, Lazy<Task<string?>>> InFlightExtractions = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, LiveProbeInfo> ProbeCache = new(StringComparer.OrdinalIgnoreCase);
 
     public sealed record LiveProbeInfo(bool IsLivePhoto, long AppendedVideoLength, string? PairedVideoPath);
@@ -101,7 +98,8 @@ public static class LiveMediaSourceResolver
         if (ExtractedVideoCache.TryGetValue(stampKey, out string? cachedPath) && File.Exists(cachedPath))
             return cachedPath;
 
-        Task<string?> task = InFlightExtractions.GetOrAdd(stampKey, _ => ExtractEmbeddedCoreAsync(item.ImagePath, stampKey));
+        Task<string?> task = InFlightExtractions.GetOrAdd(stampKey,
+            _ => new Lazy<Task<string?>>(() => ExtractEmbeddedCoreAsync(item.ImagePath, stampKey))).Value;
         try
         {
             return await task.WaitAsync(ct).ConfigureAwait(false);
@@ -212,16 +210,20 @@ public static class LiveMediaSourceResolver
 
     private static async Task<string?> ExtractEmbeddedCoreAsync(string imagePath, string stampKey)
     {
+        var work = BatchWorkCoordinator.Instance.Work;
+        using var lease = work.TryBegin("LivePreviewExtract");
+        string? itemDir = null;
         try
         {
-            string itemDir = Path.Combine(SessionTempRoot, Guid.NewGuid().ToString("N"));
+            if (lease == null) return null;
+            itemDir = Path.Combine(SessionTempRoot, Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(itemDir);
 
             string? extracted = await CoverChangeService.ExtractEmbeddedVideoForPreviewAsync(
                 imagePath,
                 LivePhotoProtocolType.Unknown,
                 itemDir,
-                CancellationToken.None).ConfigureAwait(false);
+                work.Token).ConfigureAwait(false);
 
             if (!string.IsNullOrEmpty(extracted) && File.Exists(extracted))
             {
@@ -234,6 +236,7 @@ public static class LiveMediaSourceResolver
         }
         catch
         {
+            if (itemDir != null) TryDeleteDir(itemDir);
             return null;
         }
         finally

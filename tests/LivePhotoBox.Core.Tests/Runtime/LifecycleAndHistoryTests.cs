@@ -34,6 +34,23 @@ public sealed class ShutdownLifecycleTests
     }
 
     [Fact]
+    public async Task ShutdownWaitsForBothExportAndPreviewCleanup()
+    {
+        var lifetime = new WorkLifetime();
+        using var export = Assert.IsType<WorkLifetime.Lease>(lifetime.TryBegin("EditSave"));
+        using var preview = Assert.IsType<WorkLifetime.Lease>(lifetime.TryBegin("TimelinePreview"));
+        await lifetime.StopAsync();
+
+        Task draining = lifetime.WaitForIdleAsync();
+        Assert.True(lifetime.Token.IsCancellationRequested);
+        export.Dispose();
+        Assert.False(draining.IsCompleted);
+        Assert.Null(lifetime.TryBegin("LatePreview"));
+        preview.Dispose();
+        await draining.WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
     public void QueuedThumbnailIsInvalidAfterResetOrStop()
     {
         var lifetime = new UiCallbackLifetime();

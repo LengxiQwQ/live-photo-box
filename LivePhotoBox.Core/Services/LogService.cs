@@ -111,26 +111,31 @@ namespace LivePhotoBox.Services
         public static void Initialize(string subDirectory = "", string logFilePrefix = "app")
         {
             if (_initialized) return;
-            _initialized = true;
-
             LogFilePrefix = logFilePrefix;
-            _logDirectory = string.IsNullOrEmpty(subDirectory)
-                ? ResolveLogDirectory()
-                : Path.Combine(ResolveLogDirectory(), subDirectory);
-            Directory.CreateDirectory(_logDirectory);
+            try
+            {
+                _logDirectory = string.IsNullOrEmpty(subDirectory)
+                    ? ResolveLogDirectory()
+                    : Path.Combine(ResolveLogDirectory(), subDirectory);
+                Directory.CreateDirectory(_logDirectory);
 
-            // Detect previous crash BEFORE creating the new file
-            DetectPreviousCrash();
+                DetectPreviousCrash();
+                CleanupOldLogFiles();
+                CleanupOldDumpFiles();
 
-            // Rotate old files
-            CleanupOldLogFiles();
-            CleanupOldDumpFiles();
-
-            // Create new session log file
-            _currentLogPath = Path.Combine(_logDirectory, GenerateLogFileName());
-            File.WriteAllText(_currentLogPath,
-                $"=== Live Photo Box Session Started [{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff}] [v{GetAppVersion()}] ===\n",
-                Encoding.UTF8);
+                string path = Path.Combine(_logDirectory, GenerateLogFileName());
+                File.WriteAllText(path,
+                    $"=== Live Photo Box Session Started [{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff}] [v{GetAppVersion()}] ===\n",
+                    Encoding.UTF8);
+                _currentLogPath = path;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Disk logs are optional. Keep the existing bounded in-memory queue.
+                Warn("Cannot write session log; using memory only.", details: ex.Message, source: LogSource.System);
+                Console.Error.WriteLine($"[Log] {ex.Message}");
+            }
+            _initialized = true;
 
             // Seed the log and flush immediately so startup is persisted
             Enqueue(LogSource.System, LogLevel.Info, "LogService initialized.");
@@ -141,7 +146,8 @@ namespace LivePhotoBox.Services
             FlushPendingEntries();
 
             // Start async flush loop
-            Task.Run(BackgroundFlushLoop);
+            if (_currentLogPath != null)
+                Task.Run(BackgroundFlushLoop);
         }
 
         // Gracefully shuts down the logging service.
@@ -452,8 +458,11 @@ namespace LivePhotoBox.Services
                 if (string.Equals(path, currentPath, StringComparison.OrdinalIgnoreCase))
                     continue;
 
-                try { File.Delete(path); deleted++; }
-                catch { }
+                try { DeleteSessionLog(path); deleted++; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Warn("Failed to clear session log or timeout marker.", details: ex.Message, source: LogSource.System);
+                }
             }
 
             // Also delete crash dump files (*.dmp) in the Dumps subdirectory
@@ -676,8 +685,24 @@ namespace LivePhotoBox.Services
 
             try
             {
-                var logFiles = Directory.GetFiles(_logDirectory, $"{LogFilePrefix}-*{LogFileExtension}")
-                    .Select(f => new FileInfo(f))
+                string[] files = Directory.GetFiles(_logDirectory, $"{LogFilePrefix}-*{LogFileExtension}*");
+                var logPaths = new HashSet<string>(
+                    files.Where(f => f.EndsWith(LogFileExtension, StringComparison.OrdinalIgnoreCase)),
+                    StringComparer.OrdinalIgnoreCase);
+                foreach (string marker in files)
+                {
+                    if (marker.EndsWith(".log.timeout", StringComparison.OrdinalIgnoreCase) &&
+                        !logPaths.Contains(marker[..^".timeout".Length]))
+                    {
+                        try { File.Delete(marker); }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            Warn("Failed to remove old timeout marker.", details: ex.Message, source: LogSource.System);
+                        }
+                    }
+                }
+
+                var logFiles = logPaths.Select(f => new FileInfo(f))
                     .OrderByDescending(f => f.CreationTime)
                     .ToList();
 
@@ -688,12 +713,21 @@ namespace LivePhotoBox.Services
                 {
                     foreach (var file in logFiles.Skip(MaxLogFiles - 1))
                     {
-                        try { file.Delete(); }
-                        catch { /* File may be locked by another process */ }
+                        try { DeleteSessionLog(file.FullName); }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            Warn("Failed to rotate session log or timeout marker.", details: ex.Message, source: LogSource.System);
+                        }
                     }
                 }
             }
             catch { }
+        }
+
+        private static void DeleteSessionLog(string path)
+        {
+            File.Delete(path);
+            File.Delete(path + ".timeout");
         }
 
         private static void CleanupOldDumpFiles()

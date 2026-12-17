@@ -670,12 +670,15 @@ public sealed partial class EditViewModel
     private async Task MarkExternalVideoFrameAsCoverAsync(string externalVideoPath, TimelineCoverMapping picture,
         TimelineEditResult? restore = null)
     {
+        var work = BatchWorkCoordinator.Instance.Work;
+        using var lease = work.TryBegin("CoverPreviewExtract");
+        if (lease == null) return;
         var before = CurrentDraft;
         long version = ++_coverReadVersion;
         string? coverPath = null;
         try
         {
-            string cacheDir = Path.Combine(Path.GetTempPath(), "LivePhotoBox", "edit-ext-cover-cache");
+            string cacheDir = Path.Combine(PreviewTempFiles.CurrentSession, "edit-ext-cover-cache");
             Directory.CreateDirectory(cacheDir);
             coverPath = Path.Combine(cacheDir, $"ext_cover_{Guid.NewGuid():N}.jpg");
             var attempt = await NativeMediaService.TryExtractVideoFrameAsync(
@@ -686,7 +689,7 @@ public sealed partial class EditViewModel
                 targetFrameIndex: -1,
                 metadataSourceImagePath: null,
                 maxDimension: 0,
-                quality: 95).ConfigureAwait(false);
+                quality: 95, token: work.Token).ConfigureAwait(false);
             if (!attempt.Succeeded || !File.Exists(coverPath))
                 throw new IOException(attempt.Diagnostic);
 
@@ -823,7 +826,7 @@ public sealed partial class EditViewModel
         }
 
         // Bake the current cover before clearing the old motion's orientation and trim.
-        string file = Path.Combine(Path.GetTempPath(), "LivePhotoBox", "edit-ext-cover-cache", $"cover_{Guid.NewGuid():N}.jpg");
+        string file = Path.Combine(PreviewTempFiles.CurrentSession, "edit-ext-cover-cache", $"cover_{Guid.NewGuid():N}.jpg");
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);

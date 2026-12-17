@@ -189,12 +189,12 @@ public partial class MainWindow : FAAppWindow
         // Wire Settings & Notification events
         _settings.PropertyChanged += OnSettingsPropertyChanged;
         _settings.SettingsRestored += OnSettingsRestored;
-        _settings.RequestNavigateToHistory += (_, _) => NavigateToTag("History");
-        _settings.RequestRestartApplication += (_, _) => RestartApplication(skipLayoutSave: false);
-        _settings.RequestResetWindowLayout += (_, _) => RestartApplication(skipLayoutSave: true);
+        _settings.RequestNavigateToHistory += OnRequestNavigateToHistory;
+        _settings.RequestRestartApplication += OnRequestRestart;
+        _settings.RequestResetWindowLayout += OnRequestResetLayout;
         NotificationService.Instance.InAppBannerRequested += ShowInAppBanner;
         NotificationService.Instance.SystemNotificationActivated += OnSystemNotificationActivated;
-        LocalizationService.Instance.LanguageChanged += (_, _) => UpdateLocalizedShellChrome();
+        LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
         ActualThemeVariantChanged += (_, _) => ApplyBackdrop();
 
         Resized += OnWindowResized;
@@ -288,8 +288,14 @@ public partial class MainWindow : FAAppWindow
         }
     }
 
+    private void OnRequestNavigateToHistory(object? sender, EventArgs e) => NavigateToTag("History");
+    private void OnRequestRestart(object? sender, EventArgs e) => RestartApplication(skipLayoutSave: false);
+    private void OnRequestResetLayout(object? sender, EventArgs e) => RestartApplication(skipLayoutSave: true);
+    private void OnLanguageChanged(object? sender, string language) => UpdateLocalizedShellChrome();
+
     private void OnSettingsRestored(object? sender, EventArgs e)
     {
+        _repairPage?.ViewModel.RestoreOutputMode();
         if (_isOffscreenAuditMode) return;
         _userPreferredPaneOpen = true;
         _lastNormalSize = new Size(DefaultWindowWidth, DefaultWindowHeight);
@@ -326,6 +332,14 @@ public partial class MainWindow : FAAppWindow
             _ = ConfirmAndBeginShutdownAsync(hasDirtyDraft, isEditExporting || isBatchBusy);
             return;
         }
+
+        BeginWindowShutdown();
+    }
+
+    private void BeginWindowShutdown()
+    {
+        if (_skipLayoutSaveOnClose)
+            WindowLayoutMemoryService.ResetAllSavedLayoutKeys();
 
         ApplicationShutdown.BeginShutdown(
             this,
@@ -369,15 +383,11 @@ public partial class MainWindow : FAAppWindow
             if (!confirmed)
             {
                 _pendingRestartOnClose = false;
+                _skipLayoutSaveOnClose = false;
                 return;
             }
 
-            ApplicationShutdown.BeginShutdown(
-                this,
-                skipLayoutSave: _skipLayoutSaveOnClose,
-                restartAfterDrain: _pendingRestartOnClose,
-                saveLayoutAction: SaveWindowLayout,
-                cleanupUiResourcesAction: CleanupWindowResources);
+            BeginWindowShutdown();
         }
         finally
         {
@@ -411,6 +421,10 @@ public partial class MainWindow : FAAppWindow
 
         _settings.PropertyChanged -= OnSettingsPropertyChanged;
         _settings.SettingsRestored -= OnSettingsRestored;
+        _settings.RequestNavigateToHistory -= OnRequestNavigateToHistory;
+        _settings.RequestRestartApplication -= OnRequestRestart;
+        _settings.RequestResetWindowLayout -= OnRequestResetLayout;
+        LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
         NotificationService.Instance.InAppBannerRequested -= ShowInAppBanner;
         NotificationService.Instance.SystemNotificationActivated -= OnSystemNotificationActivated;
 
@@ -420,8 +434,10 @@ public partial class MainWindow : FAAppWindow
             _editPage.CleanupResources();
         }
         GlobalLightbox.Close();
+        ThumbnailCacheService.Instance.AdvanceGeneration();
         ThumbnailCacheService.Instance.Clear();
         LiveMediaSourceResolver.CleanupSessionTempFiles();
+        PreviewTempFiles.ClearCurrentSession();
     }
 
     // ── Single-instance activation & external file/folder routing ──
@@ -1241,6 +1257,23 @@ public partial class MainWindow : FAAppWindow
         {
             LogService.Warn($"SaveWindowLayout failed: {ex.Message}", source: LogSource.UI);
         }
+    }
+
+    internal bool TryRestartForUpdate(Action launchInstaller)
+    {
+        if (!CanInstallUpdate || _isCloseConfirmationOpen || ApplicationShutdown.IsShuttingDown)
+            return false;
+
+        // The update dialog has already asked to restart. Do not start its process until the
+        // window accepts shutdown and its active work has finished.
+        ApplicationShutdown.RegisterPendingExitHook(_ =>
+        {
+            launchInstaller();
+            return Task.CompletedTask;
+        });
+        ApplicationShutdown.BeginShutdown(this, skipLayoutSave: false, restartAfterDrain: false,
+            saveLayoutAction: SaveWindowLayout, cleanupUiResourcesAction: CleanupWindowResources);
+        return true;
     }
 
     private void RestartApplication(bool skipLayoutSave)

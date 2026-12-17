@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -33,7 +34,14 @@ namespace LivePhotoBox.Services
         private static readonly object _persistFileLock = new();
         private static readonly Timer _debounceTimer;
         private static bool _hasPendingJsonFlush;
+        private static bool _preserveInvalidJson;
+        private static readonly bool _jsonReadFailed;
+        private static int _jsonWriteRetries;
         private const int DebounceFlushMs = 250;
+        private const int RetryFlushMs = 1000;
+        private const int MaxWriteRetries = 2;
+
+        internal static bool IsJsonStoreReadOnly => _jsonReadFailed && LocalSettings == null;
 
         private static ApplicationDataContainer? _localSettings;
         private static bool _localSettingsTried;
@@ -43,26 +51,30 @@ namespace LivePhotoBox.Services
             _debounceTimer = new Timer(_ => Flush(), null, Timeout.Infinite, Timeout.Infinite);
             AppDomain.CurrentDomain.ProcessExit += (_, _) => Flush();
 
+            _jsonFilePath = Path.Combine(JsonDirectory, "appsettings.json");
             try
             {
-                _jsonFilePath = Path.Combine(JsonDirectory, "appsettings.json");
-                if (File.Exists(_jsonFilePath))
-                {
-                    var json = File.ReadAllText(_jsonFilePath);
-                    _jsonStore = JsonSerializer.Deserialize<Dictionary<string, object?>>(json)
-                                 ?? new Dictionary<string, object?>();
-                    LogService.Debug($"AppSettings: loaded {_jsonStore.Count} entries from JSON file", LogSource.System);
-                }
-                else
-                {
-                    _jsonStore = new Dictionary<string, object?>();
-                    LogService.Debug("AppSettings: initialized empty JSON store (no file found)", LogSource.System);
-                }
+                var json = File.ReadAllText(_jsonFilePath);
+                _jsonStore = JsonSerializer.Deserialize<Dictionary<string, object?>>(json)
+                             ?? throw new JsonException("Settings must contain a JSON object.");
+                LogService.Debug($"AppSettings: loaded {_jsonStore.Count} entries from JSON file", LogSource.System);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
                 _jsonStore = new Dictionary<string, object?>();
-                LogService.Warn("AppSettings: failed to load JSON file, using empty store", details: ex.Message, source: LogSource.System);
+            }
+            catch (JsonException ex)
+            {
+                _jsonStore = new Dictionary<string, object?>();
+                _preserveInvalidJson = true;
+                LogService.Warn("AppSettings: invalid JSON; the original will be kept as appsettings.json.invalid.bak on the next save.",
+                    details: ex.Message, source: LogSource.System);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _jsonStore = new Dictionary<string, object?>();
+                _jsonReadFailed = true;
+                LogService.Warn("AppSettings: could not read existing settings; this session will not overwrite them.", details: ex.Message, source: LogSource.System);
             }
         }
 
@@ -153,6 +165,12 @@ namespace LivePhotoBox.Services
             return defaultValue;
         }
 
+        internal static int GetOptionIndex(string key, int maxIndex)
+        {
+            int index = GetValue(key, 0);
+            return index >= 0 && index <= maxIndex ? index : 0;
+        }
+
         /// <summary>
         /// 写入指定键的值。非打包模式采用合并防抖后台原子落盘，退出前通过 <see cref="Flush"/> 强制落盘。
         /// </summary>
@@ -173,6 +191,7 @@ namespace LivePhotoBox.Services
             {
                 _jsonStore[key] = value;
                 _hasPendingJsonFlush = true;
+                _jsonWriteRetries = 0;
             }
 
             LogService.Debug($"AppSettings: {key} = {logDisplay}", LogSource.System);
@@ -200,7 +219,10 @@ namespace LivePhotoBox.Services
             {
                 removed = _jsonStore.Remove(key);
                 if (removed)
+                {
                     _hasPendingJsonFlush = true;
+                    _jsonWriteRetries = 0;
+                }
             }
 
             if (removed)
@@ -242,6 +264,7 @@ namespace LivePhotoBox.Services
                 {
                     _jsonStore.Clear();
                     _hasPendingJsonFlush = true;
+                    _jsonWriteRetries = 0;
                 }
                 Flush();
             }
@@ -253,30 +276,84 @@ namespace LivePhotoBox.Services
         /// <summary>
         /// 立即将所有未落盘的非打包配置原子写入磁盘（供关窗退出、重启及测试调用）。
         /// </summary>
-        public static void Flush()
+        public static void Flush() => TryFlush();
+
+        internal static bool TryFlush()
         {
             if (LocalSettings != null || string.IsNullOrEmpty(_jsonFilePath))
-                return;
+                return true;
 
-            string? jsonSnapshot = null;
-            lock (_storeLock)
+            // Serialize and write in the same order, without holding the store lock during I/O.
+            lock (_persistFileLock)
             {
-                if (!_hasPendingJsonFlush)
+                string jsonSnapshot;
+                lock (_storeLock)
+                {
+                    if (!_hasPendingJsonFlush)
+                        return true;
+                    if (_jsonReadFailed)
+                        return false;
+
+                    try
+                    {
+                        jsonSnapshot = JsonSerializer.Serialize(_jsonStore);
+                        _hasPendingJsonFlush = false;
+                    }
+                    catch (Exception ex) when (ex is JsonException or NotSupportedException)
+                    {
+                        LogService.Warn("AppSettings: failed to serialize JSON store", details: ex.Message, source: LogSource.System);
+                        return false;
+                    }
+                }
+
+                if (WriteJsonAtomically(_jsonFilePath, jsonSnapshot))
+                    return true;
+
+                lock (_storeLock)
+                {
+                    _hasPendingJsonFlush = true;
+                    if (_jsonWriteRetries < MaxWriteRetries)
+                    {
+                        _jsonWriteRetries++;
+                        _debounceTimer.Change(RetryFlushMs, Timeout.Infinite);
+                    }
+                }
+                return false;
+            }
+        }
+
+        internal static void PruneAbandonedTemporaryWrites()
+        {
+            var directory = new DirectoryInfo(JsonDirectory);
+            try
+            {
+                if (!directory.Exists || (directory.Attributes & System.IO.FileAttributes.ReparsePoint) != 0)
                     return;
 
-                _hasPendingJsonFlush = false;
-                try
+                DateTime cutoff = DateTime.UtcNow.AddDays(-7);
+                foreach (FileInfo file in directory.EnumerateFiles("appsettings.*.tmp"))
                 {
-                    jsonSnapshot = JsonSerializer.Serialize(_jsonStore);
-                }
-                catch (Exception ex)
-                {
-                    LogService.Warn("AppSettings: failed to serialize JSON store", details: ex.Message, source: LogSource.System);
-                    return;
+                    if (file.LastWriteTimeUtc > cutoff)
+                        continue;
+                    string[] parts = file.Name.Split('.');
+                    if (parts.Length != 4 || !int.TryParse(parts[1], out int pid) || pid <= 0 ||
+                        !Guid.TryParseExact(parts[2], "N", out _))
+                        continue;
+                    try
+                    {
+                        using var owner = Process.GetProcessById(pid);
+                    }
+                    catch (ArgumentException)
+                    {
+                        try { file.Delete(); }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                    }
                 }
             }
-
-            WriteJsonAtomically(_jsonFilePath, jsonSnapshot);
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                LogService.Debug($"Settings temp-file cleanup deferred: {ex.Message}", LogSource.System);
+            }
         }
 
         internal static bool IsSensitiveKey(string key)
@@ -300,42 +377,41 @@ namespace LivePhotoBox.Services
 
         private static void ScheduleDebouncedPersist()
         {
-            try
-            {
+            if (!_jsonReadFailed)
                 _debounceTimer.Change(DebounceFlushMs, Timeout.Infinite);
-            }
-            catch
-            {
-                Flush();
-            }
         }
 
-        private static void WriteJsonAtomically(string targetPath, string json)
+        private static bool WriteJsonAtomically(string targetPath, string json)
         {
-            lock (_persistFileLock)
+            string? tempPath = null;
+            try
             {
-                string? tempPath = null;
-                try
+                Directory.CreateDirectory(JsonDirectory);
+                tempPath = Path.Combine(JsonDirectory, $"appsettings.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp");
+                File.WriteAllText(tempPath, json, new UTF8Encoding(false));
+                if (_preserveInvalidJson)
                 {
-                    Directory.CreateDirectory(JsonDirectory);
-                    tempPath = Path.Combine(
-                        JsonDirectory,
-                        $"appsettings.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp");
-
-                    File.WriteAllText(tempPath, json, new UTF8Encoding(false));
+                    File.Replace(tempPath, targetPath, targetPath + ".invalid.bak");
+                    _preserveInvalidJson = false;
+                }
+                else
+                {
                     File.Move(tempPath, targetPath, overwrite: true);
-                    tempPath = null;
                 }
-                catch (Exception ex)
+                tempPath = null;
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                LogService.Warn("AppSettings: failed to persist JSON file", details: ex.Message, source: LogSource.System);
+                return false;
+            }
+            finally
+            {
+                if (tempPath != null)
                 {
-                    LogService.Warn("AppSettings: failed to persist JSON file", details: ex.Message, source: LogSource.System);
-                }
-                finally
-                {
-                    if (tempPath != null)
-                    {
-                        try { File.Delete(tempPath); } catch { }
-                    }
+                    try { File.Delete(tempPath); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                 }
             }
         }

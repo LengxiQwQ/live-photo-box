@@ -448,7 +448,7 @@
             </ui:FASettingsExpander.IconSource>
             <ui:FASettingsExpander.Footer>
               <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <Button Classes="lpb-btn" Command="{Binding DownloadSamplePhotosCommand}">
+                <Button Classes="lpb-btn" IsEnabled="False">
                   <StackPanel Orientation="Horizontal" Spacing="6">
                     <ic:SymbolIcon Symbol="ArrowDownload" FontSize="14" />
                     <TextBlock Text="{loc:Loc SettingsPage_SampleContent_DownloadButtonText.Text}" VerticalAlignment="Center" />
@@ -664,20 +664,6 @@
                                   OnContent="{loc:Loc Toggle_EnabledDisabled.OnContent}"
                                   OffContent="{loc:Loc Toggle_EnabledDisabled.OffContent}" />
                   </StackPanel>
-                </ui:FASettingsExpander.Footer>
-              </ui:FASettingsExpander>
-
-              <!-- Detailed Operation History -->
-              <ui:FASettingsExpander Header="{loc:Loc SettingsPage_Debug_WriteHistoryHeader.Text}"
-                                     Description="{loc:Loc SettingsPage_Debug_WriteHistoryDesc.Text}">
-                <ui:FASettingsExpander.IconSource>
-                  <ic:SymbolIconSource Symbol="Document" FontSize="16" />
-                </ui:FASettingsExpander.IconSource>
-                <ui:FASettingsExpander.Footer>
-                  <ToggleSwitch Classes="lpb-danger-toggle"
-                                IsChecked="{Binding IsDetailedHistoryEnabled, Mode=TwoWay}"
-                                OnContent="{loc:Loc Toggle_EnabledDisabled.OnContent}"
-                                OffContent="{loc:Loc Toggle_EnabledDisabled.OffContent}" />
                 </ui:FASettingsExpander.Footer>
               </ui:FASettingsExpander>
 

@@ -17,7 +17,7 @@ using LivePhotoBox.Interop;
 using LivePhotoBox.Media.Models;
 using LivePhotoBox.Media.Video;
 using LivePhotoBox.Media.Workspace;
-using LivePhotoBox.Services;
+using LivePhotoBox.ViewModels;
 
 namespace LivePhotoBox.Services;
 
@@ -100,6 +100,14 @@ public sealed partial class EditExportService : IDisposable
             progress.NotifyGuardError("Cannot overwrite original or replacement source file.");
             return;
         }
+
+        var work = BatchWorkCoordinator.Instance.Work;
+        using var lease = work.TryBegin("ExportFrame");
+        if (lease == null) return;
+        using var stopping = cancellationToken.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, work.Token)
+            : null;
+        cancellationToken = stopping?.Token ?? work.Token;
 
         using var insights = LocalInsights.Begin("ExportFrame");
         progress.NotifyBegin(ResourceService.GetString("EditPage_ExportCurrentFrameInProgress"));
@@ -316,11 +324,16 @@ public sealed partial class EditExportService : IDisposable
         if (scope == BatchExportFrameScope.AllRawFrames)
             draft = EditDraftState.CreateInitial(doc);
 
+        var work = BatchWorkCoordinator.Instance.Work;
+        using var lease = work.TryBegin("ExportFrames");
+        if (lease == null) return;
+
         Directory.CreateDirectory(exportDir);
 
         CancelCurrentExport();
-        _activeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        CancellationToken token = _activeCts.Token;
+        using var active = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, work.Token);
+        _activeCts = active;
+        CancellationToken token = active.Token;
 
         using var insights = LocalInsights.Begin("ExportFrames");
         progress.NotifyBegin($"0/{exportItems.Count}", ResourceService.GetString("EditPage_ExportAllFramesInProgress"));
@@ -457,6 +470,8 @@ public sealed partial class EditExportService : IDisposable
         }
         finally
         {
+            if (ReferenceEquals(_activeCts, active))
+                _activeCts = null;
             progress.NotifyFinalize();
         }
     }
@@ -498,6 +513,14 @@ public sealed partial class EditExportService : IDisposable
             progress.NotifyGuardError("Cannot overwrite original or replacement source file.");
             return;
         }
+
+        var work = BatchWorkCoordinator.Instance.Work;
+        using var lease = work.TryBegin("ExportVideo");
+        if (lease == null) return;
+        using var stopping = cancellationToken.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, work.Token)
+            : null;
+        cancellationToken = stopping?.Token ?? work.Token;
 
         using var insights = LocalInsights.Begin("ExportVideo");
         progress.NotifyBegin(ResourceService.GetString("EditPage_ExportVideoInProgress"));
@@ -690,9 +713,14 @@ public sealed partial class EditExportService : IDisposable
             return;
         }
 
+        var work = BatchWorkCoordinator.Instance.Work;
+        using var lease = work.TryBegin("ExportGif");
+        if (lease == null) return;
+
         CancelCurrentExport();
-        _activeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        CancellationToken token = _activeCts.Token;
+        using var active = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, work.Token);
+        _activeCts = active;
+        CancellationToken token = active.Token;
 
         using var insights = LocalInsights.Begin("ExportGif");
         progress.NotifyBegin(ResourceService.GetString("EditPage_ExportGifInProgress"));
@@ -882,6 +910,8 @@ public sealed partial class EditExportService : IDisposable
         }
         finally
         {
+            if (ReferenceEquals(_activeCts, active))
+                _activeCts = null;
             progress.NotifyFinalize();
         }
     }

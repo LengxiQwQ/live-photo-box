@@ -232,12 +232,15 @@ public sealed partial class EditViewModel
             if (target == current || clip.Kind != TimelineClipKind.ExternalVideo) continue;
             var owner = CurrentTimelineProjection.VideoClips[slice.ClipIndex];
             long timestamp = clip.SourceStartUs + slice.TimelineStartUs - owner.TimelineStartUs;
-            string path = Path.Combine(Path.GetTempPath(), "LivePhotoBox", "edit-ext-cover-cache", $"hold_{Guid.NewGuid():N}.jpg");
+            var work = BatchWorkCoordinator.Instance.Work;
+            using var lease = work.TryBegin("TimelineHoldExtract");
+            if (lease == null) return;
+            string path = Path.Combine(PreviewTempFiles.CurrentSession, "edit-ext-cover-cache", $"hold_{Guid.NewGuid():N}.jpg");
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 var result = await NativeMediaService.TryExtractVideoFrameAsync(clip.AssetPath!, path,
-                    ImageContainer.Jpeg, timestamp, -1, null, 0, 98);
+                    ImageContainer.Jpeg, timestamp, -1, null, 0, 98, token: work.Token);
                 if (!result.Succeeded) throw new IOException(result.Diagnostic);
                 if (_disposed || IsExportInProgress || !ReferenceEquals(CurrentDraft, before) || !ReferenceEquals(CurrentDocument, doc))
                 {

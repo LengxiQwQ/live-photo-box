@@ -2126,6 +2126,14 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         if (doc == null || !CanSaveCopy)
             return null;
 
+        var work = BatchWorkCoordinator.Instance.Work;
+        using var lease = work.TryBegin("EditSave");
+        if (lease == null) return null;
+        using var stopping = ct.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(ct, work.Token)
+            : null;
+        ct = stopping?.Token ?? work.Token;
+
         using var insights = LocalInsights.Begin("EditSave");
         var saveStopwatch = System.Diagnostics.Stopwatch.StartNew();
         string? camera = null;

@@ -126,6 +126,9 @@ public sealed partial class RepairViewModel : BatchWorkViewModelBase
         }
     }
 
+    internal void RestoreOutputMode() =>
+        IsOutputToDirectory = AppSettingsService.GetValue(nameof(IsOutputToDirectory), false);
+
     public bool IsInPlaceMode => !IsOutputToDirectory;
 
     public string OutputModeText => IsOutputToDirectory

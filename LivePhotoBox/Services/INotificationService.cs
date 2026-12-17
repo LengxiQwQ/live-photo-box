@@ -132,7 +132,7 @@ public sealed class NotificationService : INotificationService
     {
         Initialize();
 
-        int frequencyIndex = AppSettingsService.GetValue("NotificationFrequencyIndex", 0);
+        int frequencyIndex = AppSettingsService.GetOptionIndex("NotificationFrequencyIndex", 6);
         if (!ShouldNotifyForDuration(frequencyIndex, elapsedSeconds))
             return;
 
@@ -183,7 +183,7 @@ public sealed class NotificationService : INotificationService
     {
         try
         {
-            int soundIndex = AppSettingsService.GetValue("NotificationSoundIndex", 0);
+            int soundIndex = AppSettingsService.GetOptionIndex("NotificationSoundIndex", 4);
             string soundUri = soundIndex switch
             {
                 0 => "ms-winsoundevent:Notification.Mail",

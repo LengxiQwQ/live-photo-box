@@ -45,6 +45,14 @@ public sealed partial class EditExportService
         TimelineFrame? coverFrame, string? selectedImage, string? video, string parent, bool zh,
         CancellationToken token = default)
     {
+        var work = LivePhotoBox.ViewModels.BatchWorkCoordinator.Instance.Work;
+        using var lease = work.TryBegin("ExportAssets");
+        if (lease == null) throw new OperationCanceledException(work.Token);
+        using var stopping = token.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(token, work.Token)
+            : null;
+        token = stopping?.Token ?? work.Token;
+
         draft.ValidateAssets(doc);
         string name = Path.GetFileNameWithoutExtension(doc.PrimaryPath) + (zh ? "_编辑素材" : "_assets");
         var stage = Directory.CreateDirectory(Path.Combine(parent, $".lpb-{Guid.NewGuid():N}"));
