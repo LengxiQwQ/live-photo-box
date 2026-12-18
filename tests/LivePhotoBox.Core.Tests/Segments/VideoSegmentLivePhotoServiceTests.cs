@@ -104,4 +104,133 @@ public sealed class VideoSegmentLivePhotoServiceTests
         Assert.Contains("CoverOutsideSegment", ex.Message);
         Assert.False(Directory.Exists(output));
     }
+
+    private sealed class SyncProgress<T>(Action<T> callback) : IProgress<T>
+    {
+        public void Report(T value) => callback(value);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_MultipleSegments_ProducesIndependentPairsWithRelativeCovers()
+    {
+        using var ws = new TestFixtureWorkspace();
+        string source = await CreateLongSourceVideoAsync(ws.RootDirectory);
+        string output = Path.Combine(ws.RootDirectory, "out");
+
+        var result = await VideoSegmentLivePhotoService.GenerateAsync(new VideoSegmentLivePhotoRequest
+        {
+            SourceVideoPath = source,
+            OutputDirectory = output,
+            Segments =
+            [
+                new VideoSegmentSpec(0, 2_000_000, 500_000),
+                new VideoSegmentSpec(5_000_000, 8_000_000, 6_500_000)
+            ]
+        });
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(2, result.CompletedSegments.Count);
+        Assert.Equal("long_source_片段01", Path.GetFileName(result.CompletedSegments[0].SegmentDirectory));
+        Assert.Equal("long_source_片段02", Path.GetFileName(result.CompletedSegments[1].SegmentDirectory));
+        Assert.InRange(result.CompletedSegments[0].KeyPhotoTimestampUs, 400_000L, 600_000L);
+        Assert.InRange(result.CompletedSegments[1].KeyPhotoTimestampUs, 1_400_000L, 1_600_000L);
+
+        var facts0 = await new SourceInspector().InspectAsync(result.CompletedSegments[0].ImagePath, result.CompletedSegments[0].VideoPath, CancellationToken.None);
+        var facts1 = await new SourceInspector().InspectAsync(result.CompletedSegments[1].ImagePath, result.CompletedSegments[1].VideoPath, CancellationToken.None);
+        Assert.Equal(SourceProtocol.AppleLivePhoto, facts0.Protocol);
+        Assert.Equal(SourceProtocol.AppleLivePhoto, facts1.Protocol);
+        Assert.NotEqual(facts0.PairingIdentifier, facts1.PairingIdentifier);
+        var probe0 = await NativeMediaService.TryProbeVideoAsync(result.CompletedSegments[0].VideoPath, CancellationToken.None);
+        var probe1 = await NativeMediaService.TryProbeVideoAsync(result.CompletedSegments[1].VideoPath, CancellationToken.None);
+        Assert.True(probe0.Succeeded);
+        Assert.True(probe1.Succeeded);
+        Assert.InRange(probe0.Facts!.DurationSeconds, 1.5, 2.6);
+        Assert.InRange(probe1.Facts!.DurationSeconds, 2.4, 3.6);
+        Assert.InRange(facts0.Timing.CoverTimestampUs, 400_000L, 600_000L);
+        Assert.InRange(facts1.Timing.CoverTimestampUs, 1_400_000L, 1_600_000L);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_ExistingSegmentFolder_AllocatesSuffixAndKeepsExistingData()
+    {
+        using var ws = new TestFixtureWorkspace();
+        string source = await CreateLongSourceVideoAsync(ws.RootDirectory);
+        string output = Path.Combine(ws.RootDirectory, "out");
+        string existing = Path.Combine(output, "long_source_片段01");
+        Directory.CreateDirectory(existing);
+        string sentinel = Path.Combine(existing, "keep.txt");
+        await File.WriteAllTextAsync(sentinel, "old");
+
+        var result = await VideoSegmentLivePhotoService.GenerateAsync(new VideoSegmentLivePhotoRequest
+        {
+            SourceVideoPath = source, OutputDirectory = output,
+            Segments = [new VideoSegmentSpec(0, 1_000_000, 500_000)]
+        });
+
+        Assert.True(result.IsSuccess);
+        var segment = Assert.Single(result.CompletedSegments);
+        Assert.Equal("long_source_片段01_2", Path.GetFileName(segment.SegmentDirectory));
+        Assert.Equal(Path.Combine(segment.SegmentDirectory, "long_source_片段01_2.jpg"), segment.ImagePath);
+        Assert.Equal(Path.Combine(segment.SegmentDirectory, "long_source_片段01_2.MOV"), segment.VideoPath);
+        Assert.Equal("old", await File.ReadAllTextAsync(sentinel));
+    }
+
+    [Fact]
+    public async Task GenerateAsync_FailureStopsImmediatelyAndPreservesCompletedSegments()
+    {
+        using var ws = new TestFixtureWorkspace();
+        string source = await CreateLongSourceVideoAsync(ws.RootDirectory);
+        string output = Path.Combine(ws.RootDirectory, "out");
+        var events = new List<VideoSegmentProgress>();
+        var progress = new SyncProgress<VideoSegmentProgress>(p =>
+        {
+            events.Add(p);
+            if (p.Kind == VideoSegmentProgressKind.SegmentCompleted && p.SegmentIndex == 0)
+                File.Delete(source);
+        });
+
+        var result = await VideoSegmentLivePhotoService.GenerateAsync(new VideoSegmentLivePhotoRequest
+        {
+            SourceVideoPath = source, OutputDirectory = output,
+            Segments = [new VideoSegmentSpec(0, 2_000_000, 1_000_000), new VideoSegmentSpec(3_000_000, 5_000_000, 4_000_000)]
+        }, progress);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(1, result.FailedSegmentIndex);
+        Assert.False(string.IsNullOrWhiteSpace(result.ErrorMessage));
+        var completed = Assert.Single(result.CompletedSegments);
+        Assert.Equal(0, completed.SegmentIndex);
+        Assert.True(File.Exists(completed.ImagePath));
+        Assert.True(File.Exists(completed.VideoPath));
+        Assert.Empty(Directory.GetDirectories(output, "*_片段02*"));
+        Assert.Equal(
+            new[] { VideoSegmentProgressKind.SegmentStarted, VideoSegmentProgressKind.SegmentCompleted,
+                    VideoSegmentProgressKind.SegmentStarted, VideoSegmentProgressKind.SegmentFailed },
+            events.Select(e => e.Kind).ToArray());
+    }
+
+    [Fact]
+    public async Task GenerateAsync_CancellationAfterFirstSegment_ThrowsAndKeepsCompletedSegment()
+    {
+        using var ws = new TestFixtureWorkspace();
+        string source = await CreateLongSourceVideoAsync(ws.RootDirectory);
+        string output = Path.Combine(ws.RootDirectory, "out");
+        using var cts = new CancellationTokenSource();
+        var progress = new SyncProgress<VideoSegmentProgress>(p =>
+        {
+            if (p.Kind == VideoSegmentProgressKind.SegmentCompleted && p.SegmentIndex == 0)
+                cts.Cancel();
+        });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => VideoSegmentLivePhotoService.GenerateAsync(
+            new VideoSegmentLivePhotoRequest
+            {
+                SourceVideoPath = source, OutputDirectory = output,
+                Segments = [new VideoSegmentSpec(0, 2_000_000, 1_000_000), new VideoSegmentSpec(3_000_000, 5_000_000, 4_000_000)]
+            }, progress, cts.Token));
+
+        Assert.Equal(new[] { "long_source_片段01" },
+            Directory.GetDirectories(output).Select(p => Path.GetFileName(p)!).ToArray());
+        Assert.Equal(2, Directory.GetFiles(Path.Combine(output, "long_source_片段01")).Length);
+    }
 }

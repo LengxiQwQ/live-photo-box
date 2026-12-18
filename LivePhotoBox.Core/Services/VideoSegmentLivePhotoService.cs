@@ -31,10 +31,29 @@ public sealed record VideoSegmentLivePhotoResult(
     int FailedSegmentIndex,
     string? ErrorMessage);
 
+public enum VideoSegmentProgressKind
+{
+    SegmentStarted,
+    SegmentCompleted,
+    SegmentFailed
+}
+
+public sealed record VideoSegmentProgress(
+    int SegmentIndex,
+    VideoSegmentProgressKind Kind,
+    CommittedVideoSegmentLivePhoto? Result,
+    string? ErrorMessage);
+
 public static class VideoSegmentLivePhotoService
 {
+    public static Task<VideoSegmentLivePhotoResult> GenerateAsync(
+        VideoSegmentLivePhotoRequest request,
+        CancellationToken token)
+        => GenerateAsync(request, progress: null, token);
+
     public static async Task<VideoSegmentLivePhotoResult> GenerateAsync(
         VideoSegmentLivePhotoRequest request,
+        IProgress<VideoSegmentProgress>? progress = null,
         CancellationToken token = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -68,108 +87,127 @@ public static class VideoSegmentLivePhotoService
         for (int i = 0; i < request.Segments.Count; i++)
         {
             token.ThrowIfCancellationRequested();
+            progress?.Report(new VideoSegmentProgress(i, VideoSegmentProgressKind.SegmentStarted, null, null));
             VideoSegmentSpec segment = request.Segments[i];
 
-            var workspaceAttempt = MediaWorkspace.TryCreate(token);
-            if (workspaceAttempt.Failure is { } failure)
-                throw new InvalidOperationException(failure.Message, failure);
-            using var workspace = workspaceAttempt.Workspace!;
-
-            string trimmed = Path.Combine(workspace.RootDirectory, "segment_trimmed.mov");
-            var edit = await NativeMediaService.TryEditVideoAsync(
-                fullSource,
-                trimmed,
-                new NativeMediaService.EditVideoOptions
-                {
-                    TargetContainer = VideoContainer.Mov,
-                    TargetCodec = VideoCodec.Unknown,
-                    TrimStartUs = segment.StartUs,
-                    TrimEndUs = segment.EndUs,
-                    PreferHardware = HardwareService.ShouldPreferHardwareAcceleration()
-                },
-                token).ConfigureAwait(false);
-            if (!edit.Succeeded)
-            {
-                token.ThrowIfCancellationRequested();
-                throw edit.Failure ?? new InvalidOperationException(edit.Diagnostic ?? "Native video trim failed.");
-            }
-
-            string cover = Path.Combine(workspace.RootDirectory, "segment_cover.jpg");
-            var extract = await NativeMediaService.TryExtractVideoFrameAsync(
-                fullSource,
-                cover,
-                ImageContainer.Jpeg,
-                segment.CoverUs,
-                targetFrameIndex: -1,
-                metadataSourceImagePath: null,
-                maxDimension: 0,
-                quality: 95,
-                token: token).ConfigureAwait(false);
-            if (!extract.Succeeded)
-            {
-                token.ThrowIfCancellationRequested();
-                throw extract.Failure ?? new InvalidOperationException(extract.Diagnostic ?? "Native cover frame extraction failed.");
-            }
-
-            long segmentDurationUs = segment.EndUs - segment.StartUs;
-            // The cover is extracted from the source at CoverUs. The trimmed MOV is a
-            // time-bounded re-encode starting at StartUs, so the same still maps to the
-            // relative offset (SelectedPtsUs - StartUs) within the segment timeline.
-            long relativeKeyUs = Math.Clamp(
-                extract.Info!.SelectedPtsUs - segment.StartUs,
-                0L,
-                Math.Max(0L, segmentDurationUs - 1L));
-
-            string baseName = VideoSegmentOutputNaming.FormatSegmentBaseName(fullSource, i);
-            string segmentDir = VideoSegmentOutputNaming.AllocateSegmentDirectory(fullOutput, baseName);
-            var (expectedImage, expectedVideo) = VideoSegmentOutputNaming.BuildSegmentFilePaths(segmentDir);
-
-            var profile = OutputProfile.Create(TargetProtocol.AppleLivePhoto, OutputMediaFormat.JpegMov);
-            var options = new LivePhotoMergeRunOptions
-            {
-                OutputDirectory = segmentDir,
-                OutputFilePath = expectedImage,
-                OutputProfile = profile,
-                StructuredOptions = new StructuredMergeOptions { PreservationPolicy = PreservationPolicy.BestEffort },
-                OverwriteExisting = false,
-                KeyPhotoTimestampUs = relativeKeyUs
-            };
-            ProductOperationOutcome? outcome = null;
             try
             {
-                outcome = await LivePhotoMergeRunnerService.ProcessSinglePairWithOutcomeAsync(
-                    cover,
+                var workspaceAttempt = MediaWorkspace.TryCreate(token);
+                if (workspaceAttempt.Failure is { } failure)
+                    throw new InvalidOperationException(failure.Message, failure);
+                using var workspace = workspaceAttempt.Workspace!;
+
+                string trimmed = Path.Combine(workspace.RootDirectory, "segment_trimmed.mov");
+                var edit = await NativeMediaService.TryEditVideoAsync(
+                    fullSource,
                     trimmed,
-                    Path.GetFileNameWithoutExtension(expectedImage),
-                    taskIndex: 0,
-                    options,
+                    new NativeMediaService.EditVideoOptions
+                    {
+                        TargetContainer = VideoContainer.Mov,
+                        TargetCodec = VideoCodec.Unknown,
+                        TrimStartUs = segment.StartUs,
+                        TrimEndUs = segment.EndUs,
+                        PreferHardware = HardwareService.ShouldPreferHardwareAcceleration()
+                    },
                     token).ConfigureAwait(false);
-                bool committed = outcome.HasUsableOutputs;
-                if (token.IsCancellationRequested || outcome.Status == ProductOperationStatus.Cancelled)
-                    throw new OperationCanceledException(token);
-                if (!committed)
-                    throw new InvalidOperationException(string.IsNullOrWhiteSpace(outcome.Details) ? "Apple Live Photo merge failed." : outcome.Details);
+                if (!edit.Succeeded)
+                {
+                    token.ThrowIfCancellationRequested();
+                    throw edit.Failure ?? new InvalidOperationException(edit.Diagnostic ?? "Native video trim failed.");
+                }
 
-                string image = outcome.CommittedOutputs
-                    .FirstOrDefault(o => string.Equals(o.Role, "TargetLivePhoto", StringComparison.OrdinalIgnoreCase)
-                                         || string.Equals(o.Role, "PrimaryImage", StringComparison.OrdinalIgnoreCase))
-                    ?.Path ?? expectedImage;
-                string video = outcome.CommittedOutputs
-                    .FirstOrDefault(o => string.Equals(o.Role, "MotionVideo", StringComparison.OrdinalIgnoreCase))
-                    ?.Path ?? expectedVideo;
-                if (!File.Exists(image) || !File.Exists(video))
-                    throw new InvalidOperationException("Apple Live Photo merge completed without expected output files.");
+                string cover = Path.Combine(workspace.RootDirectory, "segment_cover.jpg");
+                var extract = await NativeMediaService.TryExtractVideoFrameAsync(
+                    fullSource,
+                    cover,
+                    ImageContainer.Jpeg,
+                    segment.CoverUs,
+                    targetFrameIndex: -1,
+                    metadataSourceImagePath: null,
+                    maxDimension: 0,
+                    quality: 95,
+                    token: token).ConfigureAwait(false);
+                if (!extract.Succeeded)
+                {
+                    token.ThrowIfCancellationRequested();
+                    throw extract.Failure ?? new InvalidOperationException(extract.Diagnostic ?? "Native cover frame extraction failed.");
+                }
 
-                completed.Add(new CommittedVideoSegmentLivePhoto(i, segmentDir, image, video, relativeKeyUs));
+                long segmentDurationUs = segment.EndUs - segment.StartUs;
+                // The cover is extracted from the source at CoverUs. The trimmed MOV is a
+                // time-bounded re-encode starting at StartUs, so the same still maps to the
+                // relative offset (SelectedPtsUs - StartUs) within the segment timeline.
+                long relativeKeyUs = Math.Clamp(
+                    extract.Info!.SelectedPtsUs - segment.StartUs,
+                    0L,
+                    Math.Max(0L, segmentDurationUs - 1L));
+
+                string baseName = VideoSegmentOutputNaming.FormatSegmentBaseName(fullSource, i);
+                string segmentDir = VideoSegmentOutputNaming.AllocateSegmentDirectory(fullOutput, baseName);
+                var (expectedImage, expectedVideo) = VideoSegmentOutputNaming.BuildSegmentFilePaths(segmentDir);
+
+                var profile = OutputProfile.Create(TargetProtocol.AppleLivePhoto, OutputMediaFormat.JpegMov);
+                var options = new LivePhotoMergeRunOptions
+                {
+                    OutputDirectory = segmentDir,
+                    OutputFilePath = expectedImage,
+                    OutputProfile = profile,
+                    StructuredOptions = new StructuredMergeOptions { PreservationPolicy = PreservationPolicy.BestEffort },
+                    OverwriteExisting = false,
+                    KeyPhotoTimestampUs = relativeKeyUs
+                };
+                ProductOperationOutcome? outcome = null;
+                try
+                {
+                    outcome = await LivePhotoMergeRunnerService.ProcessSinglePairWithOutcomeAsync(
+                        cover,
+                        trimmed,
+                        Path.GetFileNameWithoutExtension(expectedImage),
+                        taskIndex: 0,
+                        options,
+                        token).ConfigureAwait(false);
+                    bool committed = outcome.HasUsableOutputs;
+                    if (token.IsCancellationRequested || outcome.Status == ProductOperationStatus.Cancelled)
+                        throw new OperationCanceledException(token);
+                    if (!committed)
+                        throw new InvalidOperationException(string.IsNullOrWhiteSpace(outcome.Details) ? "Apple Live Photo merge failed." : outcome.Details);
+
+                    string image = outcome.CommittedOutputs
+                        .FirstOrDefault(o => string.Equals(o.Role, "TargetLivePhoto", StringComparison.OrdinalIgnoreCase)
+                                             || string.Equals(o.Role, "PrimaryImage", StringComparison.OrdinalIgnoreCase))
+                        ?.Path ?? expectedImage;
+                    string video = outcome.CommittedOutputs
+                        .FirstOrDefault(o => string.Equals(o.Role, "MotionVideo", StringComparison.OrdinalIgnoreCase))
+                        ?.Path ?? expectedVideo;
+                    if (!File.Exists(image) || !File.Exists(video))
+                        throw new InvalidOperationException("Apple Live Photo merge completed without expected output files.");
+
+                    var committedSegment = new CommittedVideoSegmentLivePhoto(i, segmentDir, image, video, relativeKeyUs);
+                    completed.Add(committedSegment);
+                    token.ThrowIfCancellationRequested();
+                    progress?.Report(new VideoSegmentProgress(i, VideoSegmentProgressKind.SegmentCompleted, committedSegment, null));
+                }
+                finally
+                {
+                    // A failed/cancelled segment must leave no published folder. The merge runner may
+                    // create the output directory before publication; delete it only when no usable
+                    // outputs were committed (cancellation after a successful publish preserves files).
+                    bool committed = outcome?.HasUsableOutputs == true;
+                    if (!committed)
+                        TryDeleteDirectory(segmentDir);
+                }
             }
-            finally
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
-                // A failed/cancelled segment must leave no published folder. The merge runner may
-                // create the output directory before publication; delete it only when no usable
-                // outputs were committed (cancellation after a successful publish preserves files).
-                bool committed = outcome?.HasUsableOutputs == true;
-                if (!committed)
-                    TryDeleteDirectory(segmentDir);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                if (token.IsCancellationRequested)
+                    throw new OperationCanceledException(token);
+                string message = ex.Message;
+                progress?.Report(new VideoSegmentProgress(i, VideoSegmentProgressKind.SegmentFailed, null, message));
+                return new VideoSegmentLivePhotoResult(false, completed, i, message);
             }
         }
 
