@@ -50,7 +50,7 @@ public sealed class VideoSegmentLivePhotoServiceTests
             SourceVideoPath = source,
             OutputDirectory = output,
             Segments = [new VideoSegmentSpec(0, 2_000_000, 1_000_000)]
-        });
+        }, token: CancellationToken.None);
 
         Assert.True(result.IsSuccess);
         Assert.Equal(-1, result.FailedSegmentIndex);

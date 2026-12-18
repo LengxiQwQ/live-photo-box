@@ -46,11 +46,6 @@ public sealed record VideoSegmentProgress(
 
 public static class VideoSegmentLivePhotoService
 {
-    public static Task<VideoSegmentLivePhotoResult> GenerateAsync(
-        VideoSegmentLivePhotoRequest request,
-        CancellationToken token)
-        => GenerateAsync(request, progress: null, token);
-
     public static async Task<VideoSegmentLivePhotoResult> GenerateAsync(
         VideoSegmentLivePhotoRequest request,
         IProgress<VideoSegmentProgress>? progress = null,
