@@ -1,0 +1,833 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia.Media.Imaging;
+using CommunityToolkit.Mvvm.ComponentModel;
+using LivePhotoBox.Interop;
+using LivePhotoBox.Media;
+using LivePhotoBox.Media.Models;
+using LivePhotoBox.Services;
+
+namespace LivePhotoBox.ViewModels;
+
+public sealed record SegmentThumbnailItem(long PtsUs, WriteableBitmap Bitmap)
+{
+    public string TimeLabel => VideoSegmentTimecode.Format(PtsUs);
+}
+
+public sealed partial class SegmentViewModel : BatchWorkViewModelBase
+{
+    private const int TimelineThumbnailMaxDimension = 160;
+    private const int TimelineThumbnailCount = 12;
+    private const int CoverPreviewMaxDimension = 720;
+
+    private CancellationTokenSource? _previewCts;
+    private int _previewVersion;
+    private readonly List<CommittedVideoSegmentLivePhoto> _runCompleted = [];
+
+    [ObservableProperty]
+    private string _sourceVideoPath = string.Empty;
+
+    [ObservableProperty]
+    private string _outputDirectory = string.Empty;
+
+    [ObservableProperty]
+    private long _sourceDurationUs;
+
+    [ObservableProperty]
+    private string _videoInfoText = string.Empty;
+
+    [ObservableProperty]
+    private bool _isVideoLoaded;
+
+    [ObservableProperty]
+    private bool _isProbingVideo;
+
+    [ObservableProperty]
+    private SegmentItemViewModel? _selectedSegment;
+
+    [ObservableProperty]
+    private Bitmap? _coverPreview;
+
+    [ObservableProperty]
+    private bool _hasCoverPreview;
+
+    [ObservableProperty]
+    private bool _hasTimelineThumbnails;
+
+    [ObservableProperty]
+    private bool _hasValidationErrors;
+
+    [ObservableProperty]
+    private string _validationSummary = string.Empty;
+
+    public SegmentViewModel(
+        IUiDispatcher? uiDispatcher = null,
+        IDialogService? dialogService = null,
+        INotificationService? notificationService = null,
+        IFilePickerService? filePickerService = null)
+        : base(uiDispatcher, dialogService, notificationService, filePickerService)
+    {
+        SetStatus("SegmentPage_Status_Ready.Text");
+        LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
+    }
+
+    public ObservableCollection<SegmentItemViewModel> Segments { get; } = [];
+    public ObservableCollection<SegmentThumbnailItem> TimelineThumbnails { get; } = [];
+
+    public bool HasNoCoverPreview => !HasCoverPreview;
+    public bool HasNoTimelineThumbnails => !HasTimelineThumbnails;
+    public bool CanEditInputs => !IsProcessing && !IsProbingVideo && !BatchWorkCoordinator.Instance.IsClosing;
+
+    public override bool IsProcessingAllowed => !IsScanning && IsVideoLoaded && !IsProbingVideo && !HasValidationErrors && Segments.Count > 0 && !string.IsNullOrWhiteSpace(OutputDirectory);
+
+    public override string ActionBtnText => IsProcessing
+        ? (_cancelledByUser ? ResourceService.GetString("Btn_Stopping") : ResourceService.GetString("Btn_Stop"))
+        : ResourceService.GetString("SegmentPage_ActionBtn.Text");
+
+    protected override string ProcessingStatusKey => "SegmentPage_Status_Running.Text";
+
+    partial void OnIsProbingVideoChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanEditInputs));
+        OnPropertyChanged(nameof(IsProcessingAllowed));
+    }
+
+    partial void OnHasCoverPreviewChanged(bool value)
+    {
+        OnPropertyChanged(nameof(HasNoCoverPreview));
+    }
+
+    partial void OnHasTimelineThumbnailsChanged(bool value)
+    {
+        OnPropertyChanged(nameof(HasNoTimelineThumbnails));
+    }
+
+    partial void OnOutputDirectoryChanged(string value)
+    {
+        OnPropertyChanged(nameof(IsProcessingAllowed));
+    }
+
+    partial void OnSelectedSegmentChanged(SegmentItemViewModel? value)
+    {
+        _ = RefreshCoverPreviewAsync();
+    }
+
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.PropertyName is nameof(IsProcessing) or nameof(IsProbingVideo) or nameof(HasValidationErrors) or nameof(OutputDirectory))
+        {
+            OnPropertyChanged(nameof(CanEditInputs));
+            OnPropertyChanged(nameof(IsProcessingAllowed));
+            OnPropertyChanged(nameof(ActionBtnText));
+        }
+    }
+
+    public async Task SetSourceVideoAsync(string path)
+    {
+        if (IsProcessing) return;
+        CancelPreviewLoads();
+
+        ClearPreviewCollections();
+        ClearSegments();
+
+        SourceVideoPath = path ?? string.Empty;
+        SourceDurationUs = 0;
+        VideoInfoText = string.Empty;
+        IsVideoLoaded = false;
+        HasValidationErrors = false;
+        ValidationSummary = string.Empty;
+        SetStatus("SegmentPage_Status_Ready.Text");
+
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        IsProbingVideo = true;
+        SetStatus("SegmentPage_Status_Probing.Text");
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(path);
+        }
+        catch (Exception ex)
+        {
+            await DialogService.ShowInfoAsync(
+                ResourceService.GetString("SegmentPage_Msg_ProbeFailedTitle.Text"),
+                ResourceService.Format("SegmentPage_Msg_ProbeFailedFormat.Text", ex.Message),
+                ResourceService.GetString("Msg_GotIt"));
+            SetStatus("SegmentPage_Status_Ready.Text");
+            IsProbingVideo = false;
+            return;
+        }
+
+        if (!File.Exists(fullPath))
+        {
+            await DialogService.ShowInfoAsync(
+                ResourceService.GetString("SegmentPage_Msg_ProbeFailedTitle.Text"),
+                ResourceService.Format("SegmentPage_Msg_ProbeFailedFormat.Text", "File not found."),
+                ResourceService.GetString("Msg_GotIt"));
+            SetStatus("SegmentPage_Status_Ready.Text");
+            IsProbingVideo = false;
+            return;
+        }
+
+        try
+        {
+            var attempt = await NativeMediaService.TryProbeVideoAsync(fullPath, CancellationToken.None).ConfigureAwait(true);
+            var facts = attempt.Facts;
+            if (!attempt.Succeeded || facts is null || facts.Width == 0 || facts.Height == 0 || facts.DurationSeconds <= 0)
+            {
+                await DialogService.ShowInfoAsync(
+                    ResourceService.GetString("SegmentPage_Msg_ProbeFailedTitle.Text"),
+                    ResourceService.Format("SegmentPage_Msg_ProbeFailedFormat.Text", attempt.Diagnostic ?? fullPath),
+                    ResourceService.GetString("Msg_GotIt"));
+                SetStatus("SegmentPage_Status_Ready.Text");
+                return;
+            }
+
+            SourceVideoPath = fullPath;
+            SourceDurationUs = (long)Math.Round(facts.DurationSeconds * 1_000_000d, MidpointRounding.AwayFromZero);
+            IsVideoLoaded = true;
+            VideoInfoText = ResourceService.Format(
+                "SegmentPage_VideoInfo.Text",
+                VideoSegmentTimecode.Format(SourceDurationUs),
+                facts.Width,
+                facts.Height,
+                facts.Fps);
+
+            if (string.IsNullOrWhiteSpace(OutputDirectory))
+            {
+                string? dir = Path.GetDirectoryName(fullPath);
+                if (!string.IsNullOrWhiteSpace(dir))
+                {
+                    OutputDirectory = Path.Combine(dir, "LivePhotoSegments");
+                }
+            }
+
+            var defaultSegment = VideoSegmentRules.CreateDefault(SourceDurationUs, 0);
+            if (defaultSegment is not null)
+            {
+                AddSegmentInternal(defaultSegment);
+                SelectedSegment = Segments.FirstOrDefault();
+            }
+
+            Validate();
+            SetStatus("SegmentPage_Status_Ready.Text");
+
+            int version = ++_previewVersion;
+            _previewCts?.Dispose();
+            _previewCts = new CancellationTokenSource();
+            CancellationToken token = _previewCts.Token;
+            _ = LoadThumbnailsAsync(fullPath, SourceDurationUs, version, token);
+            await RefreshCoverPreviewAsync();
+        }
+        catch (Exception ex)
+        {
+            await DialogService.ShowInfoAsync(
+                ResourceService.GetString("SegmentPage_Msg_ProbeFailedTitle.Text"),
+                ResourceService.Format("SegmentPage_Msg_ProbeFailedFormat.Text", ex.Message),
+                ResourceService.GetString("Msg_GotIt"));
+            SetStatus("SegmentPage_Status_Ready.Text");
+        }
+        finally
+        {
+            IsProbingVideo = false;
+            OnPropertyChanged(nameof(CanEditInputs));
+            OnPropertyChanged(nameof(IsProcessingAllowed));
+        }
+    }
+
+    public async Task CommitSourcePathAsync()
+    {
+        if (IsProcessing || IsProbingVideo) return;
+        if (string.IsNullOrWhiteSpace(SourceVideoPath)) return;
+        await SetSourceVideoAsync(SourceVideoPath);
+    }
+
+    public void AddSegment()
+    {
+        if (!IsVideoLoaded || IsProcessing) return;
+
+        long preferredStart = 0;
+        var last = Segments.LastOrDefault();
+        if (last is not null && VideoSegmentTimecode.TryParseUs(last.EndText, out long endUs))
+        {
+            preferredStart = endUs;
+        }
+
+        var spec = VideoSegmentRules.CreateDefault(SourceDurationUs, preferredStart);
+        if (spec is null) return;
+
+        var item = AddSegmentInternal(spec);
+        SelectedSegment = item;
+        Validate();
+    }
+
+    private SegmentItemViewModel AddSegmentInternal(VideoSegmentSpec spec)
+    {
+        var item = new SegmentItemViewModel(spec)
+        {
+            DisplayIndex = Segments.Count + 1
+        };
+        item.Changed += OnSegmentChanged;
+        Segments.Add(item);
+        RenumberSegments();
+        return item;
+    }
+
+    public void RemoveSegment(SegmentItemViewModel item)
+    {
+        if (IsProcessing || item is null) return;
+        int index = Segments.IndexOf(item);
+        if (index < 0) return;
+
+        item.Changed -= OnSegmentChanged;
+        Segments.RemoveAt(index);
+        RenumberSegments();
+
+        if (Segments.Count == 0)
+        {
+            SelectedSegment = null;
+        }
+        else
+        {
+            int nextIndex = Math.Min(index, Segments.Count - 1);
+            SelectedSegment = Segments[nextIndex];
+        }
+
+        Validate();
+        _ = RefreshCoverPreviewAsync();
+    }
+
+    public void SetSelectedCover(long ptsUs)
+    {
+        if (SelectedSegment is null)
+        {
+            SelectedSegment = Segments.FirstOrDefault();
+            if (SelectedSegment is null) return;
+        }
+
+        SelectedSegment.CoverText = VideoSegmentTimecode.Format(ptsUs);
+        // CoverText setter triggers change -> validate/preview refresh.
+    }
+
+    public void Validate()
+    {
+        if (!IsVideoLoaded || SourceDurationUs <= 0)
+        {
+            foreach (var segment in Segments)
+            {
+                segment.SetError(null);
+            }
+
+            if (Segments.Count == 0)
+            {
+                HasValidationErrors = true;
+                ValidationSummary = ResourceService.GetString("SegmentPage_Validation_NoSegments.Text");
+            }
+            else
+            {
+                HasValidationErrors = false;
+                ValidationSummary = string.Empty;
+            }
+
+            OnPropertyChanged(nameof(IsProcessingAllowed));
+            return;
+        }
+
+        var parsedSpecs = new VideoSegmentSpec?[Segments.Count];
+        bool allParsed = true;
+
+        for (int i = 0; i < Segments.Count; i++)
+        {
+            var row = Segments[i];
+            bool startOk = VideoSegmentTimecode.TryParseUs(row.StartText, out long startUs);
+            bool endOk = VideoSegmentTimecode.TryParseUs(row.EndText, out long endUs);
+            bool coverOk = VideoSegmentTimecode.TryParseUs(row.CoverText, out long coverUs);
+
+            if (!startOk || !endOk || !coverOk)
+            {
+                row.SetError(ResourceService.GetString("SegmentPage_Validation_InvalidTime.Text"));
+                allParsed = false;
+                continue;
+            }
+
+            row.SetError(null);
+            parsedSpecs[i] = new VideoSegmentSpec(startUs, endUs, coverUs);
+        }
+
+        if (allParsed)
+        {
+            var specs = parsedSpecs.Select(s => s!).ToArray();
+            var issues = VideoSegmentRules.Validate(specs, SourceDurationUs);
+            var issueByIndex = new Dictionary<int, VideoSegmentIssueCode>();
+            foreach (var issue in issues)
+            {
+                if (issue.SegmentIndex >= 0 && !issueByIndex.ContainsKey(issue.SegmentIndex))
+                {
+                    issueByIndex[issue.SegmentIndex] = issue.Code;
+                }
+            }
+
+            for (int i = 0; i < Segments.Count; i++)
+            {
+                if (issueByIndex.TryGetValue(i, out var code))
+                {
+                    Segments[i].SetError(ResourceService.GetString($"SegmentPage_Validation_{code}.Text"));
+                }
+                else
+                {
+                    Segments[i].SetError(null);
+                }
+            }
+
+            if (issues.Any(i => i.SegmentIndex < 0 && i.Code == VideoSegmentIssueCode.NoSegments))
+            {
+                ValidationSummary = ResourceService.GetString("SegmentPage_Validation_NoSegments.Text");
+            }
+            else
+            {
+                string? firstRowError = Segments.Select(s => s.ErrorMessage).FirstOrDefault(e => !string.IsNullOrEmpty(e));
+                if (!string.IsNullOrEmpty(firstRowError))
+                {
+                    ValidationSummary = firstRowError;
+                }
+                else if (SourceDurationUs < VideoSegmentRules.MinDurationUs)
+                {
+                    ValidationSummary = ResourceService.GetString("SegmentPage_Validation_VideoTooShort.Text");
+                }
+                else
+                {
+                    ValidationSummary = string.Empty;
+                }
+            }
+        }
+        else
+        {
+            string? firstRowError = Segments.Select(s => s.ErrorMessage).FirstOrDefault(e => !string.IsNullOrEmpty(e));
+            ValidationSummary = firstRowError ?? string.Empty;
+        }
+
+        if (Segments.Count == 0 && string.IsNullOrEmpty(ValidationSummary))
+        {
+            ValidationSummary = ResourceService.GetString("SegmentPage_Validation_NoSegments.Text");
+        }
+
+        HasValidationErrors = !string.IsNullOrEmpty(ValidationSummary) || Segments.Any(s => s.HasError);
+        OnPropertyChanged(nameof(IsProcessingAllowed));
+    }
+
+    public async Task ToggleProcessingAsync()
+    {
+        if (IsProcessing)
+        {
+            CancelProcessing();
+            SetStatus("SegmentPage_Status_Cancelling.Text");
+            return;
+        }
+
+        if (!IsVideoLoaded || IsProbingVideo) return;
+
+        Validate();
+        if (HasValidationErrors) return;
+
+        if (string.IsNullOrWhiteSpace(OutputDirectory))
+        {
+            await DialogService.ShowInfoAsync(
+                ResourceService.GetString("SegmentPage_Msg_NoOutputFolderTitle.Text"),
+                ResourceService.GetString("SegmentPage_Msg_NoOutputFolder.Text"),
+                ResourceService.GetString("Msg_GotIt"));
+            return;
+        }
+
+        if (BatchWorkCoordinator.Instance.IsAnyOtherWorkbenchProcessing(this))
+        {
+            await ShowOtherPageProcessingDialogAsync();
+            return;
+        }
+
+        var specs = new List<VideoSegmentSpec>(Segments.Count);
+        foreach (var row in Segments)
+        {
+            if (!VideoSegmentTimecode.TryParseUs(row.StartText, out long startUs)
+                || !VideoSegmentTimecode.TryParseUs(row.EndText, out long endUs)
+                || !VideoSegmentTimecode.TryParseUs(row.CoverText, out long coverUs))
+            {
+                Validate();
+                return;
+            }
+
+            specs.Add(new VideoSegmentSpec(startUs, endUs, coverUs));
+        }
+
+        _cancelledByUser = false;
+        InitializeRunState();
+        _runCompleted.Clear();
+        _runStopwatch.Restart();
+        Progress = 0;
+        ProgressText = $"0/{specs.Count}";
+        foreach (var row in Segments)
+        {
+            row.SetError(null);
+            row.SetState(SegmentItemState.Pending, null);
+        }
+        SetStatus("SegmentPage_Status_Running.Text", 1, specs.Count);
+
+        var request = new VideoSegmentLivePhotoRequest
+        {
+            SourceVideoPath = SourceVideoPath,
+            OutputDirectory = OutputDirectory,
+            Segments = specs
+        };
+
+        var progress = new CallbackProgress<VideoSegmentProgress>(p => UiDispatcher.Post(() => ApplyProgress(p, specs.Count)));
+
+        try
+        {
+            VideoSegmentLivePhotoResult result = await VideoSegmentLivePhotoService.GenerateAsync(request, progress, GetProcessingToken()).ConfigureAwait(true);
+
+            if (result.IsSuccess)
+            {
+                Progress = 100;
+                ProgressText = $"{result.CompletedSegments.Count}/{result.CompletedSegments.Count}";
+                SetStatus("SegmentPage_Status_Done.Text", result.CompletedSegments.Count);
+
+                foreach (var completed in result.CompletedSegments)
+                {
+                    if (completed.SegmentIndex >= 0 && completed.SegmentIndex < Segments.Count)
+                    {
+                        Segments[completed.SegmentIndex].SetState(SegmentItemState.Completed, completed.SegmentDirectory);
+                        Segments[completed.SegmentIndex].SetError(null);
+                    }
+                }
+
+                NotificationService.ShowBatchCompleted("LivePhotoBox", result.CompletedSegments.Count, 0, _runStopwatch.Elapsed.TotalSeconds, OutputDirectory);
+            }
+            else
+            {
+                if (result.FailedSegmentIndex >= 0 && result.FailedSegmentIndex < Segments.Count)
+                {
+                    Segments[result.FailedSegmentIndex].SetState(SegmentItemState.Failed, null);
+                    Segments[result.FailedSegmentIndex].SetError(result.ErrorMessage);
+                }
+
+                foreach (var completed in result.CompletedSegments)
+                {
+                    if (completed.SegmentIndex >= 0 && completed.SegmentIndex < Segments.Count)
+                    {
+                        Segments[completed.SegmentIndex].SetState(SegmentItemState.Completed, completed.SegmentDirectory);
+                    }
+                }
+
+                SetStatus("SegmentPage_Status_Failed.Text", result.FailedSegmentIndex + 1, result.ErrorMessage ?? string.Empty);
+                NotificationService.ShowBatchCompleted("LivePhotoBox", result.CompletedSegments.Count, 1, _runStopwatch.Elapsed.TotalSeconds, OutputDirectory);
+                await DialogService.ShowInfoAsync(
+                    ResourceService.GetString("SegmentPage_Msg_FailedTitle.Text"),
+                    ResourceService.Format("SegmentPage_Msg_FailedFormat.Text", result.FailedSegmentIndex + 1, result.ErrorMessage ?? string.Empty),
+                    ResourceService.GetString("Msg_GotIt"));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatus("SegmentPage_Status_Cancelled.Text");
+            foreach (var row in Segments)
+            {
+                if (row.State is SegmentItemState.Processing or SegmentItemState.Pending && row.OutputDirectory is null)
+                {
+                    // Keep completed rows; reset non-completed rows to pending.
+                    if (row.State != SegmentItemState.Completed)
+                    {
+                        row.SetState(SegmentItemState.Pending, row.OutputDirectory);
+                    }
+                }
+            }
+            // Ensure rows not completed are pending
+            foreach (var row in Segments)
+            {
+                if (row.State != SegmentItemState.Completed)
+                {
+                    row.SetState(SegmentItemState.Pending, row.OutputDirectory);
+                }
+            }
+            NotificationService.ShowBatchCompleted("LivePhotoBox", _runCompleted.Count, 0, _runStopwatch.Elapsed.TotalSeconds, OutputDirectory);
+        }
+        catch (Exception ex)
+        {
+            SetStatus("SegmentPage_Status_FailedGeneric.Text", ex.Message);
+            NotificationService.ShowBatchCompleted("LivePhotoBox", _runCompleted.Count, 1, _runStopwatch.Elapsed.TotalSeconds, OutputDirectory);
+            await DialogService.ShowInfoAsync(
+                ResourceService.GetString("SegmentPage_Msg_FailedTitle.Text"),
+                ResourceService.Format("SegmentPage_Status_FailedGeneric.Text", ex.Message),
+                ResourceService.GetString("Msg_GotIt"));
+        }
+        finally
+        {
+            _runStopwatch.Stop();
+            FinalizeRunState();
+            OnPropertyChanged(nameof(IsProcessingAllowed));
+            OnPropertyChanged(nameof(CanEditInputs));
+            OnPropertyChanged(nameof(ActionBtnText));
+        }
+    }
+
+    public Task OpenOutputFolderAsync()
+    {
+        if (!string.IsNullOrWhiteSpace(OutputDirectory) && Directory.Exists(OutputDirectory))
+        {
+            FilePickerService.OpenFolderInExplorer(OutputDirectory);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public void CancelPreviewLoads()
+    {
+        try { _previewCts?.Cancel(); } catch { }
+        _previewCts?.Dispose();
+        _previewCts = null;
+        _previewVersion++;
+    }
+
+    public void RefreshLocalization()
+    {
+        foreach (var row in Segments)
+        {
+            row.RefreshLocalizedState();
+        }
+
+        OnPropertyChanged(nameof(ActionBtnText));
+        if (!IsProcessing)
+        {
+            if (IsVideoLoaded)
+            {
+                SetStatus("SegmentPage_Status_Ready.Text");
+            }
+            else if (IsProbingVideo)
+            {
+                SetStatus("SegmentPage_Status_Probing.Text");
+            }
+            else
+            {
+                SetStatus("SegmentPage_Status_Ready.Text");
+            }
+        }
+
+        Validate();
+    }
+
+    protected override void OnBeginScanSession() { }
+    protected override void OnApplyScanProgress(Models.WorkProgressSnapshot snapshot) { }
+    protected override void OnCompleteScanSnapshot() { }
+    protected override void OnInitializeRunState() { }
+    protected override void OnFinalizeRunState() { }
+    protected override void OnClearState()
+    {
+        CancelPreviewLoads();
+        ClearPreviewCollections();
+        ClearSegments();
+        SourceVideoPath = string.Empty;
+        OutputDirectory = string.Empty;
+        SourceDurationUs = 0;
+        VideoInfoText = string.Empty;
+        IsVideoLoaded = false;
+        IsProbingVideo = false;
+        HasValidationErrors = false;
+        ValidationSummary = string.Empty;
+        SetStatus("SegmentPage_Status_Ready.Text");
+    }
+
+    protected override void ResetScanResults() { }
+
+    private void OnLanguageChanged(object? sender, string e)
+    {
+        UiDispatcher.Post(RefreshLocalization);
+    }
+
+    private void OnSegmentChanged(SegmentItemViewModel item)
+    {
+        Validate();
+        if (ReferenceEquals(item, SelectedSegment) && VideoSegmentTimecode.TryParseUs(item.CoverText, out _))
+        {
+            _ = RefreshCoverPreviewAsync();
+        }
+    }
+
+    private void RenumberSegments()
+    {
+        for (int i = 0; i < Segments.Count; i++)
+        {
+            Segments[i].DisplayIndex = i + 1;
+        }
+    }
+
+    private void ClearSegments()
+    {
+        foreach (var row in Segments)
+        {
+            row.Changed -= OnSegmentChanged;
+        }
+        Segments.Clear();
+        SelectedSegment = null;
+    }
+
+    private void ClearPreviewCollections()
+    {
+        foreach (var thumb in TimelineThumbnails)
+        {
+            thumb.Bitmap.Dispose();
+        }
+        TimelineThumbnails.Clear();
+        HasTimelineThumbnails = false;
+
+        CoverPreview?.Dispose();
+        CoverPreview = null;
+        HasCoverPreview = false;
+    }
+
+    private async Task LoadThumbnailsAsync(string videoPath, long durationUs, int version, CancellationToken token)
+    {
+        try
+        {
+            var frames = await Task.Run(() =>
+                NativeVideoFrameExtractor.ExtractFrameBatchBgra32(videoPath, 0, durationUs, TimelineThumbnailMaxDimension, TimelineThumbnailCount, token),
+                token).ConfigureAwait(true);
+
+            if (version != _previewVersion || token.IsCancellationRequested) 
+            {
+                foreach (var frame in frames) frame.Bitmap.Dispose();
+                return;
+            }
+
+            var old = TimelineThumbnails.ToList();
+            TimelineThumbnails.Clear();
+            foreach (var frame in frames.OrderBy(f => f.PtsUs))
+            {
+                TimelineThumbnails.Add(new SegmentThumbnailItem(frame.PtsUs, frame.Bitmap));
+            }
+            foreach (var item in old)
+            {
+                item.Bitmap.Dispose();
+            }
+            HasTimelineThumbnails = TimelineThumbnails.Count > 0;
+        }
+        catch (OperationCanceledException)
+        {
+            // ignore
+        }
+        catch
+        {
+            if (version == _previewVersion)
+            {
+                HasTimelineThumbnails = TimelineThumbnails.Count > 0;
+            }
+        }
+    }
+
+    private async Task RefreshCoverPreviewAsync()
+    {
+        if (!IsVideoLoaded || SelectedSegment is null || string.IsNullOrWhiteSpace(SourceVideoPath))
+        {
+            var old = CoverPreview;
+            CoverPreview = null;
+            old?.Dispose();
+            HasCoverPreview = false;
+            return;
+        }
+
+        if (!VideoSegmentTimecode.TryParseUs(SelectedSegment.CoverText, out long coverUs))
+        {
+            var old = CoverPreview;
+            CoverPreview = null;
+            old?.Dispose();
+            HasCoverPreview = false;
+            return;
+        }
+
+        int version = ++_previewVersion;
+        _previewCts?.Dispose();
+        _previewCts = new CancellationTokenSource();
+        CancellationToken token = _previewCts.Token;
+        string videoPath = SourceVideoPath;
+
+        try
+        {
+            var frame = await Task.Run(() =>
+                NativeVideoFrameExtractor.TryExtractFrameBgra32(videoPath, coverUs, -1, CoverPreviewMaxDimension, exactSeek: true, token),
+                token).ConfigureAwait(true);
+
+            if (version != _previewVersion || token.IsCancellationRequested)
+            {
+                frame?.Bitmap.Dispose();
+                return;
+            }
+
+            var old = CoverPreview;
+            CoverPreview = frame?.Bitmap;
+            old?.Dispose();
+            HasCoverPreview = CoverPreview is not null;
+        }
+        catch (OperationCanceledException)
+        {
+            // ignore
+        }
+        catch
+        {
+            if (version == _previewVersion)
+            {
+                var old = CoverPreview;
+                CoverPreview = null;
+                old?.Dispose();
+                HasCoverPreview = false;
+            }
+        }
+    }
+
+    private void ApplyProgress(VideoSegmentProgress progress, int total)
+    {
+        if (progress.SegmentIndex < 0 || progress.SegmentIndex >= Segments.Count) return;
+        var row = Segments[progress.SegmentIndex];
+
+        switch (progress.Kind)
+        {
+            case VideoSegmentProgressKind.SegmentStarted:
+                row.SetState(SegmentItemState.Processing, null);
+                row.SetError(null);
+                SetStatus("SegmentPage_Status_Running.Text", progress.SegmentIndex + 1, total);
+                break;
+            case VideoSegmentProgressKind.SegmentCompleted:
+                if (progress.Result is not null)
+                {
+                    row.SetState(SegmentItemState.Completed, progress.Result.SegmentDirectory);
+                    row.SetError(null);
+                    if (!_runCompleted.Any(x => x.SegmentIndex == progress.Result.SegmentIndex))
+                    {
+                        _runCompleted.Add(progress.Result);
+                    }
+                    Progress = 100.0 * _runCompleted.Count / total;
+                    ProgressText = $"{_runCompleted.Count}/{total}";
+                }
+                break;
+            case VideoSegmentProgressKind.SegmentFailed:
+                row.SetState(SegmentItemState.Failed, null);
+                row.SetError(progress.ErrorMessage);
+                break;
+        }
+
+        OnPropertyChanged(nameof(ActionBtnText));
+        OnPropertyChanged(nameof(IsProcessingAllowed));
+    }
+
+    private readonly Stopwatch _runStopwatch = new();
+}
+
+
+
+
