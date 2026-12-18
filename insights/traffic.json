@@ -543,6 +543,14 @@
     "2026-12-15": {
       "count": 48,
       "uniques": 27
+    },
+    "2026-12-16": {
+      "count": 66,
+      "uniques": 20
+    },
+    "2026-12-17": {
+      "count": 35,
+      "uniques": 19
     }
   },
   "clones": {
@@ -1089,6 +1097,14 @@
     "2026-12-15": {
       "count": 108,
       "uniques": 26
+    },
+    "2026-12-16": {
+      "count": 101,
+      "uniques": 40
+    },
+    "2026-12-17": {
+      "count": 25,
+      "uniques": 17
     }
   },
   "referrer_snapshots": [
@@ -8509,6 +8525,61 @@
           "referrer": "chatgpt.com",
           "count": 4,
           "uniques": 4
+        },
+        {
+          "referrer": "jira.wycx.com",
+          "count": 2,
+          "uniques": 1
+        },
+        {
+          "referrer": "Baidu",
+          "count": 1,
+          "uniques": 1
+        },
+        {
+          "referrer": "daily.yybb.us",
+          "count": 1,
+          "uniques": 1
+        }
+      ]
+    },
+    {
+      "fetched_at": "2026-12-18T08:13:54Z",
+      "referrers": [
+        {
+          "referrer": "github.com",
+          "count": 67,
+          "uniques": 34
+        },
+        {
+          "referrer": "Google",
+          "count": 52,
+          "uniques": 43
+        },
+        {
+          "referrer": "Bing",
+          "count": 39,
+          "uniques": 34
+        },
+        {
+          "referrer": "lengxiqwq.com",
+          "count": 10,
+          "uniques": 9
+        },
+        {
+          "referrer": "wx.mail.qq.com",
+          "count": 8,
+          "uniques": 2
+        },
+        {
+          "referrer": "chatgpt.com",
+          "count": 7,
+          "uniques": 4
+        },
+        {
+          "referrer": "yandex.ru",
+          "count": 5,
+          "uniques": 2
         },
         {
           "referrer": "jira.wycx.com",
@@ -18213,6 +18284,71 @@
           "uniques": 5
         }
       ]
+    },
+    {
+      "fetched_at": "2026-12-18T08:13:54Z",
+      "paths": [
+        {
+          "path": "/LengxiQwQ/live-photo-box",
+          "title": "Overview",
+          "count": 268,
+          "uniques": 158
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases",
+          "title": "/releases",
+          "count": 77,
+          "uniques": 39
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v2.2.1",
+          "title": "/releases/tag/v2.2.1",
+          "count": 43,
+          "uniques": 32
+        },
+        {
+          "path": "/lengxiqwq/live-photo-box/releases",
+          "title": "/releases",
+          "count": 31,
+          "uniques": 26
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.1",
+          "title": "/releases/tag/v3.0.0-beta.1",
+          "count": 20,
+          "uniques": 11
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues",
+          "title": "/issues",
+          "count": 20,
+          "uniques": 10
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues/11",
+          "title": "/issues/11",
+          "count": 15,
+          "uniques": 5
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/docs/CLI-User-Guide.en.md",
+          "title": "/blob/master/docs/CLI-User-Guide.en.md",
+          "count": 7,
+          "uniques": 7
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.2",
+          "title": "/releases/tag/v3.0.0-beta.2",
+          "count": 6,
+          "uniques": 1
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/README.zh-CN.md",
+          "title": "/blob/master/README.zh-CN.md",
+          "count": 5,
+          "uniques": 5
+        }
+      ]
     }
   ],
   "repo_meta_snapshots": [
@@ -19556,7 +19692,16 @@
       "open_issues": 3,
       "network": 4,
       "pushed_at": "2026-12-17T06:04:35Z"
+    },
+    {
+      "fetched_at": "2026-12-18T08:13:54Z",
+      "stars": 79,
+      "forks": 4,
+      "watchers": 2,
+      "open_issues": 3,
+      "network": 4,
+      "pushed_at": "2026-12-17T08:26:18Z"
     }
   ],
-  "updated_at": "2026-12-17T08:26:16Z"
+  "updated_at": "2026-12-18T08:13:54Z"
 }
