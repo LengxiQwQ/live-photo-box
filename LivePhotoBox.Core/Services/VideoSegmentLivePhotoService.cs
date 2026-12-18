@@ -134,31 +134,58 @@ public static class VideoSegmentLivePhotoService
                 OverwriteExisting = false,
                 KeyPhotoTimestampUs = relativeKeyUs
             };
-            var outcome = await LivePhotoMergeRunnerService.ProcessSinglePairWithOutcomeAsync(
-                cover,
-                trimmed,
-                Path.GetFileNameWithoutExtension(expectedImage),
-                taskIndex: 0,
-                options,
-                token).ConfigureAwait(false);
-            if (token.IsCancellationRequested || outcome.Status == ProductOperationStatus.Cancelled)
-                throw new OperationCanceledException(token);
-            if (!outcome.HasUsableOutputs)
-                throw new InvalidOperationException(string.IsNullOrWhiteSpace(outcome.Details) ? "Apple Live Photo merge failed." : outcome.Details);
+            ProductOperationOutcome? outcome = null;
+            try
+            {
+                outcome = await LivePhotoMergeRunnerService.ProcessSinglePairWithOutcomeAsync(
+                    cover,
+                    trimmed,
+                    Path.GetFileNameWithoutExtension(expectedImage),
+                    taskIndex: 0,
+                    options,
+                    token).ConfigureAwait(false);
+                bool committed = outcome.HasUsableOutputs;
+                if (token.IsCancellationRequested || outcome.Status == ProductOperationStatus.Cancelled)
+                    throw new OperationCanceledException(token);
+                if (!committed)
+                    throw new InvalidOperationException(string.IsNullOrWhiteSpace(outcome.Details) ? "Apple Live Photo merge failed." : outcome.Details);
 
-            string image = outcome.CommittedOutputs
-                .FirstOrDefault(o => string.Equals(o.Role, "TargetLivePhoto", StringComparison.OrdinalIgnoreCase)
-                                     || string.Equals(o.Role, "PrimaryImage", StringComparison.OrdinalIgnoreCase))
-                ?.Path ?? expectedImage;
-            string video = outcome.CommittedOutputs
-                .FirstOrDefault(o => string.Equals(o.Role, "MotionVideo", StringComparison.OrdinalIgnoreCase))
-                ?.Path ?? expectedVideo;
-            if (!File.Exists(image) || !File.Exists(video))
-                throw new InvalidOperationException("Apple Live Photo merge completed without expected output files.");
+                string image = outcome.CommittedOutputs
+                    .FirstOrDefault(o => string.Equals(o.Role, "TargetLivePhoto", StringComparison.OrdinalIgnoreCase)
+                                         || string.Equals(o.Role, "PrimaryImage", StringComparison.OrdinalIgnoreCase))
+                    ?.Path ?? expectedImage;
+                string video = outcome.CommittedOutputs
+                    .FirstOrDefault(o => string.Equals(o.Role, "MotionVideo", StringComparison.OrdinalIgnoreCase))
+                    ?.Path ?? expectedVideo;
+                if (!File.Exists(image) || !File.Exists(video))
+                    throw new InvalidOperationException("Apple Live Photo merge completed without expected output files.");
 
-            completed.Add(new CommittedVideoSegmentLivePhoto(i, segmentDir, image, video, relativeKeyUs));
+                completed.Add(new CommittedVideoSegmentLivePhoto(i, segmentDir, image, video, relativeKeyUs));
+            }
+            finally
+            {
+                // A failed/cancelled segment must leave no published folder. The merge runner may
+                // create the output directory before publication; delete it only when no usable
+                // outputs were committed (cancellation after a successful publish preserves files).
+                bool committed = outcome?.HasUsableOutputs == true;
+                if (!committed)
+                    TryDeleteDirectory(segmentDir);
+            }
         }
 
         return new VideoSegmentLivePhotoResult(true, completed, -1, null);
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+                Directory.Delete(path, recursive: true);
+        }
+        catch
+        {
+            // Best-effort cleanup for failed/cancelled segment output; original failure is preserved.
+        }
     }
 }
