@@ -146,6 +146,14 @@
           </ui:FANavigationViewItem.IconSource>
         </ui:FANavigationViewItem>
 
+        <ui:FANavigationViewItem x:Name="NavSegmentItem"
+                                 Tag="Segment"
+                                 Content="{loc:Loc Nav_Segment.Content}">
+          <ui:FANavigationViewItem.IconSource>
+            <ic:SymbolIconSource Symbol="{x:Static ctrl:LpbIcons.Segment}" FontSize="16" />
+          </ui:FANavigationViewItem.IconSource>
+        </ui:FANavigationViewItem>
+
         <ui:FANavigationViewItem x:Name="NavRepairItem"
                                  Tag="Repair"
                                  Content="{loc:Loc Nav_Repair.Content}">

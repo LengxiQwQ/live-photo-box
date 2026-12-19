@@ -116,6 +116,7 @@ public partial class MainWindow : FAAppWindow
     private AboutPage? _aboutPage;
     private EditPage? _editPage;
     private SplitPage? _splitPage;
+    private SegmentPage? _segmentPage;
     private MergePage? _mergePage;
     private RepairPage? _repairPage;
     private string _activeTag = "Home";
@@ -503,6 +504,7 @@ public partial class MainWindow : FAAppWindow
             "Settings" => GetOrCreateSettingsPage(),
             "About" => GetOrCreateAboutPage(),
             "Split" => GetOrCreateSplitPage(),
+            "Segment" => GetOrCreateSegmentPage(),
             "Merge" => GetOrCreateMergePage(),
             "Repair" => GetOrCreateRepairPage(),
             _ => GetOrCreateHomePage()
@@ -600,6 +602,13 @@ public partial class MainWindow : FAAppWindow
             _splitPage.RequestNavigateToTag += (_, tag) => NavigateToTag(tag);
         }
         return _splitPage;
+    }
+
+    private SegmentPage GetOrCreateSegmentPage()
+    {
+        if (_segmentPage == null)
+            _segmentPage = new SegmentPage();
+        return _segmentPage;
     }
 
     private MergePage GetOrCreateMergePage()

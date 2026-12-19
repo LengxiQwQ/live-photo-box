@@ -1,0 +1,342 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ic="using:FluentIcons.Avalonia.Fluent"
+             xmlns:loc="using:LivePhotoBox.Services"
+             xmlns:controls="using:LivePhotoBox.Controls"
+             xmlns:vm="using:LivePhotoBox.ViewModels"
+             x:Class="LivePhotoBox.Views.SegmentPage"
+             x:DataType="vm:SegmentViewModel"
+             Background="Transparent">
+
+  <Grid RowDefinitions="Auto,*,Auto"
+        Margin="12,8,12,10"
+        RowSpacing="8">
+
+    <!-- ═══════════ Row 0: Header ═══════════ -->
+    <Border Grid.Row="0" Classes="lpb-card" Padding="12,9">
+      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12" VerticalAlignment="Center">
+        <Border Grid.Column="0"
+                Width="32" Height="32"
+                CornerRadius="6"
+                Background="{DynamicResource LpbAccentSoftBrush}"
+                VerticalAlignment="Center">
+          <ic:SymbolIcon Symbol="{x:Static controls:LpbIcons.Segment}"
+                         FontSize="18"
+                         Foreground="{DynamicResource LpbAccentBrush}"
+                         HorizontalAlignment="Center"
+                         VerticalAlignment="Center" />
+        </Border>
+        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+          <TextBlock Text="{loc:Loc SegmentPage_Title.Text}"
+                     Classes="lpb-workspace-title"
+                     TextTrimming="CharacterEllipsis" />
+          <TextBlock Text="{loc:Loc SegmentPage_Subtitle.Text}"
+                     Classes="lpb-workspace-subtitle"
+                     TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- ═══════════ Row 1: Left Inputs + Right Preview ═══════════ -->
+    <Grid Grid.Row="1" ColumnDefinitions="380,*" ColumnSpacing="12">
+
+      <!-- ▼ Left Column: Source / Output / Segments ▼ -->
+      <Border Grid.Column="0" Classes="lpb-card">
+        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="12,10,16,14" Spacing="10">
+
+            <!-- Source video -->
+            <StackPanel Spacing="4">
+              <TextBlock Text="{loc:Loc SegmentPage_SourceVideoLabel.Text}"
+                         FontSize="13"
+                         Foreground="{DynamicResource LpbText2Brush}" />
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                <TextBox Grid.Column="0"
+                         Text="{Binding SourceVideoPath, Mode=TwoWay}"
+                         LostFocus="OnSourcePathLostFocus"
+                         IsEnabled="{Binding CanEditInputs}"
+                         FontSize="12"
+                         MinHeight="30"
+                         Height="30"
+                         Padding="8,4"
+                         VerticalContentAlignment="Center" />
+                <Button Grid.Column="1"
+                        Classes="lpb-btn"
+                        Height="30" MinHeight="30"
+                        Padding="10,0"
+                        FontSize="13"
+                        IsEnabled="{Binding CanEditInputs}"
+                        Click="OnBrowseSourceClicked"
+                        Content="{loc:Loc SegmentPage_BrowseBtn.Content}" />
+              </Grid>
+              <TextBlock Text="{Binding VideoInfoText}"
+                         Classes="lpb-muted"
+                         TextWrapping="Wrap" />
+            </StackPanel>
+
+            <Border Classes="lpb-divider" />
+
+            <!-- Output folder -->
+            <StackPanel Spacing="4">
+              <TextBlock Text="{loc:Loc SegmentPage_OutputDirLabel.Text}"
+                         FontSize="13"
+                         Foreground="{DynamicResource LpbText2Brush}" />
+              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                <TextBox Grid.Column="0"
+                         Text="{Binding OutputDirectory, Mode=TwoWay}"
+                         IsEnabled="{Binding CanEditInputs}"
+                         PlaceholderText="{loc:Loc SegmentPage_OutputDirLabel.Text}"
+                         FontSize="12"
+                         MinHeight="30"
+                         Height="30"
+                         Padding="8,4"
+                         VerticalContentAlignment="Center" />
+                <Button Grid.Column="1"
+                        Classes="lpb-btn"
+                        Height="30" MinHeight="30"
+                        Padding="10,0"
+                        FontSize="13"
+                        IsEnabled="{Binding CanEditInputs}"
+                        Click="OnBrowseOutputClicked"
+                        Content="{loc:Loc SegmentPage_BrowseBtn.Content}" />
+                <Button Grid.Column="2"
+                        Classes="lpb-btn"
+                        Height="30" MinHeight="30"
+                        Padding="10,0"
+                        FontSize="13"
+                        IsEnabled="{Binding CanEditInputs}"
+                        Click="OnOpenOutputClicked"
+                        Content="{loc:Loc SegmentPage_OpenOutputBtn.Content}" />
+              </Grid>
+            </StackPanel>
+
+            <Border Classes="lpb-divider" />
+
+            <!-- Segments -->
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBlock Grid.Column="0"
+                         Text="{loc:Loc SegmentPage_SegmentsLabel.Text}"
+                         FontSize="13"
+                         FontWeight="SemiBold"
+                         Foreground="{DynamicResource LpbTextBrush}"
+                         VerticalAlignment="Center" />
+              <Button Grid.Column="1"
+                      Classes="lpb-btn"
+                      Height="28" MinHeight="28"
+                      Padding="10,0"
+                      FontSize="12"
+                      IsEnabled="{Binding CanEditInputs}"
+                      Click="OnAddSegmentClicked"
+                      Content="{loc:Loc SegmentPage_AddSegmentBtn.Content}" />
+            </Grid>
+            <TextBlock Text="{loc:Loc SegmentPage_TimeHint.Text}"
+                       Classes="lpb-muted"
+                       TextWrapping="Wrap" />
+
+            <ListBox ItemsSource="{Binding Segments}"
+                     SelectedItem="{Binding SelectedSegment, Mode=TwoWay}"
+                     IsEnabled="{Binding CanEditInputs}"
+                     Background="Transparent"
+                     BorderThickness="0"
+                     Padding="0"
+                     ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:SegmentItemViewModel">
+                  <Border Classes="lpb-card" Padding="8" Margin="0,0,0,6">
+                    <StackPanel Spacing="6">
+                      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                        <TextBlock Grid.Column="0"
+                                   Text="{Binding IndexText}"
+                                   FontSize="13"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource LpbTextBrush}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding StatusText}"
+                                   Classes="lpb-muted"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                        <Button Grid.Column="2"
+                                Classes="lpb-btn"
+                                Height="24" MinHeight="24"
+                                Padding="8,0"
+                                FontSize="12"
+                                Click="OnRemoveSegmentClicked"
+                                Content="{loc:Loc SegmentPage_RemoveSegmentBtn.Content}" />
+                      </Grid>
+
+                      <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
+                        <StackPanel Grid.Column="0" Spacing="2">
+                          <TextBlock Text="{loc:Loc SegmentPage_StartLabel.Text}"
+                                     FontSize="11"
+                                     Foreground="{DynamicResource LpbText3Brush}" />
+                          <TextBox Text="{Binding StartText, Mode=TwoWay}"
+                                   FontSize="12"
+                                   MinHeight="28"
+                                   Height="28"
+                                   Padding="6,3"
+                                   VerticalContentAlignment="Center" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="2">
+                          <TextBlock Text="{loc:Loc SegmentPage_EndLabel.Text}"
+                                     FontSize="11"
+                                     Foreground="{DynamicResource LpbText3Brush}" />
+                          <TextBox Text="{Binding EndText, Mode=TwoWay}"
+                                   FontSize="12"
+                                   MinHeight="28"
+                                   Height="28"
+                                   Padding="6,3"
+                                   VerticalContentAlignment="Center" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Spacing="2">
+                          <TextBlock Text="{loc:Loc SegmentPage_CoverLabel.Text}"
+                                     FontSize="11"
+                                     Foreground="{DynamicResource LpbText3Brush}" />
+                          <TextBox Text="{Binding CoverText, Mode=TwoWay}"
+                                   FontSize="12"
+                                   MinHeight="28"
+                                   Height="28"
+                                   Padding="6,3"
+                                   VerticalContentAlignment="Center" />
+                        </StackPanel>
+                      </Grid>
+
+                      <TextBlock Text="{Binding ErrorMessage}"
+                                 IsVisible="{Binding HasError}"
+                                 FontSize="12"
+                                 Foreground="{DynamicResource LpbDangerBrush}"
+                                 TextWrapping="Wrap" />
+
+                      <TextBlock Text="{Binding OutputDirectory}"
+                                 IsVisible="{Binding OutputDirectory, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                 Classes="lpb-muted"
+                                 TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+
+            <TextBlock Text="{Binding ValidationSummary}"
+                       IsVisible="{Binding HasValidationErrors}"
+                       FontSize="12"
+                       Foreground="{DynamicResource LpbDangerBrush}"
+                       TextWrapping="Wrap" />
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+
+      <!-- ▼ Right Column: Cover Preview + Thumbnail Strip ▼ -->
+      <Border Grid.Column="1" Classes="lpb-card" Padding="12">
+        <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8">
+          <TextBlock Grid.Row="0"
+                     Text="{loc:Loc SegmentPage_PreviewTitle.Text}"
+                     FontSize="14"
+                     FontWeight="SemiBold"
+                     Foreground="{DynamicResource LpbTextBrush}" />
+
+          <Border Grid.Row="1"
+                  Background="{DynamicResource LpbSurfaceSubtleBrush}"
+                  CornerRadius="6"
+                  MinHeight="200"
+                  ClipToBounds="True">
+            <Grid>
+              <Image Source="{Binding CoverPreview}"
+                     MaxHeight="320"
+                     Stretch="Uniform"
+                     IsVisible="{Binding HasCoverPreview}"
+                     HorizontalAlignment="Center"
+                     VerticalAlignment="Center" />
+              <TextBlock Text="{loc:Loc SegmentPage_PreviewPlaceholder.Text}"
+                         IsVisible="{Binding HasNoCoverPreview}"
+                         Classes="lpb-muted"
+                         TextWrapping="Wrap"
+                         TextAlignment="Center"
+                         HorizontalAlignment="Center"
+                         VerticalAlignment="Center"
+                         Margin="24" />
+            </Grid>
+          </Border>
+
+          <StackPanel Grid.Row="2" Spacing="6">
+            <TextBlock Text="{loc:Loc SegmentPage_ThumbnailsTitle.Text}"
+                       FontSize="13"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource LpbTextBrush}" />
+            <Grid>
+              <ScrollViewer HorizontalScrollBarVisibility="Auto"
+                            VerticalScrollBarVisibility="Disabled"
+                            IsVisible="{Binding HasTimelineThumbnails}">
+                <ItemsControl ItemsSource="{Binding TimelineThumbnails}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <StackPanel Orientation="Horizontal" Spacing="6" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:SegmentThumbnailItem">
+                      <Button Classes="lpb-cell-btn"
+                              Padding="0"
+                              Click="OnThumbnailClicked"
+                              ToolTip.Tip="{Binding TimeLabel}">
+                        <StackPanel Spacing="2">
+                          <Image Source="{Binding Bitmap}"
+                                 Height="64"
+                                 Stretch="UniformToFill" />
+                          <TextBlock Text="{Binding TimeLabel}"
+                                     FontSize="10"
+                                     HorizontalAlignment="Center"
+                                     Foreground="{DynamicResource LpbText3Brush}" />
+                        </StackPanel>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+              <TextBlock Text="{loc:Loc SegmentPage_TimelineEmpty.Text}"
+                         IsVisible="{Binding HasNoTimelineThumbnails}"
+                         Classes="lpb-muted"
+                         TextWrapping="Wrap" />
+            </Grid>
+          </StackPanel>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- ═══════════ Row 2: Footer Status + Progress + Action ═══════════ -->
+    <Border Grid.Row="2" Classes="lpb-card" Padding="12,8">
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+        <TextBlock Grid.Column="0"
+                   Text="{Binding Status}"
+                   FontSize="13"
+                   Foreground="{DynamicResource LpbText2Brush}"
+                   TextTrimming="CharacterEllipsis"
+                   VerticalAlignment="Center" />
+
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <ProgressBar Minimum="0"
+                       Maximum="100"
+                       Value="{Binding Progress}"
+                       Width="160"
+                       Height="6"
+                       VerticalAlignment="Center" />
+          <TextBlock Text="{Binding ProgressText}"
+                     Classes="lpb-muted lpb-tabular"
+                     VerticalAlignment="Center" />
+        </StackPanel>
+
+        <Button Grid.Column="2"
+                Classes="lpb-btn-accent"
+                Classes.lpb-btn-danger="{Binding IsProcessing}"
+                Height="32"
+                MinWidth="120"
+                Padding="14,0"
+                Click="OnActionClicked"
+                IsEnabled="{Binding IsProcessingAllowed}"
+                Content="{Binding ActionBtnText}" />
+      </Grid>
+    </Border>
+  </Grid>
+</UserControl>
