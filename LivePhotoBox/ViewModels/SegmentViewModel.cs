@@ -31,6 +31,9 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
     private int _thumbnailVersion;
     private int _coverPreviewVersion;
     private readonly List<CommittedVideoSegmentLivePhoto> _runCompleted = [];
+    private string _statusResourceKey = "SegmentPage_Status_Ready.Text";
+    private object[] _statusResourceArgs = [];
+    private string _loadedSourceVideoPath = string.Empty;
 
     [ObservableProperty]
     private string _sourceVideoPath = string.Empty;
@@ -86,7 +89,44 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
     public bool HasNoTimelineThumbnails => !HasTimelineThumbnails;
     public bool CanEditInputs => !IsProcessing && !IsProbingVideo && !BatchWorkCoordinator.Instance.IsClosing;
 
-    public override bool IsProcessingAllowed => !IsScanning && IsVideoLoaded && !IsProbingVideo && !HasValidationErrors && Segments.Count > 0 && !string.IsNullOrWhiteSpace(OutputDirectory);
+    public override bool IsProcessingAllowed =>
+        !IsScanning
+        && IsVideoLoaded
+        && !IsProbingVideo
+        && !HasValidationErrors
+        && Segments.Count > 0
+        && !string.IsNullOrWhiteSpace(OutputDirectory)
+        && HasMatchingLoadedSourcePath();
+
+    private new void SetStatus(string resourceKey, params object[] args)
+    {
+        _statusResourceKey = resourceKey;
+        _statusResourceArgs = args ?? [];
+        base.SetStatus(resourceKey, _statusResourceArgs);
+    }
+
+    private void RestoreStatus()
+    {
+        base.SetStatus(_statusResourceKey, _statusResourceArgs);
+    }
+
+    private bool HasMatchingLoadedSourcePath()
+    {
+        if (string.IsNullOrWhiteSpace(_loadedSourceVideoPath) || string.IsNullOrWhiteSpace(SourceVideoPath))
+        {
+            return false;
+        }
+
+        try
+        {
+            string current = Path.GetFullPath(SourceVideoPath.Trim());
+            return string.Equals(current, _loadedSourceVideoPath, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     public override string ActionBtnText => IsProcessing
         ? (_cancelledByUser ? ResourceService.GetString("Btn_Stopping") : ResourceService.GetString("Btn_Stop"))
@@ -115,6 +155,18 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
         OnPropertyChanged(nameof(IsProcessingAllowed));
     }
 
+    partial void OnSourceVideoPathChanged(string value)
+    {
+        OnPropertyChanged(nameof(IsProcessingAllowed));
+        OnPropertyChanged(nameof(ActionBtnText));
+    }
+
+    partial void OnIsVideoLoadedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsProcessingAllowed));
+        OnPropertyChanged(nameof(ActionBtnText));
+    }
+
     partial void OnSelectedSegmentChanged(SegmentItemViewModel? value)
     {
         _ = RefreshCoverPreviewAsync();
@@ -140,6 +192,7 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
         ClearSegments();
 
         SourceVideoPath = path ?? string.Empty;
+        _loadedSourceVideoPath = string.Empty;
         SourceDurationUs = 0;
         VideoInfoText = string.Empty;
         IsVideoLoaded = false;
@@ -196,6 +249,7 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
             }
 
             SourceVideoPath = fullPath;
+            _loadedSourceVideoPath = fullPath;
             SourceDurationUs = (long)Math.Round(facts.DurationSeconds * 1_000_000d, MidpointRounding.AwayFromZero);
             IsVideoLoaded = true;
             VideoInfoText = ResourceService.Format(
@@ -250,8 +304,25 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
     public async Task CommitSourcePathAsync()
     {
         if (IsProcessing || IsProbingVideo) return;
-        if (string.IsNullOrWhiteSpace(SourceVideoPath)) return;
-        await SetSourceVideoAsync(SourceVideoPath);
+
+        string path = SourceVideoPath?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            // Cleared source commit must reset stale loaded state.
+            if (IsVideoLoaded || Segments.Count > 0 || TimelineThumbnails.Count > 0 || CoverPreview is not null || !string.IsNullOrWhiteSpace(_loadedSourceVideoPath))
+            {
+                await SetSourceVideoAsync(string.Empty);
+            }
+            return;
+        }
+
+        // Avoid redundant probe when the current path already matches the loaded source.
+        if (IsVideoLoaded && HasMatchingLoadedSourcePath())
+        {
+            return;
+        }
+
+        await SetSourceVideoAsync(path);
     }
 
     public void AddSegment()
@@ -438,6 +509,12 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
 
         if (!IsVideoLoaded || IsProbingVideo) return;
 
+        // Enforce loaded-source identity: do not generate against a stale/edited/blanked path.
+        if (!HasMatchingLoadedSourcePath())
+        {
+            return;
+        }
+
         Validate();
         if (HasValidationErrors) return;
 
@@ -611,21 +688,9 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
         }
 
         OnPropertyChanged(nameof(ActionBtnText));
-        if (!IsProcessing)
-        {
-            if (IsVideoLoaded)
-            {
-                SetStatus("SegmentPage_Status_Ready.Text");
-            }
-            else if (IsProbingVideo)
-            {
-                SetStatus("SegmentPage_Status_Probing.Text");
-            }
-            else
-            {
-                SetStatus("SegmentPage_Status_Ready.Text");
-            }
-        }
+
+        // Re-render the current status in the new language without discarding terminal/run context.
+        RestoreStatus();
 
         Validate();
     }
@@ -641,6 +706,7 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
         ClearPreviewCollections();
         ClearSegments();
         SourceVideoPath = string.Empty;
+        _loadedSourceVideoPath = string.Empty;
         OutputDirectory = string.Empty;
         SourceDurationUs = 0;
         VideoInfoText = string.Empty;
@@ -702,6 +768,8 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
     private async Task LoadThumbnailsAsync(string videoPath, long durationUs, int version, CancellationToken token)
     {
         List<ExtractedBgraFrame>? frames = null;
+        List<SegmentThumbnailItem>? newItems = null;
+        bool published = false;
         try
         {
             frames = await Task.Run(() =>
@@ -710,38 +778,99 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
 
             if (version != _thumbnailVersion || token.IsCancellationRequested)
             {
-                foreach (var frame in frames) frame.Bitmap.Dispose();
                 return;
             }
 
-            var old = TimelineThumbnails.ToList();
-            TimelineThumbnails.Clear();
+            // Build new items first so bitmap ownership is explicit. Ownership of each
+            // frame.Bitmap transfers to its SegmentThumbnailItem when it is added here.
+            newItems = new List<SegmentThumbnailItem>(frames.Count);
             foreach (var frame in frames.OrderBy(f => f.PtsUs))
             {
-                TimelineThumbnails.Add(new SegmentThumbnailItem(frame.PtsUs, frame.Bitmap));
+                newItems.Add(new SegmentThumbnailItem(frame.PtsUs, frame.Bitmap));
             }
-            foreach (var item in old)
+
+            if (version != _thumbnailVersion || token.IsCancellationRequested)
             {
-                item.Bitmap.Dispose();
+                return;
             }
-            HasTimelineThumbnails = TimelineThumbnails.Count > 0;
+
+            var oldItems = TimelineThumbnails.ToList();
+            try
+            {
+                TimelineThumbnails.Clear();
+                foreach (var item in newItems)
+                {
+                    TimelineThumbnails.Add(item);
+                }
+
+                published = true;
+                HasTimelineThumbnails = TimelineThumbnails.Count > 0;
+
+                // Dispose previous thumbnails only after a successful swap.
+                foreach (var item in oldItems)
+                {
+                    item.Bitmap.Dispose();
+                }
+            }
+            catch
+            {
+                // Roll back to previous thumbnails if the swap fails mid-way.
+                try
+                {
+                    TimelineThumbnails.Clear();
+                    foreach (var item in oldItems)
+                    {
+                        TimelineThumbnails.Add(item);
+                    }
+                    HasTimelineThumbnails = TimelineThumbnails.Count > 0;
+                }
+                catch
+                {
+                    // Best-effort rollback; ownership cleanup below will avoid disposing published items.
+                }
+
+                throw;
+            }
         }
         catch (OperationCanceledException)
         {
-            if (frames is not null)
-            {
-                foreach (var frame in frames) frame.Bitmap.Dispose();
-            }
+            // Ownership-tracked cleanup happens in finally.
         }
         catch
         {
-            if (frames is not null)
-            {
-                foreach (var frame in frames) frame.Bitmap.Dispose();
-            }
-            if (version == _thumbnailVersion)
+            if (version == _thumbnailVersion && !published)
             {
                 HasTimelineThumbnails = TimelineThumbnails.Count > 0;
+            }
+        }
+        finally
+        {
+            if (!published)
+            {
+                // Dispose only bitmaps that were not transferred to published items.
+                var publishedSet = new HashSet<SegmentThumbnailItem>(ReferenceEqualityComparer.Instance);
+                foreach (var item in TimelineThumbnails)
+                {
+                    publishedSet.Add(item);
+                }
+
+                if (newItems is not null)
+                {
+                    foreach (var item in newItems)
+                    {
+                        if (!publishedSet.Contains(item))
+                        {
+                            item.Bitmap.Dispose();
+                        }
+                    }
+                }
+                else if (frames is not null)
+                {
+                    foreach (var frame in frames)
+                    {
+                        frame.Bitmap.Dispose();
+                    }
+                }
             }
         }
     }

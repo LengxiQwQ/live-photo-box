@@ -47,7 +47,18 @@ public partial class SegmentPage : UserControl
         if (ViewModel.IsProcessing || ViewModel.IsProbingVideo) return;
 
         string path = ViewModel.SourceVideoPath?.Trim() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(path)) return;
+
+        // Cleared source commit must reset stale loaded state.
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            if (!string.IsNullOrWhiteSpace(_committedSourcePath) || ViewModel.IsVideoLoaded)
+            {
+                await ViewModel.CommitSourcePathAsync();
+                _committedSourcePath = ViewModel.SourceVideoPath ?? string.Empty;
+            }
+            return;
+        }
+
         if (string.Equals(path, _committedSourcePath, StringComparison.OrdinalIgnoreCase)) return;
 
         await ViewModel.CommitSourcePathAsync();
