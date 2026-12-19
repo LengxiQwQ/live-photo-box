@@ -37,6 +37,7 @@
   "AboutPage_CopyEmail.Text": "Copy Email",
   "AboutPage_CopyQQ.Text": "Copy QQ",
   "AboutPage_CreditAvaloniaDesc.Text": "High-performance Skia UI framework & Win11 Fluent controls",
+  "AboutPage_CreditCommunityToolkitDesc.Text": "High-performance .NET MVVM source generators & toolkit",
   "AboutPage_CreditCommunityToolkitDesc.Text": "MVVM framework and WinUI control library",
   "AboutPage_CreditCommunityToolkitName.Text": "CommunityToolkit",
   "AboutPage_CreditFFmpegDesc.Text": "Video transcoding, remuxing & color conversion (integrated x264/x265)",

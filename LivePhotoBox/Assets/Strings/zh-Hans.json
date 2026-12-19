@@ -37,6 +37,7 @@
   "AboutPage_CopyEmail.Text": "复制邮箱",
   "AboutPage_CopyQQ.Text": "复制 QQ",
   "AboutPage_CreditAvaloniaDesc.Text": "高性能 Skia 渲染框架与 Win11 Fluent 控件库",
+  "AboutPage_CreditCommunityToolkitDesc.Text": "高性能 .NET MVVM 源码生成器与工具包",
   "AboutPage_CreditCommunityToolkitDesc.Text": "MVVM 框架与 WinUI 控件库",
   "AboutPage_CreditCommunityToolkitName.Text": "CommunityToolkit",
   "AboutPage_CreditFFmpegDesc.Text": "视频转码、流封装与色彩格式转换 (集成 x264/x265)",

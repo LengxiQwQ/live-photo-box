@@ -26,8 +26,10 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
     private const int TimelineThumbnailCount = 12;
     private const int CoverPreviewMaxDimension = 720;
 
-    private CancellationTokenSource? _previewCts;
-    private int _previewVersion;
+    private CancellationTokenSource? _thumbnailCts;
+    private CancellationTokenSource? _coverPreviewCts;
+    private int _thumbnailVersion;
+    private int _coverPreviewVersion;
     private readonly List<CommittedVideoSegmentLivePhoto> _runCompleted = [];
 
     [ObservableProperty]
@@ -222,11 +224,11 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
             Validate();
             SetStatus("SegmentPage_Status_Ready.Text");
 
-            int version = ++_previewVersion;
-            _previewCts?.Dispose();
-            _previewCts = new CancellationTokenSource();
-            CancellationToken token = _previewCts.Token;
-            _ = LoadThumbnailsAsync(fullPath, SourceDurationUs, version, token);
+            int thumbnailVersion = ++_thumbnailVersion;
+            _thumbnailCts?.Dispose();
+            _thumbnailCts = new CancellationTokenSource();
+            CancellationToken thumbnailToken = _thumbnailCts.Token;
+            _ = LoadThumbnailsAsync(fullPath, SourceDurationUs, thumbnailVersion, thumbnailToken);
             await RefreshCoverPreviewAsync();
         }
         catch (Exception ex)
@@ -590,10 +592,15 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
 
     public void CancelPreviewLoads()
     {
-        try { _previewCts?.Cancel(); } catch { }
-        _previewCts?.Dispose();
-        _previewCts = null;
-        _previewVersion++;
+        try { _thumbnailCts?.Cancel(); } catch { }
+        _thumbnailCts?.Dispose();
+        _thumbnailCts = null;
+        _thumbnailVersion++;
+
+        try { _coverPreviewCts?.Cancel(); } catch { }
+        _coverPreviewCts?.Dispose();
+        _coverPreviewCts = null;
+        _coverPreviewVersion++;
     }
 
     public void RefreshLocalization()
@@ -694,13 +701,14 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
 
     private async Task LoadThumbnailsAsync(string videoPath, long durationUs, int version, CancellationToken token)
     {
+        List<ExtractedBgraFrame>? frames = null;
         try
         {
-            var frames = await Task.Run(() =>
+            frames = await Task.Run(() =>
                 NativeVideoFrameExtractor.ExtractFrameBatchBgra32(videoPath, 0, durationUs, TimelineThumbnailMaxDimension, TimelineThumbnailCount, token),
                 token).ConfigureAwait(true);
 
-            if (version != _previewVersion || token.IsCancellationRequested) 
+            if (version != _thumbnailVersion || token.IsCancellationRequested)
             {
                 foreach (var frame in frames) frame.Bitmap.Dispose();
                 return;
@@ -720,11 +728,18 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
         }
         catch (OperationCanceledException)
         {
-            // ignore
+            if (frames is not null)
+            {
+                foreach (var frame in frames) frame.Bitmap.Dispose();
+            }
         }
         catch
         {
-            if (version == _previewVersion)
+            if (frames is not null)
+            {
+                foreach (var frame in frames) frame.Bitmap.Dispose();
+            }
+            if (version == _thumbnailVersion)
             {
                 HasTimelineThumbnails = TimelineThumbnails.Count > 0;
             }
@@ -751,10 +766,10 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
             return;
         }
 
-        int version = ++_previewVersion;
-        _previewCts?.Dispose();
-        _previewCts = new CancellationTokenSource();
-        CancellationToken token = _previewCts.Token;
+        int version = ++_coverPreviewVersion;
+        _coverPreviewCts?.Dispose();
+        _coverPreviewCts = new CancellationTokenSource();
+        CancellationToken token = _coverPreviewCts.Token;
         string videoPath = SourceVideoPath;
 
         try
@@ -763,7 +778,7 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
                 NativeVideoFrameExtractor.TryExtractFrameBgra32(videoPath, coverUs, -1, CoverPreviewMaxDimension, exactSeek: true, token),
                 token).ConfigureAwait(true);
 
-            if (version != _previewVersion || token.IsCancellationRequested)
+            if (version != _coverPreviewVersion || token.IsCancellationRequested)
             {
                 frame?.Bitmap.Dispose();
                 return;
@@ -780,7 +795,7 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
         }
         catch
         {
-            if (version == _previewVersion)
+            if (version == _coverPreviewVersion)
             {
                 var old = CoverPreview;
                 CoverPreview = null;
@@ -827,7 +842,3 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
 
     private readonly Stopwatch _runStopwatch = new();
 }
-
-
-
-
