@@ -249,12 +249,12 @@ This project is open-source under the **GNU General Public License v3.0 (GPL 3.0
 <!-- INSIGHTS:START -->
 **📊 Repository Traffic**
 
-Views: **6,874** ｜ Uniques: **223** (14-day) ｜ Clones: **9,903** ｜ Cloners: **260** (14-day)
+Views: **6,922** ｜ Uniques: **236** (14-day) ｜ Clones: **9,925** ｜ Cloners: **258** (14-day)
 
 **Top referrers (14-day):** github.com · Google · Bing · lengxiqwq.com · wx.mail.qq.com · chatgpt.com  
-**Top content (14-day):** releases · releases/tag/v2.2.1 · releases/tag/v3.0.0-beta.1 · issues
+**Top content (14-day):** releases · releases/tag/v2.2.1 · issues · releases/tag/v3.0.0-beta.1
 
-> Data since 2026-08-02 · Last updated: 2026-12-18 (UTC+8)
+> Data since 2026-08-02 · Last updated: 2026-12-19 (UTC+8)
 <!-- INSIGHTS:END -->
 
 ---
