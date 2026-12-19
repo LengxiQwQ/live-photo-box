@@ -2203,5 +2203,8 @@
   "SegmentPage_OutputDirLabel.Text": "Output folder",
   "SegmentPage_ItemState_Processing.Text": "Processing",
   "Nav_Segment.Content": "Video to Live Photo",
-  "SegmentPage_TimelineEmpty.Text": "No thumbnails available."
+  "SegmentPage_TimelineEmpty.Text": "No thumbnails available.",
+  "SegmentPage_AdjustTitle.Text": "Adjust selected segment",
+  "SegmentPage_StartSliderLabel.Text": "Drag to set start",
+  "SegmentPage_CoverSliderLabel.Text": "Drag to set cover"
 }

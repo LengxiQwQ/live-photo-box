@@ -2203,5 +2203,8 @@
   "SegmentPage_OutputDirLabel.Text": "输出文件夹",
   "SegmentPage_ItemState_Processing.Text": "处理中",
   "Nav_Segment.Content": "视频转实况照片",
-  "SegmentPage_TimelineEmpty.Text": "暂无缩略图。"
+  "SegmentPage_TimelineEmpty.Text": "暂无缩略图。",
+  "SegmentPage_AdjustTitle.Text": "调整选中片段",
+  "SegmentPage_StartSliderLabel.Text": "拖动选择开始位置",
+  "SegmentPage_CoverSliderLabel.Text": "拖动选择封面位置"
 }

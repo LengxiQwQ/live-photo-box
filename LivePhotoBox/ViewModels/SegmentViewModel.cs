@@ -31,6 +31,8 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
     private int _thumbnailVersion;
     private int _coverPreviewVersion;
     private readonly List<CommittedVideoSegmentLivePhoto> _runCompleted = [];
+    private bool _applyingSegmentTimes;
+    private bool _refreshingSliderState;
     private string _statusResourceKey = "SegmentPage_Status_Ready.Text";
     private object[] _statusResourceArgs = [];
     private string _loadedSourceVideoPath = string.Empty;
@@ -88,6 +90,57 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
     public bool HasNoCoverPreview => !HasCoverPreview;
     public bool HasNoTimelineThumbnails => !HasTimelineThumbnails;
     public bool CanEditInputs => !IsProcessing && !IsProbingVideo && !BatchWorkCoordinator.Instance.IsClosing;
+
+    public bool HasSelectedSegment => SelectedSegment is not null;
+
+    public bool CanAdjustSelectedStart =>
+        CanEditInputs && TryGetSelectedStartState(out _, out _, out _, out _, out _, out _);
+
+    public bool CanAdjustSelectedCover =>
+        CanEditInputs && TryGetSelectedCoverState(out _, out _, out _, out _, out _, out _);
+
+    public double SelectedStartMinimumMs =>
+        TryGetSelectedStartState(out _, out _, out _, out _, out long minStartMs, out _) ? minStartMs : 0;
+
+    public double SelectedStartMaximumMs =>
+        TryGetSelectedStartState(out _, out _, out _, out _, out _, out long maxStartMs) ? maxStartMs : 0;
+
+    public double SelectedStartValueMs =>
+        TryGetSelectedStartState(out _, out long startUs, out _, out _, out long minStartMs, out long maxStartMs)
+            ? Math.Clamp(startUs / 1000d, minStartMs, maxStartMs)
+            : 0;
+
+    public double SelectedCoverMinimumMs =>
+        TryGetSelectedCoverState(out _, out _, out _, out long minCoverMs, out _, out _) ? minCoverMs : 0;
+
+    public double SelectedCoverMaximumMs =>
+        TryGetSelectedCoverState(out _, out _, out _, out _, out long maxCoverMs, out _) ? maxCoverMs : 0;
+
+    public double SelectedCoverValueMs =>
+        TryGetSelectedCoverState(out _, out _, out _, out _, out _, out double coverMs) ? coverMs : 0;
+
+    public string SelectedStartDisplay
+    {
+        get
+        {
+            if (!TryGetSelectedStartState(out _, out long startUs, out _, out _, out long minStartMs, out long maxStartMs))
+                return string.Empty;
+
+            double startedMs = Math.Clamp(startUs / 1000d, minStartMs, maxStartMs);
+            return VideoSegmentTimecode.Format((long)Math.Round(startedMs * 1000d, MidpointRounding.AwayFromZero));
+        }
+    }
+
+    public string SelectedCoverDisplay
+    {
+        get
+        {
+            if (!TryGetSelectedCoverState(out _, out _, out _, out _, out _, out double coverMs))
+                return string.Empty;
+
+            return VideoSegmentTimecode.Format((long)Math.Round(coverMs * 1000d, MidpointRounding.AwayFromZero));
+        }
+    }
 
     public override bool IsProcessingAllowed =>
         !IsScanning
@@ -170,6 +223,7 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
     partial void OnSelectedSegmentChanged(SegmentItemViewModel? value)
     {
         _ = RefreshCoverPreviewAsync();
+        RefreshSelectedSliderState();
     }
 
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
@@ -180,6 +234,8 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
             OnPropertyChanged(nameof(CanEditInputs));
             OnPropertyChanged(nameof(IsProcessingAllowed));
             OnPropertyChanged(nameof(ActionBtnText));
+            OnPropertyChanged(nameof(CanAdjustSelectedStart));
+            OnPropertyChanged(nameof(CanAdjustSelectedCover));
         }
     }
 
@@ -390,6 +446,184 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
 
         SelectedSegment.CoverText = VideoSegmentTimecode.Format(ptsUs);
         // CoverText setter triggers change -> validate/preview refresh.
+    }
+
+    public void SetSelectedStartValueMs(double valueMs)
+    {
+        if (_refreshingSliderState || !CanEditInputs) return;
+        if (!TryGetSelectedStartState(out var segment, out long startUs, out long endUs, out long coverUs,
+                out long minStartMs, out long maxStartMs))
+        {
+            return;
+        }
+        if (double.IsNaN(valueMs) || double.IsInfinity(valueMs)) return;
+
+        long newStartMs = (long)Math.Round(
+            Math.Clamp(valueMs, minStartMs, maxStartMs), MidpointRounding.AwayFromZero);
+        newStartMs = Math.Clamp(newStartMs, minStartMs, maxStartMs);
+        long newStartUs = newStartMs * 1000;
+        if (newStartUs == startUs) return;
+
+        var shifted = VideoSegmentRules.ShiftStart(
+            new VideoSegmentSpec(startUs, endUs, coverUs), newStartUs);
+        ApplySegmentTimes(segment, shifted);
+    }
+
+    public void SetSelectedCoverValueMs(double valueMs)
+    {
+        if (_refreshingSliderState || !CanEditInputs) return;
+        if (!TryGetSelectedCoverState(out var segment, out long startUs, out long endUs,
+                out long minCoverMs, out long maxCoverMs, out _))
+        {
+            return;
+        }
+        if (double.IsNaN(valueMs) || double.IsInfinity(valueMs)) return;
+
+        long newCoverMs = (long)Math.Round(
+            Math.Clamp(valueMs, minCoverMs, maxCoverMs), MidpointRounding.AwayFromZero);
+        newCoverMs = Math.Clamp(newCoverMs, minCoverMs, maxCoverMs);
+        long newCoverUs = newCoverMs * 1000;
+        if (VideoSegmentTimecode.TryParseUs(segment.CoverText, out long oldCoverUs) && oldCoverUs == newCoverUs)
+            return;
+
+        segment.CoverText = VideoSegmentTimecode.Format(newCoverUs);
+        // CoverText setter triggers change -> validate/preview refresh.
+    }
+
+    private bool TryGetSelectedStartState(
+        out SegmentItemViewModel segment,
+        out long startUs,
+        out long endUs,
+        out long coverUs,
+        out long minStartMs,
+        out long maxStartMs)
+    {
+        segment = null!;
+        startUs = 0;
+        endUs = 0;
+        coverUs = 0;
+        minStartMs = 0;
+        maxStartMs = 0;
+
+        var row = SelectedSegment;
+        if (row is null || !IsVideoLoaded || SourceDurationUs <= 0) return false;
+        int index = Segments.IndexOf(row);
+        if (index < 0) return false;
+
+        if (!VideoSegmentTimecode.TryParseUs(row.StartText, out startUs)
+            || !VideoSegmentTimecode.TryParseUs(row.EndText, out endUs)
+            || !VideoSegmentTimecode.TryParseUs(row.CoverText, out coverUs))
+        {
+            return false;
+        }
+
+        long durationUs = endUs - startUs;
+        long previousEndUs = 0;
+        if (index > 0
+            && !VideoSegmentTimecode.TryParseUs(Segments[index - 1].EndText, out previousEndUs))
+        {
+            return false;
+        }
+
+        if (!VideoSegmentRules.TryGetStartRange(
+                SourceDurationUs, previousEndUs, durationUs, out long minUs, out long maxUs))
+        {
+            return false;
+        }
+
+        minStartMs = (minUs + 999) / 1000;
+        maxStartMs = maxUs / 1000;
+        if (minStartMs > maxStartMs) return false;
+
+        segment = row;
+        return true;
+    }
+
+    private bool TryGetSelectedCoverState(
+        out SegmentItemViewModel segment,
+        out long startUs,
+        out long endUs,
+        out long minCoverMs,
+        out long maxCoverMs,
+        out double currentCoverMs)
+    {
+        segment = null!;
+        startUs = 0;
+        endUs = 0;
+        minCoverMs = 0;
+        maxCoverMs = 0;
+        currentCoverMs = 0;
+
+        var row = SelectedSegment;
+        if (row is null || !IsVideoLoaded) return false;
+
+        if (!VideoSegmentTimecode.TryParseUs(row.StartText, out startUs)
+            || !VideoSegmentTimecode.TryParseUs(row.EndText, out endUs))
+        {
+            return false;
+        }
+
+        if (!VideoSegmentRules.TryGetCoverRange(startUs, endUs, out long minUs, out long maxUs))
+            return false;
+
+        // Slider values are whole milliseconds. Maximum stays strictly below the segment end.
+        minCoverMs = (minUs + 999) / 1000;
+        maxCoverMs = maxUs / 1000;
+        if (minCoverMs > maxCoverMs) return false;
+
+        if (VideoSegmentTimecode.TryParseUs(row.CoverText, out long coverUs))
+        {
+            currentCoverMs = Math.Clamp(coverUs / 1000d, minCoverMs, maxCoverMs);
+        }
+        else
+        {
+            currentCoverMs = minCoverMs;
+        }
+
+        segment = row;
+        return true;
+    }
+
+    private void ApplySegmentTimes(SegmentItemViewModel segment, VideoSegmentSpec spec)
+    {
+        _applyingSegmentTimes = true;
+        try
+        {
+            segment.StartText = VideoSegmentTimecode.Format(spec.StartUs);
+            segment.EndText = VideoSegmentTimecode.Format(spec.EndUs);
+            segment.CoverText = VideoSegmentTimecode.Format(spec.CoverUs);
+        }
+        finally
+        {
+            _applyingSegmentTimes = false;
+        }
+
+        OnSegmentChanged(segment);
+    }
+
+    private void RefreshSelectedSliderState()
+    {
+        // Range changes can make RangeBase coerce Slider.Value and raise ValueChanged.
+        // Those source-driven events must not feed back into the selected segment.
+        _refreshingSliderState = true;
+        try
+        {
+            OnPropertyChanged(nameof(HasSelectedSegment));
+            OnPropertyChanged(nameof(CanAdjustSelectedStart));
+            OnPropertyChanged(nameof(CanAdjustSelectedCover));
+            OnPropertyChanged(nameof(SelectedStartMinimumMs));
+            OnPropertyChanged(nameof(SelectedStartMaximumMs));
+            OnPropertyChanged(nameof(SelectedStartValueMs));
+            OnPropertyChanged(nameof(SelectedCoverMinimumMs));
+            OnPropertyChanged(nameof(SelectedCoverMaximumMs));
+            OnPropertyChanged(nameof(SelectedCoverValueMs));
+            OnPropertyChanged(nameof(SelectedStartDisplay));
+            OnPropertyChanged(nameof(SelectedCoverDisplay));
+        }
+        finally
+        {
+            _refreshingSliderState = false;
+        }
     }
 
     public void Validate()
@@ -693,6 +927,7 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
         RestoreStatus();
 
         Validate();
+        RefreshSelectedSliderState();
     }
 
     protected override void OnBeginScanSession() { }
@@ -726,7 +961,10 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
 
     private void OnSegmentChanged(SegmentItemViewModel item)
     {
+        if (_applyingSegmentTimes) return;
+
         Validate();
+        RefreshSelectedSliderState();
         if (ReferenceEquals(item, SelectedSegment) && VideoSegmentTimecode.TryParseUs(item.CoverText, out _))
         {
             _ = RefreshCoverPreviewAsync();

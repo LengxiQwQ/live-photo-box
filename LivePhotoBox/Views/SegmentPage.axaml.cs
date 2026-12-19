@@ -1,5 +1,6 @@
 using System;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using LivePhotoBox.Services;
@@ -89,6 +90,20 @@ public partial class SegmentPage : UserControl
     {
         if ((sender as Control)?.DataContext is SegmentThumbnailItem item)
             ViewModel.SetSelectedCover(item.PtsUs);
+    }
+
+    private void OnStartSliderValueChanged(object? sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (DataContext is not SegmentViewModel viewModel) return;
+        if (Math.Abs(e.NewValue - viewModel.SelectedStartValueMs) < 0.0005) return;
+        viewModel.SetSelectedStartValueMs(e.NewValue);
+    }
+
+    private void OnCoverSliderValueChanged(object? sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (DataContext is not SegmentViewModel viewModel) return;
+        if (Math.Abs(e.NewValue - viewModel.SelectedCoverValueMs) < 0.0005) return;
+        viewModel.SetSelectedCoverValueMs(e.NewValue);
     }
 
     private async void OnActionClicked(object? sender, RoutedEventArgs e) => await ViewModel.ToggleProcessingAsync();

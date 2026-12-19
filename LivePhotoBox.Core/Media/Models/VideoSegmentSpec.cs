@@ -62,4 +62,52 @@ public static class VideoSegmentRules
             start = Math.Max(0, end - MinDurationUs);
         return new VideoSegmentSpec(start, end, start + (end - start) / 2);
     }
+
+    public static bool TryGetStartRange(
+        long sourceDurationUs,
+        long previousSegmentEndUs,
+        long segmentDurationUs,
+        out long minStartUs,
+        out long maxStartUs)
+    {
+        minStartUs = 0;
+        maxStartUs = 0;
+        if (sourceDurationUs <= 0) return false;
+        if (segmentDurationUs < MinDurationUs || segmentDurationUs > MaxDurationUs) return false;
+
+        long min = Math.Max(0, previousSegmentEndUs);
+        long max = sourceDurationUs - segmentDurationUs;
+        if (max < min) return false;
+
+        minStartUs = min;
+        maxStartUs = max;
+        return true;
+    }
+
+    public static bool TryGetCoverRange(
+        long startUs,
+        long endUs,
+        out long minCoverUs,
+        out long maxCoverUs)
+    {
+        minCoverUs = 0;
+        maxCoverUs = 0;
+        if (startUs < 0 || endUs <= startUs) return false;
+
+        minCoverUs = startUs;
+        maxCoverUs = endUs - 1;
+        return true;
+    }
+
+    public static VideoSegmentSpec ShiftStart(VideoSegmentSpec segment, long newStartUs)
+    {
+        long duration = segment.EndUs - segment.StartUs;
+        if (duration <= 0) return segment;
+
+        long coverOffset = segment.CoverUs - segment.StartUs;
+        if (coverOffset < 0) coverOffset = 0;
+        else if (coverOffset >= duration) coverOffset = duration - 1;
+
+        return new VideoSegmentSpec(newStartUs, newStartUs + duration, newStartUs + coverOffset);
+    }
 }

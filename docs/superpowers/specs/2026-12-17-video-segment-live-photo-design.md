@@ -20,7 +20,7 @@ In scope:
 Out of scope (this iteration):
 - CLI support.
 - Other target protocols/devices (vivo, Google, OPPO, Samsung, Huawei). Apple only.
-- Full timeline playback, dragging/trimming handles, or video scrubbing.
+- Full timeline playback, draggable timeline trim/range handles, or video scrubbing (the selected-segment start and cover sliders described under UX are in scope).
 - Stitching segments into one Live Photo.
 
 ## UX
@@ -33,10 +33,14 @@ Page content:
 - Segment list:
   - "Add segment" creates a default 3-second segment (clamped to the video duration); a 1-second minimum is required. If the video is shorter than 1 second, no segment can be added.
   - Each row edits Start / End / Cover times as text, shows a localized validation error when invalid, and a per-segment status (Pending / Processing / Done / Failed).
-  - Overlap between segments is allowed.
+  - Overlap between segments is allowed when entered as text (Core validation is unchanged).
   - Segments can be removed.
 - Cover preview: selecting a segment shows the frame at its Cover time. Editing a valid Cover time refreshes the preview.
 - Thumbnail strip: up to 12 evenly spaced frames across the source video. Clicking a thumbnail sets the selected segment's Cover time to that frame timestamp.
+- Selected-segment adjustment sliders (in the preview card, below the thumbnail strip, visible when a segment is selected):
+  - Start slider: keeps the selected segment's duration constant and translates Start/End/Cover together; Cover keeps its relative offset from Start and is clamped into `[StartUs, EndUs)`. Its range is `[previous segment's end (0 for the first segment), source duration - segment duration]` at whole-millisecond precision. Dragging therefore cannot move the segment before the previous segment's end or past the source video's end, and cannot create overlap with the previous segment.
+  - Cover slider: sets only Cover within `[StartUs, EndUs)` at whole-millisecond precision (maximum strictly below End), updating the text box and cover preview.
+  - Both sliders stay synchronized with text edits, thumbnail clicks, selection changes, and video loads. They are disabled while processing/probing or when a valid range is unavailable.
 - Action button: "Generate Live Photos" / "生成实况照片"; while running it becomes Stop / 停止.
 - Footer: status text, progress bar, `done/total` text.
 - "Open output folder" action once output directory exists.
@@ -59,6 +63,11 @@ Rules:
 - All segments are validated before processing starts; invalid request throws `ArgumentException`.
 
 Default segment: duration = min(3 s, remaining source duration), start clamped into valid range, cover = midpoint.
+
+Slider range helpers (GUI-only constraints; they do not tighten `Validate`):
+- `TryGetStartRange`: `[max(0, previous end), source duration - segment duration]` when non-empty and segment duration is in `[1 s, 5 s]`.
+- `TryGetCoverRange`: `[start, end - 1]` microseconds.
+- `ShiftStart`: translates Start/End together and moves Cover by its clamped relative offset.
 
 ## Output layout and naming
 

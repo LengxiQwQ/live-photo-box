@@ -300,6 +300,64 @@
                          Classes="lpb-muted"
                          TextWrapping="Wrap" />
             </Grid>
+
+            <Border Classes="lpb-divider"
+                    IsVisible="{Binding HasSelectedSegment}"
+                    Margin="0,4,0,2" />
+            <StackPanel Spacing="4" IsVisible="{Binding HasSelectedSegment}">
+              <TextBlock Text="{loc:Loc SegmentPage_AdjustTitle.Text}"
+                         FontSize="12"
+                         FontWeight="SemiBold"
+                         Foreground="{DynamicResource LpbTextBrush}" />
+              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                <TextBlock Grid.Column="0"
+                           Text="{loc:Loc SegmentPage_StartSliderLabel.Text}"
+                           FontSize="12"
+                           Foreground="{DynamicResource LpbText2Brush}"
+                           VerticalAlignment="Center" />
+                <Slider Grid.Column="1"
+                        Classes="lpb-slider-compact"
+                        Minimum="{Binding SelectedStartMinimumMs, Mode=OneWay}"
+                        Maximum="{Binding SelectedStartMaximumMs, Mode=OneWay}"
+                        Value="{Binding SelectedStartValueMs, Mode=OneWay}"
+                        SmallChange="100"
+                        LargeChange="500"
+                        IsEnabled="{Binding CanAdjustSelectedStart}"
+                        ValueChanged="OnStartSliderValueChanged"
+                        VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2"
+                           Text="{Binding SelectedStartDisplay}"
+                           Classes="lpb-muted lpb-tabular"
+                           FontSize="12"
+                           VerticalAlignment="Center"
+                           MinWidth="78"
+                           TextAlignment="Right" />
+              </Grid>
+              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                <TextBlock Grid.Column="0"
+                           Text="{loc:Loc SegmentPage_CoverSliderLabel.Text}"
+                           FontSize="12"
+                           Foreground="{DynamicResource LpbText2Brush}"
+                           VerticalAlignment="Center" />
+                <Slider Grid.Column="1"
+                        Classes="lpb-slider-compact"
+                        Minimum="{Binding SelectedCoverMinimumMs, Mode=OneWay}"
+                        Maximum="{Binding SelectedCoverMaximumMs, Mode=OneWay}"
+                        Value="{Binding SelectedCoverValueMs, Mode=OneWay}"
+                        SmallChange="100"
+                        LargeChange="500"
+                        IsEnabled="{Binding CanAdjustSelectedCover}"
+                        ValueChanged="OnCoverSliderValueChanged"
+                        VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2"
+                           Text="{Binding SelectedCoverDisplay}"
+                           Classes="lpb-muted lpb-tabular"
+                           FontSize="12"
+                           VerticalAlignment="Center"
+                           MinWidth="78"
+                           TextAlignment="Right" />
+              </Grid>
+            </StackPanel>
           </StackPanel>
         </Grid>
       </Border>
