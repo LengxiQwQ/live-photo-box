@@ -21,22 +21,9 @@
 </p>
 </div>
 
-## 🚀 Download
+## 🚀 Fork Information
 
-<div align="center">
-  <a href="https://apps.microsoft.com/detail/9n3d1qnrtvch?referrer=appbadge&mode=full" target="_blank" rel="noopener noreferrer"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get it from Microsoft" height="52" width="190" hspace="35" /></a><a href="https://github.com/lengxiqwq/live-photo-box/releases"><img src="https://raw.githubusercontent.com/lengxiqwq/live-photo-box/master/screenshots/GitHub.svg" alt="GitHub Releases" height="52" width="190" hspace="35" /></a>
-</div>
-<p align="center">
-</p>
-<p align="center">
-  Or install the <b>CLI</b> via <b>winget</b>: <code>winget install LengxiQwQ.LivePhotoBox</code>
-</p>
-
----
-
-> 📌 **The rebuilt Live Photo Box 3.0 is in public beta** · [Go to the Beta 2 release page](https://github.com/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.2)
-
----
+This fork adds a video-to-Live-Photo batch workflow. See **Branch Enhancement: Batch Video to Live Photo** below for details.
 
 ## 💡 Cross-Device Live Photos
 

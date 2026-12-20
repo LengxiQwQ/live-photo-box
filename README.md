@@ -20,21 +20,17 @@
   📖 语言 / Language: &nbsp;<strong>简体中文</strong> &nbsp;·&nbsp; <a href="README.en.md">English</a>
 </p>
 
-## 🚀 下载
+## 🚀 Fork说明
 
 <div align="center">
-  <a href="https://apps.microsoft.com/detail/9n3d1qnrtvch?referrer=appbadge&mode=full" target="_blank" rel="noopener noreferrer"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get it from Microsoft" height="52" width="190" hspace="35" /></a><a href="https://github.com/lengxiqwq/live-photo-box/releases"><img src="https://raw.githubusercontent.com/lengxiqwq/live-photo-box/master/screenshots/GitHub.svg" alt="GitHub Releases" height="52" width="190" hspace="35" /></a>
-</div>
+
 <p align="center">
 </p>
 
 <p align="center">
-  或通过 <b>winget</b> 安装 <b>纯命令行版本</b>： <code>winget install LengxiQwQ.LivePhotoBox</code>
+  新增了一个视频批量转实况图功能，具体见本文档后面 <b>本分支修改说明</b> 章节
 </p>
 
----
-
-> 📌 **Live Photo Box 3.0 重构版已开放测试** · [前往 Beta 2 下载页](https://github.com/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.2)
 
 ---
 
@@ -125,6 +121,7 @@ Live Photo Box 提供**命令行工具** —— `livephotobox`，与 GUI 共享 
 - **四个可执行别名**：`livephotobox` / `livephoto` / `livebox` / `lpb`
 - **批量配对和命名方式**：按文件名、Apple `ContentIdentifier` UUID、vivo 相机 ID 自动配对；`-n custom:{name}_{date}` 等命名模板批量重命名输出；`--after` 支持完成后移动到文件夹 / 回收站
 - **脚本友好**：使用 `--json` 输出结构化结果，供脚本与 AI Agent 直接消费；`--dry-run` 可预览操作而不实际处理文件
+- **默认输出可控**：单对合成写入源图片所在目录，批量合成写入输入目录下的 `{目录名}_<协议>` 子目录；`-w` 可覆盖已有输出
 - **分发**：随安装包 / 便携版内置（可选"添加到 PATH"），或独立 `-x64-cli.zip`（单文件免安装，包内附 `add-to-path.cmd` / `remove-from-path.cmd` 辅助脚本，双击即可一键加入 / 移除 PATH）；也可用 `winget install LengxiQwQ.LivePhotoBox` 一键安装纯 CLI 版
 
 📖 **CLI 使用指南**：[简体中文](docs/CLI-User-Guide.zh-CN.md) · [English](docs/CLI-User-Guide.en.md)
@@ -214,7 +211,7 @@ python scripts/testing/run-cli-integration-test.py
 
 ## 📋 更新日志
 
-📋 CHANGELOG：<strong><a href="changelogs/CHANGELOG.zh-CN.md">简体中文</a> &nbsp;·&nbsp; <a href="changelogs/CHANGELOG.en.md">English</a></strong>
+📋 CHANGELOG：<strong><a href="changelogs/CHANGELOG.md">简体中文</a> &nbsp;·&nbsp; <a href="changelogs/CHANGELOG.en.md">English</a></strong>
 
 ---
 
