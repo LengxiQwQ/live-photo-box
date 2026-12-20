@@ -24,11 +24,13 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
 {
     private const int TimelineThumbnailMaxDimension = 160;
     private const int TimelineThumbnailCount = 12;
+    private const int TimelineThumbnailRefreshDelayMs = 100;
     private const int CoverPreviewMaxDimension = 720;
 
     private CancellationTokenSource? _thumbnailCts;
     private CancellationTokenSource? _coverPreviewCts;
     private int _thumbnailVersion;
+    private string? _requestedThumbnailKey;
     private int _coverPreviewVersion;
     private readonly List<CommittedVideoSegmentLivePhoto> _runCompleted = [];
     private bool _applyingSegmentTimes;
@@ -222,6 +224,7 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
 
     partial void OnSelectedSegmentChanged(SegmentItemViewModel? value)
     {
+        RefreshTimelineThumbnails();
         _ = RefreshCoverPreviewAsync();
         RefreshSelectedSliderState();
     }
@@ -334,11 +337,7 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
             Validate();
             SetStatus("SegmentPage_Status_Ready.Text");
 
-            int thumbnailVersion = ++_thumbnailVersion;
-            _thumbnailCts?.Dispose();
-            _thumbnailCts = new CancellationTokenSource();
-            CancellationToken thumbnailToken = _thumbnailCts.Token;
-            _ = LoadThumbnailsAsync(fullPath, SourceDurationUs, thumbnailVersion, thumbnailToken);
+            RefreshTimelineThumbnails();
             await RefreshCoverPreviewAsync();
         }
         catch (Exception ex)
@@ -903,15 +902,21 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
 
     public void CancelPreviewLoads()
     {
-        try { _thumbnailCts?.Cancel(); } catch { }
-        _thumbnailCts?.Dispose();
-        _thumbnailCts = null;
-        _thumbnailVersion++;
+        CancelThumbnailLoad();
+        _requestedThumbnailKey = null;
 
         try { _coverPreviewCts?.Cancel(); } catch { }
         _coverPreviewCts?.Dispose();
         _coverPreviewCts = null;
         _coverPreviewVersion++;
+    }
+
+    private void CancelThumbnailLoad()
+    {
+        try { _thumbnailCts?.Cancel(); } catch { }
+        _thumbnailCts?.Dispose();
+        _thumbnailCts = null;
+        _thumbnailVersion++;
     }
 
     public void RefreshLocalization()
@@ -965,6 +970,7 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
 
         Validate();
         RefreshSelectedSliderState();
+        RefreshTimelineThumbnails();
         if (ReferenceEquals(item, SelectedSegment) && VideoSegmentTimecode.TryParseUs(item.CoverText, out _))
         {
             _ = RefreshCoverPreviewAsync();
@@ -991,28 +997,124 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
 
     private void ClearPreviewCollections()
     {
-        foreach (var thumb in TimelineThumbnails)
-        {
-            thumb.Bitmap.Dispose();
-        }
-        TimelineThumbnails.Clear();
-        HasTimelineThumbnails = false;
+        ClearTimelineThumbnails();
+        _requestedThumbnailKey = null;
 
         CoverPreview?.Dispose();
         CoverPreview = null;
         HasCoverPreview = false;
     }
 
-    private async Task LoadThumbnailsAsync(string videoPath, long durationUs, int version, CancellationToken token)
+    private void ClearTimelineThumbnails()
+    {
+        var oldItems = TimelineThumbnails.ToList();
+        TimelineThumbnails.Clear();
+        HasTimelineThumbnails = false;
+
+        foreach (var thumb in oldItems)
+        {
+            thumb.Bitmap.Dispose();
+        }
+    }
+
+    private void RefreshTimelineThumbnails()
+    {
+        if (!TryGetSelectedThumbnailRange(out string videoPath, out long startUs, out long endUs))
+        {
+            CancelThumbnailLoad();
+            ClearTimelineThumbnails();
+            _requestedThumbnailKey = null;
+            return;
+        }
+
+        string key = $"{videoPath}\n{startUs}\n{endUs}";
+        if (string.Equals(key, _requestedThumbnailKey, StringComparison.Ordinal))
+            return;
+
+        CancelThumbnailLoad();
+        ClearTimelineThumbnails();
+        _requestedThumbnailKey = key;
+
+        int version = ++_thumbnailVersion;
+        _thumbnailCts = new CancellationTokenSource();
+        CancellationToken token = _thumbnailCts.Token;
+        _ = LoadThumbnailsAsync(videoPath, startUs, endUs, version, token);
+    }
+
+    private bool TryGetSelectedThumbnailRange(out string videoPath, out long startUs, out long endUs)
+    {
+        videoPath = string.Empty;
+        startUs = 0;
+        endUs = 0;
+
+        var row = SelectedSegment;
+        if (!IsVideoLoaded || row is null || string.IsNullOrWhiteSpace(SourceVideoPath))
+            return false;
+
+        if (!VideoSegmentTimecode.TryParseUs(row.StartText, out startUs)
+            || !VideoSegmentTimecode.TryParseUs(row.EndText, out endUs))
+        {
+            return false;
+        }
+
+        if (startUs < 0 || endUs <= startUs)
+            return false;
+
+        videoPath = SourceVideoPath;
+        return true;
+    }
+
+    private async Task LoadThumbnailsAsync(
+        string videoPath, long startUs, long endUs, int version, CancellationToken token)
     {
         List<ExtractedBgraFrame>? frames = null;
         List<SegmentThumbnailItem>? newItems = null;
         bool published = false;
         try
         {
+            if (TimelineThumbnailRefreshDelayMs > 0)
+            {
+                await Task.Delay(TimelineThumbnailRefreshDelayMs, token).ConfigureAwait(true);
+            }
+
+            if (version != _thumbnailVersion || token.IsCancellationRequested)
+            {
+                return;
+            }
+
             frames = await Task.Run(() =>
-                NativeVideoFrameExtractor.ExtractFrameBatchBgra32(videoPath, 0, durationUs, TimelineThumbnailMaxDimension, TimelineThumbnailCount, token),
-                token).ConfigureAwait(true);
+            {
+                var extracted = new List<ExtractedBgraFrame>(TimelineThumbnailCount);
+                using var session = NativeVideoFrameSession.TryOpen(videoPath);
+                if (session is null || token.IsCancellationRequested)
+                {
+                    return extracted;
+                }
+
+                int[] sampleIndices = VideoSegmentThumbnailSampler.SelectSampleFrameIndices(
+                    session.Probe.FramePtsUs, startUs, endUs, TimelineThumbnailCount);
+                if (sampleIndices.Length == 0)
+                {
+                    return extracted;
+                }
+
+                session.ExtractIndicesBgra32(
+                    sampleIndices,
+                    TimelineThumbnailMaxDimension,
+                    (_, frame) =>
+                    {
+                        if (token.IsCancellationRequested)
+                        {
+                            frame.Bitmap.Dispose();
+                            return false;
+                        }
+
+                        extracted.Add(frame);
+                        return true;
+                    },
+                    token);
+                return extracted;
+            }, token).ConfigureAwait(true);
 
             if (version != _thumbnailVersion || token.IsCancellationRequested)
             {

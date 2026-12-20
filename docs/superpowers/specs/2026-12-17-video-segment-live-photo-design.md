@@ -36,7 +36,7 @@ Page content:
   - Overlap between segments is allowed when entered as text (Core validation is unchanged).
   - Segments can be removed.
 - Cover preview: selecting a segment shows the frame at its Cover time. Editing a valid Cover time refreshes the preview.
-- Thumbnail strip: up to 12 evenly spaced frames across the source video. Clicking a thumbnail sets the selected segment's Cover time to that frame timestamp.
+- Thumbnail strip: up to 12 evenly spaced frames within the currently selected segment's half-open `[StartUs, EndUs)` range (reloaded when selection or the selected segment's Start/End changes; stale frames are cleared immediately). Clicking a thumbnail sets the selected segment's Cover time to that frame timestamp.
 - Selected-segment adjustment sliders (in the preview card, below the thumbnail strip, visible when a segment is selected):
   - Start slider: keeps the selected segment's duration constant and translates Start/End/Cover together; Cover keeps its relative offset from Start and is clamped into `[StartUs, EndUs)`. Its range is `[previous segment's end (0 for the first segment), source duration - segment duration]` at whole-millisecond precision. Dragging therefore cannot move the segment before the previous segment's end or past the source video's end, and cannot create overlap with the previous segment.
   - Cover slider: sets only Cover within `[StartUs, EndUs)` at whole-millisecond precision (maximum strictly below End), updating the text box and cover preview.
@@ -68,6 +68,7 @@ Slider range helpers (GUI-only constraints; they do not tighten `Validate`):
 - `TryGetStartRange`: `[max(0, previous end), source duration - segment duration]` when non-empty and segment duration is in `[1 s, 5 s]`.
 - `TryGetCoverRange`: `[start, end - 1]` microseconds.
 - `ShiftStart`: translates Start/End together and moves Cover by its clamped relative offset.
+- `SelectSampleFrameIndices` (thumbnail sampling): picks up to 12 evenly spaced probed frame indices whose PTS lies in the selected segment's half-open `[StartUs, EndUs)` range; invalid/empty ranges yield no indices.
 
 ## Output layout and naming
 
