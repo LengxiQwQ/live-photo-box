@@ -37,6 +37,9 @@ public sealed class VideoSegmentLivePhotoServiceTests
         return Convert.ToHexString(SHA256.HashData(stream));
     }
 
+    private static OutputProfile AppleJpegMov =>
+        OutputProfile.Create(TargetProtocol.AppleLivePhoto, OutputMediaFormat.JpegMov);
+
     [Fact]
     public async Task GenerateAsync_SingleSegment_ProducesValidApplePair()
     {
@@ -49,6 +52,7 @@ public sealed class VideoSegmentLivePhotoServiceTests
         {
             SourceVideoPath = source,
             OutputDirectory = output,
+            OutputProfile = AppleJpegMov,
             Segments = [new VideoSegmentSpec(0, 2_000_000, 1_000_000)]
         }, token: CancellationToken.None);
 
@@ -87,18 +91,19 @@ public sealed class VideoSegmentLivePhotoServiceTests
 
         await Assert.ThrowsAsync<FileNotFoundException>(() => VideoSegmentLivePhotoService.GenerateAsync(
             new VideoSegmentLivePhotoRequest { SourceVideoPath = Path.Combine(ws.RootDirectory, "missing.mp4"),
-                OutputDirectory = output, Segments = [new VideoSegmentSpec(0, 2_000_000, 1_000_000)] }));
+                OutputDirectory = output, OutputProfile = AppleJpegMov, Segments = [new VideoSegmentSpec(0, 2_000_000, 1_000_000)] }));
 
         string source = await CreateLongSourceVideoAsync(ws.RootDirectory);
         await Assert.ThrowsAsync<ArgumentException>(() => VideoSegmentLivePhotoService.GenerateAsync(
             new VideoSegmentLivePhotoRequest { SourceVideoPath = source, OutputDirectory = " ",
-                Segments = [new VideoSegmentSpec(0, 2_000_000, 1_000_000)] }));
+                OutputProfile = AppleJpegMov, Segments = [new VideoSegmentSpec(0, 2_000_000, 1_000_000)] }));
 
         var ex = await Assert.ThrowsAsync<ArgumentException>(() => VideoSegmentLivePhotoService.GenerateAsync(
             new VideoSegmentLivePhotoRequest
             {
                 SourceVideoPath = source,
                 OutputDirectory = output,
+                OutputProfile = AppleJpegMov,
                 Segments = [new VideoSegmentSpec(0, 2_000_000, 1_000_000), new VideoSegmentSpec(0, 2_000_000, 2_000_000)]
             }));
         Assert.Contains("CoverOutsideSegment", ex.Message);
@@ -121,6 +126,7 @@ public sealed class VideoSegmentLivePhotoServiceTests
         {
             SourceVideoPath = source,
             OutputDirectory = output,
+            OutputProfile = AppleJpegMov,
             Segments =
             [
                 new VideoSegmentSpec(0, 2_000_000, 500_000),
@@ -135,13 +141,15 @@ public sealed class VideoSegmentLivePhotoServiceTests
         Assert.InRange(result.CompletedSegments[0].KeyPhotoTimestampUs, 400_000L, 600_000L);
         Assert.InRange(result.CompletedSegments[1].KeyPhotoTimestampUs, 1_400_000L, 1_600_000L);
 
+        Assert.NotNull(result.CompletedSegments[0].VideoPath);
+        Assert.NotNull(result.CompletedSegments[1].VideoPath);
         var facts0 = await new SourceInspector().InspectAsync(result.CompletedSegments[0].ImagePath, result.CompletedSegments[0].VideoPath, CancellationToken.None);
         var facts1 = await new SourceInspector().InspectAsync(result.CompletedSegments[1].ImagePath, result.CompletedSegments[1].VideoPath, CancellationToken.None);
         Assert.Equal(SourceProtocol.AppleLivePhoto, facts0.Protocol);
         Assert.Equal(SourceProtocol.AppleLivePhoto, facts1.Protocol);
         Assert.NotEqual(facts0.PairingIdentifier, facts1.PairingIdentifier);
-        var probe0 = await NativeMediaService.TryProbeVideoAsync(result.CompletedSegments[0].VideoPath, CancellationToken.None);
-        var probe1 = await NativeMediaService.TryProbeVideoAsync(result.CompletedSegments[1].VideoPath, CancellationToken.None);
+        var probe0 = await NativeMediaService.TryProbeVideoAsync(result.CompletedSegments[0].VideoPath!, CancellationToken.None);
+        var probe1 = await NativeMediaService.TryProbeVideoAsync(result.CompletedSegments[1].VideoPath!, CancellationToken.None);
         Assert.True(probe0.Succeeded);
         Assert.True(probe1.Succeeded);
         Assert.InRange(probe0.Facts!.DurationSeconds, 1.5, 2.6);
@@ -163,7 +171,7 @@ public sealed class VideoSegmentLivePhotoServiceTests
 
         var result = await VideoSegmentLivePhotoService.GenerateAsync(new VideoSegmentLivePhotoRequest
         {
-            SourceVideoPath = source, OutputDirectory = output,
+            SourceVideoPath = source, OutputDirectory = output, OutputProfile = AppleJpegMov,
             Segments = [new VideoSegmentSpec(0, 1_000_000, 500_000)]
         });
 
@@ -191,7 +199,7 @@ public sealed class VideoSegmentLivePhotoServiceTests
 
         var result = await VideoSegmentLivePhotoService.GenerateAsync(new VideoSegmentLivePhotoRequest
         {
-            SourceVideoPath = source, OutputDirectory = output,
+            SourceVideoPath = source, OutputDirectory = output, OutputProfile = AppleJpegMov,
             Segments = [new VideoSegmentSpec(0, 2_000_000, 1_000_000), new VideoSegmentSpec(3_000_000, 5_000_000, 4_000_000)]
         }, progress);
 
@@ -225,12 +233,56 @@ public sealed class VideoSegmentLivePhotoServiceTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => VideoSegmentLivePhotoService.GenerateAsync(
             new VideoSegmentLivePhotoRequest
             {
-                SourceVideoPath = source, OutputDirectory = output,
+                SourceVideoPath = source, OutputDirectory = output, OutputProfile = AppleJpegMov,
                 Segments = [new VideoSegmentSpec(0, 2_000_000, 1_000_000), new VideoSegmentSpec(3_000_000, 5_000_000, 4_000_000)]
             }, progress, cts.Token));
 
         Assert.Equal(new[] { "long_source_片段01" },
             Directory.GetDirectories(output).Select(p => Path.GetFileName(p)!).ToArray());
         Assert.Equal(2, Directory.GetFiles(Path.Combine(output, "long_source_片段01")).Length);
+    }
+
+    [Theory]
+    [InlineData(TargetProtocol.AppleLivePhoto, OutputMediaFormat.HeicMov, SourceProtocol.AppleLivePhoto, ".heic", ".MOV", 2)]
+    [InlineData(TargetProtocol.SamsungMotionPhoto, OutputMediaFormat.JpegMp4, SourceProtocol.SamsungMotionPhotoJpeg, ".jpg", null, 1)]
+    public async Task GenerateAsync_UsesSelectedOutputProfile(
+        TargetProtocol target,
+        OutputMediaFormat format,
+        SourceProtocol expectedSourceProtocol,
+        string expectedImageExtension,
+        string? expectedVideoExtension,
+        int expectedFileCount)
+    {
+        using var ws = new TestFixtureWorkspace();
+        string source = await CreateLongSourceVideoAsync(ws.RootDirectory, frames: 40);
+        string output = Path.Combine(ws.RootDirectory, "out");
+
+        var result = await VideoSegmentLivePhotoService.GenerateAsync(new VideoSegmentLivePhotoRequest
+        {
+            SourceVideoPath = source,
+            OutputDirectory = output,
+            OutputProfile = OutputProfile.Create(target, format),
+            Segments = [new VideoSegmentSpec(0, 2_000_000, 1_000_000)]
+        });
+
+        Assert.True(result.IsSuccess, result.ErrorMessage);
+        var segment = Assert.Single(result.CompletedSegments);
+        string expectedBaseName = Path.Combine(segment.SegmentDirectory, "long_source_片段01");
+        Assert.Equal(expectedBaseName + expectedImageExtension, segment.ImagePath);
+        Assert.True(File.Exists(segment.ImagePath));
+        if (expectedVideoExtension is null)
+        {
+            Assert.Null(segment.VideoPath);
+        }
+        else
+        {
+            Assert.Equal(expectedBaseName + expectedVideoExtension, segment.VideoPath);
+            Assert.True(File.Exists(segment.VideoPath));
+        }
+        Assert.Equal(expectedFileCount, Directory.GetFiles(segment.SegmentDirectory).Length);
+
+        var facts = await new SourceInspector().InspectAsync(
+            segment.ImagePath, segment.VideoPath, CancellationToken.None);
+        Assert.Equal(expectedSourceProtocol, facts.Protocol);
     }
 }

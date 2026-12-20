@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using LivePhotoBox.Media.Models;
 
 namespace LivePhotoBox.Services;
 
@@ -42,8 +43,13 @@ public static class VideoSegmentOutputNaming
         return Path.Combine(root, $"{segmentBaseName}_{Guid.NewGuid():N}");
     }
 
-    public static (string ImagePath, string VideoPath) BuildSegmentFilePaths(string segmentDirectory)
+    public static (string ImagePath, string? VideoPath) BuildSegmentFilePaths(string segmentDirectory) =>
+        BuildSegmentFilePaths(segmentDirectory,
+            OutputProfile.Create(TargetProtocol.AppleLivePhoto, OutputMediaFormat.JpegMov));
+
+    public static (string ImagePath, string? VideoPath) BuildSegmentFilePaths(string segmentDirectory, OutputProfile profile)
     {
+        ArgumentNullException.ThrowIfNull(profile);
         if (string.IsNullOrWhiteSpace(segmentDirectory))
             throw new ArgumentException("Segment directory must not be blank.", nameof(segmentDirectory));
 
@@ -52,6 +58,23 @@ public static class VideoSegmentOutputNaming
         if (string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("Segment directory must contain a folder name.", nameof(segmentDirectory));
 
-        return (Path.Combine(folder, name + ".jpg"), Path.Combine(folder, name + ".MOV"));
+        string imageExtension = profile.MediaRequirement.ImageContainer switch
+        {
+            ImageContainer.Jpeg => ".jpg",
+            ImageContainer.Heic => ".heic",
+            _ => throw new NotSupportedException($"Output profile {profile.TargetProtocol}/{profile.Format} has no supported image container.")
+        };
+        string imagePath = Path.Combine(folder, name + imageExtension);
+        bool isDualFile = profile.TargetProtocol is TargetProtocol.AppleLivePhoto or TargetProtocol.VivoLegacyDualFile;
+        if (!isDualFile)
+            return (imagePath, null);
+
+        string videoExtension = profile.MediaRequirement.VideoContainer switch
+        {
+            VideoContainer.Mov => ".MOV",
+            VideoContainer.Mp4 => ".MP4",
+            _ => throw new NotSupportedException($"Output profile {profile.TargetProtocol}/{profile.Format} has no supported companion video container.")
+        };
+        return (imagePath, Path.Combine(folder, name + videoExtension));
     }
 }

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using LivePhotoBox.Media.Models;
 using LivePhotoBox.Services;
 using Xunit;
 
@@ -42,6 +43,44 @@ public sealed class VideoSegmentOutputNamingTests
         var (image, video) = VideoSegmentOutputNaming.BuildSegmentFilePaths(dir);
         Assert.Equal(Path.Combine(dir, "clip_片段01_2.jpg"), image);
         Assert.Equal(Path.Combine(dir, "clip_片段01_2.MOV"), video);
+    }
+
+    [Theory]
+    [InlineData(TargetProtocol.AppleLivePhoto, OutputMediaFormat.JpegMov, ".jpg", ".MOV")]
+    [InlineData(TargetProtocol.AppleLivePhoto, OutputMediaFormat.HeicMov, ".heic", ".MOV")]
+    [InlineData(TargetProtocol.GoogleMicroVideoV1, OutputMediaFormat.JpegMp4, ".jpg", null)]
+    [InlineData(TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.JpegMp4, ".jpg", null)]
+    [InlineData(TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.HeicMov, ".heic", null)]
+    [InlineData(TargetProtocol.OppoLivePhoto, OutputMediaFormat.JpegMp4, ".jpg", null)]
+    [InlineData(TargetProtocol.VivoLivePhoto, OutputMediaFormat.JpegMp4, ".jpg", null)]
+    [InlineData(TargetProtocol.VivoLegacyDualFile, OutputMediaFormat.JpegMp4, ".jpg", ".MP4")]
+    [InlineData(TargetProtocol.SamsungMotionPhoto, OutputMediaFormat.JpegMp4, ".jpg", null)]
+    [InlineData(TargetProtocol.HuaweiMovingPhoto, OutputMediaFormat.JpegMp4, ".jpg", null)]
+    [InlineData(TargetProtocol.HuaweiMovingPhoto, OutputMediaFormat.HeicMp4, ".heic", null)]
+    [InlineData(TargetProtocol.HuaweiMovingPhoto, OutputMediaFormat.HeicMp4Hevc, ".heic", null)]
+    public void BuildSegmentFilePaths_UsesProfileExtensionsAndDualFileShape(
+        TargetProtocol target,
+        OutputMediaFormat format,
+        string expectedImageExtension,
+        string? expectedVideoExtension)
+    {
+        string dir = Path.Combine("C:\\out", "clip_片段01_2");
+        var profile = OutputProfile.Create(target, format);
+
+        var (image, video) = VideoSegmentOutputNaming.BuildSegmentFilePaths(dir, profile);
+
+        Assert.Equal(Path.Combine(dir, "clip_片段01_2" + expectedImageExtension), image);
+        if (expectedVideoExtension is null)
+            Assert.Null(video);
+        else
+            Assert.Equal(Path.Combine(dir, "clip_片段01_2" + expectedVideoExtension), video);
+    }
+
+    [Fact]
+    public void BuildSegmentFilePaths_RejectsNullProfile()
+    {
+        Assert.Throws<ArgumentNullException>(() =>
+            VideoSegmentOutputNaming.BuildSegmentFilePaths(Path.Combine("C:\\out", "clip_片段01"), null!));
     }
 
     [Fact]

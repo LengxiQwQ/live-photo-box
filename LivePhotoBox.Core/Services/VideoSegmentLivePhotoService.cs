@@ -15,6 +15,7 @@ public sealed record VideoSegmentLivePhotoRequest
 {
     public required string SourceVideoPath { get; init; }
     public required string OutputDirectory { get; init; }
+    public required OutputProfile OutputProfile { get; init; }
     public required IReadOnlyList<VideoSegmentSpec> Segments { get; init; }
 }
 
@@ -22,7 +23,7 @@ public sealed record CommittedVideoSegmentLivePhoto(
     int SegmentIndex,
     string SegmentDirectory,
     string ImagePath,
-    string VideoPath,
+    string? VideoPath,
     long KeyPhotoTimestampUs);
 
 public sealed record VideoSegmentLivePhotoResult(
@@ -52,6 +53,7 @@ public static class VideoSegmentLivePhotoService
         CancellationToken token = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.OutputProfile);
         token.ThrowIfCancellationRequested();
 
         if (string.IsNullOrWhiteSpace(request.SourceVideoPath))
@@ -139,9 +141,9 @@ public static class VideoSegmentLivePhotoService
 
                 string baseName = VideoSegmentOutputNaming.FormatSegmentBaseName(fullSource, i);
                 string segmentDir = VideoSegmentOutputNaming.AllocateSegmentDirectory(fullOutput, baseName);
-                var (expectedImage, expectedVideo) = VideoSegmentOutputNaming.BuildSegmentFilePaths(segmentDir);
+                var (expectedImage, expectedVideo) = VideoSegmentOutputNaming.BuildSegmentFilePaths(segmentDir, request.OutputProfile);
 
-                var profile = OutputProfile.Create(TargetProtocol.AppleLivePhoto, OutputMediaFormat.JpegMov);
+                var profile = request.OutputProfile;
                 var options = new LivePhotoMergeRunOptions
                 {
                     OutputDirectory = segmentDir,
@@ -165,17 +167,21 @@ public static class VideoSegmentLivePhotoService
                     if (token.IsCancellationRequested || outcome.Status == ProductOperationStatus.Cancelled)
                         throw new OperationCanceledException(token);
                     if (!committed)
-                        throw new InvalidOperationException(string.IsNullOrWhiteSpace(outcome.Details) ? "Apple Live Photo merge failed." : outcome.Details);
+                        throw new InvalidOperationException(string.IsNullOrWhiteSpace(outcome.Details)
+                            ? $"{profile.TargetProtocol} merge failed."
+                            : outcome.Details);
 
                     string image = outcome.CommittedOutputs
                         .FirstOrDefault(o => string.Equals(o.Role, "TargetLivePhoto", StringComparison.OrdinalIgnoreCase)
                                              || string.Equals(o.Role, "PrimaryImage", StringComparison.OrdinalIgnoreCase))
                         ?.Path ?? expectedImage;
-                    string video = outcome.CommittedOutputs
-                        .FirstOrDefault(o => string.Equals(o.Role, "MotionVideo", StringComparison.OrdinalIgnoreCase))
-                        ?.Path ?? expectedVideo;
-                    if (!File.Exists(image) || !File.Exists(video))
-                        throw new InvalidOperationException("Apple Live Photo merge completed without expected output files.");
+                    string? video = expectedVideo is null
+                        ? null
+                        : outcome.CommittedOutputs
+                            .FirstOrDefault(o => string.Equals(o.Role, "MotionVideo", StringComparison.OrdinalIgnoreCase))
+                            ?.Path ?? expectedVideo;
+                    if (!File.Exists(image) || (expectedVideo is not null && (video is null || !File.Exists(video))))
+                        throw new InvalidOperationException($"{profile.TargetProtocol} merge completed without expected output files.");
 
                     var committedSegment = new CommittedVideoSegmentLivePhoto(i, segmentDir, image, video, relativeKeyUs);
                     completed.Add(committedSegment);
