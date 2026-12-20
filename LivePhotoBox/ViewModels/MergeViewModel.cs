@@ -264,6 +264,7 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
         get => Math.Clamp(AppSettingsService.GetValue(nameof(SamsungVersionIndex), 1), 0, 1);
         set
         {
+            if (value < 0) return; // ComboBox clears its selection while localized options are rebuilt.
             AppSettingsService.SetValue(nameof(SamsungVersionIndex), Math.Clamp(value, 0, 1));
             OnPropertyChanged();
         }
@@ -274,6 +275,7 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
         get => Math.Clamp(AppSettingsService.GetValue(nameof(HuaweiVersionIndex), 0), 0, 1);
         set
         {
+            if (value < 0) return; // ComboBox clears its selection while localized options are rebuilt.
             AppSettingsService.SetValue(nameof(HuaweiVersionIndex), Math.Clamp(value, 0, 1));
             OnPropertyChanged();
         }
@@ -323,6 +325,7 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
         get => Math.Clamp(AppSettingsService.GetValue(nameof(NamingSeparatorIndex), 0), 0, SeparatorChars.Length - 1);
         set
         {
+            if (value < 0) return; // ComboBox clears its selection while localized options are rebuilt.
             AppSettingsService.SetValue(nameof(NamingSeparatorIndex), Math.Clamp(value, 0, SeparatorChars.Length - 1));
             OnPropertyChanged();
             SyncSegmentsToTemplate();
@@ -467,6 +470,7 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
         get => Math.Clamp(AppSettingsService.GetValue("MergeAfterCompletionActionIndex", 0), 0, 2);
         set
         {
+            if (value < 0) return; // ComboBox clears its selection while localized options are rebuilt.
             AppSettingsService.SetValue("MergeAfterCompletionActionIndex", Math.Clamp(value, 0, 2));
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsOriginalDirSectionVisible));
@@ -795,7 +799,16 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
     {
         UiDispatcher.Post(() =>
         {
+            // Re-select the same entries after replacing the localized items.
+            int sortIndex = SortIndex;
             RebuildOptionLists();
+            SortIndex = sortIndex;
+            OnPropertyChanged(nameof(SortIndex));
+            OnPropertyChanged(nameof(NamingSeparatorIndex));
+            OnPropertyChanged(nameof(AfterCompletionActionIndex));
+            OnPropertyChanged(nameof(SamsungVersionIndex));
+            OnPropertyChanged(nameof(HuaweiVersionIndex));
+            OnPropertyChanged(nameof(PairingMethodIndex));
             RefreshAvailableOutputFormats(SelectedModeIndex);
             RefreshNamingPreview();
             OnPropertyChanged(nameof(ScanButtonText));

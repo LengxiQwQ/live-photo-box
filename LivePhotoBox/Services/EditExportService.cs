@@ -17,7 +17,7 @@ using LivePhotoBox.Interop;
 using LivePhotoBox.Media.Models;
 using LivePhotoBox.Media.Video;
 using LivePhotoBox.Media.Workspace;
-using LivePhotoBox.Services;
+using LivePhotoBox.ViewModels;
 
 namespace LivePhotoBox.Services;
 
@@ -101,6 +101,14 @@ public sealed partial class EditExportService : IDisposable
             return;
         }
 
+        var work = BatchWorkCoordinator.Instance.Work;
+        using var lease = work.TryBegin("ExportFrame");
+        if (lease == null) return;
+        using var stopping = cancellationToken.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, work.Token)
+            : null;
+        cancellationToken = stopping?.Token ?? work.Token;
+
         using var insights = LocalInsights.Begin("ExportFrame");
         progress.NotifyBegin(ResourceService.GetString("EditPage_ExportCurrentFrameInProgress"));
         string? outputDir = Path.GetDirectoryName(targetPath);
@@ -145,20 +153,20 @@ public sealed partial class EditExportService : IDisposable
                 await PublishCopySafeAsync(publishSource, targetPath, MediaArtifactKind.PrimaryImage, overwrite: true, cancellationToken);
             }
             // Case 1: Externally edited frame override
-            else if (frame != null &&
+            else if (positionMapping != null && frame != null &&
                 draft.ExternallyEditedFrames.TryGetValue(frame.FrameIndex, out string? extFramePath) &&
                 !string.IsNullOrWhiteSpace(extFramePath) && File.Exists(extFramePath))
             {
                 await ExportStaticImageWithDraftTransformsAsync(extFramePath, targetPath, doc, draft, cancellationToken);
             }
             // Case 2: Replaced cover image override
-            else if ((frame == null || frame.IsStillPhoto) &&
+            else if (positionMapping == null && frame == null &&
                 !string.IsNullOrWhiteSpace(draft.ReplacedCoverPath) && File.Exists(draft.ReplacedCoverPath))
             {
                 await ExportStaticImageWithDraftTransformsAsync(draft.ReplacedCoverPath, targetPath, doc, draft, cancellationToken);
             }
             // Case 3: OPPO Original still photo
-            else if (frame is { IsOriginalPhoto: true } && !string.IsNullOrWhiteSpace(primaryPath) && File.Exists(primaryPath))
+            else if (positionMapping == null && frame is { IsOriginalPhoto: true } && !draft.SelectedCoverFrameIndex.HasValue && !string.IsNullOrWhiteSpace(primaryPath) && File.Exists(primaryPath))
             {
                 var orig = await EditTimingService.TryReadOriginalPhotoBytesAsync(primaryPath, cancellationToken);
                 if (orig.Failure != null)
@@ -169,7 +177,7 @@ public sealed partial class EditExportService : IDisposable
                 await ExportStaticImageWithDraftTransformsAsync(prepared.Path, targetPath, doc, draft, cancellationToken);
             }
             // Case 4: Source still frame (unchanged cover on photo/live photo)
-            else if (!isVideoDoc && (frame == null || (frame.IsSourceStillFrame && !draft.SelectedCoverFrameIndex.HasValue)))
+            else if (positionMapping == null && !isVideoDoc && frame == null)
             {
                 await ExportStaticImageWithDraftTransformsAsync(primaryPath!, targetPath, doc, draft, cancellationToken);
             }
@@ -225,7 +233,12 @@ public sealed partial class EditExportService : IDisposable
         }
     }
 
-    public async Task ExportAllFramesAsync(
+    internal sealed record FrameSliceSelection(
+        TimelineProjection Projection,
+        IReadOnlyList<(long TimelineStartUs, long TimelineEndUs, int SourceFrameIndex, int ClipIndex)> Slices,
+        int[] Indices);
+
+    public Task ExportAllFramesAsync(
         EditDocument? doc,
         EditDraftState draft,
         IReadOnlyList<TimelineFrame> frames,
@@ -234,7 +247,22 @@ public sealed partial class EditExportService : IDisposable
         string? explicitExportDir = null,
         string explicitFormatExt = ".jpg",
         CancellationToken cancellationToken = default,
-        IReadOnlySet<int>? selectedFrameIndices = null)
+        IReadOnlySet<int>? selectedFrameIndices = null) =>
+        ExportBatchFramesAsync(doc, draft, frames, playableVideoPath, progress, selectedFrameIndices,
+            null, explicitExportDir, explicitFormatExt, cancellationToken);
+
+    internal async Task ExportBatchFramesAsync(
+        EditDocument? doc,
+        EditDraftState draft,
+        IReadOnlyList<TimelineFrame> frames,
+        string? playableVideoPath,
+        IEditExportProgressNotifier progress,
+        IReadOnlySet<int>? selectedFrameIndices,
+        FrameSliceSelection? selection,
+        string? explicitExportDir = null,
+        string explicitFormatExt = ".jpg",
+        CancellationToken cancellationToken = default,
+        BatchExportFrameScope? explicitScope = null)
     {
         bool isImageSeqOrStatic = doc != null && draft.UsesImageSequence(doc);
         playableVideoPath = draft.ReplacedVideoPath ?? (string.IsNullOrWhiteSpace(playableVideoPath) ? draft.ExternalVideoSource : playableVideoPath);
@@ -251,16 +279,21 @@ public sealed partial class EditExportService : IDisposable
 
         string exportDir;
         string formatExt;
-        BatchExportFrameScope scope = BatchExportFrameScope.ActiveEditedFrames;
+        int selectedCount = selection?.Indices.Length ?? selectedFrameIndices?.Count ?? 0;
+        BatchExportFrameScope scope = selection == null
+            ? BatchExportFrameScope.ActiveEditedFrames
+            : BatchExportFrameScope.SelectedFramesOnly;
         if (!string.IsNullOrWhiteSpace(explicitExportDir))
         {
             exportDir = explicitExportDir;
             formatExt = explicitFormatExt;
+            scope = explicitScope ?? scope;
         }
         else
         {
-            int selCount = selectedFrameIndices?.Count ?? 0;
-            var opts = await ShowExportAllFramesDialogAsync(baseName, defaultParent, frames.Count, selCount);
+            int originalCount = OriginalFrameImages(doc, draft).Count;
+            var opts = await ShowExportAllFramesDialogAsync(baseName, defaultParent,
+                originalCount > 0 ? originalCount : frames.Count, selectedCount);
             if (opts == null)
                 return;
 
@@ -269,24 +302,38 @@ public sealed partial class EditExportService : IDisposable
             scope = opts.Scope;
         }
 
-        List<BatchFrameExportItem> exportItems = BuildBatchExportItems(
-            doc, frames, draft, scope, selectedFrameIndices, baseName, formatExt);
+        List<BatchFrameExportItem> exportItems = scope == BatchExportFrameScope.SelectedFramesOnly && selection != null
+            ? BuildSelectedFrameItems(selection, frames, baseName, formatExt)
+            : BuildBatchExportItems(doc, frames, draft, scope, selectedFrameIndices, baseName, formatExt);
+        if (scope == BatchExportFrameScope.SelectedFramesOnly &&
+            (exportItems.Count == 0 || exportItems.Count != selectedCount))
+        {
+            progress.NotifyGuardError(LocalizationService.Instance.IsChineseUi
+                ? "部分选中的帧已不可用，请重新选择后导出。"
+                : "Some selected frames are no longer available. Select the frames again and retry.");
+            return;
+        }
         if (exportItems.Count == 0)
         {
-            exportItems = frames.Select(f => new BatchFrameExportItem(
-                Kind: BatchFrameExportItemKind.SourceVideoFrame,
-                FileName: f.IsStillPhoto ? $"{baseName}{formatExt}" : $"{baseName}_frame_{f.FrameIndex + 1:D3}{formatExt}",
-                SourceFrame: f,
-                AssetPath: null,
-                TargetPtsUs: f.TimestampUs,
-                TargetFrameIndex: f.FrameIndex)).ToList();
+            progress.NotifyGuardError(LocalizationService.Instance.IsChineseUi
+                ? "没有可导出的帧。" : "No frames available to export.");
+            return;
         }
+
+        // Keep the resolved media source, but never apply edits to original frames.
+        if (scope == BatchExportFrameScope.AllRawFrames)
+            draft = EditDraftState.CreateInitial(doc);
+
+        var work = BatchWorkCoordinator.Instance.Work;
+        using var lease = work.TryBegin("ExportFrames");
+        if (lease == null) return;
 
         Directory.CreateDirectory(exportDir);
 
         CancelCurrentExport();
-        _activeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        CancellationToken token = _activeCts.Token;
+        using var active = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, work.Token);
+        _activeCts = active;
+        CancellationToken token = active.Token;
 
         using var insights = LocalInsights.Begin("ExportFrames");
         progress.NotifyBegin($"0/{exportItems.Count}", ResourceService.GetString("EditPage_ExportAllFramesInProgress"));
@@ -373,6 +420,10 @@ public sealed partial class EditExportService : IDisposable
                             await PublishCopySafeAsync(publishSource, finalPath, MediaArtifactKind.PrimaryImage, overwrite: false, token).ConfigureAwait(false);
                         }
                     }
+                    else
+                    {
+                        throw new FileNotFoundException("Frame source was not found.", item.AssetPath);
+                    }
 
                     LocalInsights.RecordItem(new("ExportFrames", null, null, 0, 0, 0, Images: 1));
                     Interlocked.Increment(ref succeeded);
@@ -405,7 +456,7 @@ public sealed partial class EditExportService : IDisposable
             }
             else
             {
-                progress.NotifyComplete(ResourceService.GetString("EditPage_ExportAllFramesComplete"), exportDir);
+                progress.NotifyComplete(ResourceService.Format("EditPage_ExportAllFramesComplete", succeeded), exportDir);
             }
         }
         catch (OperationCanceledException)
@@ -419,6 +470,8 @@ public sealed partial class EditExportService : IDisposable
         }
         finally
         {
+            if (ReferenceEquals(_activeCts, active))
+                _activeCts = null;
             progress.NotifyFinalize();
         }
     }
@@ -461,6 +514,14 @@ public sealed partial class EditExportService : IDisposable
             return;
         }
 
+        var work = BatchWorkCoordinator.Instance.Work;
+        using var lease = work.TryBegin("ExportVideo");
+        if (lease == null) return;
+        using var stopping = cancellationToken.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, work.Token)
+            : null;
+        cancellationToken = stopping?.Token ?? work.Token;
+
         using var insights = LocalInsights.Begin("ExportVideo");
         progress.NotifyBegin(ResourceService.GetString("EditPage_ExportVideoInProgress"));
         string? outputDir = Path.GetDirectoryName(targetPath);
@@ -487,7 +548,7 @@ public sealed partial class EditExportService : IDisposable
                         .ToArray();
                 var seqItems = seqClips
                     .Where(c => !string.IsNullOrWhiteSpace(c.DisplayImagePath) && File.Exists(c.DisplayImagePath))
-                    .Select(c => new NativeMediaService.ImageSequenceFrameItem(Path.GetFullPath(c.DisplayImagePath!), Math.Max(20_000L, c.DurationUs)))
+                    .Select(c => new NativeMediaService.ImageSequenceFrameItem(Path.GetFullPath(c.DisplayImagePath!), Math.Max(TimelineVideoClip.MinPictureUs, c.DurationUs)))
                     .ToList();
                 if (seqItems.Count == 0)
                     throw new InvalidDataException("Image sequence contains no valid frames.");
@@ -652,9 +713,14 @@ public sealed partial class EditExportService : IDisposable
             return;
         }
 
+        var work = BatchWorkCoordinator.Instance.Work;
+        using var lease = work.TryBegin("ExportGif");
+        if (lease == null) return;
+
         CancelCurrentExport();
-        _activeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        CancellationToken token = _activeCts.Token;
+        using var active = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, work.Token);
+        _activeCts = active;
+        CancellationToken token = active.Token;
 
         using var insights = LocalInsights.Begin("ExportGif");
         progress.NotifyBegin(ResourceService.GetString("EditPage_ExportGifInProgress"));
@@ -687,7 +753,7 @@ public sealed partial class EditExportService : IDisposable
                     if (vc.DisplayImagePath is { Length: > 0 } imgPath && File.Exists(imgPath))
                     {
                         long durUs = options.PreserveFrameDurations
-                            ? Math.Max(20_000L, vc.DurationUs)
+                            ? vc.DurationUs
                             : uniformStepUs;
                         gifInputs.Add(new NativeMediaService.GifFrameInput(Path.GetFullPath(imgPath), durUs));
                     }
@@ -721,7 +787,7 @@ public sealed partial class EditExportService : IDisposable
 
                     if (vc.DisplayImagePath is { Length: > 0 } staticPath && File.Exists(staticPath))
                     {
-                        samplePlan.Add((Path.GetFullPath(staticPath), null, 0L, -1, Math.Max(20_000L, vc.DurationUs)));
+                        samplePlan.Add((Path.GetFullPath(staticPath), null, 0L, -1, vc.DurationUs));
                         continue;
                     }
 
@@ -730,14 +796,14 @@ public sealed partial class EditExportService : IDisposable
                         if (draft.ExternallyEditedFrames.TryGetValue(vc.FreezeSourceFrameIndex, out string? editedFreeze) &&
                             !string.IsNullOrWhiteSpace(editedFreeze) && File.Exists(editedFreeze))
                         {
-                            samplePlan.Add((Path.GetFullPath(editedFreeze), null, 0L, -1, Math.Max(20_000L, vc.DurationUs)));
+                            samplePlan.Add((Path.GetFullPath(editedFreeze), null, 0L, -1, vc.DurationUs));
                         }
                         else
                         {
                             long freezePts = vc.FreezeSourceFrameIndex < frames.Count
                                 ? frames[vc.FreezeSourceFrameIndex].TimestampUs
                                 : 0L;
-                            samplePlan.Add((null, playableVideoPath!, freezePts, vc.FreezeSourceFrameIndex, Math.Max(20_000L, vc.DurationUs)));
+                            samplePlan.Add((null, playableVideoPath!, freezePts, vc.FreezeSourceFrameIndex, vc.DurationUs));
                         }
                         continue;
                     }
@@ -749,7 +815,7 @@ public sealed partial class EditExportService : IDisposable
                     for (long t = vc.SourceStartUs; t < vc.SourceEndUs; t += uniformStepUs)
                     {
                         long remUs = vc.SourceEndUs - t;
-                        long durUs = Math.Min(uniformStepUs, Math.Max(20_000L, remUs));
+                        long durUs = Math.Min(uniformStepUs, remUs);
                         int matchedIdx = -1;
                         if (vc.Kind == TimelineClipKind.VideoSource && frames.Count > 0)
                         {
@@ -805,6 +871,12 @@ public sealed partial class EditExportService : IDisposable
             if (gifInputs.Count == 0)
                 throw new InvalidDataException("No valid frames found for GIF export.");
 
+            // GIF stores hundredths. Round boundaries instead of each frame, and
+            // sample the picture at each output interval when the input exceeds 50 fps.
+            var adjusted = new List<NativeMediaService.GifFrameInput>(gifInputs.Count);
+            foreach (var (index, delay) in TimelineProjection.GifTiming(gifInputs.Select(g => g.DurationUs)))
+                adjusted.Add(gifInputs[index] with { DurationUs = delay });
+            gifInputs = adjusted;
             string stagedGif = workspace.AllocateFilePath("export-animation", ".gif");
             var gifOpts = new NativeMediaService.EncodeGifOptions(
                 MaxDimension: options.MaxDimension,
@@ -838,6 +910,8 @@ public sealed partial class EditExportService : IDisposable
         }
         finally
         {
+            if (ReferenceEquals(_activeCts, active))
+                _activeCts = null;
             progress.NotifyFinalize();
         }
     }
@@ -890,7 +964,7 @@ public sealed partial class EditExportService : IDisposable
         timingCombo.Items.Add(new ComboBoxItem { Content = isZh ? "12 fps（推荐 · 流畅自然）" : "12 fps (Recommended)", Tag = 12 });
         timingCombo.Items.Add(new ComboBoxItem { Content = isZh ? "15 fps（高流畅度）" : "15 fps (Smooth)", Tag = 15 });
         timingCombo.Items.Add(new ComboBoxItem { Content = isZh ? "20 fps（丝滑 · 体积较大）" : "20 fps (High smoothness)", Tag = 20 });
-        var durationInfo = new TextBlock { IsVisible = isImageSequence, FontSize = 12 };
+        var durationInfo = new TextBlock { IsVisible = isImageSequence, Classes = { "lpb-caption" } };
         timingCombo.SelectionChanged += (_, _) =>
         {
             int fps = (timingCombo.SelectedItem as ComboBoxItem)?.Tag is int rate ? rate : 0;
@@ -926,17 +1000,17 @@ public sealed partial class EditExportService : IDisposable
                 new TextBlock
                 {
                     Text = isZh
-                        ? "GIF 不包含声音。"
-                        : "GIFs have no audio.",
-                    FontSize = 13,
+                        ? "GIF 不包含声音。按 10 毫秒对齐，过短的帧会合并，尽量保持总时长。"
+                        : "GIFs have no sound. Timing is rounded to 10 ms and very short frames are combined.",
+                    Classes = { "lpb-body-compact" },
                     TextWrapping = TextWrapping.Wrap
                 },
-                new TextBlock { Text = isZh ? "输出尺寸" : "Resolution", FontSize = 12 },
+                new TextBlock { Text = isZh ? "输出尺寸" : "Resolution", Classes = { "lpb-body-compact" } },
                 resCombo,
-                new TextBlock { Text = isZh ? (isImageSequence ? "帧时长与帧率" : "采样帧率") : "Timing / Frame Rate", FontSize = 12 },
+                new TextBlock { Text = isZh ? (isImageSequence ? "帧时长与帧率" : "采样帧率") : "Timing / Frame Rate", Classes = { "lpb-body-compact" } },
                 timingCombo,
                 durationInfo,
-                new TextBlock { Text = isZh ? "循环方式" : "Looping", FontSize = 12 },
+                new TextBlock { Text = isZh ? "循环方式" : "Looping", Classes = { "lpb-caption" } },
                 loopCombo,
                 ditherCheck
             }
@@ -1053,6 +1127,65 @@ public sealed partial class EditExportService : IDisposable
         long TargetPtsUs,
         int TargetFrameIndex);
 
+    private static List<BatchFrameExportItem> BuildSelectedFrameItems(
+        FrameSliceSelection selection,
+        IReadOnlyList<TimelineFrame> frames,
+        string baseName,
+        string formatExt)
+    {
+        // Grid indices identify occurrences in the edited timeline. A source frame can appear more than once.
+        var items = new List<BatchFrameExportItem>(selection.Indices.Length);
+        foreach (int index in selection.Indices)
+        {
+            if ((uint)index >= (uint)selection.Slices.Count) return [];
+            var slice = selection.Slices[index];
+            var projected = selection.Projection.VideoClips[slice.ClipIndex];
+            var clip = projected.Clip;
+            string name = $"{baseName}_frame_{index + 1:D3}{formatExt}";
+            if (clip.DisplayImagePath is { Length: > 0 } imagePath)
+            {
+                items.Add(new(BatchFrameExportItemKind.StaticImage, name, null, imagePath, 0L, -1));
+            }
+            else if (clip.Kind == TimelineClipKind.ExternalVideo && clip.AssetPath is { Length: > 0 } videoPath)
+            {
+                long sourceUs = clip.SourceStartUs + (slice.TimelineStartUs - projected.TimelineStartUs);
+                int sourceIndex = -1;
+                if (!clip.ExternalFrameStartUs.IsDefaultOrEmpty)
+                {
+                    // A trim can start partway through the first visible frame.
+                    var pts = clip.ExternalFrameStartUs.AsSpan();
+                    int match = pts.BinarySearch(sourceUs);
+                    sourceIndex = match >= 0 ? match : Math.Max(0, ~match - 1);
+                    sourceUs = pts[sourceIndex];
+                }
+                items.Add(new(BatchFrameExportItemKind.ExternalVideoFrame, name, null, videoPath, sourceUs, sourceIndex));
+            }
+            else if ((uint)slice.SourceFrameIndex < (uint)frames.Count)
+            {
+                var frame = frames[slice.SourceFrameIndex];
+                items.Add(new(BatchFrameExportItemKind.SourceVideoFrame, name, frame, null, frame.TimestampUs, frame.FrameIndex));
+            }
+            else
+            {
+                return [];
+            }
+        }
+        return items;
+    }
+
+    // A clipped first frame remains visible even when its timestamp precedes the cut.
+    private static bool IntersectsFrame(long start, long end, long from, long to) =>
+        from < to && start < to && end > from;
+
+    private static IReadOnlyList<string> OriginalFrameImages(EditDocument doc, EditDraftState draft)
+    {
+        if (draft.ReplacedVideoPath != null) return [];
+        if (doc.MediaKind == EditMediaKind.ImageSequence) return doc.SequenceImagePaths;
+        if (doc.MediaKind == EditMediaKind.Photo && draft.UsesImageSequence(doc))
+            return draft.VideoClips.Select(c => c.AssetPath!).ToArray();
+        return [];
+    }
+
     private static List<BatchFrameExportItem> BuildBatchExportItems(
         EditDocument doc,
         IReadOnlyList<TimelineFrame> allFrames,
@@ -1062,6 +1195,11 @@ public sealed partial class EditExportService : IDisposable
         string baseName,
         string formatExt)
     {
+        if (scope == BatchExportFrameScope.AllRawFrames && OriginalFrameImages(doc, draft) is { Count: > 0 } images)
+            return images.Select((path, i) => new BatchFrameExportItem(
+                BatchFrameExportItemKind.StaticImage, $"{baseName}_frame_{i + 1:D3}{formatExt}",
+                null, path, 0L, -1)).ToList();
+
         if (scope == BatchExportFrameScope.ActiveEditedFrames &&
             (draft.HasModifiedTimelineClips(doc) || draft.UsesImageSequence(doc)))
         {
@@ -1090,14 +1228,9 @@ public sealed partial class EditExportService : IDisposable
                 {
                     case TimelineClipKind.VideoSource:
                     {
-                        var matched = allFrames
-                            .Where(f => f.TimestampUs >= vc.SourceStartUs && f.TimestampUs < vc.SourceEndUs)
-                            .ToList();
-                        if (matched.Count == 0 && allFrames.Count > 0)
-                        {
-                            var nearest = allFrames.OrderBy(f => Math.Abs(f.TimestampUs - vc.SourceStartUs)).First();
-                            matched.Add(nearest);
-                        }
+                        var matched = allFrames.Where((f, i) => IntersectsFrame(
+                            f.TimestampUs, i + 1 < allFrames.Count ? allFrames[i + 1].TimestampUs : vc.SourceDurationUs,
+                            vc.SourceStartUs, vc.SourceEndUs));
                         foreach (var f in matched)
                         {
                             seq++;
@@ -1152,7 +1285,9 @@ public sealed partial class EditExportService : IDisposable
                                 bool anyAdded = false;
                                 for (int i = 0; i < extPts.Length; i++)
                                 {
-                                    if (extPts[i] >= vc.SourceStartUs && extPts[i] < vc.SourceEndUs)
+                                    if (IntersectsFrame(extPts[i],
+                                        i + 1 < extPts.Length ? extPts[i + 1] : vc.SourceDurationUs,
+                                        vc.SourceStartUs, vc.SourceEndUs))
                                     {
                                         seq++;
                                         anyAdded = true;
@@ -1223,10 +1358,11 @@ public sealed partial class EditExportService : IDisposable
         if (scope == BatchExportFrameScope.ActiveEditedFrames)
         {
             return allFrames
-                .Where(f =>
+                .Where((f, i) =>
                     !draft.DeletedFrameIndices.Contains(f.FrameIndex) &&
-                    (!draft.TrimStartUs.HasValue || f.TimestampUs >= draft.TrimStartUs.Value) &&
-                    (!draft.TrimEndUs.HasValue || f.TimestampUs <= draft.TrimEndUs.Value))
+                    IntersectsFrame(f.TimestampUs,
+                        i + 1 < allFrames.Count ? allFrames[i + 1].TimestampUs : long.MaxValue,
+                        draft.TrimStartUs ?? 0L, draft.TrimEndUs ?? long.MaxValue))
                 .ToList();
         }
 
@@ -1264,7 +1400,7 @@ public sealed partial class EditExportService : IDisposable
         return Path.Combine(parentDir, $"{baseName} ({Guid.NewGuid():N})");
     }
 
-    private enum BatchExportFrameScope
+    internal enum BatchExportFrameScope
     {
         ActiveEditedFrames = 0,
         SelectedFramesOnly = 1,
@@ -1364,16 +1500,16 @@ public sealed partial class EditExportService : IDisposable
                 new TextBlock
                 {
                     Text = ResourceService.GetString("EditPage_ExportDialog_Description"),
-                    FontSize = 13,
+                    Classes = { "lpb-body-compact" },
                     TextWrapping = TextWrapping.Wrap
                 },
-                new TextBlock { Text = ResourceService.GetString("EditPage_ExportDialog_FolderPathLabel"), FontSize = 12, FontWeight = FontWeight.Normal },
+                new TextBlock { Text = ResourceService.GetString("EditPage_ExportDialog_FolderPathLabel"), Classes = { "lpb-body-compact" } },
                 pathRow,
-                new TextBlock { Text = ResourceService.GetString("EditPage_ExportDialog_FolderNameLabel"), FontSize = 12, FontWeight = FontWeight.Normal },
+                new TextBlock { Text = ResourceService.GetString("EditPage_ExportDialog_FolderNameLabel"), Classes = { "lpb-body-compact" } },
                 folderNameBox,
-                new TextBlock { Text = isZh ? "导出范围" : "Export Scope", FontSize = 12, FontWeight = FontWeight.Normal },
+                new TextBlock { Text = isZh ? "导出范围" : "Export Scope", Classes = { "lpb-body-compact" } },
                 scopeCombo,
-                new TextBlock { Text = ResourceService.GetString("EditPage_ExportDialog_FormatLabel"), FontSize = 12, FontWeight = FontWeight.Normal },
+                new TextBlock { Text = ResourceService.GetString("EditPage_ExportDialog_FormatLabel"), Classes = { "lpb-body-compact" } },
                 formatCombo
             }
         };

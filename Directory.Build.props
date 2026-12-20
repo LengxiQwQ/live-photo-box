@@ -2,7 +2,7 @@
   <PropertyGroup>
     <!-- The app version and the Windows file revision are independent of the release channel. -->
     <LivePhotoBoxVersion>3.0.0.0</LivePhotoBoxVersion>
-    <LivePhotoBoxFileVersion>3.0.0.1</LivePhotoBoxFileVersion>
+    <LivePhotoBoxFileVersion>3.0.0.2</LivePhotoBoxFileVersion>
     <Version>$(LivePhotoBoxVersion)</Version>
     <FileVersion>$(LivePhotoBoxFileVersion)</FileVersion>
     <InformationalVersion Condition="'$(LivePhotoBoxBetaTag)' != ''">$(LivePhotoBoxBetaTag.Substring(1))</InformationalVersion>

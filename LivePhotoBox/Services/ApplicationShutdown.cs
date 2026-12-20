@@ -24,6 +24,7 @@ internal static class ApplicationShutdown
     private static ShutdownDeadline? _deadline;
     private static string _stage = "running";
     private static string[]? _reopenArgs;
+    private static Func<bool, Task>? _pendingExitHook;
     private static readonly object ActivationGate = new();
 
     public static bool IsShuttingDown => Volatile.Read(ref _started) != 0;
@@ -74,6 +75,16 @@ internal static class ApplicationShutdown
         _ = DrainAndFinishAsync(desktop, restartAfterDrain, cleanupUiResourcesAction, elapsed);
     }
 
+    internal static void RegisterPendingExitHook(Func<bool, Task> hook)
+    {
+        lock (ActivationGate) _pendingExitHook = hook;
+    }
+
+    internal static void ClearPendingExitHook()
+    {
+        lock (ActivationGate) _pendingExitHook = null;
+    }
+
     internal static bool DeferActivation(string[] args)
     {
         if (!IsShuttingDown) return false;
@@ -108,7 +119,11 @@ internal static class ApplicationShutdown
             });
 
             Trace("settings.flush");
-            AppSettingsService.Flush();
+            if (!AppSettingsService.TryFlush())
+            {
+                HadCleanupFailure = true;
+                LogService.Warn("Shutdown could not persist settings.", source: LogSource.System);
+            }
 
             if (desktop?.Windows.Count == 0)
             {
@@ -116,33 +131,36 @@ internal static class ApplicationShutdown
                 await InsightsUpload.FinishAsync(remaining).ConfigureAwait(false);
             }
             string[]? reopenArgs;
-            lock (ActivationGate) reopenArgs = _reopenArgs;
-            if (restartAfterDrain || reopenArgs != null)
+            Func<bool, Task>? exitHook;
+            lock (ActivationGate)
             {
-                Trace("restart.launch");
+                reopenArgs = _reopenArgs;
+                exitHook = _pendingExitHook;
+                _pendingExitHook = null;
+            }
+
+            if (exitHook != null && !HadCleanupFailure && reopenArgs == null)
+            {
+                Trace("exit.hook");
                 try
                 {
-                    string? exe = Environment.ProcessPath;
-                    Program.SingleInstance?.Dispose();
-                    if (!string.IsNullOrWhiteSpace(exe))
-                    {
-                        using var current = Process.GetCurrentProcess();
-                        var launch = new ProcessStartInfo(exe) { UseShellExecute = false };
-                        launch.Environment[RestartParentVariable] =
-                            $"{current.Id}:{current.StartTime.ToUniversalTime().Ticks}";
-                        if (reopenArgs != null)
-                            foreach (var argument in reopenArgs) launch.ArgumentList.Add(argument);
-                        Process.Start(launch);
-                    }
+                    await exitHook(restartAfterDrain).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
                     HadCleanupFailure = true;
-                    LogService.Error("Shutdown restart launch failed.", ex, LogSource.App);
+                    LogService.Error("Pending exit hook failed.", ex, LogSource.App);
                 }
             }
+            else
+            {
+                if (exitHook != null)
+                    LogService.Warn("Update on close was deferred because shutdown failed or a new open request arrived.",
+                        source: LogSource.System);
+                if (restartAfterDrain || reopenArgs != null)
+                    TryLaunchRestart(reopenArgs);
+            }
 
-            ReadyToClose = true;
             if (!HadCleanupFailure)
             {
                 Trace("mark.clean");
@@ -153,12 +171,7 @@ internal static class ApplicationShutdown
                 LogService.ForceFlush();
             }
 
-            _deadline?.ProcessExiting();
-
-            await Dispatcher.UIThread.InvokeAsync(() =>
-            {
-                desktop?.Shutdown();
-            });
+            await Dispatcher.UIThread.InvokeAsync(() => desktop?.Shutdown(HadCleanupFailure ? 1 : 0));
         }
         catch (Exception ex)
         {
@@ -166,6 +179,31 @@ internal static class ApplicationShutdown
             HadCleanupFailure = true;
             LogService.Error($"shutdown pipeline failed: {ex}", ex, LogSource.App);
             LogService.ForceFlush();
+        }
+    }
+
+    private static void TryLaunchRestart(string[]? reopenArgs)
+    {
+        Trace("restart.launch");
+        try
+        {
+            string? exe = Environment.ProcessPath;
+            Program.SingleInstance?.Dispose();
+            if (!string.IsNullOrWhiteSpace(exe))
+            {
+                using var current = Process.GetCurrentProcess();
+                var launch = new ProcessStartInfo(exe) { UseShellExecute = false };
+                launch.Environment[RestartParentVariable] =
+                    $"{current.Id}:{current.StartTime.ToUniversalTime().Ticks}";
+                if (reopenArgs != null)
+                    foreach (var argument in reopenArgs) launch.ArgumentList.Add(argument);
+                Process.Start(launch);
+            }
+        }
+        catch (Exception ex)
+        {
+            HadCleanupFailure = true;
+            LogService.Error("Shutdown restart launch failed.", ex, LogSource.App);
         }
     }
 

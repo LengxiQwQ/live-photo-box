@@ -129,6 +129,7 @@ $publishArgs = @(
     '-r', 'win-x64',
     '--self-contained', 'true',
     '-p:Platform=x64',
+    '-p:LivePhotoBoxReleaseBuild=true',
     '-p:SkipNativeBuild=true',
     "-p:BaseOutputPath=$guiBuildBin\",
     '-o', $outDir

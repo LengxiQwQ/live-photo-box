@@ -126,8 +126,7 @@ public partial class RepairPage : UserControl
                 new TextBlock
                 {
                     Text = Resolve("RepairOptions_ImageSection", "图片修复"),
-                    FontSize = 14,
-                    FontWeight = FontWeight.Normal
+                    Classes = { "lpb-body" }
                 },
                 cbRotation,
                 cbHeic,
@@ -135,8 +134,7 @@ public partial class RepairPage : UserControl
                 new TextBlock
                 {
                     Text = Resolve("RepairOptions_VideoSection", "视频修复"),
-                    FontSize = 14,
-                    FontWeight = FontWeight.Normal,
+                    Classes = { "lpb-body" },
                     Margin = new Thickness(0, 6, 0, 0)
                 },
                 cbVideo
@@ -189,11 +187,11 @@ public partial class RepairPage : UserControl
                     Spacing = 6,
                     Children =
                     {
-                        new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeight.Normal },
-                        new TextBlock { Text = countText, FontSize = 12, Opacity = 0.65, VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Center }
+                        new TextBlock { Text = title, Classes = { "lpb-body-compact" } },
+                        new TextBlock { Text = countText, Classes = { "lpb-caption" }, Opacity = 0.65, VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Center }
                     }
                 },
-                new TextBlock { Text = description, FontSize = 12, Opacity = 0.78, TextWrapping = TextWrapping.Wrap }
+                new TextBlock { Text = description, Classes = { "lpb-body-compact" }, Opacity = 0.78, TextWrapping = TextWrapping.Wrap }
             }
         };
 

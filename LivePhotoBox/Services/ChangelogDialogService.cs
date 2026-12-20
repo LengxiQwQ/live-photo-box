@@ -51,8 +51,7 @@ public static class ChangelogDialogService
         var titleBlock = new TextBlock
         {
             Text = ResourceService.GetString("AboutPage_ChangelogDialog_Title"),
-            FontSize = 17,
-            FontWeight = FontWeight.SemiBold,
+            Classes = { "lpb-section-title" },
             VerticalAlignment = VerticalAlignment.Center
         };
         var openBrowserBtn = new Button
@@ -109,7 +108,7 @@ public static class ChangelogDialogService
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
                     TextWrapping = TextWrapping.Wrap,
-                    FontSize = 13
+                    Classes = { "lpb-body-compact" }
                 };
             }
             else
@@ -138,7 +137,7 @@ public static class ChangelogDialogService
                 new TextBlock
                 {
                     Text = message,
-                    FontSize = 13,
+                    Classes = { "lpb-body-compact" },
                     HorizontalAlignment = HorizontalAlignment.Center
                 }
             }

@@ -34,7 +34,7 @@
 
 ---
 
-> 📌 **Live Photo Box 3.0 重构版已开放测试** · [前往 Beta 1 下载页](https://github.com/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.1)
+> 📌 **Live Photo Box 3.0 重构版已开放测试** · [前往 Beta 2 下载页](https://github.com/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.2)
 
 ---
 
@@ -250,12 +250,12 @@ python scripts/testing/run-cli-integration-test.py
 <!-- INSIGHTS:START -->
 **📊 仓库流量**
 
-访问次数：**6,675** ｜ 不重复访客：**231**（近 14 天） ｜ 仓库克隆：**9,566** ｜ 不重复克隆：**210**（近 14 天）
+访问次数：**6,922** ｜ 不重复访客：**236**（近 14 天） ｜ 仓库克隆：**9,925** ｜ 不重复克隆：**258**（近 14 天）
 
-**热门来源（近 14 天）：** github.com · Google · Bing · wx.mail.qq.com · lengxiqwq.com · yandex.ru  
-**热门内容（近 14 天）：** releases · releases/tag/v2.2.1 · issues/11 · issues
+**热门来源（近 14 天）：** github.com · Google · Bing · lengxiqwq.com · wx.mail.qq.com · chatgpt.com  
+**热门内容（近 14 天）：** releases · releases/tag/v2.2.1 · issues · releases/tag/v3.0.0-beta.1
 
-> 数据开始：2026-08-02 · 最后更新：2026-12-15 (UTC+8)
+> 数据开始：2026-08-02 · 最后更新：2026-12-19 (UTC+8)
 <!-- INSIGHTS:END -->
 
 ---

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 
@@ -89,6 +90,24 @@ public static class AppInfo
                 return null;
 
             return rev.Length > 7 ? rev[..7] : rev;
+        }
+    }
+
+    private static readonly bool IsReleaseBuild = typeof(AppInfo).Assembly
+        .GetCustomAttributes<AssemblyMetadataAttribute>()
+        .Any(attribute => attribute.Key == "ReleaseBuild" && attribute.Value == "true");
+
+    public static string AboutVersion
+    {
+        get
+        {
+            if (ReleaseChannel.TryParse(ReleaseChannel.BetaTag, out var version, out int beta) && beta > 0)
+                return $"{version} Beta {beta}";
+            if (IsReleaseBuild)
+                return DisplayVersion;
+            return SourceRevisionShort is { } revision
+                ? $"{DisplayVersion} Dev ({revision})"
+                : $"{DisplayVersion} Dev";
         }
     }
 

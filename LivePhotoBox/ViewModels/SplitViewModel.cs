@@ -325,6 +325,7 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
         get => Math.Clamp(AppSettingsService.GetValue("SplitNamingSeparatorIndex", 0), 0, SeparatorChars.Length - 1);
         set
         {
+            if (value < 0) return; // ComboBox clears its selection while localized options are rebuilt.
             int clamped = Math.Clamp(value, 0, SeparatorChars.Length - 1);
             AppSettingsService.SetValue("SplitNamingSeparatorIndex", clamped);
             OnPropertyChanged();
@@ -470,6 +471,7 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
         get => Math.Clamp(AppSettingsService.GetValue("SplitAfterCompletionActionIndex", 0), 0, 2);
         set
         {
+            if (value < 0) return; // ComboBox clears its selection while localized options are rebuilt.
             int clamped = Math.Clamp(value, 0, 2);
             AppSettingsService.SetValue("SplitAfterCompletionActionIndex", clamped);
             OnPropertyChanged();
@@ -757,7 +759,13 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
     {
         UiDispatcher.Post(() =>
         {
+            // Re-select the same entries after replacing the localized items.
+            int sortIndex = SortIndex;
             RebuildOptionLists();
+            SortIndex = sortIndex;
+            OnPropertyChanged(nameof(SortIndex));
+            OnPropertyChanged(nameof(NamingSeparatorIndex));
+            OnPropertyChanged(nameof(AfterCompletionActionIndex));
             RefreshAvailableOutputFormats(ProtocolIndex);
             RefreshNamingPreview();
             OnPropertyChanged(nameof(ScanButtonText));

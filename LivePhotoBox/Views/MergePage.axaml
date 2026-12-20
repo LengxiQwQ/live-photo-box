@@ -12,28 +12,16 @@
              x:DataType="vm:MergeViewModel"
              Background="Transparent">
 
-  <UserControl.Styles>
-    <Style Selector="TextBlock.lpb-format-hint">
-      <Setter Property="Foreground" Value="{DynamicResource LpbInfoTextBrush}" />
-    </Style>
-    <Style Selector="TextBlock.lpb-format-hint.lpb-format-warning">
-      <Setter Property="Foreground" Value="{DynamicResource LpbWarnTextBrush}" />
-    </Style>
-  </UserControl.Styles>
-
   <Grid RowDefinitions="Auto,*,Auto"
         Margin="12,8,12,10"
         RowSpacing="8">
 
     <!-- ═══════════ Row 0: Top Command Bar ═══════════ -->
-    <Border Grid.Row="0" Classes="lpb-card" Padding="12,9">
+    <Border Grid.Row="0" Classes="lpb-card lpb-command-bar">
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
         <Grid Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="12" VerticalAlignment="Center">
           <Border Grid.Column="0"
-                  Width="32" Height="32"
-                  CornerRadius="6"
-                  Background="{DynamicResource LpbAccentSoftBrush}"
-                  VerticalAlignment="Center">
+                  Classes="lpb-command-icon">
             <ic:SymbolIcon Symbol="{x:Static controls:LpbIcons.Merge}"
                            FontSize="18"
                            Foreground="{DynamicResource LpbAccentBrush}"
@@ -42,11 +30,11 @@
           </Border>
           <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
             <TextBlock Text="{loc:Loc MergePage_PageTitle.Text}"
-                       Classes="lpb-workspace-title"
+                       Classes="lpb-workspace-title lpb-text-primary"
                        TextTrimming="CharacterEllipsis" />
             <TextBlock Text="{loc:Loc MergePage_PageSubtitle.Text}"
-                       Classes="lpb-workspace-subtitle"
-                       TextTrimming="CharacterEllipsis" />
+                       Classes="lpb-body-compact lpb-text-secondary"
+                       TextWrapping="Wrap" />
           </StackPanel>
         </Grid>
 
@@ -55,18 +43,14 @@
                     Spacing="8"
                     VerticalAlignment="Center">
           <Button x:Name="HelpButton"
-                  Classes="lpb-btn-ghost"
-                  Width="32" Height="32"
-                  Padding="0"
+                  Classes="lpb-btn-ghost lpb-icon"
                   Click="OnHelpClicked"
                   ToolTip.Tip="{loc:Loc MergePage_EmptyTutorialHint.Text}">
             <ic:SymbolIcon Symbol="QuestionCircle" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" />
           </Button>
 
           <Button x:Name="SettingsShortcutButton"
-                  Classes="lpb-btn-ghost"
-                  Width="32" Height="32"
-                  Padding="0"
+                  Classes="lpb-btn-ghost lpb-icon"
                   Click="OnGoToSettingsClicked"
                   ToolTip.Tip="{loc:Loc MergePage_EmptySettingsHint.Text}">
             <ic:SymbolIcon Symbol="Settings" FontSize="16" Foreground="{DynamicResource LpbAccentBrush}" />
@@ -75,41 +59,33 @@
           <Border Classes="lpb-vdivider" Height="20" VerticalAlignment="Center" />
 
           <Button x:Name="AddFilesButton"
-                  Classes="lpb-btn"
-                  Height="32"
-                  Padding="10,0"
+                  Classes="lpb-btn lpb-command"
                   IsEnabled="{Binding CanEditInputConfiguration}"
                   Click="OnAddFilesClicked">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
               <ic:SymbolIcon Symbol="DocumentAdd" FontSize="14" Foreground="{DynamicResource LpbText2Brush}" />
-              <TextBlock Text="{loc:Loc MergePage_AddFilesBtn_Text.Text}" FontSize="13" VerticalAlignment="Center" />
+              <TextBlock Text="{loc:Loc MergePage_AddFilesBtn_Text.Text}" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
 
           <Button x:Name="SecondaryActionButton"
-                  Classes="lpb-btn"
-                  Height="32"
-                  MinWidth="96"
-                  Padding="12,0"
+                  Classes="lpb-btn lpb-batch-secondary"
                   Command="{Binding ToggleSecondaryActionCommand}"
                   IsEnabled="{Binding IsNotScanning}">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
               <ic:SymbolIcon Symbol="{Binding SecondaryBtnSymbol}" FontSize="14" Foreground="{DynamicResource LpbText2Brush}" />
-              <TextBlock Text="{Binding SecondaryBtnText}" FontSize="13" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding SecondaryBtnText}" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
 
           <Button x:Name="StartMergeButton"
-                  Classes="lpb-btn-accent"
+                  Classes="lpb-btn-accent lpb-batch-primary"
                   Classes.lpb-btn-danger="{Binding IsProcessing}"
-                  Height="32"
-                  MinWidth="106"
-                  Padding="14,0"
                   Command="{Binding ToggleProcessCommand}"
                   IsEnabled="{Binding IsProcessingAllowed}">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
               <ic:SymbolIcon Symbol="{Binding ActionBtnSymbol}" FontSize="14" />
-              <TextBlock Text="{Binding ActionBtnText}" FontSize="14" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding ActionBtnText}" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
         </StackPanel>
@@ -127,31 +103,25 @@
       <!-- ▼ Left Column: Merge Configuration & Naming Template ▼ -->
       <Border x:Name="LeftConfigSurface"
               Grid.Column="0"
-              Classes="lpb-card"
+              Classes="lpb-card lpb-parameters"
               DragDrop.AllowDrop="True">
         <Grid>
           <ScrollViewer VerticalScrollBarVisibility="Auto"
                         HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Margin="12,10,16,14" Spacing="10">
+            <StackPanel Margin="12,12,16,14" Spacing="14">
 
               <!-- 1. Directories & Pairing -->
               <StackPanel x:Name="InputOutputSection" Spacing="8">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                   <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <ic:SymbolIcon Symbol="Folder" FontSize="14" Foreground="{DynamicResource LpbAccentBrush}" />
-                    <TextBlock Text="{loc:Loc MergePage_InputOutputHeader.Text}"
-                               FontSize="13"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource LpbTextBrush}"
+                    <TextBlock Classes="lpb-card-title lpb-text-primary" Text="{loc:Loc MergePage_InputOutputHeader.Text}"
                                VerticalAlignment="Center" />
                   </StackPanel>
                   <Button x:Name="ScanButton"
                           Grid.Column="1"
-                          Classes="lpb-btn-accent"
+                          Classes="lpb-btn-accent lpb-compact"
                           Classes.lpb-btn-danger="{Binding IsScanning}"
-                          Height="28" MinHeight="28"
-                          Padding="12,0"
-                          FontSize="12"
                           Command="{Binding ScanDirectoryCommand}"
                           IsEnabled="{Binding IsNotProcessing}"
                           Content="{Binding ScanButtonText}" />
@@ -160,91 +130,60 @@
                 <!-- Input Dir -->
                 <StackPanel Spacing="4">
                   <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
-                    <TextBlock Grid.Column="0"
+                    <TextBlock Classes="lpb-caption lpb-text-secondary" Grid.Column="0"
                                Text="{loc:Loc MergePage_InputLabel.Text}"
-                               FontSize="13"
-                               Foreground="{DynamicResource LpbText2Brush}"
                                VerticalAlignment="Center" />
-                    <Button Grid.Column="1"
-                            Classes="lpb-btn"
-                            Height="26" MinHeight="26"
-                            Padding="8,0" FontSize="13"
-                            Command="{Binding OpenMergeInputFolderCommand}"
-                            Content="{loc:Loc MergePage_OpenInputBtn.Content}" />
+                    <Button Grid.Column="1" Classes="lpb-btn-ghost lpb-icon lpb-compact"
+                            Command="{Binding OpenMergeInputFolderCommand}" ToolTip.ShowOnDisabled="True"
+                            ToolTip.Tip="{loc:Loc Batch_OpenInputFolder}" AutomationProperties.Name="{loc:Loc Batch_OpenInputFolder}">
+                      <ic:SymbolIcon Symbol="Open" FontSize="14" VerticalAlignment="Center" />
+                    </Button>
                     <Button x:Name="BrowseInputButton"
                             Grid.Column="2"
-                            Classes="lpb-btn"
-                            Height="26" MinHeight="26"
-                            Padding="8,0" FontSize="13"
+                            Classes="lpb-btn lpb-compact"
                             IsEnabled="{Binding CanChangeInputDirectory}"
                             Click="OnBrowseInputClicked"
                             Content="{loc:Loc MergePage_BrowseBtn1.Content}" />
                   </Grid>
                   <TextBox Text="{Binding InputDirectory, Mode=TwoWay}"
                            IsEnabled="{Binding CanChangeInputDirectory}"
-                           PlaceholderText="{loc:Loc MergePage_InputBox.PlaceholderText}"
-                           FontSize="12" MinHeight="30" Height="30"
-                           Padding="8,4" VerticalContentAlignment="Center" />
+                           PlaceholderText="{loc:Loc MergePage_InputBox.PlaceholderText}" VerticalContentAlignment="Center" />
                 </StackPanel>
 
                 <!-- Output Dir -->
                 <StackPanel Spacing="4">
                   <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
-                    <TextBlock Grid.Column="0"
+                    <TextBlock Classes="lpb-caption lpb-text-secondary" Grid.Column="0"
                                Text="{loc:Loc MergePage_OutputLabel.Text}"
-                               FontSize="13"
-                               Foreground="{DynamicResource LpbText2Brush}"
                                VerticalAlignment="Center" />
-                    <Button Grid.Column="1"
-                            Classes="lpb-btn"
-                            Height="26" MinHeight="26"
-                            Padding="8,0" FontSize="13"
-                            Command="{Binding OpenMergeOutputFolderCommand}"
-                            Content="{loc:Loc MergePage_OpenOutputBtn.Content}" />
+                    <Button Grid.Column="1" Classes="lpb-btn-ghost lpb-icon lpb-compact"
+                            Command="{Binding OpenMergeOutputFolderCommand}" ToolTip.ShowOnDisabled="True"
+                            ToolTip.Tip="{loc:Loc Batch_OpenOutputFolder}" AutomationProperties.Name="{loc:Loc Batch_OpenOutputFolder}">
+                      <ic:SymbolIcon Symbol="Open" FontSize="14" VerticalAlignment="Center" />
+                    </Button>
                     <Button x:Name="BrowseOutputButton"
                             Grid.Column="2"
-                            Classes="lpb-btn"
-                            Height="26" MinHeight="26"
-                            Padding="8,0" FontSize="13"
+                            Classes="lpb-btn lpb-compact"
                             IsEnabled="{Binding CanEditOutputConfiguration}"
                             Click="OnBrowseOutputClicked"
                             Content="{loc:Loc MergePage_BrowseBtn2.Content}" />
                   </Grid>
                   <TextBox Text="{Binding OutputDirectory, Mode=TwoWay}"
                            IsEnabled="{Binding CanEditOutputConfiguration}"
-                           PlaceholderText="{loc:Loc MergePage_OutputBox.PlaceholderText}"
-                           FontSize="12" MinHeight="30" Height="30"
-                           Padding="8,4" VerticalContentAlignment="Center" />
+                           PlaceholderText="{loc:Loc MergePage_OutputBox.PlaceholderText}" VerticalContentAlignment="Center" />
                 </StackPanel>
 
                 <!-- Pairing Method -->
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                  <TextBlock Grid.Column="0"
+                  <TextBlock Classes="lpb-caption lpb-text-secondary" Grid.Column="0"
                              Text="{loc:Loc MergePage_PairingMethodLabel.Text}"
-                             FontSize="13"
-                             Foreground="{DynamicResource LpbText2Brush}"
                              VerticalAlignment="Center" />
-                  <ComboBox x:Name="PairingMethodComboBox"
+                  <ComboBox Classes="lpb-batch-option" x:Name="PairingMethodComboBox"
                             Grid.Column="1"
                             ItemsSource="{Binding PairingMethodOptions}"
                             SelectedIndex="{Binding PairingMethodIndex, Mode=TwoWay}"
                             IsEnabled="{Binding CanEditInputConfiguration}"
-                            FontSize="12" MinHeight="30" Height="30"
-                            HorizontalAlignment="Stretch" VerticalAlignment="Center">
-                    <ComboBox.SelectionBoxItemTemplate>
-                      <DataTemplate x:DataType="models:BatchSelectOption">
-                        <TextBlock Text="{Binding DisplayName}" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                      </DataTemplate>
-                    </ComboBox.SelectionBoxItemTemplate>
-                    <ComboBox.ItemTemplate>
-                      <DataTemplate x:DataType="models:BatchSelectOption">
-                        <StackPanel Spacing="2" Margin="0,2" MaxWidth="260">
-                          <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="Normal" Foreground="{DynamicResource LpbTextBrush}" TextTrimming="CharacterEllipsis" />
-                          <TextBlock Text="{Binding Hint}" FontSize="12" LineHeight="17" Foreground="{DynamicResource LpbText2Brush}" TextWrapping="Wrap" IsVisible="{Binding HasHint}" />
-                        </StackPanel>
-                      </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                  </ComboBox>
+                            HorizontalAlignment="Stretch" VerticalAlignment="Center" />
                 </Grid>
               </StackPanel>
 
@@ -254,110 +193,53 @@
               <StackPanel Spacing="8">
                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                   <ic:SymbolIcon Symbol="Settings" FontSize="14" Foreground="{DynamicResource LpbAccentBrush}" />
-                  <TextBlock Text="{loc:Loc MergePage_ConfigHeader.Text}"
-                             FontSize="13"
-                             FontWeight="SemiBold"
-                             Foreground="{DynamicResource LpbTextBrush}"
+                  <TextBlock Classes="lpb-card-title lpb-text-primary" Text="{loc:Loc MergePage_ConfigHeader.Text}"
                              VerticalAlignment="Center" />
                 </StackPanel>
 
                 <!-- Target Protocol (syncs live with experimental dual-file toggle in Settings) -->
                 <StackPanel Spacing="4">
-                  <TextBlock
+                  <TextBlock Classes="lpb-caption lpb-text-secondary"
                              Text="{loc:Loc MergePage_ProtocolLabel.Text}"
-                             FontSize="13"
-                             Foreground="{DynamicResource LpbText2Brush}"
                              VerticalAlignment="Center" />
-                  <ComboBox x:Name="ProtocolComboBox"
+                  <ComboBox Classes="lpb-batch-option" x:Name="ProtocolComboBox"
                             ItemsSource="{Binding ProtocolOptions}"
                             SelectedItem="{Binding SelectedProtocolOption, Mode=TwoWay}"
                             ToolTip.Tip="{Binding SelectedProtocolOption.DisplayName}"
                             IsEnabled="{Binding CanEditSelectedMode}"
-                            FontSize="13" MinHeight="30" Height="30"
-                            HorizontalAlignment="Stretch" VerticalAlignment="Center">
-                    <ComboBox.SelectionBoxItemTemplate>
-                      <DataTemplate x:DataType="models:BatchSelectOption">
-                        <Grid ColumnDefinitions="Auto,*">
-                          <ic:SymbolIcon Symbol="Warning" FontSize="12" Foreground="{DynamicResource LpbWarnTextBrush}" IsVisible="{Binding HasWarning}" Margin="0,0,5,0" VerticalAlignment="Center" />
-                          <TextBlock Grid.Column="1" Text="{Binding DisplayName}" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                        </Grid>
-                      </DataTemplate>
-                    </ComboBox.SelectionBoxItemTemplate>
-                    <ComboBox.ItemTemplate>
-                      <DataTemplate x:DataType="models:BatchSelectOption">
-                        <StackPanel Spacing="2" Margin="0,2" MaxWidth="260">
-                          <Grid ColumnDefinitions="Auto,*">
-                            <ic:SymbolIcon Symbol="Warning" FontSize="12" Foreground="{DynamicResource LpbWarnTextBrush}" IsVisible="{Binding HasWarning}" Margin="0,0,5,0" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="1" Text="{Binding DisplayName}" FontSize="13" FontWeight="Normal" Foreground="{DynamicResource LpbTextBrush}" TextTrimming="CharacterEllipsis" />
-                          </Grid>
-                          <TextBlock Text="{Binding Hint}" FontSize="12" LineHeight="17" Foreground="{DynamicResource LpbText2Brush}" TextWrapping="Wrap" IsVisible="{Binding HasHint}" />
-                        </StackPanel>
-                      </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                  </ComboBox>
+                            HorizontalAlignment="Stretch" VerticalAlignment="Center" />
                 </StackPanel>
 
                 <!-- Output Format -->
                 <StackPanel Spacing="4">
-                  <TextBlock
+                  <TextBlock Classes="lpb-caption lpb-text-secondary"
                              Text="{loc:Loc MergePage_OutputFormatLabel.Text}"
-                             FontSize="13"
-                             Foreground="{DynamicResource LpbText2Brush}"
                              VerticalAlignment="Center" />
-                  <ComboBox x:Name="OutputFormatComboBox"
+                  <ComboBox Classes="lpb-batch-option" x:Name="OutputFormatComboBox"
                             ItemsSource="{Binding AvailableOutputFormats}"
                             SelectedItem="{Binding SelectedOutputFormat, Mode=TwoWay}"
                             ToolTip.Tip="{Binding SelectedOutputFormat.DisplayName}"
                             IsEnabled="{Binding CanEditSelectedMode}"
-                            FontSize="13" MinHeight="30" Height="30"
-                            HorizontalAlignment="Stretch" VerticalAlignment="Center">
-                    <ComboBox.SelectionBoxItemTemplate>
-                      <DataTemplate x:DataType="models:BatchSelectOption">
-                        <TextBlock Text="{Binding DisplayName}" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                      </DataTemplate>
-                    </ComboBox.SelectionBoxItemTemplate>
-                    <ComboBox.ItemTemplate>
-                      <DataTemplate x:DataType="models:BatchSelectOption">
-                        <StackPanel Spacing="2" Margin="0,2" MaxWidth="260">
-                          <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="Normal" Foreground="{DynamicResource LpbTextBrush}" TextTrimming="CharacterEllipsis" />
-                          <TextBlock Text="{Binding Hint}" FontSize="12" LineHeight="17" Foreground="{DynamicResource LpbText2Brush}" TextWrapping="Wrap" IsVisible="{Binding HasHint}" />
-                        </StackPanel>
-                      </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                  </ComboBox>
+                            HorizontalAlignment="Stretch" VerticalAlignment="Center" />
                 </StackPanel>
 
                 <!-- Samsung / Huawei Version Selectors -->
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" IsVisible="{Binding ShowSamsungVersion}">
-                  <TextBlock Grid.Column="0" Text="Samsung：" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-                  <ComboBox Grid.Column="1"
+                  <TextBlock Classes="lpb-caption lpb-text-secondary" Grid.Column="0" Text="Samsung：" VerticalAlignment="Center" />
+                  <ComboBox Classes="lpb-batch-option" Grid.Column="1"
                             ItemsSource="{Binding SamsungVersionOptions}"
                             SelectedIndex="{Binding SamsungVersionIndex, Mode=TwoWay}"
                             IsEnabled="{Binding CanEditSelectedMode}"
-                            FontSize="12" MinHeight="30" Height="30"
-                            HorizontalAlignment="Stretch" VerticalAlignment="Center">
-                    <ComboBox.ItemTemplate>
-                      <DataTemplate x:DataType="models:BatchSelectOption">
-                        <TextBlock Text="{Binding DisplayName}" FontSize="13" />
-                      </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                  </ComboBox>
+                            HorizontalAlignment="Stretch" VerticalAlignment="Center" />
                 </Grid>
 
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" IsVisible="{Binding ShowHuaweiVersion}">
-                  <TextBlock Grid.Column="0" Text="Huawei / Honor：" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-                  <ComboBox Grid.Column="1"
+                  <TextBlock Classes="lpb-caption lpb-text-secondary" Grid.Column="0" Text="Huawei / Honor：" VerticalAlignment="Center" />
+                  <ComboBox Classes="lpb-batch-option" Grid.Column="1"
                             ItemsSource="{Binding HuaweiVersionOptions}"
                             SelectedIndex="{Binding HuaweiVersionIndex, Mode=TwoWay}"
                             IsEnabled="{Binding CanEditSelectedMode}"
-                            FontSize="12" MinHeight="30" Height="30"
-                            HorizontalAlignment="Stretch" VerticalAlignment="Center">
-                    <ComboBox.ItemTemplate>
-                      <DataTemplate x:DataType="models:BatchSelectOption">
-                        <TextBlock Text="{Binding DisplayName}" FontSize="13" />
-                      </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                  </ComboBox>
+                            HorizontalAlignment="Stretch" VerticalAlignment="Center" />
                 </Grid>
 
                 <!-- Format Hint -->
@@ -380,10 +262,8 @@
                                    Foreground="{DynamicResource LpbWarnTextBrush}"
                                    VerticalAlignment="Top"
                                    Margin="0,1,0,0" />
-                    <TextBlock Grid.Column="1" Classes="lpb-format-hint"
+                    <TextBlock Grid.Column="1" Classes="lpb-format-hint lpb-micro"
                                Text="{Binding SelectedOutputFormat.Hint}"
-                               FontSize="12"
-                               LineHeight="16"
                                Classes.lpb-format-warning="{Binding SelectedOutputFormat.HasWarning, FallbackValue=False}"
                                TextWrapping="Wrap" />
                   </Grid>
@@ -392,30 +272,26 @@
                 <!-- 3. Custom Naming Template -->
                 <StackPanel x:Name="CustomNamingSection" Spacing="6" Margin="0,4,0,0">
                   <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
-                    <TextBlock Grid.Column="0"
+                    <TextBlock Classes="lpb-card-title lpb-text-primary" Grid.Column="0"
                                Text="{loc:Loc MergePage_NamingTemplate_Header.Text}"
-                               FontSize="12" FontWeight="SemiBold"
-                               Foreground="{DynamicResource LpbTextBrush}"
                                VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis" />
+                               TextWrapping="Wrap" />
                     <Button Grid.Column="1"
-                            Classes="lpb-btn"
-                            Height="26" MinHeight="26" Padding="8,0"
+                            Classes="lpb-btn-ghost lpb-compact"
                             IsEnabled="{Binding CanEditSelectedMode}"
                             Click="OnNamingClearClicked">
                       <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                         <ic:SymbolIcon Symbol="Delete" FontSize="11" Foreground="{DynamicResource LpbText2Brush}" />
-                        <TextBlock Text="{loc:Loc MergePage_NamingTemplate_ClearBtn_Text.Text}" FontSize="12" VerticalAlignment="Center" />
+                        <TextBlock Text="{loc:Loc MergePage_NamingTemplate_ClearBtn_Text.Text}" VerticalAlignment="Center" />
                       </StackPanel>
                     </Button>
                     <Button Grid.Column="2"
-                            Classes="lpb-btn"
-                            Height="26" MinHeight="26" Padding="8,0"
+                            Classes="lpb-btn-ghost lpb-compact"
                             IsEnabled="{Binding CanEditSelectedMode}"
                             Click="OnNamingResetClicked">
                       <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                         <ic:SymbolIcon Symbol="ArrowCounterclockwise" FontSize="11" Foreground="{DynamicResource LpbText2Brush}" />
-                        <TextBlock Text="{loc:Loc MergePage_NamingTemplate_ResetBtn_Text.Text}" FontSize="12" VerticalAlignment="Center" />
+                        <TextBlock Text="{loc:Loc MergePage_NamingTemplate_ResetBtn_Text.Text}" VerticalAlignment="Center" />
                       </StackPanel>
                     </Button>
                   </Grid>
@@ -429,10 +305,7 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                           <DataTemplate x:DataType="coreModels:NamingSegment">
-                            <Border Background="{DynamicResource ControlFillColorDefaultBrush}"
-                                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                                    BorderThickness="1" CornerRadius="4"
-                                    Padding="4,4,8,4" MinHeight="30">
+                            <Border Classes="lpb-reorder-row">
                               <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="4">
                                 <Border x:Name="DragGrip"
                                         Grid.Column="0"
@@ -446,19 +319,17 @@
                                                  HorizontalAlignment="Center"
                                                  VerticalAlignment="Center" />
                                 </Border>
-                                <TextBlock Grid.Column="1"
+                                <TextBlock Classes="lpb-caption lpb-text-primary" Grid.Column="1"
                                            Text="{Binding DisplayLabel}"
-                                           FontSize="12"
-                                           Foreground="{DynamicResource LpbTextBrush}"
                                            VerticalAlignment="Center"
                                            TextTrimming="CharacterEllipsis" />
-                                <Button Grid.Column="2" Classes="lpb-btn-ghost" Width="24" Height="24" MinHeight="24" Padding="0" Tag="{Binding}" Click="OnNamingMoveUpClicked" ToolTip.Tip="{loc:Loc Batch_Naming_MoveUp.ToolTip}">
+                                <Button Grid.Column="2" Classes="lpb-btn-ghost lpb-icon lpb-mini" Tag="{Binding}" Click="OnNamingMoveUpClicked" ToolTip.Tip="{loc:Loc Batch_Naming_MoveUp.ToolTip}">
                                   <ic:SymbolIcon Symbol="ChevronUp" FontSize="11" Foreground="{DynamicResource LpbText2Brush}" />
                                 </Button>
-                                <Button Grid.Column="3" Classes="lpb-btn-ghost" Width="24" Height="24" MinHeight="24" Padding="0" Tag="{Binding}" Click="OnNamingMoveDownClicked" ToolTip.Tip="{loc:Loc Batch_Naming_MoveDown.ToolTip}">
+                                <Button Grid.Column="3" Classes="lpb-btn-ghost lpb-icon lpb-mini" Tag="{Binding}" Click="OnNamingMoveDownClicked" ToolTip.Tip="{loc:Loc Batch_Naming_MoveDown.ToolTip}">
                                   <ic:SymbolIcon Symbol="ChevronDown" FontSize="11" Foreground="{DynamicResource LpbText2Brush}" />
                                 </Button>
-                                <Button Grid.Column="4" Classes="lpb-btn-ghost" Width="24" Height="24" MinHeight="24" Padding="0" Tag="{Binding}" Click="OnNamingDeleteSegmentClicked" ToolTip.Tip="{loc:Loc Batch_Naming_Delete.ToolTip}">
+                                <Button Grid.Column="4" Classes="lpb-btn-ghost lpb-icon lpb-mini" Tag="{Binding}" Click="OnNamingDeleteSegmentClicked" ToolTip.Tip="{loc:Loc Batch_Naming_Delete.ToolTip}">
                                   <ic:SymbolIcon Symbol="Dismiss" FontSize="11" Foreground="{DynamicResource LpbText2Brush}" />
                                 </Button>
                               </Grid>
@@ -467,10 +338,8 @@
                         </ItemsControl.ItemTemplate>
                       </ItemsControl>
 
-                      <TextBlock Text="{loc:Loc MergePage_NamingTemplate_EmptyHint.Text}"
+                      <TextBlock Classes="lpb-caption lpb-text-tertiary" Text="{loc:Loc MergePage_NamingTemplate_EmptyHint.Text}"
                                  IsVisible="{Binding IsNamingEmpty}"
-                                 FontSize="12"
-                                 Foreground="{DynamicResource LpbText3Brush}"
                                  TextWrapping="Wrap" TextAlignment="Center"
                                  Padding="8,10" />
                   </Grid>
@@ -478,13 +347,11 @@
                   <!-- Add Segment + Presets -->
                   <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
                     <Button Grid.Column="0"
-                            Classes="lpb-btn"
-                            Height="28" MinHeight="28" Padding="6,0"
-                            HorizontalAlignment="Stretch"
+                            Classes="lpb-btn lpb-compact lpb-stretch"
                             IsEnabled="{Binding CanEditSelectedMode}">
                       <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                         <ic:SymbolIcon Symbol="Add" FontSize="12" />
-                        <TextBlock Text="{loc:Loc MergePage_NamingTemplate_AddBtnText.Text}" FontSize="12" VerticalAlignment="Center" />
+                        <TextBlock Text="{loc:Loc MergePage_NamingTemplate_AddBtnText.Text}" VerticalAlignment="Center" />
                       </StackPanel>
                       <Button.Flyout>
                         <MenuFlyout Placement="BottomEdgeAlignedLeft">
@@ -505,13 +372,11 @@
                     </Button>
 
                     <Button Grid.Column="1"
-                            Classes="lpb-btn"
-                            Height="28" MinHeight="28" Padding="6,0"
-                            HorizontalAlignment="Stretch"
+                            Classes="lpb-btn lpb-compact lpb-stretch"
                             IsEnabled="{Binding CanEditSelectedMode}">
                       <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                         <ic:SymbolIcon Symbol="AppsList" FontSize="12" />
-                        <TextBlock Text="{loc:Loc MergePage_NamingTemplate_PresetsBtn_Text.Text}" FontSize="12" VerticalAlignment="Center" />
+                        <TextBlock Text="{loc:Loc MergePage_NamingTemplate_PresetsBtn_Text.Text}" VerticalAlignment="Center" />
                       </StackPanel>
                       <Button.Flyout>
                         <MenuFlyout Placement="BottomEdgeAlignedRight">
@@ -526,37 +391,30 @@
 
                   <!-- Separator -->
                   <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                    <TextBlock Grid.Column="0" Text="{loc:Loc MergePage_NamingTemplate_SeparatorLabel.Text}" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-                    <ComboBox Grid.Column="1"
+                    <TextBlock Classes="lpb-caption lpb-text-secondary" Grid.Column="0" Text="{loc:Loc MergePage_NamingTemplate_SeparatorLabel.Text}" VerticalAlignment="Center" />
+                    <ComboBox Classes="lpb-batch-option" Grid.Column="1"
                               ItemsSource="{Binding SeparatorOptions}"
                               SelectedIndex="{Binding NamingSeparatorIndex, Mode=TwoWay}"
                               IsEnabled="{Binding CanEditSelectedMode}"
-                              FontSize="12" MinHeight="30" Height="30"
-                              HorizontalAlignment="Stretch" VerticalAlignment="Center">
-                      <ComboBox.ItemTemplate>
-                        <DataTemplate x:DataType="models:BatchSelectOption">
-                          <TextBlock Text="{Binding DisplayName}" FontSize="13" />
-                        </DataTemplate>
-                      </ComboBox.ItemTemplate>
-                    </ComboBox>
+                              HorizontalAlignment="Stretch" VerticalAlignment="Center" />
                   </Grid>
 
                   <!-- Preview -->
                   <StackPanel Spacing="2" Margin="0,2,0,0">
-                    <TextBlock Text="{loc:Loc MergePage_NamingTemplate_PreviewLabel.Text}" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" />
+                    <TextBlock Classes="lpb-caption lpb-text-tertiary" Text="{loc:Loc MergePage_NamingTemplate_PreviewLabel.Text}" />
                     <Grid ColumnDefinitions="Auto,*">
                       <ic:SymbolIcon Symbol="Warning" FontSize="13" Margin="0,0,6,0" VerticalAlignment="Top" Foreground="{DynamicResource LpbWarnTextBrush}" IsVisible="{Binding HasInvalidNamingPreview}" />
-                      <SelectableTextBlock Grid.Column="1" Text="{Binding NamingPreviewText}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbTextBrush}" TextWrapping="Wrap" />
+                      <SelectableTextBlock Classes="lpb-caption lpb-text-primary" Grid.Column="1" Text="{Binding NamingPreviewText}" TextWrapping="Wrap" />
                     </Grid>
                   </StackPanel>
                 </StackPanel>
 
                 <!-- Overwrite Existing -->
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,2,0,0">
-                  <TextBlock Grid.Column="0" Text="{loc:Loc MergePage_OverwriteExisting_Label.Text}" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+                  <TextBlock Classes="lpb-caption lpb-text-secondary" Grid.Column="0" Text="{loc:Loc MergePage_OverwriteExisting_Label.Text}" VerticalAlignment="Center" />
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding OverwriteStatusText}" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-                    <ToggleSwitch IsChecked="{Binding OverwriteExisting, Mode=TwoWay}"
+                    <TextBlock Classes="lpb-caption lpb-text-secondary" Text="{Binding OverwriteStatusText}" VerticalAlignment="Center" />
+                    <ToggleSwitch Classes="lpb-batch-switch" IsChecked="{Binding OverwriteExisting, Mode=TwoWay}"
                                   IsEnabled="{Binding CanEditSelectedMode}"
                                   OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" />
                   </StackPanel>
@@ -564,32 +422,27 @@
 
                 <!-- After Completion -->
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                  <TextBlock Grid.Column="0" Text="{loc:Loc MergePage_AfterCompletionLabel.Text}" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-                  <ComboBox Grid.Column="1"
+                  <TextBlock Classes="lpb-caption lpb-text-secondary" Grid.Column="0" Text="{loc:Loc MergePage_AfterCompletionLabel.Text}" VerticalAlignment="Center" />
+                  <ComboBox Classes="lpb-batch-option" Grid.Column="1"
                             ItemsSource="{Binding AfterCompletionOptions}"
                             SelectedIndex="{Binding AfterCompletionActionIndex, Mode=TwoWay}"
                             IsEnabled="{Binding CanEditSelectedMode}"
-                            FontSize="12" MinHeight="30" Height="30"
-                            HorizontalAlignment="Stretch" VerticalAlignment="Center">
-                    <ComboBox.ItemTemplate>
-                      <DataTemplate x:DataType="models:BatchSelectOption">
-                        <TextBlock Text="{Binding DisplayName}" FontSize="13" />
-                      </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                  </ComboBox>
+                            HorizontalAlignment="Stretch" VerticalAlignment="Center" />
                 </Grid>
 
                 <!-- Original Archive Directory -->
                 <StackPanel Spacing="4" IsVisible="{Binding IsOriginalDirSectionVisible}">
                   <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
-                    <TextBlock Grid.Column="0" Text="{loc:Loc MergePage_OriginalDirHeader.Text}" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-                    <Button Grid.Column="1" Classes="lpb-btn" Height="26" MinHeight="26" Padding="8,0" FontSize="12" Command="{Binding OpenMergeOriginalDirCommand}" Content="{loc:Loc MergePage_OpenOriginalDirBtn.Content}" />
-                    <Button Grid.Column="2" Classes="lpb-btn" Height="26" MinHeight="26" Padding="8,0" FontSize="12" IsEnabled="{Binding CanEditSelectedMode}" Click="OnBrowseOriginalDirClicked" Content="{loc:Loc MergePage_BrowseOriginalDirBtn.Content}" />
+                    <TextBlock Classes="lpb-caption lpb-text-secondary" Grid.Column="0" Text="{loc:Loc MergePage_OriginalDirHeader.Text}" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Classes="lpb-btn-ghost lpb-icon lpb-compact"
+                            Command="{Binding OpenMergeOriginalDirCommand}" ToolTip.ShowOnDisabled="True"
+                            ToolTip.Tip="{loc:Loc Batch_OpenOriginalFolder}" AutomationProperties.Name="{loc:Loc Batch_OpenOriginalFolder}">
+                      <ic:SymbolIcon Symbol="Open" FontSize="14" VerticalAlignment="Center" />
+                    </Button>
+                    <Button Grid.Column="2" Classes="lpb-btn lpb-compact" IsEnabled="{Binding CanEditSelectedMode}" Click="OnBrowseOriginalDirClicked" Content="{loc:Loc MergePage_BrowseOriginalDirBtn.Content}" />
                   </Grid>
                   <TextBox Text="{Binding OriginalDirectory, Mode=TwoWay}"
-                           IsEnabled="{Binding CanEditSelectedMode}"
-                           FontSize="12" MinHeight="30" Height="30"
-                           Padding="8,4" VerticalContentAlignment="Center" />
+                           IsEnabled="{Binding CanEditSelectedMode}" VerticalContentAlignment="Center" />
                 </StackPanel>
               </StackPanel>
             </StackPanel>
@@ -613,67 +466,53 @@
         <Grid>
           <Grid RowDefinitions="Auto,Auto,*">
             <!-- Queue Toolbar -->
-            <Border Grid.Row="0"
-                    BorderBrush="{DynamicResource LpbDividerBrush}"
-                    BorderThickness="0,0,0,1"
-                    Padding="12,7">
+            <Border Grid.Row="0" Padding="12,8">
               <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="6">
-                <Grid Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="8" VerticalAlignment="Center">
-                  <TextBlock Grid.Column="0"
+                <Grid Grid.Column="0" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8" VerticalAlignment="Center">
+                  <TextBlock Classes="lpb-card-title lpb-text-primary" Grid.Column="0"
                              Text="{loc:Loc MergePage_QueueHeader.Text}"
-                             FontSize="14" FontWeight="SemiBold"
-                             Foreground="{DynamicResource LpbTextBrush}"
                              VerticalAlignment="Center" />
-                  <TextBlock Grid.Column="1"
-                             Classes="lpb-tabular"
+                  <TextBlock Grid.Column="1" Classes="lpb-caption lpb-strong"
+                             Foreground="{DynamicResource LpbAccentTextBrush}"
+                             Text="{Binding FilterBadgeText}" IsVisible="{Binding IsFilterActive}"
+                             VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="2"
+                             Classes="lpb-tabular lpb-caption lpb-text-tertiary"
                              Text="{Binding ScanStatsText}"
-                             FontSize="11"
-                             Foreground="{DynamicResource LpbText3Brush}"
                              TextTrimming="CharacterEllipsis"
                              VerticalAlignment="Center" />
                 </Grid>
 
-                <TextBox x:Name="QueueSearchBox"
+                <TextBox Classes="lpb-compact" x:Name="QueueSearchBox"
                          Grid.Column="1"
                          MinWidth="96" MaxWidth="156" Width="136"
-                         MinHeight="28" Height="28"
-                         FontSize="13" Padding="8,3"
                          VerticalAlignment="Center" VerticalContentAlignment="Center"
                          PlaceholderText="{loc:Loc MergePage_SearchBox.PlaceholderText}"
                          Text="{Binding SearchFilterText, Mode=TwoWay}"
                          IsEnabled="{Binding CanEditSelectedMode}" />
 
-                <ComboBox Grid.Column="2"
+                <ComboBox Classes="lpb-compact lpb-batch-option" Grid.Column="2"
                           ItemsSource="{Binding SortOptions}"
                           SelectedIndex="{Binding SortIndex, Mode=TwoWay}"
                           IsEnabled="{Binding CanEditSelectedMode}"
-                          MinWidth="84" Height="28" MinHeight="28"
-                          FontSize="12" VerticalAlignment="Center">
-                  <ComboBox.ItemTemplate>
-                    <DataTemplate x:DataType="models:BatchSelectOption">
-                      <TextBlock Text="{Binding DisplayName}" FontSize="13" />
-                    </DataTemplate>
-                  </ComboBox.ItemTemplate>
-                </ComboBox>
+                          MinWidth="84" VerticalAlignment="Center" />
 
                 <Button Grid.Column="3"
-                        Classes="lpb-btn"
-                        Width="28" Height="28" MinHeight="28" Padding="0"
+                        Classes="lpb-btn lpb-icon lpb-compact"
                         IsEnabled="{Binding CanEditSelectedMode}"
                         Command="{Binding ToggleSortDirectionCommand}"
+                        AutomationProperties.Name="{loc:Loc Batch_SortDirection.ToolTip}"
                         ToolTip.Tip="{loc:Loc Batch_SortDirection.ToolTip}">
-                  <ic:SymbolIcon Symbol="{Binding SortDirectionSymbol}" FontSize="13" Foreground="{DynamicResource LpbText2Brush}" />
+                  <ic:SymbolIcon Symbol="{Binding SortDirectionSymbol}" FontSize="14" />
                 </Button>
 
                 <Button Grid.Column="4"
-                        Classes="lpb-btn"
-                        Height="28" MinHeight="28" Padding="8,0"
+                        Classes="lpb-btn lpb-icon lpb-compact"
+                        Classes.lpb-selected="{Binding IsFilterActive}"
                         IsEnabled="{Binding CanEditSelectedMode}"
+                        AutomationProperties.Name="{loc:Loc Batch_StatusFilter.ToolTip}"
                         ToolTip.Tip="{loc:Loc Batch_StatusFilter.ToolTip}">
-                  <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                    <ic:SymbolIcon Symbol="Filter" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" />
-                    <TextBlock Text="{Binding FilterBadgeText}" FontSize="12" IsVisible="{Binding IsFilterActive}" VerticalAlignment="Center" />
-                  </StackPanel>
+                  <ic:SymbolIcon Symbol="Filter" FontSize="14" />
                   <Button.Flyout>
                     <MenuFlyout Placement="BottomEdgeAlignedRight">
                       <MenuItem Header="{loc:Loc MergePage_Filter_All.Text}" Tag="All" Click="OnQueueFilterClicked" />
@@ -687,17 +526,13 @@
             </Border>
 
             <!-- Column Headers -->
-            <Border Grid.Row="1"
-                    Background="{DynamicResource LpbSurfaceSubtleBrush}"
-                    BorderBrush="{DynamicResource LpbDividerBrush}"
-                    BorderThickness="0,0,0,1"
-                    Padding="18,6,22,6">
+            <Border Grid.Row="1" Classes="lpb-column-header">
               <Grid ColumnDefinitions="26,52,*,60,82,60" ColumnSpacing="6">
-                <TextBlock Grid.Column="0" Text="{loc:Loc MergePage_ColSeq.Text}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Text="{loc:Loc MergePage_ColFile.Text}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="3" Text="{loc:Loc MergePage_ColSize.Text}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="4" Text="{loc:Loc MergePage_ColStatus.Text}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" />
-                <TextBlock Grid.Column="5" Text="{loc:Loc MergePage_ColActions.Text}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <TextBlock Classes="lpb-caption lpb-strong lpb-text-secondary" Grid.Column="0" Text="{loc:Loc MergePage_ColSeq.Text}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <TextBlock Classes="lpb-caption lpb-strong lpb-text-secondary" Grid.Column="1" Grid.ColumnSpan="2" Text="{loc:Loc MergePage_ColFile.Text}" VerticalAlignment="Center" />
+                <TextBlock Classes="lpb-caption lpb-strong lpb-text-secondary" Grid.Column="3" Text="{loc:Loc MergePage_ColSize.Text}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                <TextBlock Classes="lpb-caption lpb-strong lpb-text-secondary" Grid.Column="4" Text="{loc:Loc MergePage_ColStatus.Text}" HorizontalAlignment="Center" />
+                <TextBlock Classes="lpb-caption lpb-strong lpb-text-secondary" Grid.Column="5" Text="{loc:Loc MergePage_ColActions.Text}" HorizontalAlignment="Center" VerticalAlignment="Center" />
               </Grid>
             </Border>
 
@@ -718,13 +553,12 @@
                 </ListBox.ItemsPanel>
                 <ListBox.ItemTemplate>
                   <DataTemplate x:DataType="models:MergeTaskItem">
+                    <Grid>
                     <Border Padding="8,5" Height="64" CornerRadius="6" Background="Transparent">
                       <Grid ColumnDefinitions="26,52,*,60,82,60" ColumnSpacing="6">
                         <TextBlock Grid.Column="0"
-                                   Classes="lpb-tabular"
+                                   Classes="lpb-tabular lpb-caption lpb-text-secondary"
                                    Text="{Binding Index}"
-                                   FontSize="12" FontWeight="Normal"
-                                   Foreground="{DynamicResource LpbText2Brush}"
                                    HorizontalAlignment="Center"
                                    VerticalAlignment="Center" />
 
@@ -747,17 +581,8 @@
                                                          BucketPx="128"
                                                          ShowLiveBadge="False"
                                                          PlayOnHover="False" />
-                              <Border HorizontalAlignment="Right"
-                                      VerticalAlignment="Bottom"
-                                      Margin="2"
-                                      Padding="3,0"
-                                      CornerRadius="3"
-                                      Background="#B0101218"
-                                      IsHitTestVisible="False">
-                                <TextBlock Text="LIVE"
-                                           FontSize="8"
-                                           FontWeight="Normal"
-                                           Foreground="#F5F7FA" />
+                              <Border Classes="lpb-live-badge">
+                                <TextBlock Classes="lpb-micro" Text="LIVE" />
                               </Border>
                             </Grid>
                           </Border>
@@ -773,7 +598,7 @@
                                   ToolTip.Tip="{Binding ImagePath}">
                             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5">
                               <ic:SymbolIcon Grid.Column="0" Symbol="Image" FontSize="13" Foreground="#F97316" VerticalAlignment="Center" />
-                              <TextBlock Grid.Column="1" controls:AdaptiveFileName.FileName="{Binding DisplayImageName}" FontSize="13" Foreground="{DynamicResource LpbTextBrush}" VerticalAlignment="Center" />
+                              <TextBlock Classes="lpb-text-primary" Grid.Column="1" controls:AdaptiveFileName.FileName="{Binding DisplayImageName}" VerticalAlignment="Center" />
                             </Grid>
                           </Button>
                           <Button Classes="lpb-cell-btn"
@@ -784,15 +609,15 @@
                                   ToolTip.Tip="{Binding VideoPath}">
                             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5">
                               <ic:SymbolIcon Grid.Column="0" Symbol="VideoClip" FontSize="13" Foreground="#A855F7" VerticalAlignment="Center" />
-                              <TextBlock Grid.Column="1" controls:AdaptiveFileName.FileName="{Binding DisplayVideoName}" FontSize="13" Foreground="{DynamicResource LpbText2Brush}" VerticalAlignment="Center" />
+                              <TextBlock Classes="lpb-text-secondary" Grid.Column="1" controls:AdaptiveFileName.FileName="{Binding DisplayVideoName}" VerticalAlignment="Center" />
                             </Grid>
                           </Button>
                         </StackPanel>
 
                         <!-- Dual File Sizes -->
                         <StackPanel Grid.Column="3" VerticalAlignment="Center" Spacing="3">
-                          <TextBlock Classes="lpb-tabular" Text="{Binding ImageSize}" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
-                          <TextBlock Classes="lpb-tabular" Text="{Binding VideoSize}" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Classes="lpb-tabular lpb-caption lpb-text-tertiary" Text="{Binding ImageSize}" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Classes="lpb-tabular lpb-caption lpb-text-tertiary" Text="{Binding VideoSize}" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
 
                         <!-- Status Dot + Label -->
@@ -808,7 +633,6 @@
                             <TextBlock Grid.Column="1"
                                        Text="{Binding DisplayStatusText}"
                                        Foreground="{Binding StatusBrush}"
-                                       FontSize="12" FontWeight="Normal"
                                        VerticalAlignment="Center"
                                        TextTrimming="CharacterEllipsis" />
                           </Grid>
@@ -816,10 +640,10 @@
 
                         <!-- Row Actions -->
                         <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                          <Button Classes="lpb-btn-ghost" Width="28" Height="28" MinHeight="28" Padding="0" Tag="{Binding}" Click="OnDeleteTaskClicked" ToolTip.Tip="{loc:Loc MergePage_Menu_Delete.Text}">
+                          <Button Classes="lpb-btn-ghost lpb-icon lpb-compact" Tag="{Binding}" Click="OnDeleteTaskClicked" ToolTip.Tip="{loc:Loc MergePage_Menu_Delete.Text}">
                             <ic:SymbolIcon Symbol="Dismiss" FontSize="13" Foreground="{DynamicResource LpbText2Brush}" />
                           </Button>
-                          <Button Classes="lpb-btn-ghost" Width="28" Height="28" MinHeight="28" Padding="0" Tag="{Binding}" ToolTip.Tip="{loc:Loc Batch_MoreActions.ToolTip}">
+                          <Button Classes="lpb-btn-ghost lpb-icon lpb-compact" Tag="{Binding}" ToolTip.Tip="{loc:Loc Batch_MoreActions.ToolTip}">
                             <ic:SymbolIcon Symbol="MoreHorizontal" FontSize="14" Foreground="{DynamicResource LpbText2Brush}" />
                             <Button.Flyout>
                               <MenuFlyout Placement="BottomEdgeAlignedRight">
@@ -834,16 +658,16 @@
                         </StackPanel>
                       </Grid>
                     </Border>
+                    <Border Classes="lpb-row-divider" />
+                    </Grid>
                   </DataTemplate>
                 </ListBox.ItemTemplate>
               </ListBox>
 
               <Button x:Name="ScrollToTopButton"
                       Grid.Row="0"
-                      Classes="lpb-btn"
-                      Width="32" Height="32" MinHeight="32"
+                      Classes="lpb-btn lpb-icon"
                       CornerRadius="16"
-                      Padding="0"
                       HorizontalAlignment="Right"
                       VerticalAlignment="Bottom"
                       Margin="0,0,22,14"
@@ -862,18 +686,17 @@
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                       <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <ic:SymbolIcon Symbol="Info" FontSize="14" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
-                        <TextBlock Text="{loc:Loc ScanDiagnostic_Header.Text}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource LpbTextBrush}" VerticalAlignment="Center" />
+                        <TextBlock Classes="lpb-card-title lpb-text-primary" Text="{loc:Loc ScanDiagnostic_Header.Text}" VerticalAlignment="Center" />
                         <Border Classes="lpb-badge-accent" VerticalAlignment="Center">
-                          <TextBlock Classes="lpb-tabular" Text="{Binding ScanDiagnosticsCount}" FontSize="11" FontWeight="Normal" Foreground="{DynamicResource LpbAccentTextBrush}" />
+                          <TextBlock Classes="lpb-tabular lpb-caption" Text="{Binding ScanDiagnosticsCount}" Foreground="{DynamicResource LpbAccentTextBrush}" />
                         </Border>
                       </StackPanel>
                       <ToggleButton x:Name="DiagnosticsToggle"
                                     Grid.Column="1"
-                                    Classes="lpb-toggle-btn"
-                                    Height="26" MinHeight="26" Padding="8,0"
+                                    Classes="lpb-toggle-btn lpb-compact"
                                     IsChecked="{Binding IsDiagnosticsExpanded, Mode=TwoWay}">
                         <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                          <TextBlock x:Name="DiagnosticsToggleLabel" Text="{loc:Loc ScanDiagnostic_ExpandLabel.Text}" FontSize="12" VerticalAlignment="Center" />
+                          <TextBlock x:Name="DiagnosticsToggleLabel" Text="{loc:Loc ScanDiagnostic_ExpandLabel.Text}" VerticalAlignment="Center" />
                           <ic:SymbolIcon x:Name="DiagnosticsToggleIcon" Symbol="ChevronDown" FontSize="12" />
                         </StackPanel>
                       </ToggleButton>
@@ -897,7 +720,7 @@
                       <DataTemplate x:DataType="models:ScanDiagnosticItem">
                         <Border Padding="8,4" Height="54" Background="Transparent">
                           <Grid ColumnDefinitions="26,52,*,64,88,60" ColumnSpacing="6">
-                            <TextBlock Grid.Column="0" Classes="lpb-tabular" Text="{Binding Index}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbText3Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="0" Classes="lpb-tabular lpb-caption lpb-text-tertiary" Text="{Binding Index}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             <Border Grid.Column="1" Width="44" Height="44" CornerRadius="5" ClipToBounds="True" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1" Background="{DynamicResource LpbSurfaceSubtleBrush}" HorizontalAlignment="Left" VerticalAlignment="Center">
                               <Grid>
                                 <ic:SymbolIcon Symbol="{Binding FallbackSymbol}" FontSize="16" Foreground="{DynamicResource LpbText3Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !CanPreviewThumbnail}" />
@@ -905,13 +728,13 @@
                               </Grid>
                             </Border>
                             <Button Grid.Column="2" Classes="lpb-cell-btn" Padding="4,2" MinHeight="24" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalAlignment="Center" Tag="{Binding PrimaryPath}" Click="OnRevealSourceFileClicked" ToolTip.Tip="{Binding PrimaryPath}">
-                              <TextBlock controls:AdaptiveFileName.FileName="{Binding DisplayFileName}" FontSize="13" Foreground="{DynamicResource LpbTextBrush}" />
+                              <TextBlock Classes="lpb-text-primary" controls:AdaptiveFileName.FileName="{Binding DisplayFileName}" />
                             </Button>
-                            <TextBlock Grid.Column="3" Classes="lpb-tabular" Text="{Binding DisplayFileSize}" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="3" Classes="lpb-tabular lpb-caption lpb-text-tertiary" Text="{Binding DisplayFileSize}" HorizontalAlignment="Right" VerticalAlignment="Center" />
                             <Button Grid.Column="4" Grid.ColumnSpan="2" Classes="lpb-cell-btn" Padding="4,2" MinHeight="24" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" VerticalAlignment="Center" Tag="{Binding}" Click="OnDiagnosticStatusClicked">
                               <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
                                 <Border Grid.Column="0" Width="8" Height="8" CornerRadius="4" Background="{Binding StatusBrush}" VerticalAlignment="Center" />
-                                <TextBlock Grid.Column="1" Text="{Binding DisplayStatusText}" Foreground="{Binding StatusBrush}" FontSize="12" FontWeight="Normal" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Column="1" Text="{Binding DisplayStatusText}" Foreground="{Binding StatusBrush}" TextTrimming="CharacterEllipsis" />
                               </Grid>
                             </Button>
                           </Grid>
@@ -932,17 +755,17 @@
                   <ic:SymbolIcon Symbol="{x:Static controls:LpbIcons.Merge}" FontSize="26" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <StackPanel Spacing="6" HorizontalAlignment="Center">
-                  <TextBlock Text="{loc:Loc MergePage_EmptyQueueTitle.Text}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource LpbTextBrush}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420" />
-                  <TextBlock Text="{loc:Loc MergePage_EmptyQueueDesc.Text}" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420" />
+                  <TextBlock Classes="lpb-section-title lpb-text-primary" Text="{loc:Loc MergePage_EmptyQueueTitle.Text}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420" />
+                  <TextBlock Classes="lpb-body-compact lpb-text-secondary" Text="{loc:Loc MergePage_EmptyQueueDesc.Text}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" Margin="0,4,0,0">
                   <StackPanel Orientation="Horizontal" Spacing="4">
-                    <ic:SymbolIcon Symbol="QuestionCircle" FontSize="13" Foreground="{DynamicResource LpbText3Brush}" />
-                    <TextBlock Text="{loc:Loc MergePage_EmptyTutorialHint.Text}" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
+                    <ic:SymbolIcon Symbol="QuestionCircle" FontSize="14" Foreground="{DynamicResource LpbText3Brush}" />
+                    <TextBlock Classes="lpb-body-compact lpb-text-tertiary" Text="{loc:Loc MergePage_EmptyTutorialHint.Text}" VerticalAlignment="Center" />
                   </StackPanel>
                   <StackPanel Orientation="Horizontal" Spacing="4">
-                    <ic:SymbolIcon Symbol="Settings" FontSize="13" Foreground="{DynamicResource LpbText3Brush}" />
-                    <TextBlock Text="{loc:Loc MergePage_EmptySettingsHint.Text}" FontSize="12" Foreground="{DynamicResource LpbText3Brush}" VerticalAlignment="Center" />
+                    <ic:SymbolIcon Symbol="Settings" FontSize="14" Foreground="{DynamicResource LpbText3Brush}" />
+                    <TextBlock Classes="lpb-body-compact lpb-text-tertiary" Text="{loc:Loc MergePage_EmptySettingsHint.Text}" VerticalAlignment="Center" />
                   </StackPanel>
                 </StackPanel>
               </StackPanel>

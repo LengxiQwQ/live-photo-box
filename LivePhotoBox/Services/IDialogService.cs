@@ -32,8 +32,7 @@ public sealed class DialogService : IDialogService
             {
                 Text = message,
                 TextWrapping = TextWrapping.Wrap,
-                FontSize = 13,
-                LineHeight = 20,
+                Classes = { "lpb-body" },
                 MaxWidth = 460
             },
             CloseButtonText = string.IsNullOrWhiteSpace(closeText)
@@ -54,8 +53,7 @@ public sealed class DialogService : IDialogService
             {
                 Text = message,
                 TextWrapping = TextWrapping.Wrap,
-                FontSize = 13,
-                LineHeight = 20,
+                Classes = { "lpb-body" },
                 MaxWidth = 460
             },
             PrimaryButtonText = string.IsNullOrWhiteSpace(primaryText)

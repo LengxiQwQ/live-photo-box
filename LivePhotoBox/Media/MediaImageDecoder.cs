@@ -11,6 +11,8 @@ using LivePhotoBox.Media.Extraction;
 using LivePhotoBox.Media.Inspection;
 using LivePhotoBox.Media.Models;
 using LivePhotoBox.Media.Workspace;
+using LivePhotoBox.Services;
+using LivePhotoBox.ViewModels;
 using PhotoSauce.MagicScaler;
 using PhotoSauce.MagicScaler.Transforms;
 using PhotoSauce.NativeCodecs.Libheif;
@@ -525,7 +527,13 @@ public static class MediaImageDecoder
             return new DecodedBitmapResult(fast.Bitmap, fast.Width, fast.Height, "NativeLibav-EarlyExitBGRA32");
         }
 
-        string tempDir = Path.Combine(Path.GetTempPath(), "LivePhotoBox", "video-thumbs");
+        var work = BatchWorkCoordinator.Instance.Work;
+        using var lease = work.TryBegin("VideoThumbnailTemp");
+        if (lease == null) return null;
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(ct, work.Token);
+        ct = stopping.Token;
+
+        string tempDir = Path.Combine(PreviewTempFiles.CurrentSession, "video-thumbs");
         Directory.CreateDirectory(tempDir);
         string tempFramePath = Path.Combine(tempDir, $"{Guid.NewGuid():N}.jpg");
 

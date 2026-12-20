@@ -5059,6 +5059,9 @@ int32_t edit_video_common_impl(
         };
 
         // Pass 2: 按 EDL 片段顺序解码并拼接视频帧（支持分割、波纹删、拖边裁、换序、定格、外图）
+        // Uniform retiming produces a run of holds in source order. Keep the
+        // decoder cursor between them, including buffered frames after EOF.
+        int64_t next_hold_index = -1;
         for (const auto& item : edl_video_items)
         {
             if (check_cancel_edit())
@@ -5434,42 +5437,47 @@ int32_t edit_video_common_impl(
                     continue;
                 }
 
-                av_seek_frame(input.get(), video_index, has_base_video_pts ? base_video_pts : 0, AVSEEK_FLAG_BACKWARD);
-                avcodec_flush_buffers(decoder_context.get());
-                int32_t cur_idx = 0;
-                bool found_freeze = false;
-                Frame freeze_clone(nullptr, free_frame);
-
-                auto try_capture_freeze = [&]() {
-                    if (cur_idx == item.frame_index)
-                    {
-                        freeze_clone.reset(av_frame_clone(decoded.get()));
-                        found_freeze = (freeze_clone != nullptr);
-                    }
-                    ++cur_idx;
-                    av_frame_unref(decoded.get());
-                };
-
-                while (!found_freeze && av_read_frame(input.get(), pkt.get()) >= 0)
+                if (next_hold_index < 0 || item.frame_index < next_hold_index)
                 {
-                    if (pkt->stream_index == video_index)
+                    op = av_seek_frame(input.get(), video_index, has_base_video_pts ? base_video_pts : 0, AVSEEK_FLAG_BACKWARD);
+                    if (op < 0) op = av_seek_frame(input.get(), -1, 0, AVSEEK_FLAG_BACKWARD);
+                    if (op < 0)
                     {
-                        if (avcodec_send_packet(decoder_context.get(), pkt.get()) >= 0)
+                        result_info->library_error = op;
+                        return LPB_VIDEO_SIDECAR_DECODE_FAILURE;
+                    }
+                    avcodec_flush_buffers(decoder_context.get());
+                    next_hold_index = 0;
+                }
+                while (next_hold_index <= item.frame_index)
+                {
+                    if (check_cancel_edit()) return LPB_VIDEO_SIDECAR_CANCELLED;
+                    op = avcodec_receive_frame(decoder_context.get(), decoded.get());
+                    if (op >= 0)
+                    {
+                        if (next_hold_index++ == item.frame_index) break;
+                        av_frame_unref(decoded.get());
+                        continue;
+                    }
+                    if (op == AVERROR(EAGAIN))
+                    {
+                        op = av_read_frame(input.get(), pkt.get());
+                        if (op >= 0)
                         {
-                            while (!found_freeze && avcodec_receive_frame(decoder_context.get(), decoded.get()) >= 0)
-                                try_capture_freeze();
+                            if (pkt->stream_index == video_index)
+                                op = avcodec_send_packet(decoder_context.get(), pkt.get());
+                            av_packet_unref(pkt.get());
                         }
+                        else if (op == AVERROR_EOF)
+                            op = avcodec_send_packet(decoder_context.get(), nullptr);
                     }
-                    av_packet_unref(pkt.get());
-                }
-                if (!found_freeze)
-                {
-                    avcodec_send_packet(decoder_context.get(), nullptr);
-                    while (!found_freeze && avcodec_receive_frame(decoder_context.get(), decoded.get()) >= 0)
-                        try_capture_freeze();
+                    if (op < 0)
+                    {
+                        result_info->library_error = op;
+                        return LPB_VIDEO_SIDECAR_DECODE_FAILURE;
+                    }
                 }
 
-                if (freeze_clone)
                 {
                     const int steps = static_cast<int>(std::clamp<int64_t>((item.duration_us + 99999LL) / 100000LL, 1, 300));
                     const int64_t base_slice = item.duration_us / steps;
@@ -5480,10 +5488,11 @@ int32_t edit_video_common_impl(
                         const int64_t slice_us = base_slice + (rem > 0 ? 1 : 0);
                         if (rem > 0) --rem;
                         int32_t st = (s == 0 || packed_ref == nullptr)
-                            ? encode_single_avframe(freeze_clone.get(), out_cursor_us, slice_us, &packed_ref)
+                            ? encode_single_avframe(decoded.get(), out_cursor_us, slice_us, &packed_ref)
                             : emit_packed_frame(packed_ref, out_cursor_us, slice_us);
                         if (st != LPB_VIDEO_SIDECAR_OK) return st;
                     }
+                    av_frame_unref(decoded.get());
                     if (!has_explicit_edl_audio)
                         push_silence_audio_span(item.duration_us);
                 }
@@ -5492,6 +5501,7 @@ int32_t edit_video_common_impl(
 
             if (item.kind == LPB_VIDEO_FRAME_OP_TIMELINE_VIDEO_SEGMENT)
             {
+                next_hold_index = -1;
                 const int64_t seg_start_us = item.start_us;
                 const int64_t seg_end_us = item.start_us + item.duration_us;
                 const int64_t seg_out_start_us = out_cursor_us;

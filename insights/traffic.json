@@ -535,6 +535,26 @@
     "2026-12-13": {
       "count": 43,
       "uniques": 21
+    },
+    "2026-12-14": {
+      "count": 50,
+      "uniques": 22
+    },
+    "2026-12-15": {
+      "count": 48,
+      "uniques": 27
+    },
+    "2026-12-16": {
+      "count": 66,
+      "uniques": 20
+    },
+    "2026-12-17": {
+      "count": 35,
+      "uniques": 19
+    },
+    "2026-12-18": {
+      "count": 48,
+      "uniques": 23
     }
   },
   "clones": {
@@ -1073,6 +1093,26 @@
     "2026-12-13": {
       "count": 77,
       "uniques": 34
+    },
+    "2026-12-14": {
+      "count": 103,
+      "uniques": 35
+    },
+    "2026-12-15": {
+      "count": 108,
+      "uniques": 26
+    },
+    "2026-12-16": {
+      "count": 101,
+      "uniques": 40
+    },
+    "2026-12-17": {
+      "count": 25,
+      "uniques": 17
+    },
+    "2026-12-18": {
+      "count": 22,
+      "uniques": 17
     }
   },
   "referrer_snapshots": [
@@ -8338,6 +8378,276 @@
           "referrer": "l.meta.ai",
           "count": 2,
           "uniques": 1
+        },
+        {
+          "referrer": "Baidu",
+          "count": 1,
+          "uniques": 1
+        }
+      ]
+    },
+    {
+      "fetched_at": "2026-12-15T21:40:02Z",
+      "referrers": [
+        {
+          "referrer": "github.com",
+          "count": 79,
+          "uniques": 39
+        },
+        {
+          "referrer": "Google",
+          "count": 52,
+          "uniques": 43
+        },
+        {
+          "referrer": "Bing",
+          "count": 50,
+          "uniques": 40
+        },
+        {
+          "referrer": "wx.mail.qq.com",
+          "count": 10,
+          "uniques": 2
+        },
+        {
+          "referrer": "lengxiqwq.com",
+          "count": 8,
+          "uniques": 7
+        },
+        {
+          "referrer": "yandex.ru",
+          "count": 7,
+          "uniques": 3
+        },
+        {
+          "referrer": "chatgpt.com",
+          "count": 3,
+          "uniques": 3
+        },
+        {
+          "referrer": "jira.wycx.com",
+          "count": 2,
+          "uniques": 1
+        },
+        {
+          "referrer": "l.meta.ai",
+          "count": 2,
+          "uniques": 1
+        },
+        {
+          "referrer": "Baidu",
+          "count": 1,
+          "uniques": 1
+        }
+      ]
+    },
+    {
+      "fetched_at": "2026-12-16T13:28:06Z",
+      "referrers": [
+        {
+          "referrer": "github.com",
+          "count": 77,
+          "uniques": 38
+        },
+        {
+          "referrer": "Google",
+          "count": 52,
+          "uniques": 43
+        },
+        {
+          "referrer": "Bing",
+          "count": 45,
+          "uniques": 37
+        },
+        {
+          "referrer": "lengxiqwq.com",
+          "count": 8,
+          "uniques": 8
+        },
+        {
+          "referrer": "wx.mail.qq.com",
+          "count": 8,
+          "uniques": 2
+        },
+        {
+          "referrer": "yandex.ru",
+          "count": 5,
+          "uniques": 2
+        },
+        {
+          "referrer": "chatgpt.com",
+          "count": 4,
+          "uniques": 4
+        },
+        {
+          "referrer": "jira.wycx.com",
+          "count": 2,
+          "uniques": 1
+        },
+        {
+          "referrer": "Baidu",
+          "count": 1,
+          "uniques": 1
+        },
+        {
+          "referrer": "daily.yybb.us",
+          "count": 1,
+          "uniques": 1
+        }
+      ]
+    },
+    {
+      "fetched_at": "2026-12-17T08:26:16Z",
+      "referrers": [
+        {
+          "referrer": "github.com",
+          "count": 77,
+          "uniques": 38
+        },
+        {
+          "referrer": "Google",
+          "count": 52,
+          "uniques": 43
+        },
+        {
+          "referrer": "Bing",
+          "count": 45,
+          "uniques": 37
+        },
+        {
+          "referrer": "lengxiqwq.com",
+          "count": 8,
+          "uniques": 8
+        },
+        {
+          "referrer": "wx.mail.qq.com",
+          "count": 8,
+          "uniques": 2
+        },
+        {
+          "referrer": "yandex.ru",
+          "count": 5,
+          "uniques": 2
+        },
+        {
+          "referrer": "chatgpt.com",
+          "count": 4,
+          "uniques": 4
+        },
+        {
+          "referrer": "jira.wycx.com",
+          "count": 2,
+          "uniques": 1
+        },
+        {
+          "referrer": "Baidu",
+          "count": 1,
+          "uniques": 1
+        },
+        {
+          "referrer": "daily.yybb.us",
+          "count": 1,
+          "uniques": 1
+        }
+      ]
+    },
+    {
+      "fetched_at": "2026-12-18T08:13:54Z",
+      "referrers": [
+        {
+          "referrer": "github.com",
+          "count": 67,
+          "uniques": 34
+        },
+        {
+          "referrer": "Google",
+          "count": 52,
+          "uniques": 43
+        },
+        {
+          "referrer": "Bing",
+          "count": 39,
+          "uniques": 34
+        },
+        {
+          "referrer": "lengxiqwq.com",
+          "count": 10,
+          "uniques": 9
+        },
+        {
+          "referrer": "wx.mail.qq.com",
+          "count": 8,
+          "uniques": 2
+        },
+        {
+          "referrer": "chatgpt.com",
+          "count": 7,
+          "uniques": 4
+        },
+        {
+          "referrer": "yandex.ru",
+          "count": 5,
+          "uniques": 2
+        },
+        {
+          "referrer": "jira.wycx.com",
+          "count": 2,
+          "uniques": 1
+        },
+        {
+          "referrer": "Baidu",
+          "count": 1,
+          "uniques": 1
+        },
+        {
+          "referrer": "daily.yybb.us",
+          "count": 1,
+          "uniques": 1
+        }
+      ]
+    },
+    {
+      "fetched_at": "2026-12-19T07:54:16Z",
+      "referrers": [
+        {
+          "referrer": "github.com",
+          "count": 73,
+          "uniques": 40
+        },
+        {
+          "referrer": "Google",
+          "count": 58,
+          "uniques": 47
+        },
+        {
+          "referrer": "Bing",
+          "count": 40,
+          "uniques": 35
+        },
+        {
+          "referrer": "lengxiqwq.com",
+          "count": 9,
+          "uniques": 9
+        },
+        {
+          "referrer": "wx.mail.qq.com",
+          "count": 8,
+          "uniques": 2
+        },
+        {
+          "referrer": "chatgpt.com",
+          "count": 7,
+          "uniques": 4
+        },
+        {
+          "referrer": "yandex.ru",
+          "count": 5,
+          "uniques": 2
+        },
+        {
+          "referrer": "jira.wycx.com",
+          "count": 3,
+          "uniques": 2
         },
         {
           "referrer": "Baidu",
@@ -17837,6 +18147,331 @@
           "uniques": 4
         }
       ]
+    },
+    {
+      "fetched_at": "2026-12-15T21:40:02Z",
+      "paths": [
+        {
+          "path": "/LengxiQwQ/live-photo-box",
+          "title": "Overview",
+          "count": 289,
+          "uniques": 166
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases",
+          "title": "/releases",
+          "count": 58,
+          "uniques": 37
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v2.2.1",
+          "title": "/releases/tag/v2.2.1",
+          "count": 43,
+          "uniques": 31
+        },
+        {
+          "path": "/lengxiqwq/live-photo-box/releases",
+          "title": "/releases",
+          "count": 41,
+          "uniques": 33
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues/11",
+          "title": "/issues/11",
+          "count": 21,
+          "uniques": 4
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues",
+          "title": "/issues",
+          "count": 20,
+          "uniques": 7
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.1",
+          "title": "/releases/tag/v3.0.0-beta.1",
+          "count": 9,
+          "uniques": 5
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/v2.2.1/docs/CLI-User-Guide.zh-CN.md",
+          "title": "/blob/v2.2.1/docs/CLI-User-Guide.zh-CN.md",
+          "count": 8,
+          "uniques": 5
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/README.en.md",
+          "title": "/blob/master/README.en.md",
+          "count": 5,
+          "uniques": 4
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/docs/CLI-User-Guide.en.md",
+          "title": "/blob/master/docs/CLI-User-Guide.en.md",
+          "count": 4,
+          "uniques": 4
+        }
+      ]
+    },
+    {
+      "fetched_at": "2026-12-16T13:28:06Z",
+      "paths": [
+        {
+          "path": "/LengxiQwQ/live-photo-box",
+          "title": "Overview",
+          "count": 281,
+          "uniques": 170
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases",
+          "title": "/releases",
+          "count": 63,
+          "uniques": 41
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v2.2.1",
+          "title": "/releases/tag/v2.2.1",
+          "count": 45,
+          "uniques": 33
+        },
+        {
+          "path": "/lengxiqwq/live-photo-box/releases",
+          "title": "/releases",
+          "count": 37,
+          "uniques": 29
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues",
+          "title": "/issues",
+          "count": 23,
+          "uniques": 11
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.1",
+          "title": "/releases/tag/v3.0.0-beta.1",
+          "count": 16,
+          "uniques": 10
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues/11",
+          "title": "/issues/11",
+          "count": 15,
+          "uniques": 5
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/v2.2.1/docs/CLI-User-Guide.zh-CN.md",
+          "title": "/blob/v2.2.1/docs/CLI-User-Guide.zh-CN.md",
+          "count": 7,
+          "uniques": 4
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/docs/CLI-User-Guide.en.md",
+          "title": "/blob/master/docs/CLI-User-Guide.en.md",
+          "count": 6,
+          "uniques": 6
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/README.en.md",
+          "title": "/blob/master/README.en.md",
+          "count": 6,
+          "uniques": 5
+        }
+      ]
+    },
+    {
+      "fetched_at": "2026-12-17T08:26:16Z",
+      "paths": [
+        {
+          "path": "/LengxiQwQ/live-photo-box",
+          "title": "Overview",
+          "count": 281,
+          "uniques": 170
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases",
+          "title": "/releases",
+          "count": 63,
+          "uniques": 41
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v2.2.1",
+          "title": "/releases/tag/v2.2.1",
+          "count": 45,
+          "uniques": 33
+        },
+        {
+          "path": "/lengxiqwq/live-photo-box/releases",
+          "title": "/releases",
+          "count": 37,
+          "uniques": 29
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues",
+          "title": "/issues",
+          "count": 23,
+          "uniques": 11
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.1",
+          "title": "/releases/tag/v3.0.0-beta.1",
+          "count": 16,
+          "uniques": 10
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues/11",
+          "title": "/issues/11",
+          "count": 15,
+          "uniques": 5
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/v2.2.1/docs/CLI-User-Guide.zh-CN.md",
+          "title": "/blob/v2.2.1/docs/CLI-User-Guide.zh-CN.md",
+          "count": 7,
+          "uniques": 4
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/docs/CLI-User-Guide.en.md",
+          "title": "/blob/master/docs/CLI-User-Guide.en.md",
+          "count": 6,
+          "uniques": 6
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/README.en.md",
+          "title": "/blob/master/README.en.md",
+          "count": 6,
+          "uniques": 5
+        }
+      ]
+    },
+    {
+      "fetched_at": "2026-12-18T08:13:54Z",
+      "paths": [
+        {
+          "path": "/LengxiQwQ/live-photo-box",
+          "title": "Overview",
+          "count": 268,
+          "uniques": 158
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases",
+          "title": "/releases",
+          "count": 77,
+          "uniques": 39
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v2.2.1",
+          "title": "/releases/tag/v2.2.1",
+          "count": 43,
+          "uniques": 32
+        },
+        {
+          "path": "/lengxiqwq/live-photo-box/releases",
+          "title": "/releases",
+          "count": 31,
+          "uniques": 26
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.1",
+          "title": "/releases/tag/v3.0.0-beta.1",
+          "count": 20,
+          "uniques": 11
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues",
+          "title": "/issues",
+          "count": 20,
+          "uniques": 10
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues/11",
+          "title": "/issues/11",
+          "count": 15,
+          "uniques": 5
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/docs/CLI-User-Guide.en.md",
+          "title": "/blob/master/docs/CLI-User-Guide.en.md",
+          "count": 7,
+          "uniques": 7
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.2",
+          "title": "/releases/tag/v3.0.0-beta.2",
+          "count": 6,
+          "uniques": 1
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/README.zh-CN.md",
+          "title": "/blob/master/README.zh-CN.md",
+          "count": 5,
+          "uniques": 5
+        }
+      ]
+    },
+    {
+      "fetched_at": "2026-12-19T07:54:16Z",
+      "paths": [
+        {
+          "path": "/LengxiQwQ/live-photo-box",
+          "title": "Overview",
+          "count": 280,
+          "uniques": 168
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases",
+          "title": "/releases",
+          "count": 81,
+          "uniques": 43
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v2.2.1",
+          "title": "/releases/tag/v2.2.1",
+          "count": 46,
+          "uniques": 35
+        },
+        {
+          "path": "/lengxiqwq/live-photo-box/releases",
+          "title": "/releases",
+          "count": 35,
+          "uniques": 30
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues",
+          "title": "/issues",
+          "count": 21,
+          "uniques": 12
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.1",
+          "title": "/releases/tag/v3.0.0-beta.1",
+          "count": 21,
+          "uniques": 11
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues/11",
+          "title": "/issues/11",
+          "count": 16,
+          "uniques": 6
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.2",
+          "title": "/releases/tag/v3.0.0-beta.2",
+          "count": 9,
+          "uniques": 4
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/docs/CLI-User-Guide.en.md",
+          "title": "/blob/master/docs/CLI-User-Guide.en.md",
+          "count": 6,
+          "uniques": 6
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/README.zh-CN.md",
+          "title": "/blob/master/README.zh-CN.md",
+          "count": 5,
+          "uniques": 5
+        }
+      ]
     }
   ],
   "repo_meta_snapshots": [
@@ -19153,7 +19788,52 @@
       "open_issues": 3,
       "network": 3,
       "pushed_at": "2026-12-13T15:58:32Z"
+    },
+    {
+      "fetched_at": "2026-12-15T21:40:02Z",
+      "stars": 78,
+      "forks": 4,
+      "watchers": 2,
+      "open_issues": 3,
+      "network": 4,
+      "pushed_at": "2026-12-15T07:09:13Z"
+    },
+    {
+      "fetched_at": "2026-12-16T13:28:06Z",
+      "stars": 78,
+      "forks": 4,
+      "watchers": 2,
+      "open_issues": 3,
+      "network": 4,
+      "pushed_at": "2026-12-16T05:40:04Z"
+    },
+    {
+      "fetched_at": "2026-12-17T08:26:16Z",
+      "stars": 78,
+      "forks": 4,
+      "watchers": 2,
+      "open_issues": 3,
+      "network": 4,
+      "pushed_at": "2026-12-17T06:04:35Z"
+    },
+    {
+      "fetched_at": "2026-12-18T08:13:54Z",
+      "stars": 79,
+      "forks": 4,
+      "watchers": 2,
+      "open_issues": 3,
+      "network": 4,
+      "pushed_at": "2026-12-17T08:26:18Z"
+    },
+    {
+      "fetched_at": "2026-12-19T07:54:16Z",
+      "stars": 79,
+      "forks": 4,
+      "watchers": 2,
+      "open_issues": 3,
+      "network": 4,
+      "pushed_at": "2026-12-18T08:13:56Z"
     }
   ],
-  "updated_at": "2026-12-14T17:24:32Z"
+  "updated_at": "2026-12-19T07:54:16Z"
 }

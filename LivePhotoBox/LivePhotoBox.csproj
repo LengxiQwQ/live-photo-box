@@ -26,6 +26,11 @@
     <NoWarn>$(NoWarn);MVVMTK0045</NoWarn>
   </PropertyGroup>
 
+  <!-- Development builds can also use the Release configuration. -->
+  <ItemGroup Condition="'$(LivePhotoBoxReleaseBuild)' == 'true' Or '$(LPB_RELEASE_TAG)' != ''">
+    <AssemblyMetadata Include="ReleaseBuild" Value="true" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.1" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />

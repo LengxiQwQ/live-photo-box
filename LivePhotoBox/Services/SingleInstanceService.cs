@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipes;
 using System.Text;
@@ -26,7 +27,36 @@ public sealed class SingleInstanceService : IDisposable
 
     public bool IsPrimaryInstance { get; private set; }
 
-    public event Action<string[]>? ActivationReceived;
+    private readonly object _activationGate = new();
+    private readonly Queue<string[]> _startupActivations = new();
+    private Action<string[]>? _activate;
+
+    internal void AttachActivationHandler(Action<string[]> activate)
+    {
+        lock (_activationGate)
+        {
+            _activate = activate;
+            while (_startupActivations.TryDequeue(out var args))
+                activate(args);
+        }
+    }
+
+    private void DispatchActivation(string[] args)
+    {
+        lock (_activationGate)
+        {
+            if (_activate != null)
+            {
+                _activate(args);
+                return;
+            }
+
+            // Buffer requests only while the primary window is being built.
+            if (_startupActivations.Count == 32)
+                _startupActivations.Dequeue();
+            _startupActivations.Enqueue(args);
+        }
+    }
 
     public bool TryAcquireOrNotify(string[] args)
     {
@@ -77,7 +107,7 @@ public sealed class SingleInstanceService : IDisposable
                         }
                     }
 
-                    ActivationReceived?.Invoke(receivedArgs);
+                    DispatchActivation(receivedArgs);
                 }
                 catch (OperationCanceledException)
                 {

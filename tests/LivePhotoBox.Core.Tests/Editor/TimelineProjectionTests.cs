@@ -11,6 +11,195 @@ namespace LivePhotoBox.Core.Tests.Editor;
 public sealed class TimelineProjectionTests
 {
     [Fact]
+    public void HoldOnePicture_PreservesFrameCountCoverAndContinuousAudio_ThenRestores()
+    {
+        const long duration = 2_000_000;
+        var (video, audio) = TimelineProjection.CreateDefaultClips(duration, hasAudio: true);
+        var pts = Enumerable.Range(0, 60).Select(i => (long)Math.Round(i * 1e6 / 30)).ToArray();
+        var slices = TimelineProjection.Build(video, audio).ComputeEffectiveFrameSlices(pts, duration, 30);
+        var hold = TimelineProjection.FinishFrameEdit(video, audio, TimelineProjection.RetimePictures(
+            video, audio, slices, new Dictionary<int, long> { [15] = 50_000 }, 15, false));
+        Assert.Single(hold.VideoClips.Select(c => c.LogicalClipId).Distinct());
+        var after = TimelineProjection.Build(hold.VideoClips, hold.AudioClips);
+        var frames = after.ComputeEffectiveFrameSlices(pts, duration, 30);
+        Assert.Equal(60, frames.Count);
+        Assert.Equal(550_000, frames[16].TimelineStartUs);
+        Assert.Equal(2_016_667, after.EffectiveVideoDurationUs);
+        var cover = after.MapSourceFrameToTimeline(15, pts, duration, null);
+        Assert.Equal(500_000, cover?.TimelineUs);
+        Assert.Equal(16, after.GetCoverFrameOrdinal(cover!.Value, pts, duration, 30));
+        var sound = Assert.Single(hold.AudioClips);
+        Assert.Null(sound.LinkedVideoClipId);
+        Assert.Equal(duration, sound.DurationUs);
+        var restore = TimelineProjection.FinishFrameEdit(hold.VideoClips, hold.AudioClips,
+            TimelineProjection.RetimePictures(hold.VideoClips, hold.AudioClips, frames,
+                new Dictionary<int, long> { [15] = 33_333 }, 15, true));
+        Assert.Single(restore.VideoClips.Select(c => c.LogicalClipId).Distinct());
+        Assert.Equal(duration, restore.VideoClips.Sum(c => c.DurationUs));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RetimeAllPictures_KeepsSourceTogetherAndPreservesManualCuts(bool external)
+    {
+        long[] pts = [0, 40_000, 80_000, 120_000];
+        var source = external
+            ? TimelineVideoClip.CreateExternalVideo("clip.mp4", 160_000) with { ExternalFrameStartUs = [.. pts] }
+            : TimelineVideoClip.CreateSource(0, 160_000, 160_000);
+        var slices = TimelineProjection.Build([source], []).ComputeEffectiveFrameSlices(pts, 160_000, 25);
+        var targets = Enumerable.Range(0, 4).ToDictionary(i => i, _ => 50_000L);
+        var snapshots = external ? targets.Keys.ToDictionary(i => i, i => $"frame-{i}.jpg") : null;
+        var timed = TimelineProjection.FinishFrameEdit([source], [], TimelineProjection.RetimePictures(
+            [source], [], slices, targets, 2, false, snapshots)).VideoClips;
+        Assert.Equal(4, timed.Count);
+        Assert.Single(timed.Select(c => c.LogicalClipId).Distinct());
+
+        var cut = TimelineProjection.SplitAt(timed, [], 100_000, false);
+        Assert.True(cut.Changed);
+        var frames = TimelineProjection.Build(cut.VideoClips, []).ComputeEffectiveFrameSlices(pts, 160_000, 25);
+        var restored = TimelineProjection.FinishFrameEdit(cut.VideoClips, [], TimelineProjection.RetimePictures(
+            cut.VideoClips, [], frames, targets.Keys.ToDictionary(i => i, _ => 40_000L), 2, true));
+        Assert.Equal(new[] { 2, 2 }, restored.VideoClips.GroupBy(c => c.LogicalClipId).Select(g => g.Count()));
+        Assert.All(restored.VideoClips, c => Assert.Equal(source.Kind, c.Kind));
+    }
+
+    [Fact]
+    public void RetimedPictures_KeepCutsForReorderingGapsDuplicatesAndReplacements()
+    {
+        long[] pts = [0, 40_000, 80_000, 120_000];
+        var source = TimelineVideoClip.CreateSource(0, 160_000, 160_000);
+        var slices = TimelineProjection.Build([source], []).ComputeEffectiveFrameSlices(pts, 160_000, 25);
+        var timed = TimelineProjection.FinishFrameEdit([source], [], TimelineProjection.RetimePictures(
+            [source], [], slices, Enumerable.Range(0, 4).ToDictionary(i => i, _ => 50_000L), 1, false)).VideoClips;
+
+        int[] Groups(TimelineEditResult edit) => TimelineProjection.FinishFrameEdit(timed, [], edit)
+            .VideoClips.GroupBy(c => c.LogicalClipId).Select(g => g.Count()).ToArray();
+
+        Assert.Equal(new[] { 1, 1, 1, 1 }, Groups(TimelineProjection.MovePictures(
+            timed, [], [(50_000, 100_000)], 150_000, 0)));
+        var copy = timed[1] with { ClipId = Guid.NewGuid(), OccurrenceId = Guid.NewGuid() };
+        Assert.Equal(new[] { 2, 1, 2 }, Groups(TimelineProjection.InsertFrameClip(timed, [], 100_000, copy, false)));
+        var replaced = timed.SetItem(1, timed[1] with { FrameImagePath = "replacement.png" });
+        Assert.Equal(new[] { 1, 1, 2 }, Groups(new(replaced, [], null, null, 0, true)));
+        Assert.Equal(new[] { 1, 2 }, Groups(new(timed.RemoveAt(1), [], null, null, 0, true)));
+    }
+
+    [Theory]
+    [InlineData(24)]
+    [InlineData(60)]
+    public void PictureRate_AccumulatesExactly_AndKeepsOverridesUntilReset(int fps)
+    {
+        var clips = Enumerable.Range(0, fps).Select(i => TimelineVideoClip.CreateExternalImage($"{i}.jpg"))
+            .ToImmutableList();
+        var ids = clips.Select(c => c.ClipId).ToHashSet();
+        var sequence = TimelineProjection.SetSequencePeriod(clips, ids, 1e6 / fps, false);
+        Assert.Equal(1_000_000, sequence.Sum(c => c.DurationUs));
+        var gif = TimelineProjection.GifTiming(sequence.Select(c => c.DurationUs));
+        Assert.Equal(Math.Min(50, fps), gif.Count);
+        Assert.Equal(1_000_000, gif.Sum(g => g.DelayUs));
+        Assert.All(gif, g => Assert.True(g.DelayUs >= 20_000 && g.DelayUs % 10_000 == 0));
+
+        sequence = sequence.SetItem(2, TimelineProjection.WithPictureDuration(sequence[2], 300_000, -1));
+        sequence = TimelineProjection.SetSequencePeriod(sequence, ids, 50_000, false);
+        Assert.Equal(300_000, sequence[2].DurationUs);
+        Assert.Equal((fps - 1) * 50_000 + 300_000, sequence.Sum(c => c.DurationUs));
+        sequence = TimelineProjection.SetSequencePeriod(sequence, ids, 50_000, true);
+        Assert.All(sequence, c => Assert.True(c.DurationUs == 50_000 && !c.HasCustomTime));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RemovingReplacement_AfterChangingDuration_RevealsSameSourcePicture(bool dragEdge)
+    {
+        long[] pts = [0, 40_000, 80_000, 120_000];
+        var clip = TimelineVideoClip.CreateSource(80_000, 120_000, 160_000) with { FrameImagePath = "new.png" };
+        var slices = TimelineProjection.Build([clip], []).ComputeEffectiveFrameSlices(pts, 160_000);
+        Assert.Equal(2, Assert.Single(slices).SourceFrameIndex);
+        var edit = dragEdge
+            ? TimelineProjection.TrimVideoClipEdge([clip], [], clip.ClipId, false, 10_000, false, sourceFrameStartUs: pts)
+            : TimelineProjection.RetimePictures([clip], [], slices, new Dictionary<int, long> { [0] = 50_000 }, 0, false);
+        var restored = Assert.Single(edit.VideoClips) with { FrameImagePath = null };
+        Assert.Equal(50_000, restored.DurationUs);
+        var mapped = TimelineProjection.Build([restored], []).MapTimelineToSource(49_999, pts, 160_000);
+        Assert.Equal(2, mapped?.SourceFrameIndex);
+        Assert.Equal(80_000, mapped?.SourceUs);
+    }
+
+    [Fact]
+    public void ProportionalTiming_PreservesRhythmAndHonorsMinimum()
+    {
+        Assert.Equal(new long[] { 20_000, 60_000 }, TimelineProjection.ScaleDurations([10_000, 30_000], .08));
+        Assert.Equal(new long[] { 1_000, 4_000 }, TimelineProjection.ScaleDurations([1_000, 30_000], .005));
+    }
+
+    [Fact]
+    public void CoverPosition_CanMoveWithoutChangingStill_AndSupportsUndo()
+    {
+        var history = new EditHistoryStack();
+        var original = EditDraftState.CreateInitial().WithCoverFrame(2, 80_000) with
+            { Position = new(80_000, true) };
+        history.Commit(original);
+        var photo = original.WithReplacedCover("clean.jpg");
+        history.Commit(photo);
+        Assert.False(photo.Position?.FollowsFrame);
+        Assert.Equal(80_000, photo.Position?.TimelineUs);
+        Assert.Null(photo.SelectedCoverFrameIndex);
+        var moved = photo with { Position = new(120_000, false) };
+        Assert.True(history.Commit(moved));
+        Assert.Equal("clean.jpg", history.Current.ReplacedCoverPath);
+        Assert.True(history.Undo());
+        Assert.Equal(photo, history.Current);
+        Assert.True(history.Redo());
+        Assert.Equal(moved, history.Current);
+        var changedVideo = moved.WithReplacedVideo("other.mp4");
+        Assert.Null(changedVideo.Position);
+        Assert.Equal("clean.jpg", changedVideo.ReplacedCoverPath);
+        Assert.Null(photo.WithOriginalCover().Position);
+        Assert.Null(photo.WithOriginalCover().ReplacedCoverPath);
+    }
+
+    [Fact]
+    public void CoverPosition_FollowsChosenOccurrenceThroughCutsAndHolds_ButNeverAnIdenticalCopy()
+    {
+        long[] pts = [0, 40_000, 80_000, 120_000];
+        var video = TimelineVideoClip.CreateSource(0, 160_000, 160_000);
+        var first = TimelineProjection.Build([video], []);
+        var picture = first.PictureAt(83_000, pts, 160_000, 25)!.Value;
+        var cut = TimelineProjection.SplitAt([video], [], 80_000, false);
+        var split = TimelineProjection.Build(cut.VideoClips, []);
+        var located = split.FollowPicture(first.VideoClips[0], picture, pts, 160_000, 25)!.Value;
+        Assert.Equal(1, located.ClipIndex);
+        var changed = TimelineProjection.RetimePictures(cut.VideoClips, [],
+            split.ComputeEffectiveFrameSlices(pts, 160_000, 25),
+            new Dictionary<int, long> { [0] = 30_000, [2] = 100_000 }, 2, false);
+        var longer = TimelineProjection.Build(changed.VideoClips, []);
+        var held = longer.FollowPicture(split.VideoClips[1], located, pts, 160_000, 25)!.Value;
+        Assert.Equal(70_000, held.TimelineUs);
+        var duplicate = video with { ClipId = Guid.NewGuid(), OccurrenceId = Guid.NewGuid() };
+        var removed = TimelineProjection.Build([duplicate], []);
+        Assert.Null(removed.FollowPicture(longer.VideoClips[held.ClipIndex], held, pts, 160_000, 25));
+    }
+
+    [Fact]
+    public void CoverPosition_ResolvesExternalVideoAndImageWithoutMainVideoFrames()
+    {
+        var clip = TimelineVideoClip.CreateExternalVideo("external.mp4", 120_000) with
+            { ExternalFrameStartUs = [0, 40_000, 80_000] };
+        var image = TimelineVideoClip.CreateExternalImage("picture.jpg", 100_000);
+        var first = TimelineProjection.Build([clip, image], []);
+        var selected = first.PictureAt(41_000, [], 0, 25)!.Value;
+        Assert.Equal(40_000, selected.SourceUs);
+        Assert.Equal(2, first.GetCoverFrameOrdinal(selected, [], 0, 25));
+        var next = TimelineProjection.Build([image, clip], []);
+        var after = next.FollowPicture(first.VideoClips[0], selected, [], 0, 25)!.Value;
+        Assert.Equal(140_000, after.TimelineUs);
+        Assert.Equal(3, next.GetCoverFrameOrdinal(after, [], 0, 25));
+        Assert.Equal(1, next.GetCoverFrameOrdinal(next.PictureAt(99_999, [], 0, 25)!.Value, [], 0, 25));
+    }
+
+    [Fact]
     public void CoverOrdinal_UsesProjectedClipOrderAndSelectedDuplicate()
     {
         var pts = new long[] { 0, 10_000, 20_000, 30_000, 40_000 };
@@ -141,7 +330,64 @@ public sealed class TimelineProjectionTests
     }
 
     [Fact]
-    public void MoveFrame_CarriesItsBoundAudioToTheNewPosition()
+    public void MovePictures_ShowsRealCutsAndKeepsOneContinuousSoundtrack()
+    {
+        var (video, audio) = TimelineProjection.CreateDefaultClips(800_000, true);
+        var moved = TimelineProjection.FinishFrameEdit(video, audio,
+            TimelineProjection.MovePictures(video, audio, [(200_000, 300_000)], 600_000, 0));
+        Assert.Equal(new long[] { 0, 300_000, 200_000, 600_000 }, moved.VideoClips.Select(c => c.SourceStartUs));
+        Assert.Equal(4, moved.VideoClips.Select(c => c.LogicalClipId).Distinct().Count());
+        var sound = Assert.Single(moved.AudioClips);
+        Assert.Null(sound.LinkedVideoClipId);
+        Assert.Equal(0L, sound.FixedStartUs);
+        Assert.Equal(800_000L, sound.DurationUs);
+        var restored = TimelineProjection.FinishFrameEdit(moved.VideoClips, moved.AudioClips,
+            TimelineProjection.MovePictures(moved.VideoClips, moved.AudioClips, [(500_000, 600_000)], 200_000, 0));
+        Assert.Single(restored.VideoClips.Select(c => c.LogicalClipId).Distinct());
+        Assert.Equal(sound, Assert.Single(restored.AudioClips));
+        Assert.NotNull(audio[0].LinkedVideoClipId);
+    }
+
+    [Fact]
+    public void MovePictures_MultiSelectionPreservesManualCutAndUntouchedLinkedSound()
+    {
+        var (video, audio) = TimelineProjection.CreateDefaultClips(1_200_000, true);
+        var cut = TimelineProjection.SplitAt(video, audio, 800_000, true);
+        var result = TimelineProjection.FinishFrameEdit(cut.VideoClips, cut.AudioClips,
+            TimelineProjection.MovePictures(cut.VideoClips, cut.AudioClips,
+                [(100_000, 200_000), (300_000, 400_000)], 600_000, 1));
+        Assert.Equal(new long[] { 0, 200_000, 400_000, 100_000, 300_000, 600_000, 800_000 },
+            result.VideoClips.Select(c => c.SourceStartUs));
+        Assert.Equal(500_000L, result.NextPlayheadTimelineUs);
+        Assert.NotEqual(result.VideoClips[^1].LogicalClipId, result.VideoClips[^2].LogicalClipId);
+        Assert.Null(result.AudioClips[0].LinkedVideoClipId);
+        Assert.Equal(cut.VideoClips[^1].ClipId, result.AudioClips[^1].LinkedVideoClipId);
+    }
+
+    [Fact]
+    public void DeleteAndExtendPictures_KeepOriginalAudioAndLimitOutputToVideo()
+    {
+        var (video, audio) = TimelineProjection.CreateDefaultClips(800_000, true);
+        var shorter = TimelineProjection.FinishFrameEdit(video, audio,
+            TimelineProjection.RippleDeleteFrameSpans(video, audio, [(200_000, 300_000)], false));
+        Assert.Equal(800_000, Assert.Single(shorter.AudioClips).DurationUs);
+        Assert.NotEqual(shorter.VideoClips[0].LogicalClipId, shorter.VideoClips[1].LogicalClipId);
+        var draft = EditDraftState.CreateInitial(EditDocument.FromVideo("source.mp4"))
+            .WithTimelineClips(shorter.VideoClips, shorter.AudioClips);
+        var op = Assert.Single(EditSavePipeline.BuildFrameEditOps(draft),
+            o => o.Kind == NativeMediaService.EditVideoFrameOpKind.TimelineAudioSegment);
+        Assert.Equal(700_000, op.DurationUs);
+        var longer = TimelineProjection.FinishFrameEdit(shorter.VideoClips, shorter.AudioClips,
+            TimelineProjection.InsertFrameClip(shorter.VideoClips, shorter.AudioClips, 200_000,
+                TimelineVideoClip.CreateFreezeFrame(0, 300_000), false));
+        var ops = EditSavePipeline.BuildFrameEditOps(draft.WithTimelineClips(longer.VideoClips, longer.AudioClips))
+            .Where(o => o.Kind == NativeMediaService.EditVideoFrameOpKind.TimelineAudioSegment).ToArray();
+        Assert.Equal(new long[] { 800_000, 200_000 }, ops.Select(o => o.DurationUs));
+        Assert.True(ops[1].IsSilenceOrMuted);
+    }
+
+    [Fact]
+    public void ExplicitLinkedMove_CarriesItsBoundAudioToTheNewPosition()
     {
         long[] frames = [0, 12_000, 30_000, 45_000];
         var (video, audio) = TimelineProjection.CreateDefaultClips(60_000, hasAudio: true);

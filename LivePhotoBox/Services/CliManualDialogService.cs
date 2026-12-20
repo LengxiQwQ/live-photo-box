@@ -57,8 +57,7 @@ public static class CliManualDialogService
         headerGrid.Children.Add(new TextBlock
         {
             Text = ResourceService.GetString("AboutPage_CliManualDialog_Title"),
-            FontSize = 17,
-            FontWeight = FontWeight.SemiBold,
+            Classes = { "lpb-section-title" },
             VerticalAlignment = VerticalAlignment.Center
         });
 
@@ -125,7 +124,7 @@ public static class CliManualDialogService
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
                     TextWrapping = TextWrapping.Wrap,
-                    FontSize = 13
+                    Classes = { "lpb-body-compact" }
                 };
             }
             else

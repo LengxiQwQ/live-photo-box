@@ -51,7 +51,7 @@ public static class MarkdownRenderService
             var emptyText = new TextBlock
             {
                 Text = "(No content)",
-                FontSize = 13,
+                FontSize = LpbTypography.Body,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 24)
             };
@@ -106,10 +106,9 @@ public static class MarkdownRenderService
     {
         double fontSize = heading.Level switch
         {
-            1 => 19,
-            2 => 16,
-            3 => 14,
-            _ => 13
+            1 => LpbTypography.ArticleTitle,
+            2 => LpbTypography.SectionTitle,
+            _ => LpbTypography.Reading
         };
 
         var tb = CreateRichTextBlock(heading.Inline, baseUrl, fontSize, FontWeight.SemiBold);
@@ -127,7 +126,7 @@ public static class MarkdownRenderService
 
     private static Control RenderParagraph(ParagraphBlock paragraph, string? baseUrl)
     {
-        return CreateRichTextBlock(paragraph.Inline, baseUrl, 13, FontWeight.Normal);
+        return CreateRichTextBlock(paragraph.Inline, baseUrl, LpbTypography.Reading, FontWeight.Normal);
     }
 
     private static Control RenderCodeBlock(string codeText)
@@ -136,8 +135,8 @@ public static class MarkdownRenderService
         {
             Text = codeText.TrimEnd('\r', '\n'),
             FontFamily = LpbTypography.MonospaceFontFamily,
-            FontSize = 12,
-            LineHeight = 18
+            FontSize = LpbTypography.Compact,
+            LineHeight = 20
         };
         BindResourceBrush(codeTb, TextBlock.ForegroundProperty, "LpbTextBrush");
 
@@ -201,8 +200,7 @@ public static class MarkdownRenderService
             var bulletText = new TextBlock
             {
                 Text = bullet,
-                FontSize = 13,
-                LineHeight = 20,
+                Classes = { "lpb-reading" },
                 VerticalAlignment = VerticalAlignment.Top,
                 MinWidth = list.IsOrdered ? 20 : 12
             };
@@ -285,11 +283,15 @@ public static class MarkdownRenderService
     {
         var tb = new SelectableTextBlock
         {
-            FontSize = fontSize,
             FontWeight = weight,
-            TextWrapping = TextWrapping.Wrap,
-            LineHeight = Math.Round(fontSize * 1.54)
+            TextWrapping = TextWrapping.Wrap
         };
+        tb.Classes.Add("lpb-reading");
+        if (weight == FontWeight.SemiBold)
+        {
+            tb.FontSize = fontSize;
+            tb.LineHeight = Math.Round(fontSize * 1.35);
+        }
         BindResourceBrush(tb, TextBlock.ForegroundProperty, "LpbTextBrush");
 
         if (inline != null && tb.Inlines != null)
@@ -326,7 +328,7 @@ public static class MarkdownRenderService
                     {
                         FontFamily = LpbTypography.MonospaceFontFamily,
                         Background = GetBrush("LpbSurfaceSubtleBrush", Brushes.Transparent),
-                        FontSize = 12
+                        FontSize = LpbTypography.Compact
                     });
                     break;
 
@@ -351,7 +353,7 @@ public static class MarkdownRenderService
                             {
                                 Text = linkText,
                                 TextDecorations = TextDecorations.Underline,
-                                FontSize = 13
+                                Classes = { "lpb-reading" }
                             },
                             Padding = new Thickness(0),
                             MinHeight = 0,

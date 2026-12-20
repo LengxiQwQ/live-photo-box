@@ -114,6 +114,11 @@ public sealed record EditDraftEvaluation
 /// </summary>
 public sealed record EditDraftState
 {
+    // null = use the imported association. A position with no time explicitly
+    // unlinks the still. Extraction coordinates below stay in source time.
+    internal readonly record struct CoverPosition(long? TimelineUs, bool FollowsFrame);
+    internal CoverPosition? Position { get; init; }
+
     public int? SelectedCoverFrameIndex { get; init; }
     public long? SelectedCoverTimestampUs { get; init; }
     public string? ReplacedCoverPath { get; init; }
@@ -175,6 +180,8 @@ public sealed record EditDraftState
 
         return this with
         {
+            Position = null,
+            SelectedCoverClipId = null,
             SelectedCoverFrameIndex = frameIndex,
             SelectedCoverTimestampUs = timestampUs,
             ReplacedCoverPath = null
@@ -189,6 +196,7 @@ public sealed record EditDraftState
         return this with
         {
             SelectedCoverFrameIndex = null,
+            Position = null,
             SelectedCoverTimestampUs = timestampUs,
             SelectedCoverClipId = clipId,
             ReplacedCoverPath = null
@@ -202,6 +210,7 @@ public sealed record EditDraftState
             SelectedCoverFrameIndex = null,
             SelectedCoverTimestampUs = null,
             SelectedCoverClipId = null,
+            Position = null,
             ReplacedCoverPath = null
         };
     }
@@ -216,6 +225,7 @@ public sealed record EditDraftState
             SelectedCoverFrameIndex = null,
             SelectedCoverTimestampUs = null,
             SelectedCoverClipId = null,
+            Position = Position is { } anchor ? anchor with { FollowsFrame = false } : null,
             ReplacedCoverPath = coverPath
         };
     }
@@ -233,7 +243,7 @@ public sealed record EditDraftState
     private EditDraftState ResetMotion() =>
         WithResetTimelineClips().WithClearAllFrameEdits().WithClearMutedAudioRanges() with
         {
-            ReplacedVideoPath = null, SelectedCoverTimestampUs = null, SelectedCoverFrameIndex = null,
+            ReplacedVideoPath = null, Position = null, SelectedCoverTimestampUs = null, SelectedCoverFrameIndex = null,
             TrimStartUs = null, TrimEndUs = null, RotationDegrees = 0, FlipHorizontal = false,
             VolumePercent = 100, RemoveAudioTrack = false, IsAudioLinked = true,
             CanvasFitMode = SequenceCanvasFitMode.ContainLetterbox
@@ -243,7 +253,7 @@ public sealed record EditDraftState
         ? doc.MediaKind == EditMediaKind.ImageSequence && ReplacedVideoPath is null
         : VideoClips.All(c => c.Kind == TimelineClipKind.ExternalImage && c.DisplayImagePath != null);
 
-    public string? ExternalVideoSource => VideoClips.FirstOrDefault(c => c.Kind == TimelineClipKind.ExternalVideo)?.AssetPath;
+    public string? ExternalVideoSource => VideoClips.FirstOrDefault(c => c.Kind == TimelineClipKind.ExternalVideo || c.Original?.Kind == TimelineClipKind.ExternalVideo)?.AssetPath;
 
     public void ValidateAssets(EditDocument doc)
     {
@@ -486,12 +496,13 @@ public sealed record EditDraftState
 
     public EditDraftState WithResetTimelineClips()
     {
-        if (VideoClips.Count == 0 && AudioClips.Count == 0 && SelectedCoverClipId is null)
+        if (VideoClips.Count == 0 && AudioClips.Count == 0 && SelectedCoverClipId is null && Position is null)
             return this;
         return this with
         {
             VideoClips = ImmutableList<TimelineVideoClip>.Empty,
             AudioClips = ImmutableList<TimelineAudioClip>.Empty,
+            Position = null,
             SelectedCoverClipId = null
         };
     }
@@ -518,11 +529,11 @@ public sealed record EditDraftState
 
         bool hasReplacedCover = !string.IsNullOrWhiteSpace(ReplacedCoverPath);
         bool hasSelectedFrameCover = !hasReplacedCover && IsCoverFrameDifferentFromDocument(document);
-        bool hasCoverChange = hasReplacedCover || hasSelectedFrameCover;
+        bool hasCoverChange = hasReplacedCover || hasSelectedFrameCover || Position.HasValue;
 
         if (hasReplacedCover)
             changes.Add(EditDraftChangeKind.ReplacedCover);
-        else if (hasSelectedFrameCover)
+        else if (hasCoverChange)
             changes.Add(EditDraftChangeKind.CoverFrame);
 
         bool hasVideoAssetChange = !string.IsNullOrWhiteSpace(ReplacedVideoPath);
@@ -605,7 +616,7 @@ public sealed record EditDraftState
 
     private bool IsCoverFrameDifferentFromDocument(EditDocument? document)
     {
-        if (SelectedCoverClipId.HasValue)
+        if (SelectedCoverClipId.HasValue || (Position.HasValue && SelectedCoverFrameIndex.HasValue))
             return true;
 
         if (!SelectedCoverFrameIndex.HasValue && !SelectedCoverTimestampUs.HasValue)
@@ -629,7 +640,8 @@ public sealed record EditDraftState
         if (ReferenceEquals(this, other)) return true;
         if (other is null) return false;
 
-        return SelectedCoverFrameIndex == other.SelectedCoverFrameIndex &&
+        return Position == other.Position &&
+               SelectedCoverFrameIndex == other.SelectedCoverFrameIndex &&
                SelectedCoverTimestampUs == other.SelectedCoverTimestampUs &&
                StringComparer.OrdinalIgnoreCase.Equals(ReplacedCoverPath, other.ReplacedCoverPath) &&
                StringComparer.OrdinalIgnoreCase.Equals(ReplacedVideoPath, other.ReplacedVideoPath) &&
@@ -660,6 +672,7 @@ public sealed record EditDraftState
     public override int GetHashCode()
     {
         var hc = new HashCode();
+        hc.Add(Position);
         hc.Add(SelectedCoverFrameIndex);
         hc.Add(SelectedCoverTimestampUs);
         hc.Add(ReplacedCoverPath, StringComparer.OrdinalIgnoreCase);

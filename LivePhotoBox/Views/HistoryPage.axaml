@@ -8,7 +8,7 @@
              x:Class="LivePhotoBox.Views.HistoryPage"
              x:DataType="vm:HistoryViewModel">
 
-  <Grid RowDefinitions="Auto,*" Margin="28,16,28,20" RowSpacing="16">
+  <Grid RowDefinitions="Auto,*" Margin="28,16,28,0" RowSpacing="16">
 
     <!-- Section 1: User-Readable Product Operation Timeline -->
     <Border Grid.Row="0" Classes="lpb-card" Padding="16,14">
@@ -16,9 +16,10 @@
         <Grid ColumnDefinitions="*,Auto">
           <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
             <ic:SymbolIcon Symbol="DocumentText" FontSize="17" Foreground="{DynamicResource LpbAccentBrush}" />
-            <TextBlock Text="{loc:Loc ProductHistory_Title.Text}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
-            <Border Classes="lpb-pill" Padding="6,1" Margin="4,0,0,0">
-              <TextBlock Text="{Binding ProductHistoryStatus}" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" />
+            <TextBlock Classes="lpb-section-title lpb-text-primary" Text="{loc:Loc ProductHistory_Title.Text}" VerticalAlignment="Center" />
+            <Border Classes="lpb-pill" Padding="6,1" Margin="4,0,0,0"
+                    IsVisible="{Binding ProductHistoryStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+              <TextBlock Classes="lpb-caption lpb-text-secondary" Text="{Binding ProductHistoryStatus}" />
             </Border>
           </StackPanel>
           <Button Grid.Column="1"
@@ -31,7 +32,7 @@
           </Button>
         </Grid>
 
-        <TextBlock Text="{loc:Loc ProductHistory_Retention.Text}" Classes="lpb-muted" TextWrapping="Wrap" />
+        <TextBlock Text="{loc:Loc ProductHistory_Retention.Text}" Classes="lpb-body-compact lpb-text-tertiary" TextWrapping="Wrap" />
 
         <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto" Padding="0,0,10,0">
           <ItemsControl ItemsSource="{Binding ProductOperations}">
@@ -53,20 +54,17 @@
                       </Border>
 
                       <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding FileHeadline}"
-                                   FontSize="13"
-                                   FontWeight="Normal"
-                                   Foreground="{DynamicResource LpbTextBrush}"
+                        <TextBlock Classes="lpb-body-compact lpb-text-primary" Text="{Binding FileHeadline}"
                                    TextTrimming="CharacterEllipsis" />
                         <WrapPanel Orientation="Horizontal">
                           <Border Classes="lpb-badge-accent" Margin="0,0,6,0">
-                            <TextBlock Text="{Binding KindLabel}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbAccentTextBrush}" />
+                            <TextBlock Classes="lpb-caption" Text="{Binding KindLabel}" Foreground="{DynamicResource LpbAccentTextBrush}" />
                           </Border>
                           <Border Classes="lpb-pill" Padding="6,1" Margin="0,0,8,0"
                                   IsVisible="{Binding TargetSpecPill, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                            <TextBlock Text="{Binding TargetSpecPill}" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" />
+                            <TextBlock Classes="lpb-caption lpb-text-secondary" Text="{Binding TargetSpecPill}" />
                           </Border>
-                          <TextBlock Classes="lpb-muted lpb-tabular"
+                          <TextBlock Classes="lpb-tabular lpb-caption lpb-text-tertiary"
                                      Text="{Binding TimeDisplay}"
                                      Margin="0,0,10,0"
                                      VerticalAlignment="Center" />
@@ -80,19 +78,14 @@
 
                       <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                         <Border Classes="lpb-badge-ok" IsVisible="{Binding IsSuccess}" VerticalAlignment="Center">
-                          <TextBlock Text="{Binding StatusLabel}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbOkTextBrush}" />
+                          <TextBlock Classes="lpb-body-compact" Text="{Binding StatusLabel}" Foreground="{DynamicResource LpbOkTextBrush}" />
                         </Border>
-                        <Border Background="{DynamicResource LpbErrBgBrush}"
-                                BorderBrush="{DynamicResource LpbErrBorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="4"
-                                Padding="6,2"
+                        <Border Classes="lpb-badge-err"
                                 IsVisible="{Binding IsFailed}"
                                 VerticalAlignment="Center">
-                          <TextBlock Text="{Binding StatusLabel}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbErrTextBrush}" />
+                          <TextBlock Classes="lpb-body-compact" Text="{Binding StatusLabel}" Foreground="{DynamicResource LpbErrTextBrush}" />
                         </Border>
-                        <Button Classes="lpb-btn-ghost"
-                                Width="28" Height="28" MinHeight="28" Padding="0"
+                        <Button Classes="lpb-btn-ghost lpb-icon lpb-compact"
                                 IsVisible="{Binding HasResolvableOutput}"
                                 Tag="{Binding PrimaryOutputPath}"
                                 Click="OnRevealHistoryOutputClicked"
@@ -102,15 +95,15 @@
                       </StackPanel>
                     </Grid>
 
-                    <Border Classes="lpb-card"
+                    <Border Background="{DynamicResource LpbSurfaceBrush}"
+                            BorderBrush="{DynamicResource LpbDividerBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
                             Padding="10,8"
                             Margin="40,2,0,0"
                             IsVisible="{Binding #TechDetailToggle.IsChecked}">
-                      <SelectableTextBlock Text="{Binding TechnicalDetails}"
+                      <SelectableTextBlock Classes="lpb-caption lpb-text-secondary" Text="{Binding TechnicalDetails}"
                                            FontFamily="{DynamicResource LpbMonospaceFontFamily}"
-                                           FontSize="12"
-                                           LineHeight="16"
-                                           Foreground="{DynamicResource LpbText2Brush}"
                                            TextWrapping="Wrap" />
                     </Border>
                   </StackPanel>
@@ -128,15 +121,15 @@
       <StackPanel Grid.Row="0" Spacing="3">
         <StackPanel Orientation="Horizontal" Spacing="8">
           <ic:SymbolIcon Symbol="History" FontSize="20" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
-          <TextBlock Text="{loc:Loc HistoryPage_Title.Text}" Classes="lpb-page-title" VerticalAlignment="Center" />
+          <TextBlock Text="{loc:Loc HistoryPage_Title.Text}" Classes="lpb-page-title lpb-text-primary" VerticalAlignment="Center" />
         </StackPanel>
-        <TextBlock Text="{loc:Loc HistoryPage_Subtitle.Text}" Classes="lpb-caption" Margin="28,0,0,0" />
+        <TextBlock Text="{loc:Loc HistoryPage_Subtitle.Text}" Classes="lpb-body-compact lpb-text-secondary" Margin="28,0,0,0" />
       </StackPanel>
 
       <!-- Folder Picker Bar -->
       <Border Grid.Row="1" Classes="lpb-card" Padding="12">
         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-          <Button Grid.Column="0" Classes="lpb-btn" Height="32" MinHeight="32" Command="{Binding SelectFolderCommand}">
+          <Button Grid.Column="0" Classes="lpb-btn" Command="{Binding SelectFolderCommand}">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <ic:SymbolIcon Symbol="FolderOpen" FontSize="14" />
               <TextBlock Text="{loc:Loc History_SelectFolder.Text}" VerticalAlignment="Center" />
@@ -144,14 +137,12 @@
           </Button>
 
           <Border Grid.Column="1" Classes="lpb-card-subtle" Height="32" Padding="10,0" VerticalAlignment="Center">
-            <TextBlock Text="{Binding SelectedFolderDisplay}"
-                       FontSize="13"
-                       Foreground="{DynamicResource LpbText2Brush}"
+            <TextBlock Classes="lpb-body-compact lpb-text-secondary" Text="{Binding SelectedFolderDisplay}"
                        TextTrimming="CharacterEllipsis"
                        VerticalAlignment="Center" />
           </Border>
 
-          <Button Grid.Column="2" Classes="lpb-btn-accent" Height="32" MinHeight="32" Command="{Binding ScanFolderCommand}">
+          <Button Grid.Column="2" Classes="lpb-btn-accent" Command="{Binding ScanFolderCommand}">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <ic:SymbolIcon Symbol="Search" FontSize="14" />
               <TextBlock Text="{loc:Loc History_ScanButton.Text}" VerticalAlignment="Center" />
@@ -164,12 +155,12 @@
       <StackPanel Grid.Row="2" Spacing="6">
         <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding IsScanning}">
           <ui:FAProgressRing IsActive="{Binding IsScanning}" IsIndeterminate="True" Width="18" Height="18" VerticalAlignment="Center" />
-          <TextBlock Text="{Binding StatusText}" Classes="lpb-caption" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding StatusText}" Classes="lpb-body-compact lpb-text-secondary" VerticalAlignment="Center" />
         </StackPanel>
 
         <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasResults}">
           <ic:SymbolIcon Symbol="Image" FontSize="14" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
-          <TextBlock Text="{Binding SummaryStatsText}" FontSize="13" FontWeight="Normal" VerticalAlignment="Center" />
+          <TextBlock Classes="lpb-body-compact" Text="{Binding SummaryStatsText}" VerticalAlignment="Center" />
         </StackPanel>
       </StackPanel>
 
@@ -179,7 +170,7 @@
                ItemsSource="{Binding Files}"
                Background="Transparent"
                BorderThickness="0"
-               Padding="0,0,14,0"
+               Padding="0,0,14,20"
                ScrollViewer.HorizontalScrollBarVisibility="Disabled">
         <ListBox.ItemsPanel>
           <ItemsPanelTemplate>
@@ -214,26 +205,24 @@
                     <Border Grid.Column="0"
                             Width="38" Height="38"
                             CornerRadius="8"
-                            Background="{DynamicResource LpbSurfaceSubtleBrush}"
-                            BorderBrush="{DynamicResource LpbBorderBrush}"
-                            BorderThickness="1">
+                            Background="{DynamicResource LpbSurfaceSubtleBrush}">
                       <ic:SymbolIcon Symbol="Image" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
 
                     <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
-                      <TextBlock Text="{Binding FileName}" FontSize="14" FontWeight="Normal" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Classes="lpb-body-compact" Text="{Binding FileName}" TextTrimming="CharacterEllipsis" />
                       <StackPanel Orientation="Horizontal" Spacing="6">
                         <Border Classes="lpb-badge-accent" IsVisible="{Binding IsLivePhoto}">
-                          <TextBlock Text="{Binding DetectedProtocol}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbAccentTextBrush}" />
+                          <TextBlock Classes="lpb-caption" Text="{Binding DetectedProtocol}" Foreground="{DynamicResource LpbAccentTextBrush}" />
                         </Border>
                         <Border Classes="lpb-badge-ok" IsVisible="{Binding IsLivePhotoBoxGenerated}">
-                          <TextBlock Text="LivePhotoBox" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource LpbOkTextBrush}" />
+                          <TextBlock Classes="lpb-caption" Text="LivePhotoBox" Foreground="{DynamicResource LpbOkTextBrush}" />
                         </Border>
                       </StackPanel>
                     </StackPanel>
 
                     <TextBlock Grid.Column="2"
-                               Classes="lpb-caption lpb-tabular"
+                               Classes="lpb-tabular lpb-body-compact lpb-text-secondary"
                                Text="{Binding EntryCountText}"
                                VerticalAlignment="Center" />
                   </Grid>
@@ -253,14 +242,14 @@
                           </Border>
                           <StackPanel Grid.Column="1" Spacing="2">
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                              <TextBlock Text="{Binding ActionDisplayName}" FontSize="13" FontWeight="Normal" />
-                              <TextBlock Text="{Binding TimestampDisplay}" Classes="lpb-muted lpb-tabular" VerticalAlignment="Center" />
+                              <TextBlock Classes="lpb-body-compact" Text="{Binding ActionDisplayName}" />
+                              <TextBlock Text="{Binding TimestampDisplay}" Classes="lpb-tabular lpb-caption lpb-text-tertiary" VerticalAlignment="Center" />
                               <Border Classes="lpb-pill" Padding="5,1" IsVisible="{Binding HasVersion}">
-                                <TextBlock Text="{Binding Version}" FontSize="12" Foreground="{DynamicResource LpbText2Brush}" />
+                                <TextBlock Classes="lpb-caption lpb-text-secondary" Text="{Binding Version}" />
                               </Border>
                             </StackPanel>
                             <TextBlock Text="{Binding Description}"
-                                       Classes="lpb-caption"
+                                       Classes="lpb-body-compact lpb-text-secondary"
                                        TextWrapping="Wrap"
                                        IsVisible="{Binding HasDescription}" />
                           </StackPanel>
@@ -270,7 +259,7 @@
                   </ItemsControl>
 
                   <TextBlock Text="{loc:Loc History_NoEntries.Text}"
-                             Classes="lpb-muted"
+                             Classes="lpb-caption lpb-text-tertiary"
                              IsVisible="{Binding HasNoEntries}" />
                 </StackPanel>
               </Border>
@@ -289,8 +278,8 @@
                 HorizontalAlignment="Center">
           <ic:SymbolIcon Symbol="ImageSearch" FontSize="26" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
         </Border>
-        <TextBlock Text="{loc:Loc History_EmptyTitle.Text}" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" />
-        <TextBlock Text="{loc:Loc History_EmptyDesc.Text}" Classes="lpb-caption" TextWrapping="Wrap" MaxWidth="360" TextAlignment="Center" HorizontalAlignment="Center" />
+        <TextBlock Classes="lpb-card-title lpb-text-primary" Text="{loc:Loc History_EmptyTitle.Text}" HorizontalAlignment="Center" />
+        <TextBlock Text="{loc:Loc History_EmptyDesc.Text}" Classes="lpb-body-compact lpb-text-secondary" TextWrapping="Wrap" MaxWidth="360" TextAlignment="Center" HorizontalAlignment="Center" />
       </StackPanel>
     </Grid>
   </Grid>

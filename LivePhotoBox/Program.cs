@@ -100,8 +100,7 @@ internal static class Program
         try
         {
             InsightsUpload.Start("Gui", InstallChannelDetector.GetChannel().ToString());
-            BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, global::Avalonia.Controls.ShutdownMode.OnExplicitShutdown);
-            return 0;
+            return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, global::Avalonia.Controls.ShutdownMode.OnExplicitShutdown);
         }
         catch (Exception ex)
         {

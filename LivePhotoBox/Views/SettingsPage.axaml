@@ -16,11 +16,11 @@
     <!-- Fixed Header -->
     <TextBlock Grid.Row="0"
                Text="{loc:Loc SettingsPage_Title.Text}"
-               Classes="lpb-page-title"
+               Classes="lpb-page-title lpb-text-primary"
                Margin="28,18,28,14" />
 
-    <ScrollViewer x:Name="PageScrollViewer" Grid.Row="1" Padding="28,0,28,28">
-      <StackPanel Spacing="24" MaxWidth="1120" HorizontalAlignment="Stretch">
+    <ScrollViewer x:Name="PageScrollViewer" Grid.Row="1">
+      <StackPanel Margin="28,0,28,28" Spacing="24" MaxWidth="1120" HorizontalAlignment="Stretch">
 
         <!-- ══════════════════════════════════════════════════ -->
         <!-- 1. 外观与个性化                                    -->
@@ -28,7 +28,7 @@
         <StackPanel Spacing="4">
           <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
             <ic:SymbolIcon Symbol="PaintBrush" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
-            <TextBlock Text="{loc:Loc SettingsPage_Appearance_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
+            <TextBlock Text="{loc:Loc SettingsPage_Appearance_Header.Text}" Classes="lpb-section-title lpb-text-primary" VerticalAlignment="Center" />
           </StackPanel>
 
           <!-- Language -->
@@ -88,7 +88,7 @@
                 <Slider Minimum="0.0" Maximum="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True"
                         Value="{Binding AcrylicTintOpacity, Mode=TwoWay}" Width="180" VerticalAlignment="Center" />
                 <Border Classes="lpb-pill" MinWidth="52" Height="30" Padding="8,0" VerticalAlignment="Center">
-                  <TextBlock Text="{Binding AcrylicTintOpacityText}" Classes="lpb-tabular" FontSize="12" FontWeight="Normal" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding AcrylicTintOpacityText}" Classes="lpb-tabular lpb-body-compact" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
               </StackPanel>
             </ui:FASettingsExpander.Footer>
@@ -105,7 +105,7 @@
                 <Slider Minimum="0.1" Maximum="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True"
                         Value="{Binding WindowOpacity, Mode=TwoWay}" Width="180" VerticalAlignment="Center" />
                 <Border Classes="lpb-pill" MinWidth="54" Height="30" Padding="8,0" VerticalAlignment="Center">
-                  <TextBlock Text="{Binding WindowOpacityText}" Classes="lpb-tabular" FontSize="13" FontWeight="Normal" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding WindowOpacityText}" Classes="lpb-tabular lpb-body-compact" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
               </StackPanel>
             </ui:FASettingsExpander.Footer>
@@ -129,6 +129,19 @@
             </ui:FASettingsExpander.Footer>
           </ui:FASettingsExpander>
 
+          <ui:FASettingsExpander Header="{loc:Loc SettingsPage_TimelineLabels_Header.Text}"
+                                 Description="{loc:Loc SettingsPage_TimelineLabels_Desc.Text}">
+            <ui:FASettingsExpander.IconSource>
+              <ic:SymbolIconSource Symbol="Timeline" FontSize="16" />
+            </ui:FASettingsExpander.IconSource>
+            <ui:FASettingsExpander.Footer>
+              <ToggleSwitch IsChecked="{Binding ShowTimelineButtonLabels, Mode=TwoWay}"
+                            AutomationProperties.Name="{loc:Loc SettingsPage_TimelineLabels_Header.Text}"
+                            OnContent="{loc:Loc Toggle_OnOff.OnContent}"
+                            OffContent="{loc:Loc Toggle_OnOff.OffContent}" />
+            </ui:FASettingsExpander.Footer>
+          </ui:FASettingsExpander>
+
           <!-- Home Banner Expander -->
           <ui:FASettingsExpander Header="{loc:Loc SettingsPage_Banner_Header.Text}"
                                  Description="{loc:Loc SettingsPage_Banner_Desc.Text}">
@@ -148,7 +161,7 @@
               <ui:FASettingsExpanderItem>
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="16" Margin="0,6">
                   <Border Grid.Column="0" CornerRadius="8" Width="280" Height="118" ClipToBounds="True"
-                          BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                          BorderBrush="{DynamicResource LpbBorderBrush}" BorderThickness="1">
                     <Grid>
                       <Image Source="{Binding CurrentBannerBitmap}" Stretch="UniformToFill" />
                       <Button Classes="lpb-overlay-btn"
@@ -166,13 +179,11 @@
                     </Grid>
                   </Border>
                   <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
-                    <TextBlock Text="{loc:Loc SettingsPage_Banner_CurrentLabel.Text}" Classes="lpb-caption" />
-                    <TextBlock Text="{Binding CurrentBannerPresetName}" FontSize="15" FontWeight="Normal" />
+                    <TextBlock Text="{loc:Loc SettingsPage_Banner_CurrentLabel.Text}" Classes="lpb-body-compact lpb-text-secondary" />
+                    <TextBlock Classes="lpb-card-title lpb-text-primary" Text="{Binding CurrentBannerPresetName}" />
                     <Border Classes="lpb-pill" HorizontalAlignment="Left" Padding="8,2" Margin="0,4,0,0">
                       <TextBlock Text="{Binding CurrentBannerIndexText}"
-                                 Classes="lpb-tabular"
-                                 FontSize="12"
-                                 Foreground="{DynamicResource LpbText2Brush}" />
+                                 Classes="lpb-tabular lpb-caption lpb-text-secondary" />
                     </Border>
                   </StackPanel>
                 </Grid>
@@ -187,7 +198,7 @@
         <StackPanel Spacing="4">
           <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
             <ic:SymbolIcon Symbol="Settings" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
-            <TextBlock Text="{loc:Loc SettingsPage_General_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
+            <TextBlock Text="{loc:Loc SettingsPage_General_Header.Text}" Classes="lpb-section-title lpb-text-primary" VerticalAlignment="Center" />
           </StackPanel>
 
           <ui:FASettingsExpander Header="{loc:Loc SettingsPage_General_RecursiveScan.Text}"
@@ -234,7 +245,7 @@
         <StackPanel Spacing="4">
           <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
             <ic:SymbolIcon Symbol="Video" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
-            <TextBlock Text="{loc:Loc SettingsPage_Transcode_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
+            <TextBlock Text="{loc:Loc SettingsPage_Transcode_Header.Text}" Classes="lpb-section-title lpb-text-primary" VerticalAlignment="Center" />
           </StackPanel>
 
           <ui:FASettingsExpander Header="{loc:Loc SettingsPage_KeepVideoStabilizationEdges.Text}"
@@ -261,8 +272,7 @@
                           IsEnabled="{Binding !IsHardwareLoading}"
                           DisplayMemberBinding="{Binding Name}"
                           MinWidth="172" />
-                <Button Classes="lpb-btn"
-                        Width="32" Height="32" MinHeight="32" Padding="0"
+                <Button Classes="lpb-btn lpb-icon"
                         Command="{Binding RefreshHardwareCommand}"
                         ToolTip.Tip="{loc:Loc SettingsPage_HardwareRefresh_Button.ToolTipService.ToolTip}">
                   <ic:SymbolIcon Symbol="ArrowClockwise" FontSize="14" />
@@ -276,7 +286,7 @@
         <StackPanel Spacing="4">
           <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
             <ic:SymbolIcon Symbol="Edit" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
-            <TextBlock Text="{loc:Loc SettingsPage_LivePhotoEdit_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
+            <TextBlock Text="{loc:Loc SettingsPage_LivePhotoEdit_Header.Text}" Classes="lpb-section-title lpb-text-primary" VerticalAlignment="Center" />
           </StackPanel>
 
           <ui:FASettingsExpander Header="{loc:Loc SettingsPage_GeoLocation_Header.Text}"
@@ -292,7 +302,7 @@
           </ui:FASettingsExpander>
           <ui:FASettingsExpander Header="{loc:Loc SettingsPage_GeoLocation_Region}" IsEnabled="{Binding IsGeoLocationEnabled}">
             <ui:FASettingsExpander.Footer>
-              <ComboBox SelectedIndex="{Binding GeoLocationRegionIndex, Mode=TwoWay}">
+              <ComboBox SelectedIndex="{Binding GeoLocationRegionIndex, Mode=TwoWay}" MinWidth="210">
                 <ComboBoxItem Content="{loc:Loc SettingsPage_GeoLocation_Auto}" />
                 <ComboBoxItem Content="{loc:Loc SettingsPage_GeoLocation_Mainland}" />
                 <ComboBoxItem Content="{loc:Loc SettingsPage_GeoLocation_Overseas}" />
@@ -304,7 +314,7 @@
         <StackPanel Spacing="4">
           <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
             <ic:SymbolIcon Symbol="Wrench" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
-            <TextBlock Text="{loc:Loc SettingsPage_Repair_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
+            <TextBlock Text="{loc:Loc SettingsPage_Repair_Header.Text}" Classes="lpb-section-title lpb-text-primary" VerticalAlignment="Center" />
           </StackPanel>
 
           <ui:FASettingsExpander Header="{loc:Loc SettingsPage_AppleOnlyScanLabel.Text}"
@@ -362,7 +372,7 @@
         <StackPanel Spacing="4">
           <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
             <ic:SymbolIcon Symbol="Alert" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
-            <TextBlock Text="{loc:Loc SettingsPage_Notifications_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
+            <TextBlock Text="{loc:Loc SettingsPage_Notifications_Header.Text}" Classes="lpb-section-title lpb-text-primary" VerticalAlignment="Center" />
           </StackPanel>
 
           <ui:FASettingsExpander Header="{loc:Loc SettingsPage_NotificationFrequency_Label.Text}"
@@ -390,8 +400,7 @@
             </ui:FASettingsExpander.IconSource>
             <ui:FASettingsExpander.Footer>
               <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                <Button Classes="lpb-btn"
-                        Width="32" Height="32" MinHeight="32" Padding="0"
+                <Button Classes="lpb-btn lpb-icon"
                         Command="{Binding PreviewNotificationSoundCommand}"
                         ToolTip.Tip="{loc:Loc SettingsPage_NotifSound_Preview.ToolTipService.ToolTip}">
                   <ic:SymbolIcon Symbol="Speaker2" FontSize="14" />
@@ -429,7 +438,7 @@
         <StackPanel Spacing="4">
           <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
             <ic:SymbolIcon Symbol="ImageMultiple" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
-            <TextBlock Text="{loc:Loc SettingsPage_SampleContent_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
+            <TextBlock Text="{loc:Loc SettingsPage_SampleContent_Header.Text}" Classes="lpb-section-title lpb-text-primary" VerticalAlignment="Center" />
           </StackPanel>
 
           <ui:FASettingsExpander Header="{loc:Loc SettingsPage_SampleContent_CardHeader.Text}"
@@ -439,7 +448,7 @@
             </ui:FASettingsExpander.IconSource>
             <ui:FASettingsExpander.Footer>
               <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <Button Classes="lpb-btn" Command="{Binding DownloadSamplePhotosCommand}">
+                <Button Classes="lpb-btn" IsEnabled="False">
                   <StackPanel Orientation="Horizontal" Spacing="6">
                     <ic:SymbolIcon Symbol="ArrowDownload" FontSize="14" />
                     <TextBlock Text="{loc:Loc SettingsPage_SampleContent_DownloadButtonText.Text}" VerticalAlignment="Center" />
@@ -478,7 +487,6 @@
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
             <ToggleButton Grid.Column="0"
                           Classes="lpb-toggle-btn"
-                          MinHeight="32"
                           IsChecked="{Binding IsTestToolsVisible, Mode=TwoWay}"
                           HorizontalAlignment="Left">
               <StackPanel Orientation="Horizontal" Spacing="6">
@@ -489,19 +497,17 @@
 
             <Button Grid.Column="1"
                     Classes="lpb-btn-danger"
-                    MinHeight="32"
                     Command="{Binding RestoreDefaultSettingsCommand}">
               <StackPanel Orientation="Horizontal" Spacing="6">
-                <ic:SymbolIcon Symbol="ArrowReset" FontSize="14" />
+                <ic:SymbolIcon Symbol="ArrowCounterclockwise" FontSize="14" />
                 <TextBlock Text="{loc:Loc SettingsPage_Restore_Button_Text.Text}" VerticalAlignment="Center" />
               </StackPanel>
             </Button>
           </Grid>
 
-          <TextBlock Text="{Binding CrashNoticeText}"
+          <TextBlock Classes="lpb-caption" Text="{Binding CrashNoticeText}"
                      IsVisible="{Binding IsCrashNoticeVisible}"
                      Foreground="{DynamicResource LpbErrTextBrush}"
-                     FontSize="12"
                      TextWrapping="Wrap"
                      HorizontalAlignment="Center" />
 
@@ -510,7 +516,7 @@
             <StackPanel Spacing="4">
               <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
                 <ic:SymbolIcon Symbol="DocumentText" FontSize="18" Foreground="{DynamicResource LpbAccentBrush}" VerticalAlignment="Center" />
-                <TextBlock Text="{loc:Loc SettingsPage_Crash_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
+                <TextBlock Text="{loc:Loc SettingsPage_Crash_Header.Text}" Classes="lpb-section-title lpb-text-primary" VerticalAlignment="Center" />
               </StackPanel>
 
               <Border Classes="lpb-card" Padding="16,14">
@@ -519,15 +525,15 @@
                   <StackPanel Grid.Column="1" Spacing="10">
                     <WrapPanel Orientation="Horizontal">
                       <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,20,4">
-                        <TextBlock Text="{loc:Loc SettingsPage_CrashCurrentTime_Label.Text}" Classes="lpb-caption" VerticalAlignment="Center" />
+                        <TextBlock Text="{loc:Loc SettingsPage_CrashCurrentTime_Label.Text}" Classes="lpb-body-compact lpb-text-secondary" VerticalAlignment="Center" />
                         <Button Classes="lpb-btn-text accent" Padding="2,1" MinHeight="20" Command="{Binding OpenCurrentLogCommand}">
-                          <TextBlock Text="{Binding CurrentLogFileNameText}" Classes="lpb-tabular" FontWeight="Normal" />
+                          <TextBlock Text="{Binding CurrentLogFileNameText}" Classes="lpb-tabular" />
                         </Button>
                       </StackPanel>
                       <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,0,4">
-                        <TextBlock Text="{loc:Loc SettingsPage_CrashLastTime_Label.Text}" Classes="lpb-caption" VerticalAlignment="Center" />
+                        <TextBlock Text="{loc:Loc SettingsPage_CrashLastTime_Label.Text}" Classes="lpb-body-compact lpb-text-secondary" VerticalAlignment="Center" />
                         <Button Classes="lpb-btn-text accent" Padding="2,1" MinHeight="20" Command="{Binding OpenPreviousLogCommand}">
-                          <TextBlock Text="{Binding PreviousLogFileNameText}" Classes="lpb-tabular" FontWeight="Normal" />
+                          <TextBlock Text="{Binding PreviousLogFileNameText}" Classes="lpb-tabular" />
                         </Button>
                       </StackPanel>
                     </WrapPanel>
@@ -565,7 +571,7 @@
                       </Button>
                     </WrapPanel>
 
-                    <TextBlock Text="{loc:Loc SettingsPage_CrashLogPrivacyHint.Text}" Classes="lpb-muted" TextWrapping="Wrap" />
+                    <TextBlock Text="{loc:Loc SettingsPage_CrashLogPrivacyHint.Text}" Classes="lpb-caption lpb-text-tertiary" TextWrapping="Wrap" />
                   </StackPanel>
                 </Grid>
               </Border>
@@ -575,16 +581,14 @@
             <StackPanel Spacing="4">
               <StackPanel Orientation="Horizontal" Spacing="8" Margin="2,0,0,6">
                 <ic:SymbolIcon Symbol="Warning" FontSize="18" Foreground="{DynamicResource LpbDangerBrush}" VerticalAlignment="Center" />
-                <TextBlock Text="{loc:Loc SettingsPage_Test_Header.Text}" Classes="lpb-section-title" VerticalAlignment="Center" />
+                <TextBlock Text="{loc:Loc SettingsPage_Test_Header.Text}" Classes="lpb-section-title lpb-text-primary" VerticalAlignment="Center" />
               </StackPanel>
 
               <Border Classes="lpb-badge-warn" Padding="12,8" Margin="0,0,0,4">
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                   <ic:SymbolIcon Grid.Column="0" Symbol="Warning" FontSize="15" Foreground="{DynamicResource LpbWarnTextBrush}" VerticalAlignment="Center" />
-                  <TextBlock Grid.Column="1"
+                  <TextBlock Classes="lpb-caption" Grid.Column="1"
                              Text="{loc:Loc SettingsPage_Test_Warning.Text}"
-                             FontSize="12"
-                             LineHeight="18"
                              Foreground="{DynamicResource LpbWarnTextBrush}"
                              TextWrapping="Wrap"
                              VerticalAlignment="Center" />
@@ -610,11 +614,11 @@
                 <Grid ColumnDefinitions="24,*,Auto" ColumnSpacing="16">
                   <ic:SymbolIcon Grid.Column="0" Symbol="LockClosed" FontSize="20" Foreground="{DynamicResource LpbText2Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                   <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
-                    <TextBlock Text="{loc:Loc SettingsPage_Debug_GitHubTokenHeader.Text}" FontSize="14" />
-                    <TextBlock Text="{loc:Loc SettingsPage_Debug_GitHubTokenDesc.Text}" Classes="lpb-caption" TextWrapping="Wrap" />
+                    <TextBlock Classes="lpb-body lpb-text-primary" Text="{loc:Loc SettingsPage_Debug_GitHubTokenHeader.Text}" />
+                    <TextBlock Text="{loc:Loc SettingsPage_Debug_GitHubTokenDesc.Text}" Classes="lpb-body-compact lpb-text-secondary" TextWrapping="Wrap" />
                     <Button Classes="lpb-btn-text accent" Padding="0" MinHeight="20" HorizontalAlignment="Left" Command="{Binding OpenGitHubTokenGuideCommand}">
                       <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                        <TextBlock Text="{loc:Loc SettingsPage_Debug_GitHubTokenGuideLink.Text}" FontSize="12" VerticalAlignment="Center" />
+                        <TextBlock Text="{loc:Loc SettingsPage_Debug_GitHubTokenGuideLink.Text}" VerticalAlignment="Center" />
                         <ic:SymbolIcon Symbol="Open" FontSize="11" VerticalAlignment="Center" />
                       </StackPanel>
                     </Button>
@@ -623,18 +627,16 @@
                   <StackPanel Grid.Column="2" Spacing="6" MinWidth="240" MaxWidth="290" Width="280" VerticalAlignment="Center">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                       <TextBox Grid.Column="0"
-                               Height="32"
                                VerticalContentAlignment="Center"
                                PasswordChar="•"
                                Text="{Binding GitHubTokenInput, Mode=TwoWay}"
                                PlaceholderText="{loc:Loc SettingsPage_Debug_GitHubTokenBox_Placeholder}" />
                       <Button Grid.Column="1" Classes="lpb-btn"
-                              Height="32" MinHeight="32"
                               Content="{loc:Loc SettingsPage_Debug_GitHubTokenSaveBtn.Content}"
                               Command="{Binding SaveGitHubTokenCommand}" />
                     </Grid>
                     <Grid ColumnDefinitions="*,Auto">
-                      <TextBlock Grid.Column="0" Text="{Binding GitHubTokenStatusText}" Classes="lpb-muted" VerticalAlignment="Center" TextWrapping="Wrap" />
+                      <TextBlock Grid.Column="0" Text="{Binding GitHubTokenStatusText}" Classes="lpb-caption lpb-text-tertiary" VerticalAlignment="Center" TextWrapping="Wrap" />
                       <Button Grid.Column="1" Classes="lpb-btn-text" Padding="4,1" MinHeight="20"
                               IsVisible="{Binding HasGitHubToken}"
                               Content="{loc:Loc SettingsPage_Debug_GitHubTokenClearBtn.Content}"
@@ -662,20 +664,6 @@
                                   OnContent="{loc:Loc Toggle_EnabledDisabled.OnContent}"
                                   OffContent="{loc:Loc Toggle_EnabledDisabled.OffContent}" />
                   </StackPanel>
-                </ui:FASettingsExpander.Footer>
-              </ui:FASettingsExpander>
-
-              <!-- Detailed Operation History -->
-              <ui:FASettingsExpander Header="{loc:Loc SettingsPage_Debug_WriteHistoryHeader.Text}"
-                                     Description="{loc:Loc SettingsPage_Debug_WriteHistoryDesc.Text}">
-                <ui:FASettingsExpander.IconSource>
-                  <ic:SymbolIconSource Symbol="Document" FontSize="16" />
-                </ui:FASettingsExpander.IconSource>
-                <ui:FASettingsExpander.Footer>
-                  <ToggleSwitch Classes="lpb-danger-toggle"
-                                IsChecked="{Binding IsDetailedHistoryEnabled, Mode=TwoWay}"
-                                OnContent="{loc:Loc Toggle_EnabledDisabled.OnContent}"
-                                OffContent="{loc:Loc Toggle_EnabledDisabled.OffContent}" />
                 </ui:FASettingsExpander.Footer>
               </ui:FASettingsExpander>
 
@@ -713,7 +701,7 @@
                       </Slider.Resources>
                     </Slider>
                     <Border Classes="lpb-pill" MinWidth="52" Height="30" Padding="8,0" VerticalAlignment="Center">
-                      <TextBlock Text="{Binding HeicConcurrency}" Classes="lpb-tabular" FontSize="12" FontWeight="Normal" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                      <TextBlock Text="{Binding HeicConcurrency}" Classes="lpb-tabular lpb-caption" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                   </StackPanel>
                 </ui:FASettingsExpander.Footer>
@@ -738,7 +726,7 @@
 
         <!-- Footer -->
         <TextBlock Text="{loc:Loc SettingsPage_Footer.Text}"
-                   Classes="lpb-muted"
+                   Classes="lpb-caption lpb-text-tertiary"
                    HorizontalAlignment="Center"
                    Margin="0,8,0,12" />
       </StackPanel>

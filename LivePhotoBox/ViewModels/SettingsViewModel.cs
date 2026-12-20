@@ -21,7 +21,6 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private bool _isInitializing;
     private readonly List<Bitmap?> _preloadedBanners = new();
-    private string? _latestLogPath;
     private string? _latestDumpPath;
 
     public event EventHandler? SettingsRestored;
@@ -98,6 +97,15 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (_isInitializing) return;
         AppSettingsService.SetValue(nameof(IsRememberWindowLayout), value);
+    }
+
+    [ObservableProperty]
+    private bool _showTimelineButtonLabels;
+
+    partial void OnShowTimelineButtonLabelsChanged(bool value)
+    {
+        if (_isInitializing) return;
+        AppSettingsService.SetValue(nameof(ShowTimelineButtonLabels), value);
     }
 
     // ── Home Banner ───────────────────────────────────────────────
@@ -389,15 +397,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     [ObservableProperty]
-    private bool _isDetailedHistoryEnabled;
-
-    partial void OnIsDetailedHistoryEnabledChanged(bool value)
-    {
-        if (_isInitializing) return;
-        AppSettingsService.SetValue(nameof(IsDetailedHistoryEnabled), value);
-    }
-
-    [ObservableProperty]
     private bool _isRepairScanLoadThumbnail;
 
     partial void OnIsRepairScanLoadThumbnailChanged(bool value)
@@ -491,8 +490,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         _isInitializing = true;
         try
         {
-            LanguageIndex = AppSettingsService.GetValue(nameof(LanguageIndex), 0);
-            ElementTheme = AppSettingsService.GetValue(nameof(ElementTheme), 0);
+            LanguageIndex = AppSettingsService.GetOptionIndex(nameof(LanguageIndex), 2);
+            ElementTheme = AppSettingsService.GetOptionIndex(nameof(ElementTheme), 2);
             int rawBackdrop = AppSettingsService.GetValue(nameof(BackdropIndex), 0);
             if (!AppSettingsService.GetValue("BackdropModeV2Migrated", false))
             {
@@ -515,6 +514,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             BannerPresetIndex = AppSettingsService.GetValue(nameof(BannerPresetIndex), 0);
             IsBannerRandomEnabled = AppSettingsService.GetValue(nameof(IsBannerRandomEnabled), false);
             IsRememberWindowLayout = AppSettingsService.GetValue(nameof(IsRememberWindowLayout), true);
+            ShowTimelineButtonLabels = AppSettingsService.GetValue(nameof(ShowTimelineButtonLabels), false);
 
             IsRecursiveScanEnabled = AppSettingsService.GetValue(nameof(IsRecursiveScanEnabled), false);
             IsOutputPreserveSubfolderStructure = AppSettingsService.GetValue(nameof(IsOutputPreserveSubfolderStructure), true);
@@ -532,18 +532,18 @@ public sealed partial class SettingsViewModel : ObservableObject
             IsNonLivePhotoVideoRepairEnabled = AppSettingsService.GetValue(nameof(IsNonLivePhotoVideoRepairEnabled), false);
             IsCopyPerfectToOutput = AppSettingsService.GetValue(nameof(IsCopyPerfectToOutput), false);
 
-            NotificationFrequencyIndex = AppSettingsService.GetValue(nameof(NotificationFrequencyIndex), 0);
-            NotificationSoundIndex = AppSettingsService.GetValue(nameof(NotificationSoundIndex), 0);
+            NotificationFrequencyIndex = AppSettingsService.GetOptionIndex(nameof(NotificationFrequencyIndex), 6);
+            NotificationSoundIndex = AppSettingsService.GetOptionIndex(nameof(NotificationSoundIndex), 4);
             IsBackgroundOnlyNotification = AppSettingsService.GetValue(nameof(IsBackgroundOnlyNotification), true);
 
             IsHistoryPageVisible = AppSettingsService.GetValue(nameof(IsHistoryPageVisible), false);
-            IsDetailedHistoryEnabled = AppSettingsService.GetValue(nameof(IsDetailedHistoryEnabled), false);
             IsRepairScanLoadThumbnail = AppSettingsService.GetValue(nameof(IsRepairScanLoadThumbnail), false);
             HeicConcurrency = Math.Clamp(AppSettingsService.GetValue("HeicConcurrency", 8), 1, MaxHeicConcurrency);
             ThumbnailCacheService.Instance.SetStaticConcurrency(HeicConcurrency);
             IsExperimentalMergeDualFileEnabled = AppSettingsService.GetValue(AppSettingsService.KeyEnableExperimentalMergeDualFile, false);
             IsDetailedInsightsEnabled = InsightsUpload.IsDetailedEnabled;
-            IsTestToolsVisible = AppSettingsService.GetValue(nameof(IsTestToolsVisible), false) || LogService.LastSessionCrashed;
+            IsTestToolsVisible = AppSettingsService.GetValue(nameof(IsTestToolsVisible), false) ||
+                LogService.LastSessionCrashed || LogService.LastSessionShutdownTimedOut;
         }
         finally
         {
@@ -654,8 +654,6 @@ public sealed partial class SettingsViewModel : ObservableObject
             msg);
         if (!confirmed) return;
 
-        WindowLayoutMemoryService.ResetAllSavedLayoutKeys();
-
         RequestResetWindowLayout?.Invoke(this, EventArgs.Empty);
     }
 
@@ -667,10 +665,16 @@ public sealed partial class SettingsViewModel : ObservableObject
             ResourceService.GetString("SettingsPage_Restore_Confirm_Message"));
         if (!confirmed) return;
 
+        if (BatchWorkCoordinator.Instance.IsAnyWorkbenchBusy)
+        {
+            ShowSettingsFeedback("SettingsPage_Restore_WaitForWork", InAppBannerSeverity.Warning);
+            return;
+        }
+
         bool tokenCleared = UpdateService.TrySetApiToken(null);
+        GitHubTokenInput = string.Empty;
         AppSettingsService.ClearAll();
         ProcessingBackendSettingsService.Reset();
-        InsightsUpload.SetDetailedEnabled(true);
         LoadSettings();
 
         LocalizationService.Instance.ApplyLanguageIndex(LanguageIndex);
@@ -684,18 +688,11 @@ public sealed partial class SettingsViewModel : ObservableObject
 
         RefreshGitHubTokenStatus();
         SettingsRestored?.Invoke(this, EventArgs.Empty);
+        bool saved = AppSettingsService.TryFlush();
         ShowSettingsFeedback(
-            tokenCleared ? "SettingsPage_Restore_Completed" : "SettingsPage_Restore_TokenClearFailed",
-            tokenCleared ? InAppBannerSeverity.Informational : InAppBannerSeverity.Warning);
-    }
-
-    [RelayCommand]
-    private async Task DownloadSamplePhotosAsync()
-    {
-        await DialogService.Instance.ShowInfoAsync(
-            ResourceService.GetString("SettingsPage_SampleContent_ComingSoon_Title"),
-            ResourceService.GetString("SettingsPage_SampleContent_ComingSoon_Message"),
-            ResourceService.GetString("Msg_Confirm"));
+            !saved ? "SettingsPage_Restore_SaveFailed" :
+                tokenCleared ? "SettingsPage_Restore_Completed" : "SettingsPage_Restore_TokenClearFailed",
+            saved && tokenCleared ? InAppBannerSeverity.Informational : InAppBannerSeverity.Warning);
     }
 
     [RelayCommand]
@@ -720,10 +717,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             Directory.Delete(tempDemoRoot, recursive: true);
             LogService.Info("Local sample files cleared.", LogSource.Settings);
+            ShowSettingsFeedback("SettingsPage_SampleContent_Cleared", InAppBannerSeverity.Informational);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             LogService.Warn($"Failed to clear local samples: {ex.Message}", source: LogSource.Settings);
+            ShowSettingsFeedback("SettingsPage_SampleContent_ClearFailed", InAppBannerSeverity.Warning);
         }
     }
 
@@ -793,9 +792,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public void RefreshCrashLogs()
     {
-        _latestLogPath = LogService.GetLatestLogPath();
-        _latestDumpPath = LogService.GetLatestDumpPath();
-        if (!string.IsNullOrWhiteSpace(_latestLogPath) && !File.Exists(_latestLogPath)) _latestLogPath = null;
+        _latestDumpPath = LogService.CurrentLogPath == null ? null : LogService.GetLatestDumpPath();
         if (!string.IsNullOrWhiteSpace(_latestDumpPath) && !File.Exists(_latestDumpPath)) _latestDumpPath = null;
 
         OnPropertyChanged(nameof(HasCurrentLog));
@@ -848,10 +845,17 @@ public sealed partial class SettingsViewModel : ObservableObject
             ResourceService.GetString("SettingsPage_Title.Text"), ResourceService.GetString(key), severity);
 
     [RelayCommand(CanExecute = nameof(HasCrashArtifacts))]
-    private void ClearCrashLogs()
+    private async Task ClearCrashLogsAsync()
     {
+        if (!await DialogService.Instance.ShowConfirmAsync(
+            ResourceService.GetString("SettingsPage_CrashClear_Button_Text.Text"),
+            ResourceService.GetString("SettingsPage_CrashClear_Confirm")))
+            return;
+
         LogService.DeleteAllLogFiles();
         RefreshCrashLogs();
+        ShowSettingsFeedback(HasCrashArtifacts ? "SettingsPage_CrashClear_Partial" : "SettingsPage_CrashClear_Completed",
+            HasCrashArtifacts ? InAppBannerSeverity.Warning : InAppBannerSeverity.Informational);
     }
 
     [RelayCommand]
@@ -864,7 +868,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             return LogService.PreviousLogPath;
 
         string? current = LogService.CurrentLogPath;
-        if (!string.IsNullOrEmpty(LogService.LogDirectory) && Directory.Exists(LogService.LogDirectory))
+        if (current != null && Directory.Exists(LogService.LogDirectory))
         {
             string? newest = Directory.GetFiles(LogService.LogDirectory, "app-*.log")
                 .Where(f => !string.Equals(f, current, StringComparison.OrdinalIgnoreCase))

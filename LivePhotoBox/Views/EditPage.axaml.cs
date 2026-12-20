@@ -46,6 +46,9 @@ public partial class EditPage : UserControl
     private readonly global::Avalonia.Media.TranslateTransform _hoverLoupeTranslate = new(12.0, 0.0);
     private readonly DualModeSplitterPersistence _splitterPersistence;
     private readonly TextBox[] _captureTimeSegments;
+    private bool _syncingRateFields;
+    private double _pendingRate;
+    private EditDraftState? _rateDraft;
 
     public EditPage()
     {
@@ -55,6 +58,7 @@ public partial class EditPage : UserControl
         };
         DataContext = ViewModel;
         InitializeComponent();
+        PlaybackRateButton.SizeChanged += OnPlaybackRateSizeChanged;
         _captureTimeSegments = [CaptureYearBox, CaptureMonthBox, CaptureDayBox,
             CaptureHourBox, CaptureMinuteBox, CaptureSecondBox];
         foreach (TextBox segment in _captureTimeSegments)
@@ -112,9 +116,18 @@ public partial class EditPage : UserControl
         UpdateStageTransportIcons();
         UpdateStageChromeLayout();
 
-
+        // 在 Button 消费输入前处理长按。空格仍用于播放，聚焦对比按钮后可按住 Enter。
+        CompareOriginalButton.AddHandler(PointerPressedEvent, OnComparePressed, RoutingStrategies.Tunnel);
+        CompareOriginalButton.AddHandler(PointerReleasedEvent, OnCompareReleased, RoutingStrategies.Tunnel);
+        CompareOriginalButton.PointerCaptureLost += (_, _) => ViewModel.EndCompareOriginalCover();
+        CompareOriginalButton.AddHandler(KeyDownEvent, OnCompareKey, RoutingStrategies.Tunnel);
+        CompareOriginalButton.AddHandler(KeyUpEvent, OnCompareKey, RoutingStrategies.Tunnel);
+        CompareOriginalButton.LostFocus += (_, _) => ViewModel.EndCompareOriginalCover();
         StageMediaViewport.SizeChanged += (_, _) => ApplyImageCanvas();
-        SizeChanged += OnEditPageSizeChanged;
+        StageTransportBar.SizeChanged += (_, _) => UpdateStageReadoutLayout();
+        HeaderStatusArea.SizeChanged += (_, _) => UpdateHeaderLayout();
+        HeaderDraftPillHost.SizeChanged += (_, _) => UpdateHeaderLayout();
+        DiagnosticBadgeButton.SizeChanged += (_, _) => UpdateHeaderLayout();
         AttachedToVisualTree += OnEditPageAttached;
         DetachedFromVisualTree += OnEditPageDetached;
     }
@@ -133,13 +146,106 @@ public partial class EditPage : UserControl
         }
     }
 
-    private void OnEditPageSizeChanged(object? sender, SizeChangedEventArgs e)
+    private void UpdateHeaderLayout()
     {
-        bool compact = e.NewSize.Width < 920;
-        HeaderProtocolHost.IsVisible = !compact;
-        DiagnosticBadgeLabel.IsVisible = !compact;
-        DiagnosticBadgeButton.Padding = compact ? new Thickness(6, 0) : new Thickness(8, 0);
-        HeaderDraftPillHost.IsVisible = e.NewSize.Width >= 780;
+        // Use the space left by the localized commands, including the optional sample menu.
+        double width = HeaderStatusArea.Bounds.Width;
+        if (width <= 0) return;
+        double available = width - (ViewModel.IsExporting ? 208 : 0);
+        DiagnosticBadgeLabel.IsVisible = available >= 210;
+        HeaderDraftPillHost.IsVisible = available >= 180;
+        double remaining = available - HeaderDraftPillHost.Bounds.Width
+            - DiagnosticBadgeButton.Bounds.Width - 3 * HeaderStatusArea.ColumnSpacing;
+        HeaderProtocolHost.IsVisible = remaining >= 100;
+        HeaderProtocolHost.MaxWidth = Math.Max(0, remaining);
+    }
+
+    private void OnPlaybackRateSizeChanged(object? sender, SizeChangedEventArgs e)
+    {
+        // Center the visible border on the button. The flyout shadow sits outside it.
+        const double chrome = 2 * (12 + 1); // FlyoutPresenter padding and border
+        if (PlaybackRateButton.Flyout is Flyout { Content: Control panel })
+            panel.Width = Math.Max(196, e.NewSize.Width - chrome);
+    }
+
+    private void OnPlaybackRateOpened(object? sender, EventArgs e)
+    {
+        PauseIfPlaying();
+        _rateDraft = ViewModel.CurrentDraft;
+        _syncingRateFields = true;
+        PlaybackFpsBox.Text = ViewModel.PlaybackRate.ToString("0.###");
+        PlaybackSecondsBox.Text = (ViewModel.EffectiveTimelineDurationUs / 1e6).ToString("0.###");
+        _syncingRateFields = false;
+        UpdateRateImpact(0);
+    }
+
+    private void OnPlaybackRateClosed(object? sender, EventArgs e) => _rateDraft = null;
+
+    private void OnRatePreset(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Content: string preset }) return;
+        PlaybackFpsBox.Text = preset;
+        ReadRateInput(PlaybackFpsBox);
+    }
+
+    private void OnRateInput(object? sender, TextChangingEventArgs e)
+    {
+        if (!_syncingRateFields && _rateDraft != null && sender is TextBox field) ReadRateInput(field);
+    }
+
+    private void ReadRateInput(TextBox field)
+    {
+        bool fromSeconds = field == PlaybackSecondsBox;
+        int count = ViewModel.PlaybackPictureCount;
+        if (!double.TryParse(field.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out double number) &&
+            !double.TryParse(field.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out number))
+            number = 0;
+        double rate = fromSeconds && number > 0 ? count / number : number;
+        _syncingRateFields = true;
+        var other = fromSeconds ? PlaybackFpsBox : PlaybackSecondsBox;
+        other.Text = rate is >= 0.1 and <= 1000 ? (count / number).ToString("0.###") : "";
+        _syncingRateFields = false;
+        UpdateRateImpact(rate, edited: true);
+    }
+
+    private void UpdateRateImpact(double rate, bool edited = false)
+    {
+        bool zh = LocalizationService.Instance.IsChineseUi;
+        _pendingRate = rate;
+        RateApply.IsEnabled = rate is >= 0.1 and <= 1000 && !ViewModel.IsExportInProgress;
+        if (!RateApply.IsEnabled)
+        {
+            RateImpact.IsVisible = edited;
+            RateImpact.Text = zh ? "请输入 0.1 至 1000 FPS 之间的帧率。" : "Enter a frame rate from 0.1 to 1000 FPS.";
+            return;
+        }
+        RateImpact.IsVisible = true;
+        double before = ViewModel.EffectiveTimelineDurationUs / 1e6;
+        double after = ViewModel.PlaybackPictureCount / rate;
+        string impact = zh ? $"时长  {before:0.###} 秒 → {after:0.###} 秒"
+                           : $"Duration  {before:0.###} s → {after:0.###} s";
+        if (ViewModel.HasEditableTimelineAudio && !ViewModel.DraftRemoveAudio)
+        {
+            impact += zh ? "\n音频保持原速，超出部分将裁剪，不足部分以静音补齐。" : "\nAudio keeps its speed and is trimmed or padded with silence to fit.";
+        }
+        RateImpact.Text = impact;
+    }
+
+    private void OnRateCancel(object? sender, RoutedEventArgs e) => PlaybackRateButton.Flyout?.Hide();
+
+    private void OnRateKey(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        e.Handled = true;
+        OnRateApply(sender, e);
+    }
+
+    private void OnRateApply(object? sender, RoutedEventArgs e)
+    {
+        if (!RateApply.IsEnabled || !ReferenceEquals(ViewModel.CurrentDraft, _rateDraft) ||
+            !ViewModel.SetPlaybackRateCommand.CanExecute(_pendingRate)) return;
+        PlaybackRateButton.Flyout?.Hide();
+        ViewModel.SetPlaybackRateCommand.Execute(_pendingRate);
     }
 
     private void OnEditPageDetached(object? sender, VisualTreeAttachmentEventArgs e)
@@ -153,6 +259,7 @@ public partial class EditPage : UserControl
     }
 
     private DispatcherTimer? _staticClipPlaybackTimer;
+    private bool _allPictures;
     private long _staticClipPlaybackStartTicks;
     private long _staticClipPlaybackStartEffectiveUs;
     private int _activePlayingClipIndex = -1;
@@ -456,7 +563,7 @@ public partial class EditPage : UserControl
                 case Key.NumPad0:
                     if (!ViewModel.IsFrameGridMode)
                     {
-                        TimelineControl.AdjustZoom(1.0 - TimelineControl.CanvasControl.ZoomFactor);
+                        TimelineControl.FitTimelineToViewport();
                         e.Handled = true;
                     }
                     return;
@@ -485,6 +592,13 @@ public partial class EditPage : UserControl
         {
             switch (e.Key)
             {
+                case Key.M:
+                    if (!ViewModel.IsFrameGridMode && ViewModel.HasSelectedAudioClip && ViewModel.CanToggleMuteSelectedAudioClip)
+                    {
+                        ViewModel.ToggleMuteSelectedAudioClip();
+                        e.Handled = true;
+                    }
+                    return;
                 case Key.Left:
                     if (ViewModel.IsFrameGridMode)
                     {
@@ -619,20 +733,14 @@ public partial class EditPage : UserControl
                 if (ViewModel.CanMarkSelectedFrameAsCover)
                 {
                     PauseIfPlaying();
-                    ViewModel.MarkSelectedFrameAsCover();
+                    ViewModel.ChooseCoverFrame();
                     e.Handled = true;
                 }
                 break;
             case Key.M:
-                if (!ViewModel.IsFrameGridMode && ViewModel.HasSelectedAudioClip && ViewModel.CanToggleMuteSelectedAudioClip)
-                {
-                    ViewModel.ToggleMuteSelectedAudioClip();
-                    e.Handled = true;
-                }
-                else if (ViewModel.CanPlayLivePhoto)
+                if (ViewModel.CanPlayLivePhoto && ViewModel.HasEditableTimelineAudio)
                 {
                     ViewModel.IsMuted = !ViewModel.IsMuted;
-                    SyncPlayerLoopAndAudio();
                     e.Handled = true;
                 }
                 break;
@@ -727,6 +835,7 @@ public partial class EditPage : UserControl
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(EditViewModel.IsExporting)) UpdateHeaderLayout();
         if (e.PropertyName is nameof(EditViewModel.SelectedCanvasFitModeIndex) or nameof(EditViewModel.CanSortFrameSequence))
             ApplyImageCanvas();
         if (CaptureTimeEditor.IsVisible &&
@@ -764,13 +873,29 @@ public partial class EditPage : UserControl
         else if (e.PropertyName is nameof(EditViewModel.IsTimelinePlaying) or nameof(EditViewModel.IsMuted) or
                  nameof(EditViewModel.IsLoopPlaybackEnabled))
         {
+            if (e.PropertyName == nameof(EditViewModel.IsMuted)) SyncPlayerLoopAndAudio();
             UpdateStageTransportIcons();
+        }
+        else if (e.PropertyName is nameof(EditViewModel.HasTimelineFrames) or nameof(EditViewModel.HasLiveDurationAdvisory) or
+                 nameof(EditViewModel.ShowPreviewSwitcher))
+        {
+            UpdateStageReadoutLayout();
         }
         else if (e.PropertyName is nameof(EditViewModel.CanPlayLivePhoto) or nameof(EditViewModel.IsCanvasMaximized))
         {
             UpdateStageChromeLayout();
             UpdateStageTransportIcons();
         }
+    }
+
+    private void UpdateStageReadoutLayout()
+    {
+        // 拖宽检查器时，预览区可以缩到 340px。优先保留当前时间、播放和预览切换。
+        double width = StageTransportBar.Bounds.Width;
+        StageTimeSeparator.IsVisible = StageTotalTimecode.IsVisible = width >= (ViewModel.HasLiveDurationAdvisory ? 625 : 545);
+        StageFrameReadout.IsVisible = width >= 500 && ViewModel.HasTimelineFrames && !ViewModel.ShowPreviewSwitcher;
+        StageCoverLabel.IsVisible = StageFrameLabel.IsVisible = width >= 580;
+        StageFrameNumber.IsVisible = width is >= 420 and < 580;
     }
 
     private void UpdateStageChromeLayout()
@@ -796,6 +921,9 @@ public partial class EditPage : UserControl
 
     private void UpdateStageTransportIcons()
     {
+        StageMuteIcon.Symbol = ViewModel.IsMuted
+            ? FluentIcons.Common.Symbol.SpeakerMute
+            : FluentIcons.Common.Symbol.Speaker2;
         StagePlayPauseIcon.Symbol = ViewModel.IsTimelinePlaying
             ? FluentIcons.Common.Symbol.Pause
             : FluentIcons.Common.Symbol.Play;
@@ -850,6 +978,14 @@ public partial class EditPage : UserControl
 
     private void OnCanvasPreviewRequested(CanvasPreviewRequest request)
     {
+        // A timing change can request the same picture while it is still decoding.
+        // Cancelling it first leaves the previous picture visible under the new frame number.
+        if (request.Kind == CanvasPreviewKind.StaticImagePath && !request.ResetTransform &&
+            _previewCts is { IsCancellationRequested: false } && !VideoHostContainer.IsVisible &&
+            !string.IsNullOrWhiteSpace(request.ImagePath) &&
+            string.Equals(_lastDisplayedStaticPreviewPath, request.ImagePath, StringComparison.OrdinalIgnoreCase))
+            return;
+
         _previewCts?.Cancel();
         _previewCts?.Dispose();
         _previewCts = new CancellationTokenSource();
@@ -866,13 +1002,6 @@ public partial class EditPage : UserControl
                 break;
 
             case CanvasPreviewKind.StaticImagePath when !string.IsNullOrWhiteSpace(request.ImagePath):
-                if (!VideoHostContainer.IsVisible &&
-                    !request.ResetTransform &&
-                    StagePhotoViewer.HasImage &&
-                    string.Equals(_lastDisplayedStaticPreviewPath, request.ImagePath, StringComparison.OrdinalIgnoreCase))
-                {
-                    return;
-                }
                 _lastDisplayedStaticPreviewPath = request.ImagePath;
                 ApplyImageCanvas();
                 _ = LoadStaticPreviewAsync(request.ImagePath, request.ResetTransform, ct);
@@ -949,14 +1078,13 @@ public partial class EditPage : UserControl
         try
         {
             bool ok = await StagePhotoViewer.LoadImageAsync(imagePath, ThumbnailBuckets.PreviewLarge, resetTransform, ct);
-            if (!ct.IsCancellationRequested && ok && !ViewModel.IsTimelinePlaying)
-            {
-                SwitchToPhotoViewerSurface(resetTransform);
-            }
+            if (ct.IsCancellationRequested) return;
+            if (!ok) _lastDisplayedStaticPreviewPath = null;
+            else if (!ViewModel.IsTimelinePlaying) SwitchToPhotoViewerSurface(resetTransform);
         }
         catch (OperationCanceledException)
         {
-            _lastDisplayedStaticPreviewPath = null;
+            if (!ct.IsCancellationRequested) _lastDisplayedStaticPreviewPath = null;
         }
     }
 
@@ -978,7 +1106,8 @@ public partial class EditPage : UserControl
         bool fastKeyframeHint = ViewModel.TotalDurationUs > 5_000_000L && dtMs < 35.0 && jumpUs > 900_000L;
 
         // 若当前剪辑态已有就绪的预览代理，直接用代理按有效时间轴 Scrub（零切文件重开，彻底消除播放后拖动卡顿与竞态！）
-        bool useProxyForScrub = ViewModel.TryGetCachedCompositeProxyPath(out string? cachedProxyPath);
+        string? cachedProxyPath = null;
+        bool useProxyForScrub = !ViewModel.ShowingCover && ViewModel.TryGetCachedCompositeProxyPath(out cachedProxyPath);
         string? desiredPath = useProxyForScrub ? cachedProxyPath : ViewModel.ActivePlayableVideoPath;
         long scrubUs = useProxyForScrub ? Math.Max(0L, ViewModel.PlayheadEffectiveUs) : targetPtsUs;
 
@@ -1207,7 +1336,7 @@ public partial class EditPage : UserControl
 
             bool allStaticClips = proj.VideoClips.All(vc => vc.Clip.IsStatic || vc.Clip.FrameImagePath is not null);
             bool isCompositeProxy = false;
-            if (!allStaticClips)
+            if (!allStaticClips || proj.AudioClips.Any(a => !a.Clip.IsSilenceSpacer))
             {
                 var (videoPath, proxyFlag) = await ViewModel.GetEffectivePlayableVideoForPreviewAsync(ct);
                 if (ct.IsCancellationRequested || string.IsNullOrWhiteSpace(videoPath) || !File.Exists(videoPath))
@@ -1322,6 +1451,7 @@ public partial class EditPage : UserControl
             StagePhotoViewer.IsVisible = true;
             ViewModel.SeekEffectiveTimelineUs(clampedEffUs, emitPreview: true);
 
+            _allPictures = proj.VideoClips.All(p => p.Clip.IsStatic || p.Clip.FrameImagePath != null);
             _staticClipPlaybackStartTicks = System.Diagnostics.Stopwatch.GetTimestamp();
             _staticClipPlaybackStartEffectiveUs = clampedEffUs;
             _staticClipPlaybackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
@@ -1372,7 +1502,29 @@ public partial class EditPage : UserControl
         double elapsedSec = (System.Diagnostics.Stopwatch.GetTimestamp() - _staticClipPlaybackStartTicks) / (double)System.Diagnostics.Stopwatch.Frequency;
         long nextEffUs = _staticClipPlaybackStartEffectiveUs + (long)Math.Round(elapsedSec * 1_000_000.0);
 
-        if (nextEffUs >= pc.TimelineEndUs)
+        // Keep a single clock across pictures. Restarting at every boundary accumulates
+        // up to one dispatcher interval per picture, especially at 24 and 60 fps.
+        if (_allPictures && proj.EffectiveVideoDurationUs > 0)
+        {
+            if (nextEffUs >= proj.EffectiveVideoDurationUs)
+            {
+                if (!ViewModel.IsLoopPlaybackEnabled)
+                {
+                    StopStaticClipPlaybackTimer();
+                    FinishPlaybackAtLastFrame();
+                    return;
+                }
+                nextEffUs %= proj.EffectiveVideoDurationUs;
+            }
+            if ((nextEffUs < pc.TimelineStartUs || nextEffUs >= pc.TimelineEndUs) &&
+                proj.MapTimelineToSource(nextEffUs, ViewModel.GetCachedTimelineFrameStartUs(), ViewModel.TotalDurationUs) is { } frame)
+            {
+                _activePlayingClipIndex = frame.ClipIndex;
+                UpdateRealtimeAudioForEffectiveUs(nextEffUs);
+                ViewModel.SeekEffectiveTimelineUs(nextEffUs, emitPreview: true);
+            }
+        }
+        else if (nextEffUs >= pc.TimelineEndUs)
         {
             StopStaticClipPlaybackTimer();
             _ = AdvanceToNextClipOrFinishAsync(_activePlayingClipIndex + 1);
@@ -1803,15 +1955,30 @@ public partial class EditPage : UserControl
 
     private void OnComparePressed(object? sender, PointerPressedEventArgs e)
     {
+        if (e.GetCurrentPoint(CompareOriginalButton).Properties.IsLeftButtonPressed)
+            BeginCompare();
+    }
+
+    private void OnCompareReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (e.InitialPressMouseButton == MouseButton.Left)
+            ViewModel.EndCompareOriginalCover();
+    }
+
+    private void OnCompareKey(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        if (e.RoutedEvent == KeyDownEvent) BeginCompare();
+        else ViewModel.EndCompareOriginalCover();
+        e.Handled = true;
+    }
+
+    private void BeginCompare()
+    {
+        if (ViewModel.IsComparingOriginalCover) return;
         PauseIfPlaying();
         ViewModel.BeginCompareOriginalCover();
     }
-
-    private void OnCompareReleased(object? sender, PointerReleasedEventArgs e) =>
-        ViewModel.EndCompareOriginalCover();
-
-    private void OnCompareCaptureLost(object? sender, PointerCaptureLostEventArgs e) =>
-        ViewModel.EndCompareOriginalCover();
 
     private void OnCanvasZoomOutClicked(object? sender, RoutedEventArgs e) => ZoomOutActiveStage();
     private void OnCanvasZoomResetClicked(object? sender, RoutedEventArgs e) => ResetActiveStageZoom();
