@@ -56,28 +56,6 @@ It also preserves as much of the original detail and information as possible, in
 
 ---
 
-## 🌿 Branch Enhancement: Batch Video to Live Photo
-
-> This branch builds on upstream [lengxiqwq/live-photo-box](https://github.com/lengxiqwq/live-photo-box) and adds a dedicated **Video to Live Photo** page that turns one long video into multiple independent Live Photos by extracting user-defined segments (each segment becomes its own Live Photo; segments are never concatenated).
-
-- **Batch slicing from one long video**: add multiple segments to a single source video, each with its own `Start / End / Cover` time (`SS.fff` / `MM:SS.fff` / `HH:MM:SS.fff`); segments are validated for a 1–5 second duration, source bounds, and cover position
-- **Visual picking and preview**: live cover preview, 12 timeline thumbnails, and start/cover sliders; click a thumbnail to set the cover to that moment
-- **Protocol + output-format selection**: reuses the merge-page compatibility matrix with Google V1 / Google V2 / OPPO / vivo / Samsung / HUAWEI / Apple Live Photo, defaulting to `Apple Live Photo + JPG + MOV`; available formats update automatically for the selected protocol
-- **Real target-protocol output**: Apple targets produce dual-file Live Photos (`JPG/HEIC + MOV`), while other targets produce embedded single-file Live Photos (e.g. `JPG+MP4`, `HEIC+MP4`)
-- **Safe output and task status**: each segment is written to its own `SourceName_片段NN` folder with collision-free allocation; failed or cancelled segments leave no partial output folder while completed segments are kept, with progress, status, and cancellation support
-- **Bilingual UI and layout**: live English/Chinese switching preserves the selected protocol and format; the page sits last in the main sidebar navigation, with the left column ordered `Source video → Segments → Output settings`
-
-**Technical Highlights**
-
-- **Reusable Core pipeline**: new `VideoSegmentLivePhotoService` / `VideoSegmentOutputNaming` carry a typed `OutputProfile` and reuse `LivePhotoMergeRunnerService` / `StructuredTargetWriterService` for real target writing instead of duplicating protocol logic
-- **Profile-driven output shape**: `OutputProfile.MediaRequirement` determines image/video container extensions and single- vs dual-file shape; single-file targets expose a `null` `VideoPath`, while Apple dual-file targets require the companion `.MOV`
-- **Single source of truth**: the UI reads protocols, formats, and defaults from `ProtocolFormatMatrix` / `ProductSelectionAdapter`, keeping the current format when still supported and otherwise falling back to the protocol default
-- **Temporary-workspace pipeline**: each segment is trimmed, cover-extracted, merged, and atomically published in its own temporary workspace so mid-way failures leave no partial output directory
-
-<p align="center"><b>📹 Video to Live Photo</b><br><img src="screenshots/video-to-live-photo.png" alt="Video to Live Photo" width="90%" /></p>
-
----
-
 ## ✨ Core Features
 
 ### 🖼️ Live Photo Edit
@@ -208,6 +186,28 @@ python scripts/testing/run-cli-integration-test.py
 ```
 
 All three commands must pass before creating a release tag. `scripts/packaging/build-release.ps1` also invokes the Native build and checks that `LivePhotoBox.Native.dll` is present in GUI and CLI outputs.
+
+---
+
+## 🌿 Branch Enhancement: Batch Video to Live Photo
+
+> This branch builds on upstream [lengxiqwq/live-photo-box](https://github.com/lengxiqwq/live-photo-box) and adds a dedicated **Video to Live Photo** page that turns one long video into multiple independent Live Photos by extracting user-defined segments (each segment becomes its own Live Photo; segments are never concatenated).
+
+- **Batch slicing from one long video**: add multiple segments to a single source video, each with its own `Start / End / Cover` time (`SS.fff` / `MM:SS.fff` / `HH:MM:SS.fff`); segments are validated for a 1–5 second duration, source bounds, and cover position
+- **Visual picking and preview**: live cover preview, 12 timeline thumbnails, and start/cover sliders; click a thumbnail to set the cover to that moment
+- **Protocol + output-format selection**: reuses the merge-page compatibility matrix with Google V1 / Google V2 / OPPO / vivo / Samsung / HUAWEI / Apple Live Photo, defaulting to `Apple Live Photo + JPG + MOV`; available formats update automatically for the selected protocol
+- **Real target-protocol output**: Apple targets produce dual-file Live Photos (`JPG/HEIC + MOV`), while other targets produce embedded single-file Live Photos (e.g. `JPG+MP4`, `HEIC+MP4`)
+- **Safe output and task status**: each segment is written to its own `SourceName_片段NN` folder with collision-free allocation; failed or cancelled segments leave no partial output folder while completed segments are kept, with progress, status, and cancellation support
+- **Bilingual UI and layout**: live English/Chinese switching preserves the selected protocol and format; the page sits last in the main sidebar navigation, with the left column ordered `Source video → Segments → Output settings`
+
+**Technical Highlights**
+
+- **Reusable Core pipeline**: new `VideoSegmentLivePhotoService` / `VideoSegmentOutputNaming` carry a typed `OutputProfile` and reuse `LivePhotoMergeRunnerService` / `StructuredTargetWriterService` for real target writing instead of duplicating protocol logic
+- **Profile-driven output shape**: `OutputProfile.MediaRequirement` determines image/video container extensions and single- vs dual-file shape; single-file targets expose a `null` `VideoPath`, while Apple dual-file targets require the companion `.MOV`
+- **Single source of truth**: the UI reads protocols, formats, and defaults from `ProtocolFormatMatrix` / `ProductSelectionAdapter`, keeping the current format when still supported and otherwise falling back to the protocol default
+- **Temporary-workspace pipeline**: each segment is trimmed, cover-extracted, merged, and atomically published in its own temporary workspace so mid-way failures leave no partial output directory
+
+<p align="center"><b>📹 Video to Live Photo</b><br><img src="screenshots/video-to-live-photo.png" alt="Video to Live Photo" width="90%" /></p>
 
 ---
 

@@ -56,28 +56,6 @@
 
 ---
 
-## 🌿 本分支修改说明：视频批量转实况照片
-
-> 本分支基于上游 [lengxiqwq/live-photo-box](https://github.com/lengxiqwq/live-photo-box) 开发，新增独立的「视频转实况照片」页面，可将一个长视频按时间段批量生成多张彼此独立的实况照片（各片段单独成片，不会拼接为同一张）。
-
-- **长视频批量切片**：从单个长视频中自由添加多个片段，为每个片段设置 `开始 / 结束 / 封面` 时间（支持 `SS.fff` / `MM:SS.fff` / `HH:MM:SS.fff`）；单片段时长 1–5 秒，自动校验时间范围与封面位置
-- **可视化选点与预览**：右侧提供封面实时预览、12 张时间轴缩略图和「开始 / 封面」拖动滑块；点击缩略图即可将封面定位到对应时刻
-- **协议 + 输出格式两级选择**：复用合成页的协议兼容矩阵，可选 Google V1 / Google V2 / OPPO / vivo / Samsung / HUAWEI / Apple Live Photo，默认 `Apple Live Photo + JPG + MOV`；输出格式随协议自动筛选并可切换
-- **真实按目标协议生成**：Apple 目标输出双文件实况照片（`JPG/HEIC + MOV`），其余目标输出对应的单文件嵌入式实况照片（如 `JPG+MP4`、`HEIC+MP4` 等）
-- **安全输出与任务状态**：每个片段独立输出到 `源文件名_片段NN` 子目录，重复生成自动避让已有目录；失败或取消时清理未提交目录、保留已完成片段，并提供进度、完成/失败状态与取消操作
-- **双语与布局优化**：支持中英文实时切换并保留当前协议/格式选择；本页入口位于侧边栏常规导航最后，左侧按「源视频 → 片段定义 → 输出设置」排列
-
-**技术重点**
-
-- **Core 分层复用**：新增 `VideoSegmentLivePhotoService` / `VideoSegmentOutputNaming`，请求携带强类型 `OutputProfile`；通过 `LivePhotoMergeRunnerService`、`StructuredTargetWriterService` 完成真实协议写入，不重复实现协议逻辑
-- **按配置推导输出形态**：依据 `OutputProfile.MediaRequirement` 推导图片/视频容器扩展名及单文件/双文件形态；单文件目标的 `VideoPath` 为 `null`，Apple 双文件目标强校验伴生 `.MOV`
-- **兼容矩阵单一事实源**：界面通过 `ProtocolFormatMatrix` / `ProductSelectionAdapter` 获取协议、格式与默认值，切换协议时保留仍受支持的格式，否则回退到该协议默认格式
-- **临时工作区处理链**：每个片段在独立临时工作区完成视频裁剪、封面帧提取、合并与原子发布；中途失败不会留下未完成的输出目录
-
-<p align="center"><b>📹 视频转实况照片</b><br><img src="screenshots/video-to-live-photo.png" alt="视频转实况照片" width="90%" /></p>
-
----
-
 ## ✨ 核心功能
 
 ### 🖼️ 实况照片编辑
@@ -209,6 +187,28 @@ python scripts/testing/run-cli-integration-test.py
 ```
 
 创建发布标签前，以上三项必须全部通过。`scripts/packaging/build-release.ps1` 也会自动构建 Native，并检查 GUI 与 CLI 产物中存在 `LivePhotoBox.Native.dll`。
+
+---
+
+## 🌿 本分支修改说明：视频批量转实况照片
+
+> 本分支基于上游 [lengxiqwq/live-photo-box](https://github.com/lengxiqwq/live-photo-box) 开发，新增独立的「视频转实况照片」页面，可将一个长视频按时间段批量生成多张彼此独立的实况照片（各片段单独成片，不会拼接为同一张）。
+
+- **长视频批量切片**：从单个长视频中自由添加多个片段，为每个片段设置 `开始 / 结束 / 封面` 时间（支持 `SS.fff` / `MM:SS.fff` / `HH:MM:SS.fff`）；单片段时长 1–5 秒，自动校验时间范围与封面位置
+- **可视化选点与预览**：右侧提供封面实时预览、12 张时间轴缩略图和「开始 / 封面」拖动滑块；点击缩略图即可将封面定位到对应时刻
+- **协议 + 输出格式两级选择**：复用合成页的协议兼容矩阵，可选 Google V1 / Google V2 / OPPO / vivo / Samsung / HUAWEI / Apple Live Photo，默认 `Apple Live Photo + JPG + MOV`；输出格式随协议自动筛选并可切换
+- **真实按目标协议生成**：Apple 目标输出双文件实况照片（`JPG/HEIC + MOV`），其余目标输出对应的单文件嵌入式实况照片（如 `JPG+MP4`、`HEIC+MP4` 等）
+- **安全输出与任务状态**：每个片段独立输出到 `源文件名_片段NN` 子目录，重复生成自动避让已有目录；失败或取消时清理未提交目录、保留已完成片段，并提供进度、完成/失败状态与取消操作
+- **双语与布局优化**：支持中英文实时切换并保留当前协议/格式选择；本页入口位于侧边栏常规导航最后，左侧按「源视频 → 片段定义 → 输出设置」排列
+
+**技术重点**
+
+- **Core 分层复用**：新增 `VideoSegmentLivePhotoService` / `VideoSegmentOutputNaming`，请求携带强类型 `OutputProfile`；通过 `LivePhotoMergeRunnerService`、`StructuredTargetWriterService` 完成真实协议写入，不重复实现协议逻辑
+- **按配置推导输出形态**：依据 `OutputProfile.MediaRequirement` 推导图片/视频容器扩展名及单文件/双文件形态；单文件目标的 `VideoPath` 为 `null`，Apple 双文件目标强校验伴生 `.MOV`
+- **兼容矩阵单一事实源**：界面通过 `ProtocolFormatMatrix` / `ProductSelectionAdapter` 获取协议、格式与默认值，切换协议时保留仍受支持的格式，否则回退到该协议默认格式
+- **临时工作区处理链**：每个片段在独立临时工作区完成视频裁剪、封面帧提取、合并与原子发布；中途失败不会留下未完成的输出目录
+
+<p align="center"><b>📹 视频转实况照片</b><br><img src="screenshots/video-to-live-photo.png" alt="视频转实况照片" width="90%" /></p>
 
 ---
 
