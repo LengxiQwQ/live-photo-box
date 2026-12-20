@@ -20,17 +20,9 @@
   📖 语言 / Language: &nbsp;<strong>简体中文</strong> &nbsp;·&nbsp; <a href="README.en.md">English</a>
 </p>
 
-## 🚀 Fork说明
+## 🚀 Fork 说明
 
-<div align="center">
-
-<p align="center">
-</p>
-
-<p align="center">
-  新增了一个视频批量转实况图功能，具体见本文档后面 <b>本分支修改说明</b> 章节
-</p>
-
+> 本分支新增了视频批量转实况照片功能，详情见下方「本分支修改说明」章节。
 
 ---
 
