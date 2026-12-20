@@ -11,6 +11,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using LivePhotoBox.Interop;
 using LivePhotoBox.Media;
 using LivePhotoBox.Media.Models;
+using LivePhotoBox.Models;
 using LivePhotoBox.Services;
 
 namespace LivePhotoBox.ViewModels;
@@ -26,6 +27,10 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
     private const int TimelineThumbnailCount = 12;
     private const int TimelineThumbnailRefreshDelayMs = 100;
     private const int CoverPreviewMaxDimension = 720;
+    private const int DefaultOutputProtocolIndex = 7; // ProductSelectionAdapter merge protocol ordinal (Apple Live Photo)
+    private const int DefaultOutputFormatIndex = ProtocolFormatMatrix.FormatJpgMov;
+    private const int GoogleMotionPhotoV2ProtocolIndex = 2;
+    private const int AppleLivePhotoProtocolIndex = 7;
 
     private CancellationTokenSource? _thumbnailCts;
     private CancellationTokenSource? _coverPreviewCts;
@@ -38,6 +43,9 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
     private string _statusResourceKey = "SegmentPage_Status_Ready.Text";
     private object[] _statusResourceArgs = [];
     private string _loadedSourceVideoPath = string.Empty;
+    private int _protocolIndex = DefaultOutputProtocolIndex;
+    private int _outputFormatIndex = DefaultOutputFormatIndex;
+    private BatchSelectOption? _selectedOutputFormat;
 
     [ObservableProperty]
     private string _sourceVideoPath = string.Empty;
@@ -83,11 +91,15 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
         : base(uiDispatcher, dialogService, notificationService, filePickerService)
     {
         SetStatus("SegmentPage_Status_Ready.Text");
+        RebuildProtocolOptions();
+        RefreshAvailableOutputFormats(_protocolIndex);
         LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
     }
 
     public ObservableCollection<SegmentItemViewModel> Segments { get; } = [];
     public ObservableCollection<SegmentThumbnailItem> TimelineThumbnails { get; } = [];
+    public ObservableCollection<BatchSelectOption> ProtocolOptions { get; } = [];
+    public ObservableCollection<BatchSelectOption> AvailableOutputFormats { get; } = [];
 
     public bool HasNoCoverPreview => !HasCoverPreview;
     public bool HasNoTimelineThumbnails => !HasTimelineThumbnails;
@@ -152,6 +164,62 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
         && Segments.Count > 0
         && !string.IsNullOrWhiteSpace(OutputDirectory)
         && HasMatchingLoadedSourcePath();
+
+    public int ProtocolIndex
+    {
+        get => _protocolIndex;
+        set
+        {
+            if (value == _protocolIndex) return;
+            if (ProtocolFormatMatrix.GetAvailableFormats(value).Length == 0) return;
+            _protocolIndex = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SelectedProtocolOption));
+            RefreshAvailableOutputFormats(value);
+        }
+    }
+
+    public BatchSelectOption? SelectedProtocolOption
+    {
+        get => ProtocolOptions.FirstOrDefault(o => o.Id == _protocolIndex) ?? ProtocolOptions.FirstOrDefault();
+        set
+        {
+            if (value is not null && value.Id != _protocolIndex)
+                ProtocolIndex = value.Id;
+        }
+    }
+
+    public int OutputFormatIndex
+    {
+        get => _outputFormatIndex;
+        set
+        {
+            if (value == _outputFormatIndex) return;
+            if (!ProtocolFormatMatrix.IsAvailable(_protocolIndex, value)) return;
+            _outputFormatIndex = value;
+            OnPropertyChanged();
+            SelectedOutputFormat = AvailableOutputFormats.FirstOrDefault(f => f.Id == value);
+        }
+    }
+
+    public BatchSelectOption? SelectedOutputFormat
+    {
+        get => _selectedOutputFormat;
+        set
+        {
+            if (ReferenceEquals(_selectedOutputFormat, value)) return;
+            _selectedOutputFormat = value;
+            OnPropertyChanged();
+            if (value is not null && value.Id != _outputFormatIndex)
+            {
+                _outputFormatIndex = value.Id;
+                OnPropertyChanged(nameof(OutputFormatIndex));
+            }
+            OnPropertyChanged(nameof(SelectedOutputProfile));
+        }
+    }
+
+    public OutputProfile SelectedOutputProfile => ProductSelectionAdapter.Merge(_protocolIndex, _outputFormatIndex);
 
     private new void SetStatus(string resourceKey, params object[] args)
     {
@@ -797,6 +865,7 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
         {
             SourceVideoPath = SourceVideoPath,
             OutputDirectory = OutputDirectory,
+            OutputProfile = SelectedOutputProfile,
             Segments = specs
         };
 
@@ -926,6 +995,8 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
             row.RefreshLocalizedState();
         }
 
+        RebuildProtocolOptions();
+        RefreshAvailableOutputFormats(_protocolIndex);
         OnPropertyChanged(nameof(ActionBtnText));
 
         // Re-render the current status in the new language without discarding terminal/run context.
@@ -948,6 +1019,7 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
         SourceVideoPath = string.Empty;
         _loadedSourceVideoPath = string.Empty;
         OutputDirectory = string.Empty;
+        ResetOutputSelection();
         SourceDurationUs = 0;
         VideoInfoText = string.Empty;
         IsVideoLoaded = false;
@@ -958,6 +1030,110 @@ public sealed partial class SegmentViewModel : BatchWorkViewModelBase
     }
 
     protected override void ResetScanResults() { }
+
+    private void ResetOutputSelection()
+    {
+        _protocolIndex = DefaultOutputProtocolIndex;
+        _outputFormatIndex = DefaultOutputFormatIndex;
+        OnPropertyChanged(nameof(ProtocolIndex));
+        OnPropertyChanged(nameof(SelectedProtocolOption));
+        RefreshAvailableOutputFormats(_protocolIndex);
+    }
+
+    private void RebuildProtocolOptions()
+    {
+        ProtocolOptions.Clear();
+        (int Id, string NameKey, string HintKey)[] specs =
+        [
+            (1, "MergePage_Protocol_V1.Content", "MergePage_Protocol_V1_Hint"),
+            (2, "MergePage_Protocol_V2.Content", "MergePage_Protocol_V2_Hint"),
+            (3, "MergePage_Protocol_Oppo.Content", "MergePage_Protocol_Oppo_Hint"),
+            (4, "MergePage_Protocol_Vivo.Content", "MergePage_Protocol_Vivo_Hint"),
+            (5, "MergePage_Protocol_Samsung.Content", "MergePage_Protocol_Samsung_Hint"),
+            (6, "MergePage_Protocol_Huawei.Content", "MergePage_Protocol_Huawei_Hint"),
+            (AppleLivePhotoProtocolIndex, "MergePage_Protocol_Apple.Content", "MergePage_Protocol_Apple_Hint"),
+        ];
+        foreach (var (id, nameKey, hintKey) in specs)
+        {
+            ProtocolOptions.Add(new BatchSelectOption
+            {
+                Id = id,
+                DisplayName = ResourceService.GetString(nameKey),
+                Hint = ResolveHint(hintKey)
+            });
+        }
+
+        OnPropertyChanged(nameof(SelectedProtocolOption));
+    }
+
+    public void RefreshAvailableOutputFormats(int protocolIndex)
+    {
+        int[] available = ProtocolFormatMatrix.GetAvailableFormats(protocolIndex);
+        AvailableOutputFormats.Clear();
+        foreach (int formatIndex in available)
+            AvailableOutputFormats.Add(CreateSegmentFormatOption(formatIndex, protocolIndex));
+
+        int targetFormat = available.Contains(_outputFormatIndex)
+            ? _outputFormatIndex
+            : ProtocolFormatMatrix.GetDefaultFormat(protocolIndex);
+        _outputFormatIndex = targetFormat;
+        _selectedOutputFormat = AvailableOutputFormats.FirstOrDefault(f => f.Id == targetFormat)
+            ?? AvailableOutputFormats.FirstOrDefault();
+
+        OnPropertyChanged(nameof(OutputFormatIndex));
+        OnPropertyChanged(nameof(SelectedOutputFormat));
+        OnPropertyChanged(nameof(SelectedOutputProfile));
+    }
+
+    private static BatchSelectOption CreateSegmentFormatOption(int formatIndex, int protocolIndex)
+    {
+        string nameKey = formatIndex switch
+        {
+            ProtocolFormatMatrix.FormatJpgMp4 => "SegmentPage_OutputFormat_JpgMp4.Content",
+            ProtocolFormatMatrix.FormatJpgMov => "SegmentPage_OutputFormat_JpgMov.Content",
+            ProtocolFormatMatrix.FormatHeicMp4 => "SegmentPage_OutputFormat_HeicMp4.Content",
+            ProtocolFormatMatrix.FormatHeicMov => "SegmentPage_OutputFormat_HeicMov.Content",
+            ProtocolFormatMatrix.FormatHeicMp4H265 => "SegmentPage_OutputFormat_HeicMp4Hevc.Content",
+            _ => string.Empty
+        };
+        string name = nameKey.Length == 0 ? string.Empty : ResourceService.GetString(nameKey);
+        if (string.IsNullOrWhiteSpace(name) || name == nameKey)
+            name = formatIndex >= 0 && formatIndex < ProtocolFormatMatrix.FormatNames.Length
+                ? ProtocolFormatMatrix.FormatNames[formatIndex]
+                : string.Empty;
+
+        bool isApple = protocolIndex == AppleLivePhotoProtocolIndex;
+        bool hasWarning = protocolIndex == GoogleMotionPhotoV2ProtocolIndex
+            && formatIndex == ProtocolFormatMatrix.FormatHeicMov;
+        string hintKey = formatIndex switch
+        {
+            ProtocolFormatMatrix.FormatJpgMp4 => "SegmentPage_FormatHint_Compatible",
+            ProtocolFormatMatrix.FormatJpgMov => isApple
+                ? "SegmentPage_FormatHint_AppleDualFile"
+                : "SegmentPage_FormatHint_Balanced",
+            ProtocolFormatMatrix.FormatHeicMp4 => "SegmentPage_FormatHint_Efficient",
+            ProtocolFormatMatrix.FormatHeicMov => isApple
+                ? "SegmentPage_FormatHint_AppleDualFile"
+                : "SegmentPage_FormatHint_GoogleOnly",
+            ProtocolFormatMatrix.FormatHeicMp4H265 => "SegmentPage_FormatHint_HevcEfficient",
+            _ => string.Empty
+        };
+
+        return new BatchSelectOption
+        {
+            Id = formatIndex,
+            DisplayName = name,
+            Hint = ResolveHint(hintKey),
+            HasWarning = hasWarning
+        };
+    }
+
+    private static string ResolveHint(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return string.Empty;
+        string value = ResourceService.GetString(key);
+        return value == key ? string.Empty : value;
+    }
 
     private void OnLanguageChanged(object? sender, string e)
     {
