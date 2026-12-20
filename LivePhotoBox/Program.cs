@@ -127,7 +127,7 @@ internal static class Program
                 return 1;
 
             var win = new Views.MainWindow(isOffscreenAuditMode: true);
-            foreach (string tag in new[] { "Home", "Edit", "Merge", "Split", "Repair", "History", "About", "Settings", "Home" })
+            foreach (string tag in new[] { "Home", "Edit", "Merge", "Split", "Repair", "Segment", "History", "About", "Settings", "Home" })
             {
                 win.NavigateToTag(tag);
             }

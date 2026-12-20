@@ -3,10 +3,20 @@
              xmlns:ic="using:FluentIcons.Avalonia.Fluent"
              xmlns:loc="using:LivePhotoBox.Services"
              xmlns:controls="using:LivePhotoBox.Controls"
+             xmlns:models="using:LivePhotoBox.Models"
              xmlns:vm="using:LivePhotoBox.ViewModels"
              x:Class="LivePhotoBox.Views.SegmentPage"
              x:DataType="vm:SegmentViewModel"
              Background="Transparent">
+
+  <UserControl.Styles>
+    <Style Selector="TextBlock.lpb-format-hint">
+      <Setter Property="Foreground" Value="{DynamicResource LpbInfoTextBrush}" />
+    </Style>
+    <Style Selector="TextBlock.lpb-format-hint.lpb-format-warning">
+      <Setter Property="Foreground" Value="{DynamicResource LpbWarnTextBrush}" />
+    </Style>
+  </UserControl.Styles>
 
   <Grid RowDefinitions="Auto,*,Auto"
         Margin="12,8,12,10"
@@ -40,7 +50,7 @@
     <!-- ═══════════ Row 1: Left Inputs + Right Preview ═══════════ -->
     <Grid Grid.Row="1" ColumnDefinitions="380,*" ColumnSpacing="12">
 
-      <!-- ▼ Left Column: Source / Output / Segments ▼ -->
+      <!-- ▼ Left Column: Source / Segments / Output settings ▼ -->
       <Border Grid.Column="0" Classes="lpb-card">
         <ScrollViewer VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled">
@@ -73,42 +83,6 @@
               <TextBlock Text="{Binding VideoInfoText}"
                          Classes="lpb-muted"
                          TextWrapping="Wrap" />
-            </StackPanel>
-
-            <Border Classes="lpb-divider" />
-
-            <!-- Output folder -->
-            <StackPanel Spacing="4">
-              <TextBlock Text="{loc:Loc SegmentPage_OutputDirLabel.Text}"
-                         FontSize="13"
-                         Foreground="{DynamicResource LpbText2Brush}" />
-              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
-                <TextBox Grid.Column="0"
-                         Text="{Binding OutputDirectory, Mode=TwoWay}"
-                         IsEnabled="{Binding CanEditInputs}"
-                         PlaceholderText="{loc:Loc SegmentPage_OutputDirLabel.Text}"
-                         FontSize="12"
-                         MinHeight="30"
-                         Height="30"
-                         Padding="8,4"
-                         VerticalContentAlignment="Center" />
-                <Button Grid.Column="1"
-                        Classes="lpb-btn"
-                        Height="30" MinHeight="30"
-                        Padding="10,0"
-                        FontSize="13"
-                        IsEnabled="{Binding CanEditInputs}"
-                        Click="OnBrowseOutputClicked"
-                        Content="{loc:Loc SegmentPage_BrowseBtn.Content}" />
-                <Button Grid.Column="2"
-                        Classes="lpb-btn"
-                        Height="30" MinHeight="30"
-                        Padding="10,0"
-                        FontSize="13"
-                        IsEnabled="{Binding CanEditInputs}"
-                        Click="OnOpenOutputClicked"
-                        Content="{loc:Loc SegmentPage_OpenOutputBtn.Content}" />
-              </Grid>
             </StackPanel>
 
             <Border Classes="lpb-divider" />
@@ -224,6 +198,147 @@
                        FontSize="12"
                        Foreground="{DynamicResource LpbDangerBrush}"
                        TextWrapping="Wrap" />
+
+            <Border Classes="lpb-divider" />
+
+            <!-- Output settings -->
+            <StackPanel Spacing="8">
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <ic:SymbolIcon Symbol="Settings" FontSize="14" Foreground="{DynamicResource LpbAccentBrush}" />
+                <TextBlock Text="{loc:Loc SegmentPage_OutputSettingsTitle.Text}"
+                           FontSize="13"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource LpbTextBrush}"
+                           VerticalAlignment="Center" />
+              </StackPanel>
+
+              <!-- Target Protocol -->
+              <StackPanel Spacing="4">
+                <TextBlock Text="{loc:Loc SegmentPage_ProtocolLabel.Text}"
+                           FontSize="13"
+                           Foreground="{DynamicResource LpbText2Brush}"
+                           VerticalAlignment="Center" />
+                <ComboBox x:Name="SegmentProtocolComboBox"
+                          ItemsSource="{Binding ProtocolOptions}"
+                          SelectedItem="{Binding SelectedProtocolOption, Mode=TwoWay}"
+                          ToolTip.Tip="{Binding SelectedProtocolOption.DisplayName}"
+                          IsEnabled="{Binding CanEditInputs}"
+                          FontSize="13" MinHeight="30" Height="30"
+                          HorizontalAlignment="Stretch" VerticalAlignment="Center">
+                  <ComboBox.SelectionBoxItemTemplate>
+                    <DataTemplate x:DataType="models:BatchSelectOption">
+                      <Grid ColumnDefinitions="Auto,*">
+                        <ic:SymbolIcon Symbol="Warning" FontSize="12" Foreground="{DynamicResource LpbWarnTextBrush}" IsVisible="{Binding HasWarning}" Margin="0,0,5,0" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{Binding DisplayName}" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                      </Grid>
+                    </DataTemplate>
+                  </ComboBox.SelectionBoxItemTemplate>
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="models:BatchSelectOption">
+                      <StackPanel Spacing="2" Margin="0,2" MaxWidth="260">
+                        <Grid ColumnDefinitions="Auto,*">
+                          <ic:SymbolIcon Symbol="Warning" FontSize="12" Foreground="{DynamicResource LpbWarnTextBrush}" IsVisible="{Binding HasWarning}" Margin="0,0,5,0" VerticalAlignment="Center" />
+                          <TextBlock Grid.Column="1" Text="{Binding DisplayName}" FontSize="13" FontWeight="Normal" Foreground="{DynamicResource LpbTextBrush}" TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                        <TextBlock Text="{Binding Hint}" FontSize="12" LineHeight="17" Foreground="{DynamicResource LpbText2Brush}" TextWrapping="Wrap" IsVisible="{Binding HasHint}" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+              </StackPanel>
+
+              <!-- Output Format -->
+              <StackPanel Spacing="4">
+                <TextBlock Text="{loc:Loc SegmentPage_OutputFormatLabel.Text}"
+                           FontSize="13"
+                           Foreground="{DynamicResource LpbText2Brush}"
+                           VerticalAlignment="Center" />
+                <ComboBox x:Name="SegmentOutputFormatComboBox"
+                          ItemsSource="{Binding AvailableOutputFormats}"
+                          SelectedItem="{Binding SelectedOutputFormat, Mode=TwoWay}"
+                          ToolTip.Tip="{Binding SelectedOutputFormat.DisplayName}"
+                          IsEnabled="{Binding CanEditInputs}"
+                          FontSize="13" MinHeight="30" Height="30"
+                          HorizontalAlignment="Stretch" VerticalAlignment="Center">
+                  <ComboBox.SelectionBoxItemTemplate>
+                    <DataTemplate x:DataType="models:BatchSelectOption">
+                      <TextBlock Text="{Binding DisplayName}" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </DataTemplate>
+                  </ComboBox.SelectionBoxItemTemplate>
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="models:BatchSelectOption">
+                      <StackPanel Spacing="2" Margin="0,2" MaxWidth="260">
+                        <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="Normal" Foreground="{DynamicResource LpbTextBrush}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Hint}" FontSize="12" LineHeight="17" Foreground="{DynamicResource LpbText2Brush}" TextWrapping="Wrap" IsVisible="{Binding HasHint}" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+              </StackPanel>
+
+              <!-- Format Hint -->
+              <Border Classes.lpb-badge-info="{Binding !SelectedOutputFormat.HasWarning, FallbackValue=True}"
+                      Classes.lpb-badge-warn="{Binding SelectedOutputFormat.HasWarning, FallbackValue=False}"
+                      Padding="8,6"
+                      IsVisible="{Binding SelectedOutputFormat.HasHint, FallbackValue=False}">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                  <ic:SymbolIcon Grid.Column="0"
+                                 Symbol="Info"
+                                 IsVisible="{Binding !SelectedOutputFormat.HasWarning, FallbackValue=True}"
+                                 FontSize="13"
+                                 Foreground="{DynamicResource LpbInfoTextBrush}"
+                                 VerticalAlignment="Top"
+                                 Margin="0,1,0,0" />
+                  <ic:SymbolIcon Grid.Column="0"
+                                 Symbol="Warning"
+                                 IsVisible="{Binding SelectedOutputFormat.HasWarning, FallbackValue=False}"
+                                 FontSize="13"
+                                 Foreground="{DynamicResource LpbWarnTextBrush}"
+                                 VerticalAlignment="Top"
+                                 Margin="0,1,0,0" />
+                  <TextBlock Grid.Column="1" Classes="lpb-format-hint"
+                             Text="{Binding SelectedOutputFormat.Hint}"
+                             FontSize="12"
+                             LineHeight="16"
+                             Classes.lpb-format-warning="{Binding SelectedOutputFormat.HasWarning, FallbackValue=False}"
+                             TextWrapping="Wrap" />
+                </Grid>
+              </Border>
+
+              <!-- Output folder -->
+              <StackPanel Spacing="4">
+                <TextBlock Text="{loc:Loc SegmentPage_OutputDirLabel.Text}"
+                           FontSize="13"
+                           Foreground="{DynamicResource LpbText2Brush}" />
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                  <TextBox Grid.Column="0"
+                           Text="{Binding OutputDirectory, Mode=TwoWay}"
+                           IsEnabled="{Binding CanEditInputs}"
+                           PlaceholderText="{loc:Loc SegmentPage_OutputDirLabel.Text}"
+                           FontSize="12"
+                           MinHeight="30"
+                           Height="30"
+                           Padding="8,4"
+                           VerticalContentAlignment="Center" />
+                  <Button Grid.Column="1"
+                          Classes="lpb-btn"
+                          Height="30" MinHeight="30"
+                          Padding="10,0"
+                          FontSize="13"
+                          IsEnabled="{Binding CanEditInputs}"
+                          Click="OnBrowseOutputClicked"
+                          Content="{loc:Loc SegmentPage_BrowseBtn.Content}" />
+                  <Button Grid.Column="2"
+                          Classes="lpb-btn"
+                          Height="30" MinHeight="30"
+                          Padding="10,0"
+                          FontSize="13"
+                          IsEnabled="{Binding CanEditInputs}"
+                          Click="OnOpenOutputClicked"
+                          Content="{loc:Loc SegmentPage_OpenOutputBtn.Content}" />
+                </Grid>
+              </StackPanel>
+            </StackPanel>
           </StackPanel>
         </ScrollViewer>
       </Border>

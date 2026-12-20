@@ -1,7 +1,14 @@
 # Video Segment to Apple Live Photo — Design Spec
 
 Date: 2026-12-17
-Status: Confirmed with user (GUI first; Apple-only)
+Status: Confirmed with user (GUI first; originally Apple-only)
+
+> **Superseded in part (2026-12-20):** The page now supports selectable target
+> protocols and output formats, output settings follow the segment definitions,
+> and the sidebar entry is last after Repair. See
+> `2026-12-20-segment-output-settings-design.md`. Segment validation, time
+> formatting, sliders, thumbnails, overwrite protection, and failure/cancel
+> semantics below remain in effect.
 
 ## Goal
 
