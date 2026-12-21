@@ -559,6 +559,10 @@
     "2026-12-19": {
       "count": 24,
       "uniques": 18
+    },
+    "2026-12-20": {
+      "count": 41,
+      "uniques": 15
     }
   },
   "clones": {
@@ -1121,6 +1125,10 @@
     "2026-12-19": {
       "count": 28,
       "uniques": 18
+    },
+    "2026-12-20": {
+      "count": 21,
+      "uniques": 15
     }
   },
   "referrer_snapshots": [
@@ -8696,6 +8704,61 @@
           "referrer": "lengxiqwq.com",
           "count": 7,
           "uniques": 7
+        },
+        {
+          "referrer": "yandex.ru",
+          "count": 5,
+          "uniques": 2
+        },
+        {
+          "referrer": "jira.wycx.com",
+          "count": 3,
+          "uniques": 2
+        },
+        {
+          "referrer": "Baidu",
+          "count": 1,
+          "uniques": 1
+        }
+      ]
+    },
+    {
+      "fetched_at": "2026-12-21T08:53:29Z",
+      "referrers": [
+        {
+          "referrer": "github.com",
+          "count": 67,
+          "uniques": 37
+        },
+        {
+          "referrer": "Google",
+          "count": 54,
+          "uniques": 43
+        },
+        {
+          "referrer": "Bing",
+          "count": 32,
+          "uniques": 30
+        },
+        {
+          "referrer": "wx.mail.qq.com",
+          "count": 8,
+          "uniques": 2
+        },
+        {
+          "referrer": "gh-proxy.at9.net",
+          "count": 8,
+          "uniques": 1
+        },
+        {
+          "referrer": "chatgpt.com",
+          "count": 7,
+          "uniques": 4
+        },
+        {
+          "referrer": "lengxiqwq.com",
+          "count": 6,
+          "uniques": 6
         },
         {
           "referrer": "yandex.ru",
@@ -18595,6 +18658,71 @@
           "uniques": 5
         }
       ]
+    },
+    {
+      "fetched_at": "2026-12-21T08:53:29Z",
+      "paths": [
+        {
+          "path": "/LengxiQwQ/live-photo-box",
+          "title": "Overview",
+          "count": 257,
+          "uniques": 158
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases",
+          "title": "/releases",
+          "count": 84,
+          "uniques": 47
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v2.2.1",
+          "title": "/releases/tag/v2.2.1",
+          "count": 46,
+          "uniques": 36
+        },
+        {
+          "path": "/lengxiqwq/live-photo-box/releases",
+          "title": "/releases",
+          "count": 27,
+          "uniques": 24
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.1",
+          "title": "/releases/tag/v3.0.0-beta.1",
+          "count": 23,
+          "uniques": 11
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues/11",
+          "title": "/issues/11",
+          "count": 16,
+          "uniques": 6
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues",
+          "title": "/issues",
+          "count": 15,
+          "uniques": 10
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.2",
+          "title": "/releases/tag/v3.0.0-beta.2",
+          "count": 13,
+          "uniques": 6
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/docs/CLI-User-Guide.en.md",
+          "title": "/blob/master/docs/CLI-User-Guide.en.md",
+          "count": 7,
+          "uniques": 7
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/README.en.md",
+          "title": "/blob/master/README.en.md",
+          "count": 6,
+          "uniques": 5
+        }
+      ]
     }
   ],
   "repo_meta_snapshots": [
@@ -19965,7 +20093,16 @@
       "open_issues": 3,
       "network": 4,
       "pushed_at": "2026-12-19T07:54:18Z"
+    },
+    {
+      "fetched_at": "2026-12-21T08:53:29Z",
+      "stars": 79,
+      "forks": 4,
+      "watchers": 2,
+      "open_issues": 3,
+      "network": 4,
+      "pushed_at": "2026-12-20T08:09:34Z"
     }
   ],
-  "updated_at": "2026-12-20T08:09:32Z"
+  "updated_at": "2026-12-21T08:53:29Z"
 }
