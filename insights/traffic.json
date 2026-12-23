@@ -567,6 +567,10 @@
     "2026-12-21": {
       "count": 37,
       "uniques": 21
+    },
+    "2026-12-22": {
+      "count": 30,
+      "uniques": 17
     }
   },
   "clones": {
@@ -1137,6 +1141,10 @@
     "2026-12-21": {
       "count": 21,
       "uniques": 15
+    },
+    "2026-12-22": {
+      "count": 18,
+      "uniques": 16
     }
   },
   "referrer_snapshots": [
@@ -8835,6 +8843,61 @@
         },
         {
           "referrer": "jira.wycx.com",
+          "count": 1,
+          "uniques": 1
+        }
+      ]
+    },
+    {
+      "fetched_at": "2026-12-23T08:46:43Z",
+      "referrers": [
+        {
+          "referrer": "github.com",
+          "count": 69,
+          "uniques": 41
+        },
+        {
+          "referrer": "Google",
+          "count": 50,
+          "uniques": 41
+        },
+        {
+          "referrer": "Bing",
+          "count": 33,
+          "uniques": 32
+        },
+        {
+          "referrer": "chatgpt.com",
+          "count": 9,
+          "uniques": 6
+        },
+        {
+          "referrer": "wx.mail.qq.com",
+          "count": 8,
+          "uniques": 2
+        },
+        {
+          "referrer": "gh-proxy.at9.net",
+          "count": 8,
+          "uniques": 1
+        },
+        {
+          "referrer": "lengxiqwq.com",
+          "count": 6,
+          "uniques": 6
+        },
+        {
+          "referrer": "yandex.ru",
+          "count": 4,
+          "uniques": 2
+        },
+        {
+          "referrer": "Baidu",
+          "count": 1,
+          "uniques": 1
+        },
+        {
+          "referrer": "developer.huawei.com",
           "count": 1,
           "uniques": 1
         }
@@ -18851,6 +18914,71 @@
           "uniques": 6
         }
       ]
+    },
+    {
+      "fetched_at": "2026-12-23T08:46:43Z",
+      "paths": [
+        {
+          "path": "/LengxiQwQ/live-photo-box",
+          "title": "Overview",
+          "count": 256,
+          "uniques": 161
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases",
+          "title": "/releases",
+          "count": 88,
+          "uniques": 48
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v2.2.1",
+          "title": "/releases/tag/v2.2.1",
+          "count": 45,
+          "uniques": 35
+        },
+        {
+          "path": "/lengxiqwq/live-photo-box/releases",
+          "title": "/releases",
+          "count": 30,
+          "uniques": 26
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.1",
+          "title": "/releases/tag/v3.0.0-beta.1",
+          "count": 23,
+          "uniques": 11
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.2",
+          "title": "/releases/tag/v3.0.0-beta.2",
+          "count": 17,
+          "uniques": 9
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues",
+          "title": "/issues",
+          "count": 15,
+          "uniques": 11
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues/11",
+          "title": "/issues/11",
+          "count": 15,
+          "uniques": 6
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/docs/CLI-User-Guide.en.md",
+          "title": "/blob/master/docs/CLI-User-Guide.en.md",
+          "count": 7,
+          "uniques": 7
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/README.en.md",
+          "title": "/blob/master/README.en.md",
+          "count": 7,
+          "uniques": 6
+        }
+      ]
     }
   ],
   "repo_meta_snapshots": [
@@ -20239,7 +20367,16 @@
       "open_issues": 3,
       "network": 4,
       "pushed_at": "2026-12-21T08:53:31Z"
+    },
+    {
+      "fetched_at": "2026-12-23T08:46:43Z",
+      "stars": 79,
+      "forks": 4,
+      "watchers": 2,
+      "open_issues": 3,
+      "network": 4,
+      "pushed_at": "2026-12-22T08:53:06Z"
     }
   ],
-  "updated_at": "2026-12-22T08:53:04Z"
+  "updated_at": "2026-12-23T08:46:43Z"
 }
