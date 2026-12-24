@@ -254,7 +254,7 @@ Views: **7,054** ｜ Uniques: **233** (14-day) ｜ Clones: **10,013** ｜ Cloner
 **Top referrers (14-day):** github.com · Google · Bing · chatgpt.com · wx.mail.qq.com · gh-proxy.at9.net  
 **Top content (14-day):** releases · releases/tag/v2.2.1 · releases/tag/v3.0.0-beta.1 · releases/tag/v3.0.0-beta.2
 
-> Data since 2026-08-02 · Last updated: 2026-12-23 (UTC+8)
+> Data since 2026-08-02 · Last updated: 2026-12-24 (UTC+8)
 <!-- INSIGHTS:END -->
 
 ---
