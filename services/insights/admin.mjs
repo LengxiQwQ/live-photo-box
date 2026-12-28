@@ -1,3 +1,7 @@
+import { compareVersions, FATAL_CRASH_SQL, NON_WORK_STATUSES } from './db.mjs';
+
+const NON_WORK_SQL = NON_WORK_STATUSES.map(s => `'${s}'`).join(',');
+
 const isoDay = value => value && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
   Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 
@@ -17,19 +21,23 @@ export function getDashboard(db, params) {
   }
 
   const f = { from, to, version, channel, surface };
-  const fRoute = { from, to, version, channel };
   const chanCond = "($channel = 'All' OR ($channel = 'NonDev' AND channel != 'Dev') OR channel = $channel)";
   const chanCondA = "($channel = 'All' OR ($channel = 'NonDev' AND a.channel != 'Dev') OR a.channel = $channel)";
   const verCond = "($version = '' OR version = $version)";
   const surfCond = "($surface = '' OR surface = $surface)";
   const taskWhere = `day BETWEEN $from AND $to AND ${verCond} AND ${chanCond} AND ${surfCond}`;
-  const routeWhere = `day BETWEEN $from AND $to AND ${verCond} AND ${chanCond}`;
+  const workCond = `task_status NOT IN (${NON_WORK_SQL})`;
+  const workCondT = `t.task_status NOT IN (${NON_WORK_SQL})`;
+  const workTaskWhere = `${taskWhere} AND ${workCond}`;
+  const routeWhere = `day BETWEEN $from AND $to AND ${verCond} AND ${chanCond}
+    AND EXISTS (SELECT 1 FROM tasks t WHERE t.task_id = task_routes.task_id AND ${workCondT} AND ($surface = '' OR t.surface = $surface))`;
   const activeWhere = `day BETWEEN $from AND $to AND ${verCond} AND ${chanCond} AND ${surfCond}`;
   const activeWhereA = `a.day BETWEEN $from AND $to AND ($version = '' OR a.version = $version) AND ${chanCondA} AND ($surface = '' OR a.surface = $surface)`;
 
   const kpiTask = db.prepare(`
     SELECT
       count(*) AS tasks,
+      coalesce(sum(succeeded_items), 0) AS succeededItems,
       coalesce(sum(live_count), 0) AS livePhotos,
       coalesce(sum(image_count), 0) AS images,
       coalesce(sum(video_count), 0) AS videos,
@@ -44,17 +52,18 @@ export function getDashboard(db, params) {
       coalesce(sum(hw_fallback_count), 0) AS hwFallbackCount,
       coalesce(sum(CASE WHEN failed_count > 0 THEN 1 ELSE 0 END), 0) AS failedTasks,
       coalesce(round(avg(NULLIF(duration_ms, 0))), 0) AS avgDurationMs
-    FROM tasks WHERE ${taskWhere}
+    FROM tasks WHERE ${workTaskWhere}
   `).get(f);
 
   const kpiActive = db.prepare(`
-    SELECT count(DISTINCT installation_id) AS activeInstallations, count(*) AS activeUserDays
+    SELECT count(DISTINCT installation_id) AS activeInstallations,
+      count(DISTINCT day || '|' || installation_id) AS activeUserDays
     FROM daily_active WHERE ${activeWhere}
   `).get(f);
 
   const kpiCrash = db.prepare(`
     SELECT count(*) AS crashes, count(DISTINCT installation_id) AS crashedInstallations
-    FROM crashes WHERE ${taskWhere}
+    FROM crashes WHERE ${taskWhere} AND ${FATAL_CRASH_SQL}
   `).get(f);
 
   const kpiError = db.prepare(`
@@ -63,10 +72,14 @@ export function getDashboard(db, params) {
   `).get(f);
 
   const totalProducts = kpiTask.livePhotos + kpiTask.images + kpiTask.videos;
-  const totalProcessed = totalProducts + kpiTask.failedItems;
+  const totalSucceeded = kpiTask.succeededItems;
+  const totalProcessed = totalSucceeded + kpiTask.failedItems;
   const itemFailRate = totalProcessed > 0 ? Number(((kpiTask.failedItems / totalProcessed) * 100).toFixed(2)) : 0;
   const videoTotal = kpiTask.remuxCount + kpiTask.reencodeCount;
   const remuxRate = videoTotal > 0 ? Number(((kpiTask.remuxCount / videoTotal) * 100).toFixed(1)) : 0;
+  const hwFallbackRate = kpiTask.reencodeCount > 0
+    ? Number(((kpiTask.hwFallbackCount / kpiTask.reencodeCount) * 100).toFixed(1))
+    : 0;
   const crashFreeRate = kpiActive.activeInstallations > 0
     ? Number(Math.max(0, Math.min(100, ((kpiActive.activeInstallations - kpiCrash.crashedInstallations) / kpiActive.activeInstallations) * 100)).toFixed(2))
     : 100;
@@ -74,15 +87,15 @@ export function getDashboard(db, params) {
   const trend = db.prepare(`
     WITH days AS (
       SELECT day FROM daily_active WHERE ${activeWhere}
-      UNION SELECT day FROM tasks WHERE ${taskWhere}
-      UNION SELECT day FROM crashes WHERE ${taskWhere}
+      UNION SELECT day FROM tasks WHERE ${workTaskWhere}
+      UNION SELECT day FROM crashes WHERE ${taskWhere} AND ${FATAL_CRASH_SQL}
     )
     SELECT d.day,
       coalesce((SELECT count(DISTINCT installation_id) FROM daily_active a WHERE a.day = d.day AND ${verCond} AND ${chanCond} AND ${surfCond}), 0) AS dau,
-      coalesce((SELECT count(*) FROM tasks t WHERE t.day = d.day AND ${verCond} AND ${chanCond} AND ${surfCond}), 0) AS tasks,
-      coalesce((SELECT sum(live_count + image_count + video_count) FROM tasks t WHERE t.day = d.day AND ${verCond} AND ${chanCond} AND ${surfCond}), 0) AS products,
-      coalesce((SELECT sum(failed_count) FROM tasks t WHERE t.day = d.day AND ${verCond} AND ${chanCond} AND ${surfCond}), 0) AS failed,
-      coalesce((SELECT count(*) FROM crashes c WHERE c.day = d.day AND ${verCond} AND ${chanCond} AND ${surfCond}), 0) AS crashes
+      coalesce((SELECT count(*) FROM tasks t WHERE t.day = d.day AND ${verCond} AND ${chanCond} AND ${surfCond} AND ${workCondT}), 0) AS tasks,
+      coalesce((SELECT sum(live_count + image_count + video_count) FROM tasks t WHERE t.day = d.day AND ${verCond} AND ${chanCond} AND ${surfCond} AND ${workCondT}), 0) AS products,
+      coalesce((SELECT sum(failed_count) FROM tasks t WHERE t.day = d.day AND ${verCond} AND ${chanCond} AND ${surfCond} AND ${workCondT}), 0) AS failed,
+      coalesce((SELECT count(*) FROM crashes c WHERE c.day = d.day AND ${verCond} AND ${chanCond} AND ${surfCond} AND ${FATAL_CRASH_SQL}), 0) AS crashes
     FROM days d ORDER BY d.day DESC
   `).all(f);
 
@@ -91,14 +104,15 @@ export function getDashboard(db, params) {
       requested_format AS requestedFormat, actual_format AS actualFormat,
       selected_encoder AS encoder,
       count(DISTINCT task_id) AS tasks,
+      sum(succeeded_items) AS succeeded,
       sum(live_count) AS livePhotos, sum(image_count) AS images, sum(video_count) AS videos,
       sum(failed_count) AS failed,
-      round(CASE WHEN (sum(live_count + image_count + video_count + failed_count)) > 0
-        THEN 100.0 * sum(failed_count) / sum(live_count + image_count + video_count + failed_count) ELSE 0 END, 1) AS failPct
+      round(CASE WHEN (sum(succeeded_items + failed_count)) > 0
+        THEN 100.0 * sum(failed_count) / sum(succeeded_items + failed_count) ELSE 0 END, 1) AS failPct
     FROM task_routes WHERE ${routeWhere}
     GROUP BY operation, source_protocol, target_protocol, requested_format, actual_format, selected_encoder
-    ORDER BY (sum(live_count + image_count + video_count) + sum(failed_count)) DESC LIMIT 100
-  `).all(fRoute);
+    ORDER BY (sum(succeeded_items) + sum(failed_count)) DESC LIMIT 100
+  `).all(f);
 
   const issues = db.prepare(`
     SELECT fingerprint, operation, stage, sub_stage AS subStage,
@@ -125,23 +139,23 @@ export function getDashboard(db, params) {
   const failedTasks = db.prepare(`
     SELECT task_id AS taskId, substr(installation_id, 1, 8) AS install,
       occurred_at AS occurredAt, version, surface, operation,
-      (live_count + image_count + video_count) AS succeeded,
+      succeeded_items AS succeeded,
       failed_count AS failed, duration_ms AS durationMs,
       (SELECT count(*) FROM errors e WHERE e.task_id = tasks.task_id) AS linkedErrors
-    FROM tasks WHERE ${taskWhere} AND failed_count > 0
+    FROM tasks WHERE ${workTaskWhere} AND failed_count > 0
     ORDER BY occurred_at DESC LIMIT 50
   `).all(f);
 
   const cameras = db.prepare(`
     SELECT coalesce(camera_model, 'NotRead') AS camera,
       count(DISTINCT task_id) AS tasks,
-      sum(live_count + image_count + video_count) AS succeeded,
+      sum(succeeded_items) AS succeeded,
       sum(failed_count) AS failed,
-      round(CASE WHEN sum(live_count + image_count + video_count + failed_count) > 0
-        THEN 100.0 * sum(failed_count) / sum(live_count + image_count + video_count + failed_count) ELSE 0 END, 1) AS failPct
+      round(CASE WHEN sum(succeeded_items + failed_count) > 0
+        THEN 100.0 * sum(failed_count) / sum(succeeded_items + failed_count) ELSE 0 END, 1) AS failPct
     FROM task_routes WHERE ${routeWhere}
     GROUP BY camera ORDER BY (succeeded + failed) DESC LIMIT 60
-  `).all(fRoute);
+  `).all(f);
 
   const environments = db.prepare(`
     SELECT coalesce(i.os, 'Unknown') AS os,
@@ -162,15 +176,17 @@ export function getDashboard(db, params) {
       count(DISTINCT t.installation_id) AS installs,
       count(*) AS tasks,
       sum(t.live_count + t.image_count + t.video_count) AS products,
+      sum(t.succeeded_items) AS succeeded,
       sum(t.failed_count) AS failed,
-      round(CASE WHEN sum(t.live_count + t.image_count + t.video_count + t.failed_count) > 0
-        THEN 100.0 * sum(t.failed_count) / sum(t.live_count + t.image_count + t.video_count + t.failed_count) ELSE 0 END, 2) AS failPct,
-      coalesce((SELECT count(*) FROM crashes c WHERE c.version = t.version AND c.channel = t.channel AND c.day BETWEEN $from AND $to AND ($surface = '' OR c.surface = $surface)), 0) AS crashes
+      round(CASE WHEN sum(t.succeeded_items + t.failed_count) > 0
+        THEN 100.0 * sum(t.failed_count) / sum(t.succeeded_items + t.failed_count) ELSE 0 END, 2) AS failPct,
+      coalesce((SELECT count(*) FROM crashes c WHERE c.version = t.version AND c.channel = t.channel AND c.day BETWEEN $from AND $to AND ($surface = '' OR c.surface = $surface) AND ${FATAL_CRASH_SQL}), 0) AS crashes
     FROM tasks t
-    WHERE t.day BETWEEN $from AND $to AND ($channel = 'All' OR ($channel = 'NonDev' AND t.channel != 'Dev') OR t.channel = $channel) AND ($surface = '' OR t.surface = $surface)
+    WHERE t.day BETWEEN $from AND $to AND ($channel = 'All' OR ($channel = 'NonDev' AND t.channel != 'Dev') OR t.channel = $channel) AND ($surface = '' OR t.surface = $surface) AND ${workCondT}
     GROUP BY t.version, t.channel
-    ORDER BY t.version DESC LIMIT 20
-  `).all({ from, to, channel, surface });
+  `).all({ from, to, channel, surface })
+    .sort((a, b) => compareVersions(a.version, b.version) || a.channel.localeCompare(b.channel))
+    .slice(0, 20);
 
   const scanIssueCounts = new Map();
   for (const row of db.prepare(`SELECT operation, scan_issues_json FROM tasks WHERE ${taskWhere} AND scan_issues_json IS NOT NULL`).all(f)) {
@@ -206,8 +222,10 @@ export function getDashboard(db, params) {
   `).all(f);
 
   const versions = db.prepare(`
-    SELECT DISTINCT version FROM daily_active ORDER BY version DESC
-  `).all().map(r => r.version);
+    SELECT DISTINCT version FROM daily_active
+    UNION SELECT DISTINCT version FROM tasks
+    UNION SELECT DISTINCT version FROM daily_kpi
+  `).all().map(r => r.version).sort(compareVersions);
 
   return {
     filters: { from, to, version, channel, surface },
@@ -216,6 +234,7 @@ export function getDashboard(db, params) {
       activeInstallations: kpiActive.activeInstallations,
       activeUserDays: kpiActive.activeUserDays,
       tasks: kpiTask.tasks,
+      succeededItems: totalSucceeded,
       products: totalProducts,
       failedItems: kpiTask.failedItems,
       itemFailRate,
@@ -225,6 +244,7 @@ export function getDashboard(db, params) {
       crashFreeRate,
       remuxRate,
       hwFallbackCount: kpiTask.hwFallbackCount,
+      hwFallbackRate,
       hdrDegradedCount: kpiTask.hdrDegradedCount,
       avgDurationMs: kpiTask.avgDurationMs,
     },
@@ -318,7 +338,11 @@ export function getTaskDetail(db, taskId) {
 }
 
 export function getInstallationDetail(db, id) {
-  const installation = db.prepare('SELECT * FROM installations WHERE id = ?').get(id);
+  const installation = db
+    .prepare(
+      'SELECT id, first_seen, last_seen, last_version, channel, surface, os, os_build, arch, distribution, cli_distribution, gpu_vendor, gpu_model, gpu_driver, hw_encoders_mask, locale, app_language, ram_bucket, cpu_bucket, settings_json, session_seen, country, subdivision, total_tasks, total_errors, total_crashes FROM installations WHERE id = ?',
+    )
+    .get(id);
   if (!installation) return null;
   const tasks = db.prepare('SELECT * FROM tasks WHERE installation_id = ? ORDER BY occurred_at DESC LIMIT 50').all(id);
   const errors = db.prepare('SELECT * FROM errors WHERE installation_id = ? ORDER BY occurred_at DESC LIMIT 50').all(id);
@@ -426,7 +450,7 @@ function renderKpis(k) {
     ['无崩溃安装率', k.crashFreeRate + '%', k.crashFreeRate < 99 ? 'bad' : 'good'],
     ['报错事件 / 指纹', k.errorOccurrences + ' / ' + k.uniqueBugs, k.uniqueBugs > 0 ? 'bad' : ''],
     ['流复制命中率', k.remuxRate + '%', ''],
-    ['硬编回退 / HDR降级', k.hwFallbackCount + ' / ' + k.hdrDegradedCount, ''],
+    ['硬编回退 / HDR降级', k.hwFallbackCount + ' (' + (k.hwFallbackRate ?? 0) + '%) / ' + k.hdrDegradedCount, ''],
     ['平均任务耗时', k.avgDurationMs + ' ms', ''],
   ];
   kpisEl.innerHTML = items.map(([l, v, c]) =>

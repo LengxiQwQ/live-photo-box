@@ -54,7 +54,12 @@
             </div>
             <select id="version" class="sel" aria-label="版本">
               <option value="">全部版本</option></select
-            ><button id="refresh">刷新</button>
+            >
+            <div class="search-wrap">
+              <input id="qSearch" type="search" placeholder="搜索安装 / 任务 / 指纹…" autocomplete="off" aria-label="全局搜索" />
+              <div id="searchPop" class="search-pop" hidden></div>
+            </div>
+            <button id="refresh">刷新</button>
           </div>
         </div>
         <div id="notice" role="status"></div>

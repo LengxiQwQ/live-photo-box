@@ -196,6 +196,7 @@ const hbar = (names, vals, { color = C.accent, unit = '', gray = false } = {}) =
   ],
 });
 const spark = (arr, w = 84, h = 26, color = C.accent) => {
+  if (!arr || arr.length < 2) return '';
   const mx = Math.max(...arr),
     mn = Math.min(...arr),
     sx = w / (arr.length - 1);
@@ -270,7 +271,16 @@ let C = {},
   animate = false,
   last,
   request,
-  detailSeq = 0;
+  detailSeq = 0,
+  searchTimer = null,
+  searchSeq = 0,
+  hourTzOffset = (() => {
+    try {
+      return localStorage.getItem('lpb_tz') === '0' ? 0 : 8;
+    } catch {
+      return 8;
+    }
+  })();
 
 const questions = [
   '产品现在好不好？有没有需要立刻处理的事？',
@@ -311,63 +321,210 @@ document
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="10" stroke-dasharray="1.4 2.3"/></svg><div><b>Live Photo Box</b><span>Insight 数据面板</span></div>'),
   );
 
+function downloadJson(filename, obj) {
+  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function buildIssueMarkdown(data) {
+  const list = [...(data.errors || []), ...(data.crashes || [])].sort((a, b) =>
+    a.occurred_at.localeCompare(b.occurred_at),
+  );
+  if (!list.length) return '# 问题详情\n暂无记录';
+  const r = list[0];
+  const s = data.summary || {};
+  const tr = data.triage?.[r.fingerprint] || null;
+  const versions = (s.versions?.length ? s.versions : [...new Set(list.map((x) => x.version))]).join(', ');
+  const nativeCode = s.nativeCode || list.find((x) => x.native_code)?.native_code || null;
+  const hresult = s.hresult || list.find((x) => x.hresult)?.hresult || null;
+  const fallbackReason = s.fallbackReason || list.find((x) => x.fallback_reason)?.fallback_reason || null;
+  const gpuDriver = s.gpuDriver || null;
+  const camTop = s.dims?.camera_model?.slice(0, 3).map((x) => `${x.name}(${x.value})`).join(', ') || r.camera_model;
+  const encTop = s.dims?.selected_encoder?.slice(0, 3).map((x) => `${x.name}(${x.value})`).join(', ') || r.selected_encoder;
+  const mpTop = s.mediaProfile?.slice(0, 8).map((x) => `${x.name}(${x.value})`).join(', ');
+  const stack = list.find((x) => x.stack_summary)?.stack_summary || '';
+  return [
+    `### Bug Fingerprint: \`${r.fingerprint}\``,
+    `- **Operation / Stage**: ${r.operation || r.active_operation || 'Crash'} / ${r.stage || r.crash_source || '-'}`,
+    `- **Exception / Codes**: ${r.exception_type || '-'} | code=${r.error_code || '-'} | native=${nativeCode || '-'} | hresult=${hresult || '-'}`,
+    `- **Impact**: ${s.affectedInstallations ?? new Set(list.map((x) => x.installation_id)).size} installs, ${s.totalOccurrences ?? list.length} occurrences (${s.firstSeen || r.occurred_at} ~ ${s.lastSeen || list.at(-1).occurred_at})`,
+    `- **Versions**: ${versions || '-'}`,
+    camTop ? `- **Camera**: ${camTop}` : null,
+    encTop || fallbackReason ? `- **Encoder / Fallback**: ${encTop || '-'} | fallback=${fallbackReason || '-'}` : null,
+    gpuDriver ? `- **GPU Driver**: ${gpuDriver}` : null,
+    mpTop ? `- **Media Profile**: ${mpTop}` : null,
+    tr ? `- **Triage**: ${tr.status}${tr.fixed_version ? ` (fixed in ${tr.fixed_version})` : ''}${tr.note ? ` — ${tr.note}` : ''}${tr.issue_url ? ` (${tr.issue_url})` : ''}` : null,
+    stack ? `\n\`\`\`\n${stack}\n\`\`\`` : null,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 function drawIssue(data) {
-  const list = [...data.errors, ...data.crashes].sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
+  const list = [...(data.errors || []), ...(data.crashes || [])].sort((a, b) =>
+    a.occurred_at.localeCompare(b.occurred_at),
+  );
   if (!list.length) return;
   issueData = data;
+  const s = data.summary;
   const r = list[0],
+    rawFp = r.fingerprint,
+    tr = data.triage?.[rawFp] || { status: 'open', fixed_version: '', note: '', issue_url: '' },
+    totalOcc = s ? s.totalOccurrences : list.reduce((a, x) => a + (x.occurrences || 1), 0),
+    nativeCode = s?.nativeCode || list.find((x) => x.native_code)?.native_code || null,
+    hresult = s?.hresult || list.find((x) => x.hresult)?.hresult || null,
+    fallbackReason = s?.fallbackReason || list.find((x) => x.fallback_reason)?.fallback_reason || null,
+    gpuDriver = s?.gpuDriver || null,
     i = {
-      fp: esc(r.fingerprint),
+      fp: esc(rawFp),
       op: esc(opname(r.operation || r.active_operation || '崩溃')),
       stage: esc(r.stage || r.crash_source),
       exc: esc(r.exception_type),
-      code: esc(r.error_code || r.hresult),
-      inst: new Set(list.map((r) => r.installation_id)).size,
-      occ: list.reduce((a, r) => a + (r.occurrences || 1), 0),
-      first: r.occurred_at.slice(0, 10),
-      ver: esc([...new Set(list.map((r) => r.version))].join(' / ')),
+      code: esc(r.error_code || hresult),
+      inst: s ? s.affectedInstallations : new Set(list.map((x) => x.installation_id)).size,
+      occ: totalOcc,
+      first: (s?.firstSeen || r.occurred_at).slice(0, 10),
+      ver: esc(
+        (s?.versions?.length ? s.versions : [...new Set(list.map((x) => x.version))]).join(' / '),
+      ),
     };
-  const dims = Object.entries({
+  const dimMeta = {
     version: '版本',
     camera_model: '机型',
     target_protocol: '目标协议',
     selected_encoder: '编码器',
-  })
-    .map(([k, label]) => [
-      label,
-      group(
-        list.filter((r) => r[k]),
-        k,
-      )
-        .slice(0, 5)
-        .map((r) => [esc(r.name), Math.round((100 * r.value) / list.length)]),
-    ])
+    gpu_driver: '显卡驱动',
+  };
+  const dims = Object.entries(dimMeta)
+    .map(([k, label]) => {
+      if (s?.dims?.[k]) {
+        return [
+          label,
+          s.dims[k]
+            .slice(0, 5)
+            .map((x) => [esc(x.name), Math.min(100, Math.round((100 * x.value) / (totalOcc || 1)))]),
+        ];
+      }
+      const weighted = list
+        .filter((x) => x[k])
+        .map((x) => ({ [k]: x[k], w: x.occurrences || 1 }));
+      return [
+        label,
+        group(weighted, k, 'w')
+          .slice(0, 5)
+          .map((x) => [esc(x.name), Math.min(100, Math.round((100 * x.value) / (totalOcc || 1)))]),
+      ];
+    })
     .filter(([, v]) => v.length);
-  const profile = list.flatMap((r) =>
-    Object.entries(JSON.parse(r.media_profile_json || '{}')).map(([k, v]) => ({ key: k + '=' + v })),
-  );
-  const md = group(profile, 'key')
-    .slice(0, 12)
-    .map((r) => [esc(r.name), r.value]);
+  const md = s?.mediaProfile
+    ? s.mediaProfile.slice(0, 12).map((x) => [esc(x.name), x.value])
+    : group(
+        list.flatMap((x) =>
+          Object.entries(JSON.parse(x.media_profile_json || '{}')).map(([k, v]) => ({
+            key: k + '=' + v,
+            w: x.occurrences || 1,
+          })),
+        ),
+        'key',
+        'w',
+      )
+        .slice(0, 12)
+        .map((x) => [esc(x.name), x.value]);
+  const extraBadges = [
+    nativeCode ? `Native: <span class="mono">${esc(nativeCode)}</span>` : '',
+    hresult ? `HRESULT: <span class="mono">${esc(hresult)}</span>` : '',
+    fallbackReason ? `回退原因: <span class="mono">${esc(fallbackReason)}</span>` : '',
+    gpuDriver ? `显卡驱动: <span class="mono">${esc(gpuDriver)}</span>` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   issueChart?.dispose();
   $('report').innerHTML =
     `<div style="display:flex;align-items:center;gap:10px"><span class="pill p-on">问题详情</span><h2 class="mono">${i.fp}</h2><button class="x" id="closeDr" aria-label="关闭">${svg('x')}</button></div>
    <div style="margin-top:6px;color:var(--muted)">${i.op} / ${i.stage} · ${i.exc} · <span class="mono">${i.code}</span></div>
+   ${extraBadges ? `<div class="sub" style="margin-top:4px">${extraBadges}</div>` : ''}
   <div class="meta"><div><span>影响安装</span><b>${i.inst}</b></div><div><span>发生次数</span><b>${i.occ}</b></div><div><span>首次出现</span><b>${i.first}</b></div><div><span>涉及版本</span><b style="font-size:13px">${i.ver}</b></div></div>
+  <h3>Triage 跟进状态</h3>
+  <form id="triageForm" class="triage-form">
+    <select id="trStatus" class="sel" aria-label="跟进状态">
+      <option value="open"${tr.status === 'open' ? ' selected' : ''}>待处理</option>
+      <option value="investigating"${tr.status === 'investigating' ? ' selected' : ''}>排查中</option>
+      <option value="fixed"${tr.status === 'fixed' ? ' selected' : ''}>已修复</option>
+      <option value="ignored"${tr.status === 'ignored' ? ' selected' : ''}>已忽略</option>
+    </select>
+    <input id="trVer" value="${esc(tr.fixed_version || '')}" placeholder="修复版本，如 3.0.1" maxlength="64" />
+    <input id="trUrl" value="${esc(tr.issue_url || '')}" placeholder="GitHub Issue 链接（可选）" maxlength="256" />
+    <input id="trNote" class="full" value="${esc(tr.note || '')}" placeholder="排查备注 / 根因说明" maxlength="500" />
+    <div class="triage-act"><button type="submit" id="trSave" class="btn">保存状态</button><span id="trMsg" class="sub"></span>${tr.issue_url ? `<a class="sub" href="${esc(tr.issue_url)}" target="_blank" rel="noopener noreferrer">打开 Issue ↗</a>` : ''}</div>
+  </form>
   <h3>每日发生次数</h3><div id="c-drawer" style="height:170px"></div>
   <h3>维度拆解</h3><div class="dims">${dims.map(([k, vs]) => `<div><div class="sub" style="margin-bottom:4px">${k}</div>${vs.map(([n, v]) => `<div class="dim"><span>${n}</span><span class="bb"><i style="width:${v}%"></i></span><em>${v}%</em></div>`).join('')}</div>`).join('')}</div>
-  <h3>素材画像</h3>${md.map(([k, v]) => `<div class="dim" style="grid-template-columns:1fr 160px 30px;margin-bottom:5px"><span class="mono" style="color:var(--muted)">${k}</span><span class="bb"><i style="width:${(v / md[0][1]) * 100}%;background:${C.info}"></i></span><em>${v}</em></div>`).join('')}
+  <h3>素材画像</h3>${md.length ? md.map(([k, v]) => `<div class="dim" style="grid-template-columns:1fr 160px 30px;margin-bottom:5px"><span class="mono" style="color:var(--muted)">${k}</span><span class="bb"><i style="width:${(v / md[0][1]) * 100}%;background:${C.info}"></i></span><em>${v}</em></div>`).join('') : '<p class="sub">暂无素材特征</p>'}
  <h3>调用栈摘要</h3><pre>${esc(list.find((r) => r.stack_summary)?.stack_summary || '没有调用栈记录')}</pre>
- <p class="sub">按最近 100 条明细统计</p>${[...new Set(list.map((r) => r.task_id).filter(Boolean))]
+ <p class="sub">${s ? '聚合统计基于全部匹配记录；调用栈与关联任务展示最近 100 条明细' : '按最近 100 条明细统计'}</p>${[...new Set(list.map((r) => r.task_id).filter(Boolean))]
    .slice(0, 6)
    .map((k) => '<button data-path="tasks/' + esc(k) + '">任务 · ' + esc(k.slice(0, 8)) + '</button>')
    .join('')}`;
   $('closeDr').onclick = closeDetail;
   $('close').hidden = true;
-  $('drawer').append($('copy'));
-  $('copy').className = 'btn';
-  const end = list.at(-1).occurred_at.slice(0, 10),
-    dd = days(shift(end, -13), end);
+  $('triageForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const msg = $('trMsg');
+    msg.textContent = '保存中…';
+    try {
+      const payload = {
+        fingerprint: rawFp,
+        status: $('trStatus').value,
+        fixed_version: $('trVer').value.trim(),
+        issue_url: $('trUrl').value.trim(),
+        note: $('trNote').value.trim(),
+      };
+      const res = await api('triage', payload);
+      data.triage = data.triage || {};
+      data.triage[rawFp] = res.triage;
+      if (last?.[1]) {
+        last[1].triage = last[1].triage || {};
+        last[1].triage[rawFp] = res.triage;
+        paint(...last, false);
+      }
+      msg.textContent = '已保存';
+    } catch (err) {
+      msg.textContent = err.message || '保存失败';
+    }
+  };
+  const copyBtn = $('copy');
+  const exportBtn = $('exportJson');
+  copyBtn.textContent = '复制 GitHub Issue Markdown';
+  copyBtn.className = 'btn';
+  exportBtn.className = 'btn';
+  copyBtn.onclick = async (e) => {
+    try {
+      await navigator.clipboard.writeText(buildIssueMarkdown(data));
+      e.target.textContent = '已复制 Markdown';
+    } catch {
+      e.target.textContent = '复制失败，请手动选择';
+    }
+  };
+  exportBtn.onclick = () => downloadJson(`issue-${rawFp}.json`, data);
+  $('drawer').append(copyBtn, exportBtn);
+  const dd = s?.daily?.length
+    ? s.daily.map((x) => x.day)
+    : (() => {
+        const end = list.at(-1).occurred_at.slice(0, 10);
+        return days(shift(end, -13), end);
+      })();
+  const dailyVals = s?.daily?.length
+    ? s.daily.map((x) => x.occ)
+    : dd.map((k) =>
+        list.filter((r) => r.occurred_at.startsWith(k)).reduce((v, r) => v + (r.occurrences || 1), 0),
+      );
   issueChart = echarts.init($('c-drawer'));
   issueChart.setOption({
     textStyle: { fontFamily: F },
@@ -381,9 +538,7 @@ function drawIssue(data) {
     series: [
       {
         type: 'bar',
-        data: dd.map((k) =>
-          list.filter((r) => r.occurred_at.startsWith(k)).reduce((v, r) => v + (r.occurrences || 1), 0),
-        ),
+        data: dailyVals,
         barWidth: '55%',
         itemStyle: { color: C.accent, borderRadius: [2, 2, 0, 0] },
       },
@@ -405,7 +560,10 @@ function closeDetail() {
 }
 $('scrim').onclick = closeDetail;
 document.onkeydown = (e) => {
-  if (e.key === 'Escape') closeDetail();
+  if (e.key === 'Escape') {
+    closeDetail();
+    if ($('searchPop')) $('searchPop').hidden = true;
+  }
 };
 function lock() {
   request?.abort();
@@ -425,14 +583,22 @@ async function api(path, body, signal) {
       : {}),
   });
   if (res.status === 401) lock();
-  if (!res.ok)
+  if (!res.ok) {
+    let serverErr = '';
+    try {
+      const parsed = await res.json();
+      if (typeof parsed?.error === 'string') serverErr = parsed.error;
+    } catch {}
+    const isLogin = path === 'auth/login';
+    const isTriage = path === 'triage';
     throw Error(
       {
-        400: '请检查日期，单次最多选择 366 天',
-        401: body ? '账号或密码有误' : '请重新登录',
-        429: '登录尝试较多，请稍后再试',
+        400: isTriage ? serverErr || '工单字段格式有误（如链接需为 http/https）' : '请检查日期，单次最多选择 366 天',
+        401: isLogin ? '账号或密码有误' : '登录已过期，请重新登录',
+        429: '请求过于频繁，请稍后再试',
       }[res.status] || '暂时无法获取数据，请稍后刷新',
     );
+  }
   return res.json();
 }
 $('login').onsubmit = async (e) => {
@@ -560,17 +726,27 @@ async function detail(path) {
   drawer.classList.add('on');
   $('scrim').classList.add('on');
   drawer.innerHTML =
-    '<button id="close">关闭</button><button id="copy">复制 Markdown 报告</button><div id="report">正在加载…</div>';
+    '<button id="close">关闭</button><button id="copy">复制 Markdown 报告</button><button id="exportJson">导出 JSON</button><div id="report">正在加载…</div>';
   $('close').onclick = closeDetail;
   drawer.scrollTop = 0;
   try {
-    const data = await api(path);
+    const ch = $('channel')?.value || params.get('channel') || 'NonDev';
+    const sep = path.includes('?') ? '&' : '?';
+    const data = await api(path + sep + 'channel=' + encodeURIComponent(ch));
     if (seq !== detailSeq) return;
     const title = { tasks: '任务详情', issues: '问题详情', installations: '安装档案' }[path.split('/')[0]];
     let md = '# ' + title + '\n',
       html = '<h2>' + title + '</h2><p>完整记录 · 各类最近 100 条</p>';
+    if (data.summary) {
+      const s = data.summary;
+      md +=
+        `\n- 影响安装: ${s.affectedInstallations}\n` +
+        `- 发生次数: ${s.totalOccurrences}\n` +
+        `- 时间范围: ${s.firstSeen || '-'} ~ ${s.lastSeen || '-'}\n` +
+        `- 涉及版本: ${(s.versions || []).join(', ') || '-'}\n`;
+    }
     for (const [key, rows] of Object.entries(data)) {
-      if (!rows.length) continue;
+      if (!Array.isArray(rows) || !rows.length) continue;
       const label = {
         task: '任务',
         tasks: '近期任务',
@@ -598,7 +774,7 @@ async function detail(path) {
       }
     }
     $('report').innerHTML = html;
-    if (path.startsWith('issues/')) drawIssue(data);
+    $('exportJson').onclick = () => downloadJson(path.replace('/', '-') + '.json', data);
     $('copy').onclick = async (e) => {
       try {
         await navigator.clipboard.writeText(md);
@@ -607,37 +783,155 @@ async function detail(path) {
         e.target.textContent = '复制失败，请手动选择';
       }
     };
+    if (path.startsWith('issues/')) drawIssue(data);
   } catch (err) {
     if (seq === detailSeq) $('report').textContent = err.message;
   }
 }
+
+function renderSearchPop(res) {
+  const pop = $('searchPop');
+  if (!pop) return;
+  const groups = [
+    [
+      '问题指纹',
+      (res.issues || []).map((x) => [
+        'issues/' + x.fingerprint,
+        x.fingerprint,
+        `${opname(x.operation)} / ${x.stage} · ${x.error_code || x.exception_type || ''}`,
+      ]),
+    ],
+    [
+      '安装档案',
+      (res.installations || []).map((x) => [
+        'installations/' + x.id,
+        x.id.slice(0, 12),
+        `${x.last_version} · ${x.os || '未知系统'} · 任务 ${x.total_tasks}`,
+      ]),
+    ],
+    [
+      '任务记录',
+      (res.tasks || []).map((x) => [
+        'tasks/' + x.task_id,
+        x.task_id.slice(0, 12),
+        `${opname(x.operation)} · ${x.version} · 失败 ${x.failed_count}`,
+      ]),
+    ],
+  ].filter(([, items]) => items.length > 0);
+  if (!groups.length) {
+    pop.innerHTML = '<div class="search-empty">未找到匹配记录</div>';
+  } else {
+    pop.innerHTML = groups
+      .map(
+        ([title, items]) =>
+          `<div class="search-grp"><b>${title}</b>${items
+            .map(
+              ([path, main, sub]) =>
+                `<button type="button" class="search-item" data-path="${esc(path)}"><span class="mono">${esc(main)}</span><span class="sub">${esc(sub)}</span></button>`,
+            )
+            .join('')}</div>`,
+      )
+      .join('');
+  }
+  pop.hidden = false;
+}
+
+if ($('qSearch')) {
+  $('qSearch').oninput = (e) => {
+    clearTimeout(searchTimer);
+    const val = e.target.value.trim();
+    if (val.length < 2) {
+      $('searchPop').hidden = true;
+      return;
+    }
+    searchTimer = setTimeout(async () => {
+      const seq = ++searchSeq;
+      try {
+        const ch = $('channel')?.value || params.get('channel') || 'NonDev';
+        const res = await api('search?q=' + encodeURIComponent(val) + '&channel=' + encodeURIComponent(ch));
+        if (seq === searchSeq) renderSearchPop(res);
+      } catch {
+        if (seq === searchSeq) $('searchPop').hidden = true;
+      }
+    }, 240);
+  };
+}
+
 document.addEventListener('click', (e) => {
+  if (e.target.closest('#tzToggle')) {
+    hourTzOffset = hourTzOffset === 8 ? 0 : 8;
+    try {
+      localStorage.setItem('lpb_tz', String(hourTzOffset));
+    } catch {}
+    if (last) paint(...last, false);
+    return;
+  }
   const el = e.target.closest('[data-path]');
-  if (el) detail(el.dataset.path);
+  if (el) {
+    if ($('searchPop')) $('searchPop').hidden = true;
+    detail(el.dataset.path);
+    return;
+  }
+  if ($('searchPop') && !e.target.closest('.search-wrap')) {
+    $('searchPop').hidden = true;
+  }
 });
 const fields = {
   first_seen: '首次出现',
   last_seen: '最近出现',
+  last_version: '最近版本',
   occurred_at: '发生时间',
   version: '版本',
+  surface: '客户端',
   operation: '操作',
   task_status: '状态',
   duration_ms: '耗时（毫秒）',
+  succeeded_items: '成功条目',
+  total_items: '总条目',
   live_count: '实况',
   image_count: '图片',
   video_count: '视频',
   failed_count: '失败',
+  unsupported_count: '不支持',
   source_protocol: '来源协议',
   target_protocol: '目标协议',
+  requested_format: '请求格式',
+  actual_format: '实际格式',
   camera_model: '机型',
   selected_encoder: '编码器',
   error_code: '错误代码',
+  native_code: 'Native 错误码',
+  hresult: 'HRESULT',
+  fallback_reason: '回退原因',
+  crash_source: '崩溃来源',
+  active_operation: '崩溃时操作',
+  uptime_sec: '运行时长（秒）',
   stack_summary: '调用栈',
   media_profile_json: '素材特征',
+  media_sample_json: '成功样本素材',
+  edit_features_mask: '编辑特性掩码',
   occurrences: '次数',
   stage: '阶段',
-  total_items: '总条目',
+  sub_stage: '子阶段',
   fingerprint: '问题指纹',
   exception_type: '异常类型',
+  os: '操作系统',
+  os_build: '系统构建号',
+  arch: '架构',
+  distribution: 'GUI 分发渠道',
+  cli_distribution: 'CLI 分发渠道',
+  gpu_vendor: '显卡厂商',
+  gpu_model: '显卡型号',
+  gpu_driver: '显卡驱动',
+  hw_encoders_mask: '硬编能力掩码',
+  locale: '系统区域',
+  app_language: '应用语言',
+  ram_bucket: '内存档位',
+  cpu_bucket: 'CPU 档位',
   settings_json: '设置偏好',
+  country: '国家 / 地区',
+  subdivision: '省 / 州',
+  total_tasks: '累计任务',
+  total_errors: '累计报错',
+  total_crashes: '累计致命崩溃',
 };

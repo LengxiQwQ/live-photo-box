@@ -1,3 +1,13 @@
+# If fronted by Cloudflare or another reverse proxy, configure trusted proxies in
+# your global Caddyfile block so {client_ip} resolves the real client IP safely:
+#
+# {
+#     servers {
+#         trusted_proxies static <cloudflare-or-proxy-cidrs>
+#         client_ip_headers CF-Connecting-IP X-Forwarded-For
+#     }
+# }
+
 livephotobox.lengxiqwq.com {
     @bare path /dashboard
     redir @bare /dashboard/ 308
@@ -11,7 +21,7 @@ livephotobox.lengxiqwq.com {
         log_skip
         uri strip_prefix /api/insights
         reverse_proxy lpb-insights:8080 {
-            header_up X-Insights-Client-IP {remote_host}
+            header_up X-Insights-Client-IP {client_ip}
             header_up -X-Forwarded-For
         }
     }

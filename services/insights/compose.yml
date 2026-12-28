@@ -6,12 +6,15 @@ services:
     environment:
       INSIGHTS_TRUST_CADDY: "${INSIGHTS_TRUST_CADDY:-1}"
       INSIGHTS_ADMIN_SOCKET: /data/admin.sock
+      INSIGHTS_GEOLITE_CITY: "${INSIGHTS_GEOLITE_CITY:-}"
     volumes:
       - insights-data:/data
+      - ./geo:/geo:ro
     networks:
       - collector
     security_opt:
       - no-new-privileges:true
+    mem_limit: 512m
 
 volumes:
   insights-data:

@@ -2,6 +2,10 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { chmodSync, unlinkSync } from 'node:fs';
 import { createServer } from 'node:http';
 import {
+  CURRENT_SCHEMA_VERSION,
+  NON_FATAL_CRASH_SOURCES,
+  NON_WORK_STATUSES,
+  computeSucceededItems,
   fingerprintOf,
   inferChannel,
   inferSurface,
@@ -65,6 +69,18 @@ function json(response, status, value) {
   response.end(value === undefined ? undefined : JSON.stringify(value));
 }
 
+function recordIngest(statusCode, acceptedCount = 0, rejectedCount = 0) {
+  try {
+    const hour = new Date().toISOString().slice(0, 13);
+    stmts.recordIngestMetric.run(hour, statusCode, acceptedCount, rejectedCount);
+  } catch { /* best-effort telemetry */ }
+}
+
+function ingestJson(response, status, value, acceptedCount = 0, rejectedCount = 0) {
+  recordIngest(status, acceptedCount, rejectedCount);
+  return json(response, status, value);
+}
+
 async function readJson(request, maxBytes = 256 * 1024) {
   const buffers = [];
   let bytes = 0;
@@ -124,10 +140,25 @@ function optText(value, maxLen = 128) {
   return RE_SAFE_TEXT.test(trimmed) ? trimmed : null;
 }
 
+const PLACEHOLDER_CAMERAS = new Set(['unknown', 'n/a', 'none', 'null', 'default', 'generic', '-']);
+const UPDATE_ACTIONS = new Set([
+  'check_failed',
+  'prompted',
+  'skipped',
+  'download_started',
+  'download_failed',
+  'download_cancelled',
+  'install_launched',
+  'install_deferred',
+  'install_failed',
+  'updated',
+]);
+
 function optCamera(value) {
   if (value == null || value === '') return null;
   if (typeof value !== 'string') return null;
   const trimmed = value.trim().slice(0, 48);
+  if (!trimmed || PLACEHOLDER_CAMERAS.has(trimmed.toLowerCase())) return null;
   return RE_CAMERA.test(trimmed) ? trimmed : null;
 }
 
@@ -169,6 +200,19 @@ function sanitizeJsonObject(obj, maxKeys = 24, maxBytes = 2048) {
   return text.length <= maxBytes ? text : null;
 }
 
+const RE_NOISE_FALLBACK = /no fallback|remux selected|No backend selected|conversion owner not selected/i;
+const SKIP_EMPTY_TASK_STATUSES = new Set(['NoWork', 'PreparationFailed', 'CancelledBeforeWork']);
+
+function clampEventDate(rawIso) {
+  let parsedDate = new Date(rawIso);
+  if (Number.isNaN(parsedDate.getTime())) return null;
+  const nowMs = Date.now();
+  if (parsedDate.getTime() > nowMs + 10 * 60_000 || parsedDate.getTime() < nowMs - 365 * 86_400_000) {
+    parsedDate = new Date(nowMs);
+  }
+  return parsedDate;
+}
+
 function sanitizeEvent(raw) {
   if (!raw || typeof raw !== 'object') return { ok: false, id: null };
   const eventId = typeof raw.eventId === 'string' && RE_GUID.test(raw.eventId)
@@ -178,8 +222,8 @@ function sanitizeEvent(raw) {
   if (typeof raw.occurredAt !== 'string' || !RE_ISO_DATE.test(raw.occurredAt)) {
     return { ok: false, id: eventId };
   }
-  const parsedDate = new Date(raw.occurredAt);
-  if (Number.isNaN(parsedDate.getTime())) {
+  const parsedDate = clampEventDate(raw.occurredAt);
+  if (!parsedDate) {
     return { ok: false, id: eventId };
   }
   const occurredAt = parsedDate.toISOString();
@@ -194,22 +238,30 @@ function sanitizeEvent(raw) {
   }
 
   if (type === 'session_start') {
+    const sessionId = typeof raw.sessionId === 'string' && RE_GUID.test(raw.sessionId)
+      ? raw.sessionId.toLowerCase()
+      : eventId;
     return {
       ok: true,
       id: eventId,
       event: {
-        eventId, type, occurredAt, day, version, channel, surface,
+        eventId, sessionId, type, occurredAt, day, version, channel, surface,
+        prevVersion: optToken(raw.prevVersion, 64),
+        startupMs: raw.startupMs != null ? nonNegInt(raw.startupMs, 0, 600_000) : null,
+        uncleanPrevExit: raw.uncleanPrevExit === true ? 1 : 0,
         os: optText(raw.os, 64),
         osBuild: optToken(raw.osBuild, 32),
         arch: optToken(raw.arch, 16),
         distribution: optToken(raw.distribution, 32),
         gpuVendor: optToken(raw.gpuVendor, 32),
         gpuModel: optText(raw.gpuModel, 96),
+        gpuDriver: optToken(raw.gpuDriver, 48),
         hwEncodersMask: raw.hwEncodersMask != null ? nonNegInt(raw.hwEncodersMask, 0, 0xFFFFFFFF) : null,
         locale: optToken(raw.locale, 24),
+        appLanguage: optToken(raw.appLanguage, 24),
         ramBucket: optToken(raw.ramBucket, 24),
         cpuBucket: optToken(raw.cpuBucket, 24),
-        settingsJson: sanitizeJsonObject(raw.settingsSnapshot, 16, 1024),
+        settingsJson: surface === 'Cli' ? null : sanitizeJsonObject(raw.settingsSnapshot, 16, 1024),
       },
     };
   }
@@ -219,25 +271,109 @@ function sanitizeEvent(raw) {
       ? raw.taskId.toLowerCase()
       : eventId;
     const operation = normalizeOperation(raw.operation);
-    const routes = Array.isArray(raw.routes) ? raw.routes.slice(0, 128).map(r => ({
-      operation: normalizeOperation(r?.operation || operation),
-      sourceProtocol: optToken(r?.sourceProtocol ?? r?.source, 48),
-      targetProtocol: optToken(r?.targetProtocol ?? r?.target, 48),
-      requestedFormat: optToken(r?.requestedFormat ?? r?.format, 48),
-      actualFormat: optToken(r?.actualFormat, 48),
-      cameraModel: optCamera(r?.cameraModel ?? r?.camera),
-      selectedEncoder: optText(r?.selectedEncoder, 64),
-      liveCount: nonNegInt(r?.liveCount ?? r?.exported),
-      imageCount: nonNegInt(r?.imageCount ?? r?.images),
-      videoCount: nonNegInt(r?.videoCount ?? r?.videos),
-      failedCount: nonNegInt(r?.failedCount ?? r?.failed),
-      cancelledCount: nonNegInt(r?.cancelledCount ?? r?.cancelled),
-      skippedCount: nonNegInt(r?.skippedCount ?? r?.skipped),
-      unsupportedCount: nonNegInt(r?.unsupportedCount ?? r?.unsupported),
-      notNeededCount: nonNegInt(r?.notNeededCount ?? r?.notNeeded),
-      avgDurationMs: nonNegInt(r?.avgDurationMs),
-    })) : [];
+    let routes = Array.isArray(raw.routes) ? raw.routes.slice(0, 128).map(r => {
+      const rOp = normalizeOperation(r?.operation || operation);
+      const rLive = nonNegInt(r?.liveCount ?? r?.exported);
+      const rImg = nonNegInt(r?.imageCount ?? r?.images);
+      const rVid = nonNegInt(r?.videoCount ?? r?.videos);
+      const rSucceeded = r?.succeededItems != null
+        ? nonNegInt(r.succeededItems)
+        : computeSucceededItems(rOp, rLive, rImg, rVid);
+      return {
+        operation: rOp,
+        sourceProtocol: optToken(r?.sourceProtocol ?? r?.source, 48),
+        targetProtocol: optToken(r?.targetProtocol ?? r?.target, 48),
+        requestedFormat: optToken(r?.requestedFormat ?? r?.format, 48),
+        actualFormat: optToken(r?.actualFormat, 48),
+        cameraModel: optCamera(r?.cameraModel ?? r?.camera),
+        selectedEncoder: optText(r?.selectedEncoder, 64),
+        succeededItems: rSucceeded,
+        liveCount: rLive,
+        imageCount: rImg,
+        videoCount: rVid,
+        failedCount: nonNegInt(r?.failedCount ?? r?.failed),
+        cancelledCount: nonNegInt(r?.cancelledCount ?? r?.cancelled),
+        skippedCount: nonNegInt(r?.skippedCount ?? r?.skipped),
+        unsupportedCount: nonNegInt(r?.unsupportedCount ?? r?.unsupported),
+        notNeededCount: nonNegInt(r?.notNeededCount ?? r?.notNeeded),
+        avgDurationMs: nonNegInt(r?.avgDurationMs),
+      };
+    }) : [];
+
+    let totalItems = nonNegInt(raw.totalItems);
+    let liveCount = nonNegInt(raw.liveCount);
+    let imageCount = nonNegInt(raw.imageCount);
+    let videoCount = nonNegInt(raw.videoCount);
+    let failedCount = nonNegInt(raw.failedCount);
+    let cancelledCount = nonNegInt(raw.cancelledCount);
+    let skippedCount = nonNegInt(raw.skippedCount);
+    let unsupportedCount = nonNegInt(raw.unsupportedCount);
+    let notNeededCount = nonNegInt(raw.notNeededCount);
+    let succeededItems;
+
+    // Self-heal older 3.0.0-beta.2 EditSave tasks that emitted both an EditSave route and an inner Merge route
+    if (operation === 'EditSave' && routes.length === 2) {
+      const editRoute = routes.find(r => r.operation === 'EditSave');
+      const mergeRoute = routes.find(r => r.operation === 'Merge');
+      if (editRoute && mergeRoute) {
+        editRoute.sourceProtocol = editRoute.sourceProtocol || mergeRoute.sourceProtocol;
+        editRoute.targetProtocol = editRoute.targetProtocol || mergeRoute.targetProtocol;
+        editRoute.requestedFormat = editRoute.requestedFormat || mergeRoute.requestedFormat;
+        editRoute.actualFormat = editRoute.actualFormat || mergeRoute.actualFormat;
+        editRoute.cameraModel = editRoute.cameraModel || mergeRoute.cameraModel;
+        editRoute.selectedEncoder = editRoute.selectedEncoder || mergeRoute.selectedEncoder;
+        if (!editRoute.avgDurationMs && mergeRoute.avgDurationMs) {
+          editRoute.avgDurationMs = mergeRoute.avgDurationMs;
+        }
+        const editTotal = editRoute.succeededItems + editRoute.failedCount + editRoute.cancelledCount +
+          editRoute.skippedCount + editRoute.unsupportedCount + editRoute.notNeededCount;
+        if (editTotal === 0) {
+          editRoute.succeededItems = mergeRoute.succeededItems;
+          editRoute.liveCount = mergeRoute.liveCount;
+          editRoute.imageCount = mergeRoute.imageCount;
+          editRoute.videoCount = mergeRoute.videoCount;
+          editRoute.failedCount = mergeRoute.failedCount;
+          editRoute.cancelledCount = mergeRoute.cancelledCount;
+          editRoute.skippedCount = mergeRoute.skippedCount;
+          editRoute.unsupportedCount = mergeRoute.unsupportedCount;
+          editRoute.notNeededCount = mergeRoute.notNeededCount;
+        }
+        routes = [editRoute];
+        liveCount = editRoute.liveCount;
+        imageCount = editRoute.imageCount;
+        videoCount = editRoute.videoCount;
+        failedCount = editRoute.failedCount;
+        cancelledCount = editRoute.cancelledCount;
+        skippedCount = editRoute.skippedCount;
+        unsupportedCount = editRoute.unsupportedCount;
+        notNeededCount = editRoute.notNeededCount;
+        succeededItems = editRoute.succeededItems;
+        totalItems = succeededItems + failedCount + cancelledCount + skippedCount + unsupportedCount + notNeededCount;
+      }
+    }
+
+    if (succeededItems === undefined) {
+      if (raw.succeededItems != null) {
+        succeededItems = nonNegInt(raw.succeededItems);
+      } else if (routes.length > 0) {
+        succeededItems = routes.reduce((acc, r) => acc + r.succeededItems, 0);
+      } else {
+        succeededItems = computeSucceededItems(operation, liveCount, imageCount, videoCount);
+      }
+    }
+
+    // Self-heal older 3.0.0-beta.2 Split tasks whose totalItems summed imageCount + videoCount
+    if (raw.succeededItems == null && operation === 'Split' && liveCount === 0 && imageCount > 0 && videoCount > 0) {
+      const sumWithOutputs = imageCount + videoCount + failedCount + cancelledCount;
+      const sumWithAll = sumWithOutputs + skippedCount + unsupportedCount + notNeededCount;
+      if (totalItems === sumWithOutputs || totalItems === sumWithAll) {
+        totalItems = Math.max(imageCount, videoCount) + failedCount + cancelledCount + skippedCount + unsupportedCount + notNeededCount;
+      }
+    }
+
     const scanIssuesJson = sanitizeJsonObject(raw.scanIssues, 32, 2048);
+    const editFeaturesMask = raw.editFeaturesMask != null ? nonNegInt(raw.editFeaturesMask, 0, 0xFFFF) : null;
+    const mediaSampleJson = sanitizeJsonObject(raw.mediaSample, 16, 1024);
     return {
       ok: true,
       id: eventId,
@@ -246,20 +382,23 @@ function sanitizeEvent(raw) {
         selection: optToken(raw.selection, 32) || 'Unknown',
         taskStatus: optToken(raw.taskStatus, 32) || 'Completed',
         durationMs: nonNegInt(raw.durationMs),
-        totalItems: nonNegInt(raw.totalItems),
-        liveCount: nonNegInt(raw.liveCount),
-        imageCount: nonNegInt(raw.imageCount),
-        videoCount: nonNegInt(raw.videoCount),
-        failedCount: nonNegInt(raw.failedCount),
-        cancelledCount: nonNegInt(raw.cancelledCount),
-        skippedCount: nonNegInt(raw.skippedCount),
-        unsupportedCount: nonNegInt(raw.unsupportedCount),
-        notNeededCount: nonNegInt(raw.notNeededCount),
+        totalItems,
+        succeededItems,
+        liveCount,
+        imageCount,
+        videoCount,
+        failedCount,
+        cancelledCount,
+        skippedCount,
+        unsupportedCount,
+        notNeededCount,
         remuxCount: nonNegInt(raw.remuxCount),
         reencodeCount: nonNegInt(raw.reencodeCount),
         hdrDegradedCount: nonNegInt(raw.hdrDegradedCount),
         hwFallbackCount: nonNegInt(raw.hwFallbackCount),
         scanIssuesJson,
+        editFeaturesMask,
+        mediaSampleJson,
         routes,
       },
     };
@@ -280,6 +419,8 @@ function sanitizeEvent(raw) {
     const taskId = typeof raw.taskId === 'string' && RE_GUID.test(raw.taskId)
       ? raw.taskId.toLowerCase()
       : null;
+    const rawFallback = optText(raw.fallbackReason, 128);
+    const fallbackReason = rawFallback && !RE_NOISE_FALLBACK.test(rawFallback) ? rawFallback : null;
     return {
       ok: true,
       id: eventId,
@@ -292,7 +433,7 @@ function sanitizeEvent(raw) {
         targetProtocol: optToken(raw.targetProtocol, 48),
         requestedFormat: optToken(raw.requestedFormat, 48),
         selectedEncoder: optText(raw.selectedEncoder, 64),
-        fallbackReason: optText(raw.fallbackReason, 128),
+        fallbackReason,
         cameraModel: optCamera(raw.cameraModel),
         mediaProfileJson: sanitizeJsonObject(raw.mediaProfile, 24, 2048),
         occurrences: Math.max(1, nonNegInt(raw.occurrences, 1)),
@@ -321,13 +462,29 @@ function sanitizeEvent(raw) {
     };
   }
 
+  if (type === 'update_event') {
+    const action = optToken(raw.action, 32);
+    if (!action || !UPDATE_ACTIONS.has(action)) return { ok: false, id: eventId };
+    return {
+      ok: true,
+      id: eventId,
+      event: {
+        eventId, type, occurredAt, day, version, channel, surface,
+        action,
+        targetVersion: optToken(raw.targetVersion, 64),
+        errorCode: optToken(raw.errorCode, 64),
+        nativeCode: optToken(raw.nativeCode, 64),
+      },
+    };
+  }
+
   return { ok: false, id: eventId };
 }
 
 function handleV2Events(request, response, hash, body) {
   if (typeof body?.installation !== 'string' || !RE_INSTALL.test(body.installation) ||
       !Array.isArray(body.events) || body.events.length < 1 || body.events.length > 64) {
-    return json(response, 400);
+    return ingestJson(response, 400);
   }
   const installId = body.installation.toLowerCase();
   const now = new Date().toISOString();
@@ -342,12 +499,12 @@ function handleV2Events(request, response, hash, body) {
   }
 
   if (valid.length === 0) {
-    return json(response, 200, { accepted: [], rejected });
+    return ingestJson(response, 200, { accepted: [], rejected }, 0, rejected.length);
   }
 
   const first = valid[0];
   const accepted = transaction(db, () => {
-    if (!verifyOwner(installId, hash, now, first.version, first.channel, first.surface)) {
+    if (!verifyOwner(installId, hash, first.occurredAt, first.version, first.channel, first.surface)) {
       return null;
     }
     if (region) {
@@ -356,43 +513,70 @@ function handleV2Events(request, response, hash, body) {
 
     const ack = [];
     for (const ev of valid) {
-      stmts.touchInstall.run(ev.occurredAt, ev.occurredAt, ev.occurredAt, ev.occurredAt, ev.version, ev.channel, ev.surface, installId);
+      stmts.touchInstall.run(ev.occurredAt, ev.version, ev.channel, ev.surface, installId);
       stmts.upsertDailyActive.run(ev.day, installId, ev.version, ev.channel, ev.surface);
 
       if (ev.type === 'session_start') {
-        stmts.updateInstallEnv.run(
-          ev.os, ev.osBuild, ev.arch, ev.distribution, ev.gpuVendor, ev.gpuModel,
-          ev.hwEncodersMask, ev.locale, ev.ramBucket, ev.cpuBucket, ev.settingsJson, installId
+        stmts.insertSession.run(
+          ev.sessionId, installId, ev.occurredAt, now, ev.day, ev.version, ev.prevVersion,
+          ev.channel, ev.surface, ev.startupMs, ev.uncleanPrevExit
         );
+        stmts.updateInstallEnv.run({
+          os: ev.os,
+          osBuild: ev.osBuild,
+          arch: ev.arch,
+          surface: ev.surface,
+          distribution: ev.distribution,
+          gpuVendor: ev.gpuVendor,
+          gpuModel: ev.gpuModel,
+          gpuDriver: ev.gpuDriver,
+          hwEncodersMask: ev.hwEncodersMask,
+          locale: ev.locale,
+          appLanguage: ev.appLanguage,
+          ramBucket: ev.ramBucket,
+          cpuBucket: ev.cpuBucket,
+          settingsJson: ev.settingsJson,
+          occurredAt: ev.occurredAt,
+          id: installId,
+        });
       } else if (ev.type === 'task_completed') {
-        const res = stmts.insertTask.run(
-          ev.taskId, installId, ev.occurredAt, now, ev.day, ev.version, ev.channel, ev.surface,
-          ev.operation, ev.selection, ev.taskStatus, ev.durationMs, ev.totalItems,
-          ev.liveCount, ev.imageCount, ev.videoCount, ev.failedCount, ev.cancelledCount,
-          ev.skippedCount, ev.unsupportedCount, ev.notNeededCount,
-          ev.remuxCount, ev.reencodeCount, ev.hdrDegradedCount, ev.hwFallbackCount, ev.scanIssuesJson
-        );
-        if (res.changes > 0) {
-          for (const r of ev.routes) {
-            stmts.insertRoute.run(
-              ev.taskId, ev.day, ev.version, ev.channel, r.operation,
-              r.sourceProtocol, r.targetProtocol, r.requestedFormat, r.actualFormat,
-              r.cameraModel, r.selectedEncoder,
-              r.liveCount, r.imageCount, r.videoCount, r.failedCount, r.cancelledCount,
-              r.skippedCount, r.unsupportedCount, r.notNeededCount, r.avgDurationMs
-            );
+        const skipEmptyNonWork = SKIP_EMPTY_TASK_STATUSES.has(ev.taskStatus) &&
+          ev.totalItems === 0 && ev.routes.length === 0 && !ev.scanIssuesJson;
+        if (!skipEmptyNonWork) {
+          const res = stmts.insertTask.run(
+            ev.taskId, installId, ev.occurredAt, now, ev.day, ev.version, ev.channel, ev.surface,
+            ev.operation, ev.selection, ev.taskStatus, ev.durationMs, ev.totalItems, ev.succeededItems,
+            ev.liveCount, ev.imageCount, ev.videoCount, ev.failedCount, ev.cancelledCount,
+            ev.skippedCount, ev.unsupportedCount, ev.notNeededCount,
+            ev.remuxCount, ev.reencodeCount, ev.hdrDegradedCount, ev.hwFallbackCount,
+            ev.scanIssuesJson, ev.editFeaturesMask, ev.mediaSampleJson
+          );
+          if (res.changes > 0) {
+            for (const r of ev.routes) {
+              stmts.insertRoute.run(
+                ev.taskId, ev.day, ev.version, ev.channel, r.operation,
+                r.sourceProtocol, r.targetProtocol, r.requestedFormat, r.actualFormat,
+                r.cameraModel, r.selectedEncoder,
+                r.succeededItems, r.liveCount, r.imageCount, r.videoCount, r.failedCount, r.cancelledCount,
+                r.skippedCount, r.unsupportedCount, r.notNeededCount, r.avgDurationMs
+              );
+            }
+            if (!NON_WORK_STATUSES.includes(ev.taskStatus)) {
+              stmts.incInstallTasks.run(installId);
+            }
           }
-          stmts.incInstallTasks.run(installId);
         }
       } else if (ev.type === 'error_occurred') {
-        const res = stmts.insertError.run(
-          ev.eventId, ev.taskId, installId, ev.occurredAt, now, ev.day, ev.version, ev.channel, ev.surface,
-          ev.operation, ev.stage, ev.subStage, ev.category, ev.exceptionType, ev.errorCode, ev.nativeCode, ev.hresult,
-          ev.fingerprint, ev.stackSummary, ev.sourceProtocol, ev.targetProtocol, ev.requestedFormat,
-          ev.selectedEncoder, ev.fallbackReason, ev.cameraModel, ev.mediaProfileJson, ev.occurrences
-        );
-        if (res.changes > 0) {
-          stmts.incInstallErrors.run(ev.occurrences, installId);
+        if (ev.errorCode !== 'HardwareFallback') {
+          const res = stmts.insertError.run(
+            ev.eventId, ev.taskId, installId, ev.occurredAt, now, ev.day, ev.version, ev.channel, ev.surface,
+            ev.operation, ev.stage, ev.subStage, ev.category, ev.exceptionType, ev.errorCode, ev.nativeCode, ev.hresult,
+            ev.fingerprint, ev.stackSummary, ev.sourceProtocol, ev.targetProtocol, ev.requestedFormat,
+            ev.selectedEncoder, ev.fallbackReason, ev.cameraModel, ev.mediaProfileJson, ev.occurrences
+          );
+          if (res.changes > 0) {
+            stmts.incInstallErrors.run(ev.occurrences, installId);
+          }
         }
       } else if (ev.type === 'crash_reported') {
         const res = stmts.insertCrash.run(
@@ -400,24 +584,29 @@ function handleV2Events(request, response, hash, body) {
           ev.crashSource, ev.exceptionType, ev.hresult, ev.fingerprint, ev.stackSummary,
           ev.activeOperation, ev.uptimeSec
         );
-        if (res.changes > 0) {
+        if (res.changes > 0 && !NON_FATAL_CRASH_SOURCES.has(ev.crashSource)) {
           stmts.incInstallCrashes.run(installId);
         }
+      } else if (ev.type === 'update_event') {
+        stmts.insertUpdateEvent.run(
+          ev.eventId, installId, ev.occurredAt, now, ev.day, ev.version, ev.targetVersion,
+          ev.channel, ev.surface, ev.action, ev.errorCode, ev.nativeCode
+        );
       }
       ack.push(ev.eventId);
     }
     return ack;
   });
 
-  if (!accepted) return json(response, 403);
-  return json(response, 200, { accepted, rejected });
+  if (!accepted) return ingestJson(response, 403);
+  return ingestJson(response, 200, { accepted, rejected }, accepted.length, rejected.length);
 }
 
 // Backward-compatible bridge for 3.0.0-beta.1 clients posting to /v1/batches
 function handleV1Batches(request, response, hash, body) {
   if (typeof body?.installation !== 'string' || !RE_INSTALL.test(body.installation) ||
       !Array.isArray(body.records) || body.records.length < 1 || body.records.length > 16) {
-    return json(response, 400);
+    return ingestJson(response, 400);
   }
   const installId = body.installation.toLowerCase();
   const now = new Date().toISOString();
@@ -426,14 +615,16 @@ function handleV1Batches(request, response, hash, body) {
   const valid = [];
   for (const r of body.records) {
     if (!r || typeof r.id !== 'string' || !RE_GUID.test(r.id) || typeof r.created !== 'string' || !RE_ISO_DATE.test(r.created)) {
-      return json(response, 400);
+      return ingestJson(response, 400);
     }
     const version = optToken(r.version, 64) || 'unknown';
     const operation = typeof r.operation === 'string' && r.operation.length <= 64 ? r.operation : 'Unknown';
-    if (!['active', 'task', 'error'].includes(r.kind)) return json(response, 400);
+    if (!['active', 'task', 'error'].includes(r.kind)) return ingestJson(response, 400);
+    const clampedCreated = clampEventDate(r.created);
+    if (!clampedCreated) return ingestJson(response, 400);
     valid.push({
       id: r.id.toLowerCase(),
-      created: new Date(r.created).toISOString(),
+      created: clampedCreated.toISOString(),
       received: now,
       kind: r.kind,
       version,
@@ -446,14 +637,14 @@ function handleV1Batches(request, response, hash, body) {
   const acknowledged = transaction(db, () => {
     const ch = inferChannel(first.version);
     const sf = inferSurface(first.operation);
-    if (!verifyOwner(installId, hash, now, first.version, ch, sf)) return null;
+    if (!verifyOwner(installId, hash, first.created, first.version, ch, sf)) return null;
     if (region) stmts.updateInstallRegion.run(region.country, region.subdivision, installId);
 
     for (const row of valid) {
       const channel = inferChannel(row.version);
       const surface = inferSurface(row.operation);
       const day = row.created.slice(0, 10);
-      stmts.touchInstall.run(row.created, row.created, row.created, row.created, row.version, channel, surface, installId);
+      stmts.touchInstall.run(row.created, row.version, channel, surface, installId);
       stmts.upsertDailyActive.run(day, installId, row.version, channel, surface);
       if (row.kind === 'task') {
         insertLegacyTask(stmts, { ...row, installation: installId }, row.payload, channel, surface);
@@ -464,30 +655,30 @@ function handleV1Batches(request, response, hash, body) {
     return valid.map(r => r.id);
   });
 
-  if (!acknowledged) return json(response, 403);
-  return json(response, 200, { acknowledged });
+  if (!acknowledged) return ingestJson(response, 403);
+  return ingestJson(response, 200, { acknowledged }, acknowledged.length, 0);
 }
 
 const publicServer = createServer(
   { requestTimeout: 10_000, headersTimeout: 6000, connectionsCheckingInterval: 1000 },
   async (request, response) => {
     if (request.url === '/health' && request.method === 'GET') {
-      return json(response, 200, { ok: true, schemaVersion: 3 });
+      return json(response, 200, { ok: true, schemaVersion: CURRENT_SCHEMA_VERSION });
     }
     if (request.url !== '/v2/events' && request.url !== '/v1/batches') {
       return json(response, 404);
     }
     if (request.method !== 'POST') return json(response, 405);
     const hash = tokenHash(request);
-    if (!hash) return json(response, 401);
+    if (!hash) return ingestJson(response, 401);
     if (!rateAllowed(hash)) {
       response.setHeader('retry-after', '30');
-      return json(response, 429);
+      return ingestJson(response, 429);
     }
     try {
       if (Number(request.headers['content-length']) > 256 * 1024) {
         response.setHeader('connection', 'close');
-        return json(response, 413);
+        return ingestJson(response, 413);
       }
       const body = await readJson(request);
       if (request.url === '/v2/events') return handleV2Events(request, response, hash, body);
@@ -495,13 +686,13 @@ const publicServer = createServer(
     } catch (error) {
       if (error instanceof RangeError && error.message === 'body limit') {
         response.setHeader('connection', 'close');
-        return json(response, 413);
+        return ingestJson(response, 413);
       }
       if (error instanceof SyntaxError || error instanceof TypeError || error instanceof RangeError) {
-        return json(response, 400);
+        return ingestJson(response, 400);
       }
       console.error('Insights request failed:', error.code || error.name, error.message);
-      return json(response, 503);
+      return ingestJson(response, 503);
     }
   }
 );
@@ -512,6 +703,28 @@ const adminServer = createServer((request, response) => {
   try {
     if (url.pathname === '/') return adminPage(response);
     if (url.pathname === '/dashboard') return json(response, 200, getDashboard(db, url.searchParams));
+    if (url.pathname === '/ingest-health') {
+      const cutoff24h = new Date(Date.now() - 24 * 3600_000).toISOString().slice(0, 13);
+      const byStatus = db.prepare(`
+        SELECT status_code AS statusCode, sum(requests) AS requests, sum(accepted) AS accepted, sum(rejected) AS rejected
+        FROM ingest_metrics WHERE hour >= ? GROUP BY status_code ORDER BY status_code
+      `).all(cutoff24h);
+      const hourly = db.prepare(`
+        SELECT hour, sum(requests) AS requests, sum(accepted) AS accepted, sum(rejected) AS rejected,
+          sum(CASE WHEN status_code >= 400 THEN requests ELSE 0 END) AS errors
+        FROM ingest_metrics WHERE hour >= ? GROUP BY hour ORDER BY hour DESC
+      `).all(cutoff24h);
+      const lastReceived = db.prepare(`
+        SELECT max(ts) AS lastReceived FROM (
+          SELECT max(received_at) AS ts FROM tasks
+          UNION ALL SELECT max(received_at) AS ts FROM errors
+          UNION ALL SELECT max(received_at) AS ts FROM crashes
+          UNION ALL SELECT max(received_at) AS ts FROM sessions
+          UNION ALL SELECT max(received_at) AS ts FROM update_events
+        )
+      `).get()?.lastReceived || null;
+      return json(response, 200, { ok: true, schemaVersion: CURRENT_SCHEMA_VERSION, lastReceived, byStatus, hourly });
+    }
     if (url.pathname === '/archive') {
       return json(response, 200, {
         kpi: db.prepare('SELECT * FROM daily_kpi ORDER BY day DESC LIMIT 1000').all(),

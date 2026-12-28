@@ -49,3 +49,5 @@ Verifies `/v2/events` ingestion, per-event poison-pill isolation, `/v1/batches` 
 - Task, route, and error detail rows: 90 days (rolled up into permanent `daily_kpi`, `daily_routes`, `daily_errors` before deletion).
 - Crash detail rows: 180 days (rolled up into `daily_kpi`).
 - Daily active rows: 365 days (rolled up into `daily_kpi`).
+- DAU counts one installation once per day (`COUNT(DISTINCT installation_id)`). `daily_active` keeps separate rows per surface and version (`(day, installation_id, surface, version)`), so GUI/CLI usage and same-day upgrades do not overwrite each other.
+- In archived `daily_errors`, occurrences are totals. Affected installations are a lower bound if late details for one day were archived in separate batches; raw identifiers are not retained indefinitely to reconstruct the union.

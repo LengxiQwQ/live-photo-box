@@ -1,3 +1,13 @@
+# If fronted by Cloudflare or another reverse proxy, declare trusted proxies in
+# your global Caddyfile block so {client_ip} resolves the real client IP safely:
+#
+# {
+#     servers {
+#         trusted_proxies static <cloudflare-or-proxy-cidrs>
+#         client_ip_headers CF-Connecting-IP X-Forwarded-For
+#     }
+# }
+
 lpb-insights.lengxiqwq.com {
     @collector path /v2/events /v1/batches
     handle @collector {
@@ -6,7 +16,7 @@ lpb-insights.lengxiqwq.com {
             transport http {
                 response_header_timeout 10s
             }
-            header_up X-Insights-Client-IP {remote_host}
+            header_up X-Insights-Client-IP {client_ip}
             header_up -X-Forwarded-For
         }
     }
