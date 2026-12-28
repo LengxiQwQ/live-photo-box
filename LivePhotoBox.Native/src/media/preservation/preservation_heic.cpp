@@ -420,31 +420,43 @@ void observe_heic_icc(std::span<const uint8_t> data, const std::vector<isobmff_b
         }
     }
 
-    if (matching_colrs.size() != 1) {
-        out->flags |= LPB_POBS_ICC_PARSE_ERROR;
-        return;
-    }
-
-    const isobmff_box* target_colr = matching_colrs[0];
-    if (target_colr->body_size < 4 ||
-        target_colr->body_start > data.size() ||
-        target_colr->body_size > data.size() - target_colr->body_start) {
-        out->flags |= LPB_POBS_ICC_PARSE_ERROR;
-        return;
-    }
-
-    const uint8_t* color_type = data.data() + target_colr->body_start;
-    const size_t profile_offset = target_colr->body_start + 4;
-    const size_t profile_size = target_colr->body_size - 4;
-    const bool has_icc_profile =
-        std::memcmp(color_type, "prof", 4) == 0 ||
-        std::memcmp(color_type, "rICC", 4) == 0;
-    if (!has_icc_profile) {
-        if (std::memcmp(color_type, "nclx", 4) != 0) {
+    // ISO/IEC 23008-12 §6.5.5.1 allows a primary item to carry 0-1 ICC colr (prof/rICC)
+    // AND 0-1 nclx colr simultaneously (e.g. Display P3 ICC + nclx on iPhone/Android HEICs),
+    // and allows 0 primary colr boxes when only auxiliary items have colr boxes.
+    const isobmff_box* icc_colr = nullptr;
+    const isobmff_box* nclx_colr = nullptr;
+    for (const isobmff_box* candidate : matching_colrs) {
+        if (candidate->body_size < 4 ||
+            candidate->body_start > data.size() ||
+            candidate->body_size > data.size() - candidate->body_start) {
             out->flags |= LPB_POBS_ICC_PARSE_ERROR;
+            return;
         }
+        const uint8_t* ct = data.data() + candidate->body_start;
+        if (std::memcmp(ct, "prof", 4) == 0 || std::memcmp(ct, "rICC", 4) == 0) {
+            if (icc_colr != nullptr) {
+                out->flags |= LPB_POBS_ICC_PARSE_ERROR;
+                return;
+            }
+            icc_colr = candidate;
+        } else if (std::memcmp(ct, "nclx", 4) == 0) {
+            if (nclx_colr != nullptr) {
+                out->flags |= LPB_POBS_ICC_PARSE_ERROR;
+                return;
+            }
+            nclx_colr = candidate;
+        } else {
+            out->flags |= LPB_POBS_ICC_PARSE_ERROR;
+            return;
+        }
+    }
+
+    if (icc_colr == nullptr) {
         return;
     }
+
+    const size_t profile_offset = icc_colr->body_start + 4;
+    const size_t profile_size = icc_colr->body_size - 4;
     if (profile_size == 0) {
         out->flags |= LPB_POBS_ICC_PARSE_ERROR;
         return;
@@ -537,16 +549,8 @@ std::string extract_heic_item_aux_type(
             if (out_ipma_valid) *out_ipma_valid = false;
             return "";
         }
-        // Some producer writers leave zero padding after the required
-        // terminator when replacing a longer auxiliary_type in-place.  It is
-        // safe to accept only zero padding; any non-zero trailing bytes are a
-        // malformed auxC proof.
-        for (size_t trailing = p + 1; trailing < end; ++trailing) {
-            if (data[trailing] != 0) {
-                if (out_ipma_valid) *out_ipma_valid = false;
-                return "";
-            }
-        }
+        // Per ISO/IEC 23008-12 §6.5.8, auxC permits optional aux_subtype[] bytes after the NUL terminator
+        // (used by iPhone Portrait depth/matte and Android/Samsung HEIC auxiliaries).
         auxc_props.push_back({ i + 1, std::string(reinterpret_cast<const char*>(data.data() + text_start), p - text_start) });
     }
 
@@ -732,7 +736,9 @@ void observe_heic_aux(std::span<const uint8_t> data, const std::vector<isobmff_b
             return;
         }
         const bool is_gainmap = auxc_ipma_proof &&
-            aux_type == "urn:com:apple:photo:2020:aux:hdrgainmap";
+            (aux_type == "urn:com:apple:photo:2020:aux:hdrgainmap" ||
+             aux_type == "urn:com:samsung:photo:2024:aux:hdrgainmap" ||
+             aux_type == "urn:com:photo:aux:hdrgainmap");
         resolved_candidate rc{ rel, std::move(aux_type), is_gainmap };
         if (is_gainmap) {
             gainmap_candidates.push_back(rc);

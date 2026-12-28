@@ -11,6 +11,7 @@ bool observe_plain_exif(std::span<const uint8_t> bytes,uint32_t& orientation,jpe
  exif_observation ignored;return observe_exif(bytes,orientation,ignored,failure,false);
 }
 bool observe_exif(std::span<const uint8_t> bytes,uint32_t& orientation,exif_observation& out,jpeg_observation_failure& failure,bool allow_opaque,bool allow_unknown_orientation) noexcept {
+ orientation=1;
  out={};
  failure=jpeg_observation_failure::malformed;
  try {

@@ -157,6 +157,7 @@ std::optional<lpb_result> try_inspect_vivo_legacy_dual_file(
             is_valid_isobmff_media_range(sec_data.data(), sec_data.size(), 0, sec_data.size());
         if (!secondary_structurally_valid) {
             set_error(context, "Vivo legacy secondary video is not a valid ISO-BMFF container.");
+            set_inspection_status(context, LPB_INSPECTION_FAILURE_MALFORMED, LPB_INSPECTION_STAGE_CONTAINER, LPB_CAPABILITY_VIVO_LEGACY);
             return LPB_RESULT_INVALID_ARGUMENT;
         }
         if (vivo_image_id == vivo_video_id) {
@@ -188,14 +189,21 @@ std::optional<lpb_result> try_inspect_vivo_legacy_dual_file(
                         asset.relationship.c_str(),asset.semantic.c_str(),identity,"primary:0",
                         asset.semantic=="MiCameraLensWatermark"?LPB_AUX_CODEC_COPY:LPB_AUX_CODEC_JPEG);
                 }
-                if(!added) {set_error(context,"Vivo legacy JPEG auxiliary ownership cannot be published safely.");return LPB_RESULT_INVALID_ARGUMENT;}
+                if(!added) {
+                    set_error(context,"Vivo legacy JPEG auxiliary ownership cannot be published safely.");
+                    set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_VIVO_LEGACY);
+                    return LPB_RESULT_INVALID_ARGUMENT;
+                }
             }
             if(std::any_of(observed.auxiliaries.begin(),observed.auxiliaries.end(),[](const auto& a){return a.semantic=="MpfAuxiliaryImage";})) {
                 mpf_vendor_primary vendor;
                 if(observe_mpf_vendor_primary(owned_primary,vendor) && vendor.metadata_length &&
                    !publish_preservation_carrier(out_facts,primary_data,LPB_PRESERVATION_CARRIER_CONTAINER_METADATA,
-                     {vendor.metadata_offset,vendor.metadata_length},"primary-metadata:VLDMAGIC","CameraMetadata","primary:0","opaque-camera-metadata"))
+                     {vendor.metadata_offset,vendor.metadata_length},"primary-metadata:VLDMAGIC","CameraMetadata","primary:0","opaque-camera-metadata")) {
+                    set_error(context,"Vivo legacy JPEG camera metadata carrier cannot be published safely.");
+                    set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_VIVO_LEGACY);
                     return LPB_RESULT_INVALID_ARGUMENT;
+                }
             }
             out_facts->primary_image.file_range.length=vivo_tail_start;
             out_facts->protocol_tail_range.offset=vivo_tail_start;
@@ -536,8 +544,8 @@ lpb_result inspect_oppo_live_photo(
             set_error(context, "OPPO Live Photo GainMap item MIME must be image/jpeg.");
             return LPB_RESULT_INVALID_ARGUMENT;
         }
-        if (!gainmap_item->has_length || gainmap_item->length == 0 || gainmap_item->malformed_length) {
-            set_error(context, "OPPO Live Photo GainMap item length is missing, malformed, or zero.");
+        if (!gainmap_item->has_length || gainmap_item->length == 0 || gainmap_item->malformed_length || gainmap_item->malformed_padding) {
+            set_error(context, "OPPO Live Photo GainMap item length or padding is missing, malformed, or zero.");
             return LPB_RESULT_INVALID_ARGUMENT;
         }
     }
@@ -547,10 +555,14 @@ lpb_result inspect_oppo_live_photo(
             set_error(context, "OPPO Live Photo Original item MIME must be image/jpeg.");
             return LPB_RESULT_INVALID_ARGUMENT;
         }
-        if (!original_item->has_length || original_item->length == 0 || original_item->malformed_length) {
-            set_error(context, "OPPO Live Photo Original item length is missing, malformed, or zero.");
+        if (!original_item->has_length || original_item->length == 0 || original_item->malformed_length || original_item->malformed_padding) {
+            set_error(context, "OPPO Live Photo Original item length or padding is missing, malformed, or zero.");
             return LPB_RESULT_INVALID_ARGUMENT;
         }
+    }
+    if (pri_item.malformed_padding || motion_item->malformed_padding) {
+        set_error(context, "OPPO Live Photo Primary or MotionPhoto item padding is malformed.");
+        return LPB_RESULT_INVALID_ARGUMENT;
     }
 
     const uint64_t motion_item_len = motion_item->length;
@@ -592,50 +604,61 @@ lpb_result inspect_oppo_live_photo(
         out_facts->motion_video.file_range.length=extracted_video_length;
     }
 
+    // Walk declared Container:Directory items backward from MotionPhoto so any order
+    // (e.g. [Primary, GainMap, Original, MotionPhoto] or [Primary, Original, GainMap, MotionPhoto])
+    // and optional Item:Padding values resolve to exact byte ranges.
     uint64_t next_res_offset = motion_item_offset;
-    if (original_item != nullptr) {
-        const uint64_t orig_len = original_item->length;
-        if (orig_len >= next_res_offset) {
-            set_error(context, "OPPO Original length exceeds image boundary.");
+    for (size_t idx = dir.items.size() - 1; idx > 1; --idx) {
+        const auto& item = dir.items[idx - 1];
+        const uint64_t pad = item.has_padding ? item.padding : 0;
+        if (pad >= next_res_offset) {
+            set_error(context, "OPPO auxiliary item padding exceeds image boundary.");
             return LPB_RESULT_INVALID_ARGUMENT;
         }
-        const uint64_t orig_off = next_res_offset - orig_len;
-        if (!is_valid_jpeg_or_composite_media_range(primary_data.data(), primary_data.size(), orig_off, orig_len)) {
-            set_error(context, "OPPO Original range is not a valid JPEG.");
-            return LPB_RESULT_INVALID_ARGUMENT;
-        }
-        if (!publish_auxiliary_item(
-                out_facts, primary_data, LPB_IMAGE_CONTAINER_JPEG,
-                { orig_off, orig_len }, LPB_AUX_REPRESENTATION_MATERIALIZED,
-                LPB_AUX_OWNER_PRIMARY, 1, "Original", "Original",
-                "oppo:container:item:Original", "primary:0", LPB_AUX_CODEC_JPEG)) {
-            set_error(context, "OPPO Original could not be bound to a unique auxiliary identity.");
-            return LPB_RESULT_INVALID_ARGUMENT;
-        }
-        next_res_offset = orig_off;
-    }
+        next_res_offset -= pad;
 
-    if (gainmap_item != nullptr) {
-        const uint64_t gm_len = gainmap_item->length;
-        if (gm_len >= next_res_offset) {
-            set_error(context, "OPPO GainMap length exceeds image boundary.");
-            return LPB_RESULT_INVALID_ARGUMENT;
+        if (item.semantic == "Original") {
+            const uint64_t orig_len = item.length;
+            if (orig_len >= next_res_offset) {
+                set_error(context, "OPPO Original length exceeds image boundary.");
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
+            const uint64_t orig_off = next_res_offset - orig_len;
+            if (!is_valid_jpeg_or_composite_media_range(primary_data.data(), primary_data.size(), orig_off, orig_len)) {
+                set_error(context, "OPPO Original range is not a valid JPEG.");
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
+            if (!publish_auxiliary_item(
+                    out_facts, primary_data, LPB_IMAGE_CONTAINER_JPEG,
+                    { orig_off, orig_len }, LPB_AUX_REPRESENTATION_MATERIALIZED,
+                    LPB_AUX_OWNER_PRIMARY, 0, "Original", "Original",
+                    "oppo:container:item:Original", "primary:0", LPB_AUX_CODEC_JPEG)) {
+                set_error(context, "OPPO Original could not be bound to a unique auxiliary identity.");
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
+            next_res_offset = orig_off;
+        } else if (item.semantic == "GainMap") {
+            const uint64_t gm_len = item.length;
+            if (gm_len >= next_res_offset) {
+                set_error(context, "OPPO GainMap length exceeds image boundary.");
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
+            const uint64_t gm_off = next_res_offset - gm_len;
+            if (!is_valid_jpeg_media_range(primary_data.data(), primary_data.size(), gm_off, gm_len)) {
+                set_error(context, "OPPO GainMap range is not a valid JPEG.");
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
+            out_facts->gain_map.is_present = 1;
+            out_facts->gain_map.container = LPB_IMAGE_CONTAINER_JPEG;
+            out_facts->gain_map.file_range.offset = gm_off;
+            out_facts->gain_map.file_range.length = gm_len;
+            if (!publish_gainmap_auxiliary(out_facts, primary_data, LPB_IMAGE_CONTAINER_JPEG,
+                    out_facts->gain_map.file_range)) {
+                set_error(context, "OPPO GainMap could not be bound to an auxiliary identity.");
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
+            next_res_offset = gm_off;
         }
-        const uint64_t gm_off = next_res_offset - gm_len;
-        if (!is_valid_jpeg_media_range(primary_data.data(), primary_data.size(), gm_off, gm_len)) {
-            set_error(context, "OPPO GainMap range is not a valid JPEG.");
-            return LPB_RESULT_INVALID_ARGUMENT;
-        }
-        out_facts->gain_map.is_present = 1;
-        out_facts->gain_map.container = LPB_IMAGE_CONTAINER_JPEG;
-        out_facts->gain_map.file_range.offset = gm_off;
-        out_facts->gain_map.file_range.length = gm_len;
-        if (!publish_gainmap_auxiliary(out_facts, primary_data, LPB_IMAGE_CONTAINER_JPEG,
-                out_facts->gain_map.file_range)) {
-            set_error(context, "OPPO GainMap could not be bound to an auxiliary identity.");
-            return LPB_RESULT_INVALID_ARGUMENT;
-        }
-        next_res_offset = gm_off;
     }
 
     if (!has_jpeg_end || jpeg_end > next_res_offset ||

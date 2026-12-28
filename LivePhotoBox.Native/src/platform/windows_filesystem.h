@@ -26,6 +26,7 @@ lpb_platform_capabilities lpb_platform_query_capabilities() noexcept;
 bool lpb_platform_publish_owned_no_replace(
     void* owned_handle, const std::filesystem::path& destination) noexcept;
 bool lpb_platform_dispose_owned(void* owned_handle) noexcept;
+bool lpb_platform_same_named_path(const std::filesystem::path& expected, const std::filesystem::path& actual) noexcept;
 bool lpb_platform_path_is_reparse_point(const std::filesystem::path& path) noexcept;
 bool lpb_platform_pin_directory(const std::filesystem::path& directory,
     void*& owned_handle) noexcept;

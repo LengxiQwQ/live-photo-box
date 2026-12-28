@@ -181,13 +181,21 @@ static lpb_result build_jpeg_xmp_replacement(
         }
     }
 
-    // Insert after APP0 or Exif APP1 when present, matching the public Cleaner
-    // injection path's established segment ordering.
+    // Insert after APP0 or Exif\0\0 APP1 when present, and NEVER after ExtendedXMP
+    // (Adobe XMP Part 3 requires Standard XMP to precede all ExtendedXMP chunks).
     size_t insert_idx = 0;
     for (size_t index = 0; index < segments.size(); ++index) {
-        if (segments[index].marker == 0xE0 ||
-            (segments[index].marker == 0xE1 && !segments[index].is_xmp)) {
+        const auto& seg = segments[index];
+        if (seg.marker == 0xE0) {
             insert_idx = index + 1;
+        } else if (seg.marker == 0xE1 && !seg.is_xmp) {
+            const size_t payload_start = seg.start + seg.marker_size + 2;
+            const bool is_exif = seg.payload_size >= 8 &&
+                payload_start + 6 <= input.size() &&
+                std::memcmp(input.data() + payload_start, "Exif\0\0", 6) == 0;
+            if (is_exif) {
+                insert_idx = index + 1;
+            }
         }
     }
 

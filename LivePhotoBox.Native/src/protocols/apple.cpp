@@ -260,14 +260,10 @@ static bool try_relocate_exif_to_mdat_end(
 static int type_to_data_length(uint16_t type, uint32_t count) {
     int unit = 0;
     switch (type) {
-        case 1: case 2: case 7: case 129: unit = 1; break;
+        case 1: case 2: case 6: case 7: case 129: unit = 1; break;
         case 3: case 8: unit = 2; break;
-        case 4: case 9: unit = 4; break;
-        case 5: case 10: unit = 8; break;
-        case 6: case 11: unit = 4; break;
-        case 12: unit = 8; break;
-        case 13: case 14: unit = 4; break;
-        case 16: unit = 8; break;
+        case 4: case 9: case 11: case 13: case 14: unit = 4; break;
+        case 5: case 10: case 12: case 16: unit = 8; break;
     }
     if (unit == 0 || count > static_cast<uint64_t>(std::numeric_limits<int>::max()) / static_cast<uint64_t>(unit)) return -1;
     const uint64_t len = static_cast<uint64_t>(unit) * count;
@@ -822,7 +818,7 @@ extern "C" LPB_API lpb_result LPB_CALL lpb_apple_strip_live_photo_entries_select
     }
 
     const uint16_t entry_count = read_be16u(data + mnStart + 14);
-    if (entry_count == 0 || entry_count > 64 ||
+    if (entry_count == 0 || entry_count > 512 ||
         static_cast<size_t>(entry_count) > (region.end - mnStart - 16) / 12) {
         set_error(context, "Apple MakerNote directory is malformed.");
         return LPB_RESULT_INVALID_ARGUMENT;
@@ -940,7 +936,7 @@ extern "C" LPB_API lpb_result LPB_CALL lpb_apple_write_content_identifier(
         return LPB_RESULT_INVALID_ARGUMENT;
     }
     const uint16_t old_count = read_be16u(data + mn_start_size + 14);
-    if (old_count > 64 || static_cast<size_t>(old_count) > (region.end - mn_start_size - 16) / 12) {
+    if (old_count > 512 || static_cast<size_t>(old_count) > (region.end - mn_start_size - 16) / 12) {
         set_error(context, "Apple MakerNote directory is malformed.");
         return LPB_RESULT_INVALID_ARGUMENT;
     }
@@ -979,7 +975,7 @@ extern "C" LPB_API lpb_result LPB_CALL lpb_apple_write_content_identifier(
             if (!is_live) occupied.emplace_back(relative, relative + static_cast<size_t>(value_length));
         }
     }
-    if (kept_entries.size() >= 64) {
+    if (kept_entries.size() >= 512) {
         set_error(context, "Apple MakerNote has no directory slot for a replacement ContentIdentifier.");
         return LPB_RESULT_INVALID_ARGUMENT;
     }
@@ -1075,8 +1071,7 @@ static lpb_result inject_makernote_jpeg_impl(
         uint8_t marker = input[pos++];
         if (marker == 0xDA) break;
         if (marker == 0xD9) break;
-        if (marker == 0x00 || (marker >= 0xD0 && marker <= 0xD7)) {
-            ++pos;
+        if (marker == 0x00 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) {
             continue;
         }
         if (pos + 2 > input_size) {
@@ -1230,14 +1225,16 @@ static lpb_result inject_makernote_heic_impl(
     }
 
     uint32_t tiff_header_offset = read_be32u(input + offset);
-    if (tiff_header_offset > length - 4) {
-        set_error(context, "Exif TIFF header offset is out of bounds.");
-        return LPB_RESULT_INTERNAL_ERROR;
-    }
-    size_t tiff = offset + 4 + static_cast<size_t>(tiff_header_offset);
-
-    if (tiff_header_offset == 0x45786966) { // "Exif"
+    size_t tiff = 0;
+    if (tiff_header_offset == 0x45786966 && length >= 14 &&
+        std::memcmp(input + offset, "Exif\0\0", 6) == 0) {
         tiff = offset + 6;
+    } else {
+        if (tiff_header_offset > length - 4) {
+            set_error(context, "Exif TIFF header offset is out of bounds.");
+            return LPB_RESULT_INTERNAL_ERROR;
+        }
+        tiff = offset + 4 + static_cast<size_t>(tiff_header_offset);
     }
 
     if (tiff > offset + length || offset + length - tiff < 8) {
@@ -1495,7 +1492,7 @@ static bool locate_owned_makernote(const uint8_t* data, size_t start, size_t end
     const size_t note_start = tiff_start + static_cast<size_t>(note_offset);
     if (note_start + 16 > end || std::memcmp(data + note_start, "Apple iOS\0", 10) != 0) return false;
     const uint16_t directory_count = read_be16u(data + note_start + 14);
-    if (directory_count > 64 || directory_count > (end - note_start - 16) / 12) return false;
+    if (directory_count > 512 || directory_count > (end - note_start - 16) / 12) return false;
     std::vector<uint16_t> maker_tags;
     maker_tags.reserve(directory_count);
     for (uint16_t i = 0; i < directory_count; ++i) {
@@ -1533,14 +1530,10 @@ bool apple_makernote_get_tag_fingerprint(
                 uint32_t offset = read_be32u(data + entry + 8);
                 int unit = 0;
                 switch (type) {
-                    case 1: case 2: case 7: case 129: unit = 1; break;
+                    case 1: case 2: case 6: case 7: case 129: unit = 1; break;
                     case 3: case 8: unit = 2; break;
-                    case 4: case 9: unit = 4; break;
-                    case 5: case 10: unit = 8; break;
-                    case 6: case 11: unit = 4; break;
-                    case 12: unit = 8; break;
-                    case 13: case 14: unit = 4; break;
-                    case 16: unit = 8; break;
+                    case 4: case 9: case 11: case 13: case 14: unit = 4; break;
+                    case 5: case 10: case 12: case 16: unit = 8; break;
                     default: break;
                 }
                 if (unit == 0) return false;

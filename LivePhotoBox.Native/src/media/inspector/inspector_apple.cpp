@@ -33,7 +33,7 @@ bool extract_apple_cid_from_makernote(const uint8_t* data, size_t start, size_t 
         if (end-p<20 || read_be32u(data+p+16)!=0) out_has_conflict=true;
         return false;
     }
-    if (count > 64 || count > (end - p - 16) / 12) {
+    if (count > 512 || count > (end - p - 16) / 12) {
         // The Apple-shaped MakerNote is formally owned, but its directory is
         // malformed.  Keep this distinct from a valid non-live Apple
         // MakerNote that simply has no ContentIdentifier after cleaning.
@@ -52,7 +52,7 @@ bool extract_apple_cid_from_makernote(const uint8_t* data, size_t start, size_t 
             return false;
         }
         std::string_view id(reinterpret_cast<const char*>(data + p + relative), length);
-        if (!id.empty() && id.back() == '\0') id.remove_suffix(1);
+        while (!id.empty() && id.back() == '\0') id.remove_suffix(1);
         if (!looks_like_uuid(id)) {
             out_has_conflict = true;
             return false;
@@ -786,15 +786,20 @@ std::optional<lpb_result> try_inspect_apple_dual_file(
     std::string image_content_id;
     std::string video_content_id;
     bool image_has_conflict = false;
+    const auto read_last_error = [&](lpb_context* ctx) -> std::string {
+        if (!ctx) return {};
+        std::scoped_lock lock(ctx->error_mutex);
+        return ctx->last_error;
+    };
     const bool image_id_ok = extract_apple_cid_from_image(context, primary_data, img_cont, image_content_id, image_has_conflict);
-    const std::string image_identifier_diagnostic=image_id_ok?"":context->last_error;
+    const std::string image_identifier_diagnostic = image_id_ok ? std::string{} : read_last_error(context);
     if (image_has_conflict) {
         set_error(context, "Apple image contains conflicting ContentIdentifiers in MakerNote.");
         set_inspection_status(context, LPB_INSPECTION_FAILURE_AMBIGUOUS, LPB_INSPECTION_STAGE_PAIRING, LPB_CAPABILITY_APPLE);
         return LPB_RESULT_INVALID_ARGUMENT;
     }
     const bool video_id_ok = extract_apple_cid_from_video(context, sec_data, video_content_id);
-    const std::string video_identifier_diagnostic=video_id_ok?"":context->last_error;
+    const std::string video_identifier_diagnostic = video_id_ok ? std::string{} : read_last_error(context);
 
     if (image_id_ok && video_id_ok) {
         if (image_content_id.size()==video_content_id.size() && std::equal(image_content_id.begin(),image_content_id.end(),video_content_id.begin(),
@@ -822,14 +827,21 @@ std::optional<lpb_result> try_inspect_apple_dual_file(
                             asset.relationship.c_str(),asset.semantic.c_str(),identity,"primary:0",
                             asset.semantic=="MiCameraLensWatermark"?LPB_AUX_CODEC_COPY:LPB_AUX_CODEC_JPEG);
                     }
-                    if(!added) {set_error(context,"Apple JPEG auxiliary ownership cannot be published safely.");return LPB_RESULT_INVALID_ARGUMENT;}
+                    if(!added) {
+                        set_error(context,"Apple JPEG auxiliary ownership cannot be published safely.");
+                        set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_APPLE);
+                        return LPB_RESULT_INVALID_ARGUMENT;
+                    }
                 }
                 if(std::any_of(observed.auxiliaries.begin(),observed.auxiliaries.end(),[](const auto& a){return a.semantic=="MpfAuxiliaryImage";})) {
                     mpf_vendor_primary vendor;
                     if(observe_mpf_vendor_primary(primary_data,vendor) && vendor.metadata_length &&
                        !publish_preservation_carrier(out_facts,primary_data,LPB_PRESERVATION_CARRIER_CONTAINER_METADATA,
-                          {vendor.metadata_offset,vendor.metadata_length},"primary-metadata:VLDMAGIC","CameraMetadata","primary:0","opaque-camera-metadata"))
+                          {vendor.metadata_offset,vendor.metadata_length},"primary-metadata:VLDMAGIC","CameraMetadata","primary:0","opaque-camera-metadata")) {
+                        set_error(context,"Apple JPEG camera metadata carrier cannot be published safely.");
+                        set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_APPLE);
                         return LPB_RESULT_INVALID_ARGUMENT;
+                    }
                 }
             } else if (img_cont == LPB_IMAGE_CONTAINER_HEIC) {
                 if (!is_valid_heic_container(context, primary_data.data(), primary_data.size())) {
@@ -847,6 +859,7 @@ std::optional<lpb_result> try_inspect_apple_dual_file(
                 }
             } else {
                 set_error(context, "Apple Live Photo primary image container is unsupported.");
+                set_inspection_status(context, LPB_INSPECTION_FAILURE_UNSUPPORTED, LPB_INSPECTION_STAGE_CONTAINER, LPB_CAPABILITY_APPLE);
                 return LPB_RESULT_INVALID_ARGUMENT;
             }
 
@@ -864,6 +877,7 @@ std::optional<lpb_result> try_inspect_apple_dual_file(
                 }
             } else {
                 set_error(context, "Apple Live Photo secondary video container is unsupported.");
+                set_inspection_status(context, LPB_INSPECTION_FAILURE_UNSUPPORTED, LPB_INSPECTION_STAGE_CONTAINER, LPB_CAPABILITY_APPLE);
                 return LPB_RESULT_INVALID_ARGUMENT;
             }
 
@@ -878,6 +892,7 @@ std::optional<lpb_result> try_inspect_apple_dual_file(
             int64_t cover_us = -1;
             if (!inspect_isobmff_still_image_time(sec_data, cover_present, cover_us)) {
                 set_error(context, "Apple still-image-time is malformed or ambiguous.");
+                set_inspection_status(context, LPB_INSPECTION_FAILURE_MALFORMED, LPB_INSPECTION_STAGE_PROTOCOL, LPB_CAPABILITY_APPLE);
                 return LPB_RESULT_INVALID_ARGUMENT;
             }
             out_facts->timing.cover_timestamp_us = cover_present ? cover_us : -1;
@@ -885,24 +900,40 @@ std::optional<lpb_result> try_inspect_apple_dual_file(
 
             if (out_residues) {
                 std::string fp_0011, fp_0017, fp_0025, fp_002b;
-                lpb::protocols::apple::apple_image_get_tag_fingerprint(context, primary_data, img_cont, 0x0011, fp_0011);
+                if (!lpb::protocols::apple::apple_image_get_tag_fingerprint(context, primary_data, img_cont, 0x0011, fp_0011) || fp_0011.empty()) {
+                    set_error(context, "Apple MakerNote ContentIdentifier fingerprint could not be verified.");
+                    set_inspection_status(context, LPB_INSPECTION_FAILURE_MALFORMED, LPB_INSPECTION_STAGE_METADATA, LPB_CAPABILITY_APPLE);
+                    return LPB_RESULT_INVALID_ARGUMENT;
+                }
                 add_residue(out_residues, "apple-img-makernote-0011", LPB_SOURCE_PROTOCOL_APPLE_LIVE_PHOTO,
                     LPB_ARTIFACT_PRIMARY_IMAGE, LPB_RESIDUE_EXIF_MAKERNOTE_TAG, "0x0011", "ContentIdentifier", fp_0011.c_str(),
                     LPB_COORD_STRUCTURED_SELECTOR, LPB_REMOVAL_REBUILD_CONTAINER, 1);
                 if (apple_image_has_tag(context, primary_data, img_cont, 0x0017)) {
-                    lpb::protocols::apple::apple_image_get_tag_fingerprint(context, primary_data, img_cont, 0x0017, fp_0017);
+                    if (!lpb::protocols::apple::apple_image_get_tag_fingerprint(context, primary_data, img_cont, 0x0017, fp_0017) || fp_0017.empty()) {
+                        set_error(context, "Apple MakerNote tag 0x0017 fingerprint could not be verified.");
+                        set_inspection_status(context, LPB_INSPECTION_FAILURE_MALFORMED, LPB_INSPECTION_STAGE_METADATA, LPB_CAPABILITY_APPLE);
+                        return LPB_RESULT_INVALID_ARGUMENT;
+                    }
                     add_residue(out_residues, "apple-img-makernote-0017", LPB_SOURCE_PROTOCOL_APPLE_LIVE_PHOTO,
                         LPB_ARTIFACT_PRIMARY_IMAGE, LPB_RESIDUE_EXIF_MAKERNOTE_TAG, "0x0017", "LivePhotoEntry17", fp_0017.c_str(),
                         LPB_COORD_STRUCTURED_SELECTOR, LPB_REMOVAL_REBUILD_CONTAINER, 1);
                 }
                 if (apple_image_has_tag(context, primary_data, img_cont, 0x0025)) {
-                    lpb::protocols::apple::apple_image_get_tag_fingerprint(context, primary_data, img_cont, 0x0025, fp_0025);
+                    if (!lpb::protocols::apple::apple_image_get_tag_fingerprint(context, primary_data, img_cont, 0x0025, fp_0025) || fp_0025.empty()) {
+                        set_error(context, "Apple MakerNote tag 0x0025 fingerprint could not be verified.");
+                        set_inspection_status(context, LPB_INSPECTION_FAILURE_MALFORMED, LPB_INSPECTION_STAGE_METADATA, LPB_CAPABILITY_APPLE);
+                        return LPB_RESULT_INVALID_ARGUMENT;
+                    }
                     add_residue(out_residues, "apple-img-makernote-0025", LPB_SOURCE_PROTOCOL_APPLE_LIVE_PHOTO,
                         LPB_ARTIFACT_PRIMARY_IMAGE, LPB_RESIDUE_EXIF_MAKERNOTE_TAG, "0x0025", "LivePhotoEntry25", fp_0025.c_str(),
                         LPB_COORD_STRUCTURED_SELECTOR, LPB_REMOVAL_REBUILD_CONTAINER, 1);
                 }
                 if (apple_image_has_tag(context, primary_data, img_cont, 0x002b)) {
-                    lpb::protocols::apple::apple_image_get_tag_fingerprint(context, primary_data, img_cont, 0x002b, fp_002b);
+                    if (!lpb::protocols::apple::apple_image_get_tag_fingerprint(context, primary_data, img_cont, 0x002b, fp_002b) || fp_002b.empty()) {
+                        set_error(context, "Apple MakerNote tag 0x002b fingerprint could not be verified.");
+                        set_inspection_status(context, LPB_INSPECTION_FAILURE_MALFORMED, LPB_INSPECTION_STAGE_METADATA, LPB_CAPABILITY_APPLE);
+                        return LPB_RESULT_INVALID_ARGUMENT;
+                    }
                     add_residue(out_residues, "apple-img-makernote-002b", LPB_SOURCE_PROTOCOL_APPLE_LIVE_PHOTO,
                         LPB_ARTIFACT_PRIMARY_IMAGE, LPB_RESIDUE_EXIF_MAKERNOTE_TAG, "0x002b", "LivePhotoEntry2B", fp_002b.c_str(),
                         LPB_COORD_STRUCTURED_SELECTOR, LPB_REMOVAL_REBUILD_CONTAINER, 1);

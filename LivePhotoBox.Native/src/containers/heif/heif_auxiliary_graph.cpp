@@ -1,4 +1,5 @@
 #include "containers/heif/heif_graph_internal.h"
+#include <unordered_set>
 
 using namespace lpb;
 using lpb::containers::heif_graph_error;
@@ -292,8 +293,8 @@ namespace lpb::containers::heif_detail {
             for (const locator_box& reference_box : reference_boxes) {
                 if (!is_type(reference_box, "dimg") && !is_type(reference_box, "auxl") &&
                     !is_type(reference_box, "thmb") && !is_type(reference_box, "cdsc")) {
-                    failure = heif_graph_error::unsupported_layout; error = "Unsupported HEIF relationship type.";
-                    return false;
+                    // Tolerate standard/vendor HEIF relationship boxes (e.g. iOS 17/18 prem/base/exbl/tbas/vdep/crtt).
+                    continue;
                 }
                 size_t position = reference_box.body_start;
                 const size_t end = reference_box.start + reference_box.size;
@@ -407,27 +408,34 @@ namespace lpb::containers::heif_detail {
                     return false;
                 }
                 auto& flattened = transitive_dependencies[item_id];
+                const bool is_aux_item = primary_owned_auxiliary.count(item_id) != 0;
+                const size_t dep_cap = is_aux_item ? LPB_HEIF_MAX_DEPENDENCIES : 4096U;
+                std::unordered_set<uint32_t> seen_deps;
                 for (uint32_t dependency_id : dependency_it->second) {
-                    if (std::find(flattened.begin(), flattened.end(), dependency_id) != flattened.end()) {
+                    if (!seen_deps.insert(dependency_id).second) {
                         failure = heif_graph_error::duplicate_identity; error = "Duplicate HEIF dimg dependency edge.";
                         return false;
                     }
                     if (!visit(dependency_id, depth + 1)) return false;
+                    if (flattened.size() >= dep_cap) {
+                        failure = heif_graph_error::capacity_exceeded; error = "HEIF derived dependency graph exceeds the supported capacity.";
+                        return false;
+                    }
                     flattened.push_back(dependency_id);
                     const auto child_it = transitive_dependencies.find(dependency_id);
                     if (child_it != transitive_dependencies.end()) {
                         for (uint32_t nested_id : child_it->second) {
-                            if (std::find(flattened.begin(), flattened.end(), nested_id) != flattened.end()) {
+                            if (!seen_deps.insert(nested_id).second) {
                                 failure = heif_graph_error::duplicate_identity; error = "Duplicate HEIF dimg dependency edge.";
+                                return false;
+                            }
+                            if (flattened.size() >= dep_cap) {
+                                failure = heif_graph_error::capacity_exceeded; error = "HEIF derived dependency graph exceeds the supported capacity.";
                                 return false;
                             }
                             flattened.push_back(nested_id);
                         }
                     }
-                }
-                if (flattened.size() > LPB_HEIF_MAX_DEPENDENCIES) {
-                    failure = heif_graph_error::capacity_exceeded; error = "HEIF derived dependency graph exceeds the supported capacity.";
-                    return false;
                 }
             }
             state = 2;

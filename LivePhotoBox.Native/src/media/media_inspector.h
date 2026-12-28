@@ -63,6 +63,8 @@ int observe_micamera_assets(const std::vector<uint8_t>& prefix,
 bool remove_micamera_asset_description(std::string_view packet,std::string& output) noexcept;
 bool rebase_micamera_offsets(std::string_view packet, uint64_t appended_length,
     std::string& output) noexcept;
+bool rebase_micamera_offsets_delta(std::string_view packet, int64_t delta,
+    std::string& output) noexcept;
 
 // Private observation reuses the authoritative owned-XMP scanner. Return -1
 // for malformed/duplicate data, 0 for absent, 1 for a present signed integer.

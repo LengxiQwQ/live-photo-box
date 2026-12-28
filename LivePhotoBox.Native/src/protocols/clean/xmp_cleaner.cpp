@@ -707,7 +707,8 @@ bool rebase_micamera_xmpmeta_offsets_for_google_v1_clean(
     std::string& output_xmp)
 {
     if (input_xmp.empty() || source_facts.struct_size < sizeof(lpb_source_media_facts) ||
-        source_facts.protocol != LPB_SOURCE_PROTOCOL_GOOGLE_MICRO_VIDEO_V1 ||
+        (source_facts.protocol != LPB_SOURCE_PROTOCOL_GOOGLE_MICRO_VIDEO_V1 &&
+         source_facts.protocol != LPB_SOURCE_PROTOCOL_GOOGLE_MOTION_PHOTO_V2) ||
         source_facts.primary_image.is_present != 1 ||
         source_facts.primary_image.container != LPB_IMAGE_CONTAINER_JPEG ||
         source_facts.primary_image.file_range.offset != 0 ||

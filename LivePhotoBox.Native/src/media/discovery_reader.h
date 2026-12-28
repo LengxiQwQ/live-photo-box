@@ -32,7 +32,7 @@ lpb_result discover_media_candidate_v2(lpb_context* context, const char* path, u
         std::string identifier;
         uint32_t protocol = 0;
         bool disabled_motion = false;
-        auto marker = [&](uint32_t p) { if (!(out->flags & 4)) { out->flags |= 4; out->protocol = p; } };
+        auto marker = [&](uint32_t p, bool vendor_record = false) { if (vendor_record || !(out->flags & 4)) { out->flags |= 4; out->protocol = p; } };
         auto xmp = [&](const std::string& packet) {
             // Parsed XML namespaces and resource semantics, never byte-name matches.
             std::vector<xmp_node> nodes;
@@ -127,6 +127,17 @@ lpb_result discover_media_candidate_v2(lpb_context* context, const char* path, u
             }
             protocol = LPB_SOURCE_PROTOCOL_VIVO_LEGACY_DUAL;
         }
+        std::array<uint8_t,60> tail{};
+        const bool have_tail = capability == 4 && out->image_container != LPB_IMAGE_CONTAINER_UNKNOWN &&
+            source.size() >= tail.size() && read(source.size()-tail.size(),tail);
+        auto samsung_sef = [&](uint64_t begin, uint64_t end, uint32_t kind) {
+            lpb::random_access_reader reader{source.size(),&read,[](void* u,uint64_t pos,std::span<uint8_t> bytes) noexcept {
+                return (*static_cast<decltype(read)*>(u))(pos,bytes);
+            }};
+            lpb::protocols::sef_inventory inventory;std::string error;
+            if (!lpb::protocols::observe_sef(reader,begin,end,inventory,error)) { incomplete = true; return; }
+            if (const auto* tag=inventory.find(0x0a30);tag && tag->name=="MotionPhoto_Data") marker(kind, true);
+        };
         // Box headers are walked recursively; media/sample payloads are skipped.
         if (out->image_container != LPB_IMAGE_CONTAINER_JPEG) {
             struct box { uint64_t at,length,header; std::array<char,4> type; };
@@ -146,15 +157,19 @@ lpb_result discover_media_candidate_v2(lpb_context* context, const char* path, u
                 while (at < end) {
                     box b{}; if (++boxes > 32768 || !box_at(at,end,b)) return false;
                     const std::string_view type(b.type.data(),4);
-                    if (capability == 4 && type == "mpvd") marker(LPB_SOURCE_PROTOCOL_SAMSUNG_HEIC);
-                    if (capability == 4 && type == "sefd") {
-                        lpb::random_access_reader reader{source.size(),&read,[](void* user,uint64_t offset,std::span<uint8_t> bytes) noexcept {
-                            return (*static_cast<decltype(read)*>(user))(offset,bytes);
-                        }};
-                        lpb::protocols::sef_inventory inventory;std::string error;
-                        if(lpb::protocols::observe_sef(reader,at+b.header,at+b.length,inventory,error)) {
-                            if(const auto* tag=inventory.find(0x0a30);tag&&tag->name=="MotionPhoto_Data")marker(LPB_SOURCE_PROTOCOL_SAMSUNG_HEIC);
-                        } else incomplete=true;
+                    if (capability == 4 && depth == 0 && out->image_container == LPB_IMAGE_CONTAINER_HEIC) {
+                        if (type == "sefd") samsung_sef(at+b.header,at+b.length,LPB_SOURCE_PROTOCOL_SAMSUNG_HEIC);
+                        // Older Samsung files put sefd at the end of mpvd. A bare mpvd is not a Samsung marker.
+                        if (type == "mpvd" && at+b.length == source.size() && have_tail &&
+                            !std::memcmp(tail.data()+tail.size()-4,"SEFT",4)) {
+                            for (uint64_t pos=at+b.header; pos<end;) {
+                                box child{};
+                                if (++boxes > 32768 || !box_at(pos,end,child)) { incomplete = true; break; }
+                                if (pos+child.length == end && !std::memcmp(child.type.data(),"sefd",4))
+                                    samsung_sef(pos+child.header,end,LPB_SOURCE_PROTOCOL_SAMSUNG_HEIC);
+                                pos += child.length;
+                            }
+                        }
                     }
                     if (capability == 1 && type == "meta" && out->image_container == LPB_IMAGE_CONTAINER_UNKNOWN) {
                         std::vector<uint8_t> owned;
@@ -188,23 +203,18 @@ lpb_result discover_media_candidate_v2(lpb_context* context, const char* path, u
         if (capability == 4 && out->image_container == LPB_IMAGE_CONTAINER_JPEG && source.size() >= 8) {
             std::array<uint8_t,8> end{};
             if (read(source.size()-8,end) && !std::memcmp(end.data()+4,"SEFT",4)) {
-                lpb::random_access_reader reader{source.size(),&read,[](void* user,uint64_t at,std::span<uint8_t> bytes) noexcept {
-                    return (*static_cast<decltype(read)*>(user))(at,bytes);
-                }};
-                lpb::protocols::sef_inventory inventory;std::string error;
-                if (lpb::protocols::observe_sef(reader,0,source.size(),inventory,error)) {
-                    if (const auto* tag=inventory.find(0x0a30); tag && tag->name=="MotionPhoto_Data") {
-                        out->flags&=~4u;marker(LPB_SOURCE_PROTOCOL_SAMSUNG_JPEG);
-                    }
-                } else incomplete=true;
+                samsung_sef(0,source.size(),LPB_SOURCE_PROTOCOL_SAMSUNG_JPEG);
             }
         }
-        if (capability == 4 && out->image_container != LPB_IMAGE_CONTAINER_UNKNOWN && source.size() >= 60) {
-            std::array<uint8_t,60> tail{};
-            if (read(source.size()-60,tail)) {
-                // The LIVE field is owned by the fixed last 20-byte record.
-                std::string_view field(reinterpret_cast<const char*>(tail.data()+40),20);
-                if (field.starts_with("LIVE_") && field.size()>5 && field[5]>='0' && field[5]<='9') marker(LPB_SOURCE_PROTOCOL_HUAWEI_MOVING_PHOTO);
+        if (have_tail) {
+            // The LIVE field is owned by the fixed last 20-byte record.
+            std::string_view field(reinterpret_cast<const char*>(tail.data()+40),20);
+            if (field.starts_with("LIVE_") && field.size()>5 && field[5]>='0' && field[5]<='9') {
+                huawei_footer_observation footer{};
+                if (observe_huawei_footer(tail, footer))
+                    marker(footer.variant == 2 ? LPB_SOURCE_PROTOCOL_HONOR_MOVING_PHOTO : LPB_SOURCE_PROTOCOL_HUAWEI_MOVING_PHOTO, true);
+                else if (!std::memcmp(tail.data(),"v2_f",4) || !std::memcmp(tail.data(),"v6_f",4)) incomplete = true;
+                else marker(LPB_SOURCE_PROTOCOL_HUAWEI_MOVING_PHOTO);
             }
         }
         if (cancelled || lpb_context_check_cancelled(context) != LPB_RESULT_OK) return LPB_RESULT_CANCELLED;

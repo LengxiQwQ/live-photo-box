@@ -6,7 +6,7 @@
 
 
 
-#include "media/image_exif_mapping.h"
+#include "media/hdr_image_exif_mapping.h"
 
 #include "media/target_primary_observation.h"
 #include "media/jpeg_observation.h"
@@ -255,6 +255,30 @@ bool icc_profile_matches_observation(const lpb_preservation_observation& observa
 
 
 
+// Keep useful EXIF without publishing obsolete geometry or silently wiping metadata.
+bool map_best_effort_exif(lpb_context* context, std::vector<uint8_t>& exif,
+    const target_primary_observation& facts, size_t max_size = SIZE_MAX) {
+    if (exif.empty()) return true;
+    auto mapped = exif;
+    if (map_image_exif_orientation(mapped, facts) && mapped.size() <= max_size) {
+        exif.swap(mapped);
+        return true;
+    }
+    mapped = exif;
+    if (map_hdr_image_exif(context, mapped, facts) && mapped.size() <= max_size) {
+        exif.swap(mapped);
+        return true;
+    }
+    // Preserve the main TIFF (date, GPS, camera, lens, MakerNote) while omitting
+    // incompatible IFD1 thumbnails and obsolete pre-rotation SubjectArea/SubjectLocation tags.
+    mapped = exif;
+    if (map_image_exif_orientation_best_effort(mapped, facts, max_size)) {
+        exif.swap(mapped);
+        return true;
+    }
+    return false;
+}
+
 } // namespace
 
 
@@ -355,26 +379,8 @@ lpb_result convert_image_file(lpb_context* context, const char* input_image_path
 
 
 
-    // The public ordinary codec entry point must enforce the same semantic
-
-
-
-    // boundary as its managed caller. Decoding only the primary image would
-
-
-
-    // otherwise silently discard a GainMap/auxiliary when called directly.
-
-
-
-    // Exact same-container copies above retain every byte; cross-container
-
-
-
-    // semantic conversion requires the separately bound HDR transaction API.
-
-
-
+    // GainMaps use their verified semantic converter. An unrelated auxiliary
+    // image must not prevent supported conversion of the decoded primary.
     lpb_preservation_observation source_facts{};
 
 
@@ -403,7 +409,7 @@ lpb_result convert_image_file(lpb_context* context, const char* input_image_path
 
 
 
-    if ((source_facts.flags & (LPB_POBS_HAS_HEIC_AUX | LPB_POBS_HAS_GAINMAP_META |
+    if ((source_facts.flags & (LPB_POBS_HAS_GAINMAP_META |
 
 
 
@@ -415,7 +421,7 @@ lpb_result convert_image_file(lpb_context* context, const char* input_image_path
 
 
 
-        set_error(context, "Ordinary image conversion cannot discard GainMap/auxiliary media; an explicit bound semantic conversion is required.");
+        set_error(context, "Ordinary image conversion requires a valid primary and the explicit semantic route for HDR/GainMap.");
 
 
 
@@ -491,13 +497,9 @@ lpb_result convert_image_file(lpb_context* context, const char* input_image_path
         std::string xmp_str;
         if (observe_target_primary(source_bytes, facts, obs_err) && facts.container == LPB_IMAGE_CONTAINER_JPEG) {
             exif = facts.exif_payload;
-            if (!exif.empty()) {
-                auto mapped_exif = exif;
-                if (!map_image_exif_orientation(mapped_exif, facts)) {
-                    set_error(context,"JPEG EXIF cannot be safely mapped to the oriented HEIC; no output was created.");
-                    return LPB_RESULT_INVALID_ARGUMENT;
-                }
-                exif.swap(mapped_exif);
+            if (!map_best_effort_exif(context, exif, facts)) {
+                set_error(context, "JPEG EXIF cannot be safely mapped to the oriented HEIC without discarding metadata; no output was created.");
+                return LPB_RESULT_INVALID_ARGUMENT;
             }
             if (facts.orientation >= 1 && facts.orientation <= 8 &&
                 !normalize_pixel_orientation(pixels, facts.orientation)) {
@@ -515,14 +517,12 @@ lpb_result convert_image_file(lpb_context* context, const char* input_image_path
                 return LPB_RESULT_INVALID_ARGUMENT;
             }
             exif = jpeg_obs.exif_payload;
-            if (!exif.empty()) {
-                facts.orientation = jpeg_obs.orientation;
-                auto mapped_exif = exif;
-                if (!map_image_exif_orientation(mapped_exif, facts)) {
-                    set_error(context, "JPEG EXIF cannot be safely mapped to the oriented HEIC; no output was created.");
-                    return LPB_RESULT_INVALID_ARGUMENT;
-                }
-                exif.swap(mapped_exif);
+            facts.orientation = jpeg_obs.orientation;
+            facts.width = jpeg_obs.width;
+            facts.height = jpeg_obs.height;
+            if (!map_best_effort_exif(context, exif, facts)) {
+                set_error(context, "JPEG EXIF cannot be safely mapped to the oriented HEIC without discarding metadata; no output was created.");
+                return LPB_RESULT_INVALID_ARGUMENT;
             }
             if (jpeg_obs.orientation >= 1 && jpeg_obs.orientation <= 8 &&
                 !normalize_pixel_orientation(pixels, jpeg_obs.orientation)) {
@@ -654,29 +654,13 @@ lpb_result convert_image_file(lpb_context* context, const char* input_image_path
 
 
 
-        // JPEG is 8-bit SDR. P5 owns an explicit HDR/GainMap transform/degradation
-
-
-
-        // policy; this generic converter must not silently quantize a 10-bit/HDR source.
-
-
-
-        if (pixels.signal_bit_depth > 8 || pixels.storage_bit_depth > 8 || facts.hdr_relevant) {
-
-
-
-            set_error(context, "HEIC source is 10-bit or HDR-relevant; explicit P5 degradation/transform policy is required.");
-
-
-
-            return LPB_RESULT_INVALID_ARGUMENT;
-
-
-
+        // A higher sample precision alone is not HDR. Do not relabel an
+        // actual PQ/HLG signal as SDR without a color transform.
+        constexpr uint16_t pq = 16, hlg = 18;
+        if (pixels.color.has_nclx && (pixels.color.transfer == pq || pixels.color.transfer == hlg)) {
+            set_error(context, "PQ/HLG HEIC requires HDR-to-SDR color conversion before ordinary JPEG encoding.");
+            return LPB_RESULT_UNSUPPORTED;
         }
-
-
 
         const bool observed_icc = (color_observation.flags & LPB_POBS_HAS_ICC) != 0;
 
@@ -689,7 +673,12 @@ lpb_result convert_image_file(lpb_context* context, const char* input_image_path
         const bool srgb_nclx = directly_representable_srgb(facts.color) && directly_representable_srgb(pixels.color) &&
             facts.color.primaries == pixels.color.primaries && facts.color.transfer == pixels.color.transfer &&
             facts.color.matrix == pixels.color.matrix && facts.color.full_range == pixels.color.full_range;
-        if (((facts.color.has_nclx || pixels.color.has_nclx) && !srgb_nclx) ||
+        // Standard iOS/Android HEICs commonly carry BOTH an embedded ICC profile (e.g. Display P3)
+        // AND an accompanying SDR nclx colr box; the embedded ICC profile is authoritative for JPEG.
+        const bool sdr_nclx_with_icc = observed_icc &&
+            !(facts.color.has_nclx && (facts.color.transfer == pq || facts.color.transfer == hlg)) &&
+            !(pixels.color.has_nclx && (pixels.color.transfer == pq || pixels.color.transfer == hlg));
+        if (((facts.color.has_nclx || pixels.color.has_nclx) && !srgb_nclx && !sdr_nclx_with_icc) ||
 
 
 
@@ -709,7 +698,7 @@ lpb_result convert_image_file(lpb_context* context, const char* input_image_path
 
 
 
-            return LPB_RESULT_INVALID_ARGUMENT;
+            return LPB_RESULT_UNSUPPORTED;
 
 
 
@@ -740,36 +729,26 @@ lpb_result convert_image_file(lpb_context* context, const char* input_image_path
         }
 
         auto source_exif = std::move(primary_props.exif_payload);
-
-        if (!source_exif.empty()) {
-
-            target_primary_observation obs{};
-
-            obs.width = primary_props.width;
-
-            obs.height = primary_props.height;
-
-            obs.orientation = primary_props.orientation;
-
-            // The mapper can mutate its buffer before discovering an unsupported
-
-            // active tag. Never use a partially mapped payload as a fallback.
-
-            auto mapped_exif = source_exif;
-
-            if (!map_image_exif_orientation(mapped_exif, obs)) {
-
-                set_error(context, "HEIC EXIF cannot be safely mapped to the oriented JPEG; no output was created.");
-
-                return LPB_RESULT_INVALID_ARGUMENT;
-
-            }
-
-            source_exif = std::move(mapped_exif);
-
+        target_primary_observation observation{};
+        observation.width = primary_props.width;
+        observation.height = primary_props.height;
+        observation.orientation = primary_props.orientation;
+        if (!map_best_effort_exif(context, source_exif, observation, 65533u)) {
+            set_error(context, "HEIC EXIF cannot be safely mapped to the oriented JPEG without discarding metadata; no output was created.");
+            return LPB_RESULT_INVALID_ARGUMENT;
         }
 
-
+        // The primary decoder supplies tight, little-endian RGB for >8-bit
+        // SDR. Quantize to JPEG precision without changing its color space.
+        if (pixels.storage_bit_depth == 16) {
+            const uint32_t max_sample = (1u << pixels.signal_bit_depth) - 1u;
+            const size_t samples = pixels.pixels.size() / 2;
+            for (size_t i = 0; i < samples; ++i) {
+                const uint32_t value = uint32_t(pixels.pixels[2*i]) | (uint32_t(pixels.pixels[2*i+1]) << 8);
+                pixels.pixels[i] = static_cast<uint8_t>((std::min(value, max_sample) * 255u + max_sample / 2u) / max_sample);
+            }
+            pixels.pixels.resize(samples);
+        }
 
         const lpb_result encoded = encode_rgb_jpeg_file(context, output_image_path, pixels.width, pixels.height,
 

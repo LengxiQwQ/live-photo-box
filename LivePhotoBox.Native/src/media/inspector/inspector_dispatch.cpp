@@ -175,12 +175,24 @@ lpb_result inspect_independent_components(lpb_context* context,const char* prima
         (component!=1 && component!=2))return LPB_RESULT_INVALID_ARGUMENT;
     try {
     auto result=inspect_source(context,primary_path,nullptr,out_facts,out_residues);
-    const auto primary_data=read_file_bytes(primary_path);
-    const auto img_cont=detect_image_container(primary_data);
-    const uint64_t primary_size=primary_data.size();
     if(component==1) {
-        if(secondary_path || !out_facts->primary_image.is_present)return LPB_RESULT_INVALID_ARGUMENT;
+        if(secondary_path || !out_facts->primary_image.is_present) {
+            if(result==LPB_RESULT_OK) {
+                set_error(context,"Independent image component inspection requires a primary image without a secondary path.");
+                set_inspection_status(context,LPB_INSPECTION_FAILURE_INVALID_ARGUMENT,LPB_INSPECTION_STAGE_READ);
+            }
+            return LPB_RESULT_INVALID_ARGUMENT;
+        }
         if(result==LPB_RESULT_OK && out_facts->protocol!=LPB_SOURCE_PROTOCOL_NON_LIVE)return result;
+        const auto primary_data=read_file_bytes(primary_path);
+        uint8_t reread_hash[32]{};
+        lpb::crypto::sha256_buffer(primary_data.data(), primary_data.size(), reread_hash);
+        if (std::memcmp(reread_hash, out_facts->primary_sha256, 32) != 0) {
+            set_error(context, "[SourceChanged] Primary image changed between initial inspection and component read.");
+            return LPB_RESULT_SOURCE_CHANGED;
+        }
+        const auto img_cont=detect_image_container(primary_data);
+        const uint64_t primary_size=primary_data.size();
         std::string single_vivo_id;uint64_t jpeg_end=0;size_t tail_start=0;
         if(img_cont==LPB_IMAGE_CONTAINER_JPEG && find_jpeg_end(primary_data,jpeg_end) &&
             extract_vivo_id_from_image(primary_data,jpeg_end,single_vivo_id,&tail_start)) {
@@ -188,54 +200,184 @@ lpb_result inspect_independent_components(lpb_context* context,const char* prima
             if(result!=LPB_RESULT_OK && (lpb_get_last_inspection_status(context,&status)!=LPB_RESULT_OK ||
                 status.category!=LPB_INSPECTION_FAILURE_AMBIGUOUS || status.stage!=LPB_INSPECTION_STAGE_PAIRING ||
                 status.capability!=LPB_CAPABILITY_VIVO_LEGACY)) return result;
-            if(tail_start!=jpeg_end)return LPB_RESULT_INVALID_ARGUMENT;
-            std::vector<uint8_t> owned(primary_data.begin(),primary_data.begin()+static_cast<ptrdiff_t>(tail_start));
+            if(tail_start<jpeg_end || tail_start>primary_size) {
+                set_error(context,"Vivo legacy primary image range is malformed.");
+                set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_VIVO_LEGACY);
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
+            const std::span<const uint8_t> owned(primary_data.data(),tail_start);
             lpb::media::target_primary_observation observed;std::string error;
-            if(!lpb::media::observe_target_primary(owned,observed,error) || observed.has_video ||
-                lpb::media::target_primary_has_live_binding(observed))return LPB_RESULT_INVALID_ARGUMENT;
+            if(!lpb::media::observe_target_primary(owned,observed,error) ||
+               observed.container!=LPB_IMAGE_CONTAINER_JPEG || observed.has_video ||
+               lpb::media::target_primary_has_live_binding(observed)) {
+                set_error(context,error.empty()?"Vivo legacy primary asset graph is malformed or has conflicting live ownership.":error.c_str());
+                set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_VIVO_LEGACY);
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
+            out_facts->auxiliary_count=0;
+            out_facts->preservation_carrier_count=0;
+            out_facts->gain_map={};
+            out_facts->gain_map.struct_size=sizeof(lpb_gainmap_item_facts);
+            for(const auto& asset:observed.auxiliaries) {
+                bool added=false;
+                if(asset.semantic=="GainMap") added=publish_gainmap_auxiliary(out_facts,primary_data,LPB_IMAGE_CONTAINER_JPEG,asset.range);
+                else {
+                    const char* identity=asset.semantic=="MpfAuxiliaryImage"?"mpf-image:2":
+                        asset.semantic=="MiCameraSubimage"?"micamera:xmpmeta:subimage":
+                        asset.semantic=="MiCameraLensWatermark"?"micamera:xmpmeta:lenswatermark":
+                        asset.semantic=="Original"?"auxiliary:original:0":nullptr;
+                    if(identity)added=publish_auxiliary_item(out_facts,primary_data,LPB_IMAGE_CONTAINER_JPEG,
+                        asset.range,LPB_AUX_REPRESENTATION_EMBEDDED,LPB_AUX_OWNER_PRIMARY,asset.selector_id,
+                        asset.relationship.c_str(),asset.semantic.c_str(),identity,"primary:0",
+                        asset.semantic=="MiCameraLensWatermark"?LPB_AUX_CODEC_COPY:LPB_AUX_CODEC_JPEG);
+                }
+                if(!added) {
+                    set_error(context,"Vivo legacy JPEG auxiliary ownership cannot be published safely.");
+                    set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_VIVO_LEGACY);
+                    return LPB_RESULT_INVALID_ARGUMENT;
+                }
+            }
+            if(std::any_of(observed.auxiliaries.begin(),observed.auxiliaries.end(),[](const auto& a){return a.semantic=="MpfAuxiliaryImage";})) {
+                mpf_vendor_primary vendor;
+                if(observe_mpf_vendor_primary(owned,vendor) && vendor.metadata_length &&
+                   !publish_preservation_carrier(out_facts,primary_data,LPB_PRESERVATION_CARRIER_CONTAINER_METADATA,
+                      {vendor.metadata_offset,vendor.metadata_length},"primary-metadata:VLDMAGIC","CameraMetadata","primary:0","opaque-camera-metadata")) {
+                    set_error(context,"Vivo legacy JPEG camera metadata carrier cannot be published safely.");
+                    set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_VIVO_LEGACY);
+                    return LPB_RESULT_INVALID_ARGUMENT;
+                }
+            }
             out_facts->protocol=LPB_SOURCE_PROTOCOL_VIVO_LEGACY_DUAL;
             out_facts->primary_image.file_range.length=tail_start;
             out_facts->protocol_tail_range={tail_start,primary_size-tail_start};
+            set_error(context,"");
+            set_inspection_status(context,LPB_INSPECTION_FAILURE_NONE,LPB_INSPECTION_STAGE_NONE);
             return LPB_RESULT_OK;
         }
-        if(result!=LPB_RESULT_OK)return result;
+        bool rescued_mpf_apple_cid=false;
+        if(result!=LPB_RESULT_OK && img_cont==LPB_IMAGE_CONTAINER_JPEG && out_facts->pairing_identifier[0]) {
+            lpb_inspection_status status{};status.struct_size=sizeof(status);
+            if(lpb_get_last_inspection_status(context,&status)==LPB_RESULT_OK &&
+               status.category==LPB_INSPECTION_FAILURE_AMBIGUOUS &&
+               status.stage==LPB_INSPECTION_STAGE_PAIRING &&
+               status.capability==0) {
+                std::string check_id;bool check_conflict=false;
+                lpb::media::target_primary_observation observed;std::string error;
+                if(extract_apple_cid_from_image(context,primary_data,img_cont,check_id,check_conflict) &&
+                   !check_conflict && !check_id.empty() &&
+                   lpb::media::observe_target_primary(primary_data,observed,error) &&
+                   observed.container==LPB_IMAGE_CONTAINER_JPEG && !observed.has_video &&
+                   !lpb::media::target_primary_has_live_binding(observed)) {
+                    out_facts->auxiliary_count=0;
+                    out_facts->preservation_carrier_count=0;
+                    out_facts->gain_map={};
+                    out_facts->gain_map.struct_size=sizeof(lpb_gainmap_item_facts);
+                    bool all_published=true;
+                    for(const auto& asset:observed.auxiliaries) {
+                        bool added=false;
+                        if(asset.semantic=="GainMap") added=publish_gainmap_auxiliary(out_facts,primary_data,LPB_IMAGE_CONTAINER_JPEG,asset.range);
+                        else {
+                            const char* identity=asset.semantic=="MpfAuxiliaryImage"?"mpf-image:2":
+                                asset.semantic=="MiCameraSubimage"?"micamera:xmpmeta:subimage":
+                                asset.semantic=="MiCameraLensWatermark"?"micamera:xmpmeta:lenswatermark":
+                                asset.semantic=="Original"?"auxiliary:original:0":nullptr;
+                            if(identity)added=publish_auxiliary_item(out_facts,primary_data,LPB_IMAGE_CONTAINER_JPEG,
+                                asset.range,LPB_AUX_REPRESENTATION_EMBEDDED,LPB_AUX_OWNER_PRIMARY,asset.selector_id,
+                                asset.relationship.c_str(),asset.semantic.c_str(),identity,"primary:0",
+                                asset.semantic=="MiCameraLensWatermark"?LPB_AUX_CODEC_COPY:LPB_AUX_CODEC_JPEG);
+                        }
+                        if(!added) { all_published=false; break; }
+                    }
+                    if(all_published && std::any_of(observed.auxiliaries.begin(),observed.auxiliaries.end(),[](const auto& a){return a.semantic=="MpfAuxiliaryImage";})) {
+                        mpf_vendor_primary vendor;
+                        if(observe_mpf_vendor_primary(primary_data,vendor) && vendor.metadata_length &&
+                           !publish_preservation_carrier(out_facts,primary_data,LPB_PRESERVATION_CARRIER_CONTAINER_METADATA,
+                              {vendor.metadata_offset,vendor.metadata_length},"primary-metadata:VLDMAGIC","CameraMetadata","primary:0","opaque-camera-metadata"))
+                            all_published=false;
+                    }
+                    if(all_published) {
+                        rescued_mpf_apple_cid=true;
+                        set_error(context,"");
+                        set_inspection_status(context,LPB_INSPECTION_FAILURE_NONE,LPB_INSPECTION_STAGE_NONE);
+                    }
+                }
+            }
+        }
+        if(result!=LPB_RESULT_OK && !rescued_mpf_apple_cid)return result;
         std::string id;bool conflict=false;
         if(extract_apple_cid_from_image(context,primary_data,img_cont,id,conflict)) {
             out_facts->protocol=LPB_SOURCE_PROTOCOL_APPLE_LIVE_PHOTO;
-            if(out_residues) {                    std::string fp_0011, fp_0017, fp_0025, fp_002b;
-                    lpb::protocols::apple::apple_image_get_tag_fingerprint(context, primary_data, img_cont, 0x0011, fp_0011);
-                    add_residue(out_residues, "apple-img-makernote-0011", LPB_SOURCE_PROTOCOL_APPLE_LIVE_PHOTO,
-                        LPB_ARTIFACT_PRIMARY_IMAGE, LPB_RESIDUE_EXIF_MAKERNOTE_TAG, "0x0011", "ContentIdentifier", fp_0011.c_str(),
+            if(out_residues) {
+                std::string fp_0011, fp_0017, fp_0025, fp_002b;
+                if (!lpb::protocols::apple::apple_image_get_tag_fingerprint(context, primary_data, img_cont, 0x0011, fp_0011) || fp_0011.empty()) {
+                    set_error(context, "Apple MakerNote ContentIdentifier fingerprint could not be verified.");
+                    set_inspection_status(context, LPB_INSPECTION_FAILURE_MALFORMED, LPB_INSPECTION_STAGE_METADATA, LPB_CAPABILITY_APPLE);
+                    return LPB_RESULT_INVALID_ARGUMENT;
+                }
+                add_residue(out_residues, "apple-img-makernote-0011", LPB_SOURCE_PROTOCOL_APPLE_LIVE_PHOTO,
+                    LPB_ARTIFACT_PRIMARY_IMAGE, LPB_RESIDUE_EXIF_MAKERNOTE_TAG, "0x0011", "ContentIdentifier", fp_0011.c_str(),
+                    LPB_COORD_STRUCTURED_SELECTOR, LPB_REMOVAL_REBUILD_CONTAINER, 1);
+                if (apple_image_has_tag(context, primary_data, img_cont, 0x0017)) {
+                    if (!lpb::protocols::apple::apple_image_get_tag_fingerprint(context, primary_data, img_cont, 0x0017, fp_0017) || fp_0017.empty()) {
+                        set_error(context, "Apple MakerNote tag 0x0017 fingerprint could not be verified.");
+                        set_inspection_status(context, LPB_INSPECTION_FAILURE_MALFORMED, LPB_INSPECTION_STAGE_METADATA, LPB_CAPABILITY_APPLE);
+                        return LPB_RESULT_INVALID_ARGUMENT;
+                    }
+                    add_residue(out_residues, "apple-img-makernote-0017", LPB_SOURCE_PROTOCOL_APPLE_LIVE_PHOTO,
+                        LPB_ARTIFACT_PRIMARY_IMAGE, LPB_RESIDUE_EXIF_MAKERNOTE_TAG, "0x0017", "LivePhotoEntry17", fp_0017.c_str(),
                         LPB_COORD_STRUCTURED_SELECTOR, LPB_REMOVAL_REBUILD_CONTAINER, 1);
-                    if (apple_image_has_tag(context, primary_data, img_cont, 0x0017)) {
-                        lpb::protocols::apple::apple_image_get_tag_fingerprint(context, primary_data, img_cont, 0x0017, fp_0017);
-                        add_residue(out_residues, "apple-img-makernote-0017", LPB_SOURCE_PROTOCOL_APPLE_LIVE_PHOTO,
-                            LPB_ARTIFACT_PRIMARY_IMAGE, LPB_RESIDUE_EXIF_MAKERNOTE_TAG, "0x0017", "LivePhotoEntry17", fp_0017.c_str(),
-                            LPB_COORD_STRUCTURED_SELECTOR, LPB_REMOVAL_REBUILD_CONTAINER, 1);
+                }
+                if (apple_image_has_tag(context, primary_data, img_cont, 0x0025)) {
+                    if (!lpb::protocols::apple::apple_image_get_tag_fingerprint(context, primary_data, img_cont, 0x0025, fp_0025) || fp_0025.empty()) {
+                        set_error(context, "Apple MakerNote tag 0x0025 fingerprint could not be verified.");
+                        set_inspection_status(context, LPB_INSPECTION_FAILURE_MALFORMED, LPB_INSPECTION_STAGE_METADATA, LPB_CAPABILITY_APPLE);
+                        return LPB_RESULT_INVALID_ARGUMENT;
                     }
-                    if (apple_image_has_tag(context, primary_data, img_cont, 0x0025)) {
-                        lpb::protocols::apple::apple_image_get_tag_fingerprint(context, primary_data, img_cont, 0x0025, fp_0025);
-                        add_residue(out_residues, "apple-img-makernote-0025", LPB_SOURCE_PROTOCOL_APPLE_LIVE_PHOTO,
-                            LPB_ARTIFACT_PRIMARY_IMAGE, LPB_RESIDUE_EXIF_MAKERNOTE_TAG, "0x0025", "LivePhotoEntry25", fp_0025.c_str(),
-                            LPB_COORD_STRUCTURED_SELECTOR, LPB_REMOVAL_REBUILD_CONTAINER, 1);
+                    add_residue(out_residues, "apple-img-makernote-0025", LPB_SOURCE_PROTOCOL_APPLE_LIVE_PHOTO,
+                        LPB_ARTIFACT_PRIMARY_IMAGE, LPB_RESIDUE_EXIF_MAKERNOTE_TAG, "0x0025", "LivePhotoEntry25", fp_0025.c_str(),
+                        LPB_COORD_STRUCTURED_SELECTOR, LPB_REMOVAL_REBUILD_CONTAINER, 1);
+                }
+                if (apple_image_has_tag(context, primary_data, img_cont, 0x002b)) {
+                    if (!lpb::protocols::apple::apple_image_get_tag_fingerprint(context, primary_data, img_cont, 0x002b, fp_002b) || fp_002b.empty()) {
+                        set_error(context, "Apple MakerNote tag 0x002b fingerprint could not be verified.");
+                        set_inspection_status(context, LPB_INSPECTION_FAILURE_MALFORMED, LPB_INSPECTION_STAGE_METADATA, LPB_CAPABILITY_APPLE);
+                        return LPB_RESULT_INVALID_ARGUMENT;
                     }
-                    if (apple_image_has_tag(context, primary_data, img_cont, 0x002b)) {
-                        lpb::protocols::apple::apple_image_get_tag_fingerprint(context, primary_data, img_cont, 0x002b, fp_002b);
-                        add_residue(out_residues, "apple-img-makernote-002b", LPB_SOURCE_PROTOCOL_APPLE_LIVE_PHOTO,
-                            LPB_ARTIFACT_PRIMARY_IMAGE, LPB_RESIDUE_EXIF_MAKERNOTE_TAG, "0x002b", "LivePhotoEntry2B", fp_002b.c_str(),
-                            LPB_COORD_STRUCTURED_SELECTOR, LPB_REMOVAL_REBUILD_CONTAINER, 1);
-                    }
+                    add_residue(out_residues, "apple-img-makernote-002b", LPB_SOURCE_PROTOCOL_APPLE_LIVE_PHOTO,
+                        LPB_ARTIFACT_PRIMARY_IMAGE, LPB_RESIDUE_EXIF_MAKERNOTE_TAG, "0x002b", "LivePhotoEntry2B", fp_002b.c_str(),
+                        LPB_COORD_STRUCTURED_SELECTOR, LPB_REMOVAL_REBUILD_CONTAINER, 1);
+                }
             }
         }
-        return conflict?LPB_RESULT_INVALID_ARGUMENT:LPB_RESULT_OK;
+        if (conflict) {
+            set_error(context, "Apple image contains conflicting ContentIdentifiers in MakerNote.");
+            set_inspection_status(context, LPB_INSPECTION_FAILURE_AMBIGUOUS, LPB_INSPECTION_STAGE_PAIRING, LPB_CAPABILITY_APPLE);
+            return LPB_RESULT_INVALID_ARGUMENT;
+        }
+        return LPB_RESULT_OK;
     }
-    if(result!=LPB_RESULT_OK || !secondary_path || out_facts->protocol!=LPB_SOURCE_PROTOCOL_NON_LIVE ||
-        out_facts->pairing_identifier[0] || !out_facts->primary_image.is_present)return LPB_RESULT_INVALID_ARGUMENT;
+    if(result!=LPB_RESULT_OK)return result;
+    if(!secondary_path || out_facts->protocol!=LPB_SOURCE_PROTOCOL_NON_LIVE ||
+        out_facts->pairing_identifier[0] || !out_facts->primary_image.is_present) {
+        set_error(context,"Independent video component inspection requires a clean non-live primary image and a secondary video path.");
+        set_inspection_status(context,out_facts->pairing_identifier[0]?LPB_INSPECTION_FAILURE_AMBIGUOUS:LPB_INSPECTION_FAILURE_INVALID_ARGUMENT,
+            out_facts->pairing_identifier[0]?LPB_INSPECTION_STAGE_PAIRING:LPB_INSPECTION_STAGE_READ);
+        return LPB_RESULT_INVALID_ARGUMENT;
+    }
     lpb_source_media_facts video{};video.struct_size=sizeof(video);
     result=inspect_source(context,secondary_path,nullptr,&video);
-    if(result!=LPB_RESULT_OK || video.primary_image.is_present || !video.motion_video.is_present)return LPB_RESULT_INVALID_ARGUMENT;
+    if(result!=LPB_RESULT_OK)return result;
+    if(video.primary_image.is_present || !video.motion_video.is_present) {
+        set_error(context,"Secondary composition component is not a standalone video container.");
+        set_inspection_status(context,LPB_INSPECTION_FAILURE_UNSUPPORTED,LPB_INSPECTION_STAGE_CONTAINER);
+        return LPB_RESULT_INVALID_ARGUMENT;
+    }
     const auto sec_data=read_file_bytes(secondary_path);
-    if(sec_data.empty())return LPB_RESULT_INVALID_ARGUMENT;
+    if(sec_data.empty()) {
+        set_error(context,"Failed to read secondary composition video file.");
+        set_inspection_status(context,LPB_INSPECTION_FAILURE_IO,LPB_INSPECTION_STAGE_READ);
+        return LPB_RESULT_INVALID_ARGUMENT;
+    }
     out_facts->has_secondary_source=1;
     std::memcpy(out_facts->secondary_sha256,video.primary_sha256,32);
     out_facts->motion_video=video.motion_video;out_facts->motion_video.source_index=1;
@@ -343,6 +485,7 @@ lpb_result inspect_source_with_plan(
     {
         return inspect_result;
     }
+    set_inspection_status(context, LPB_INSPECTION_FAILURE_NONE, LPB_INSPECTION_STAGE_NONE);
 
     if (out_residues != nullptr)
     {
@@ -354,6 +497,7 @@ lpb_result inspect_source_with_plan(
     if (!capture_file_identity(primary_path, primary_identity, primary_final_path))
     {
         set_error(context, "[SourceRangeUnreadable] Inspector could not capture primary source identity.");
+        set_inspection_status(context, LPB_INSPECTION_FAILURE_IO, LPB_INSPECTION_STAGE_READ);
         return LPB_RESULT_INVALID_ARGUMENT;
     }
 
@@ -363,6 +507,7 @@ lpb_result inspect_source_with_plan(
     if (has_secondary && !capture_file_identity(secondary_path, secondary_identity, secondary_final_path))
     {
         set_error(context, "[SourceRangeUnreadable] Inspector could not capture secondary source identity.");
+        set_inspection_status(context, LPB_INSPECTION_FAILURE_IO, LPB_INSPECTION_STAGE_READ);
         return LPB_RESULT_INVALID_ARGUMENT;
     }
 
@@ -575,18 +720,22 @@ lpb_result inspect_source(
         {
             if (img_cont == LPB_IMAGE_CONTAINER_JPEG && !has_jpeg_end) {
                 set_error(context, "Primary image is a malformed or truncated JPEG.");
+                set_inspection_status(context, LPB_INSPECTION_FAILURE_MALFORMED, LPB_INSPECTION_STAGE_CONTAINER);
                 return LPB_RESULT_INVALID_ARGUMENT;
             }
             if (img_cont == LPB_IMAGE_CONTAINER_HEIC && !is_valid_heic_container(context, primary_data.data(), primary_data.size())) {
                 set_error(context, "Primary image is a malformed HEIC container.");
+                set_inspection_status(context, LPB_INSPECTION_FAILURE_MALFORMED, LPB_INSPECTION_STAGE_CONTAINER);
                 return LPB_RESULT_INVALID_ARGUMENT;
             }
             if (sec_vid_cont == LPB_VIDEO_CONTAINER_MP4 && !is_valid_isobmff_media_range(sec_data.data(), sec_data.size(), 0, sec_data.size())) {
                 set_error(context, "Secondary video is a malformed MP4 video.");
+                set_inspection_status(context, LPB_INSPECTION_FAILURE_MALFORMED, LPB_INSPECTION_STAGE_CONTAINER);
                 return LPB_RESULT_INVALID_ARGUMENT;
             }
             if (sec_vid_cont == LPB_VIDEO_CONTAINER_MOV && !is_valid_mov_container(sec_data.data(), sec_data.size())) {
                 set_error(context, "Secondary video is a malformed MOV video.");
+                set_inspection_status(context, LPB_INSPECTION_FAILURE_MALFORMED, LPB_INSPECTION_STAGE_CONTAINER);
                 return LPB_RESULT_INVALID_ARGUMENT;
             }
 
@@ -598,7 +747,11 @@ lpb_result inspect_source(
             const auto primary_result=inspect_source(context,primary_path,nullptr,&primary_facts,&primary_residues,share_existing_writer);
             if(primary_result!=LPB_RESULT_OK)return primary_result;
             if(primary_facts.protocol!=LPB_SOURCE_PROTOCOL_NON_LIVE || !primary_facts.primary_image.is_present ||
-                primary_facts.motion_video.is_present || primary_facts.pairing_identifier[0])return LPB_RESULT_INVALID_ARGUMENT;
+                primary_facts.motion_video.is_present || primary_facts.pairing_identifier[0]) {
+                set_error(context, "Dual-file non-live pair primary carries embedded live or pairing state.");
+                set_inspection_status(context, LPB_INSPECTION_FAILURE_AMBIGUOUS, LPB_INSPECTION_STAGE_PAIRING);
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
             *out_facts=primary_facts;
             lpb::crypto::sha256_buffer(sec_data.data(),sec_data.size(),out_facts->secondary_sha256);
             out_facts->has_secondary_source=1;
@@ -704,22 +857,34 @@ lpb_result inspect_source(
                     xmp_node_is_descendant_of(nodes, node.node_index, ancestor.node_index);
             });
         });
+        const auto has_explicit_disabled_flag = [&](std::string_view uri, std::string_view local) {
+            std::string_view val;
+            return get_global_attribute_string(nodes, uri, local, val) > 0 && val == "0";
+        };
         const bool is_vivo_candidate = has_attribute_name_in_nodes(nodes, vivo_camera_namespace, "VMotionPhotoVersion") ||
             has_attribute_name_in_nodes(nodes, vivo_camera_namespace, "VMotionPhotoFlags") ||
             has_attribute_name_in_nodes(nodes, vivo_camera_namespace, "VMotionPhotoSource") ||
             has_attribute_name_in_nodes(nodes, vivo_camera_namespace, "VMediaKitVersion");
-        const bool is_oppo_candidate = has_attribute_name_in_nodes(nodes, oppo_camera_namespace, "VideoLength") ||
-            has_attribute_name_in_nodes(nodes, oppo_camera_namespace, "MotionPhotoOwner") ||
+        const bool has_oppo_video = has_attribute_name_in_nodes(nodes, oppo_camera_namespace, "VideoLength");
+        const bool has_oppo_soft = has_attribute_name_in_nodes(nodes, oppo_camera_namespace, "MotionPhotoOwner") ||
             has_attribute_name_in_nodes(nodes, oppo_camera_namespace, "OLivePhotoVersion") ||
             has_attribute_name_in_nodes(nodes, oppo_camera_namespace, "MotionPhotoPrimaryPresentationTimestampUs") ||
             has_attribute_name_in_nodes(nodes, oppo_camera_namespace, "MotionPhotoEnable");
-        const bool is_google_v2_candidate = has_attribute_name_in_nodes(nodes, google_camera_namespace, "MotionPhoto") ||
-            has_attribute_name_in_nodes(nodes, google_camera_namespace, "MotionPhotoVersion") ||
+        const bool is_oppo_candidate = has_oppo_video ||
+            (has_oppo_soft && !has_explicit_disabled_flag(oppo_camera_namespace, "MotionPhotoEnable"));
+        const bool has_v2_strong = has_attribute_name_in_nodes(nodes, google_camera_namespace, "MotionPhotoVersion") ||
             has_attribute_name_in_nodes(nodes, google_camera_namespace, "MotionPhotoPresentationTimestampUs") || has_motion_item_claim;
-        const bool is_google_v1_candidate = has_attribute_name_in_nodes(nodes, google_camera_namespace, "MicroVideo") ||
-            has_attribute_name_in_nodes(nodes, google_camera_namespace, "MicroVideoOffset") ||
+        const bool is_google_v2_candidate = (has_v2_strong && !has_explicit_disabled_flag(google_camera_namespace, "MotionPhoto")) ||
+            has_motion_item_claim ||
+            (has_attribute_name_in_nodes(nodes, google_camera_namespace, "MotionPhoto") &&
+             !has_explicit_disabled_flag(google_camera_namespace, "MotionPhoto"));
+        const bool has_v1_strong = has_attribute_name_in_nodes(nodes, google_camera_namespace, "MicroVideoOffset") ||
             has_attribute_name_in_nodes(nodes, google_camera_namespace, "MicroVideoVersion") ||
             has_attribute_name_in_nodes(nodes, google_camera_namespace, "MicroVideoPresentationTimestampUs");
+        const bool is_google_v1_candidate = has_attribute_name_in_nodes(nodes, google_camera_namespace, "MicroVideoOffset") ||
+            (has_v1_strong && !has_explicit_disabled_flag(google_camera_namespace, "MicroVideo")) ||
+            (has_attribute_name_in_nodes(nodes, google_camera_namespace, "MicroVideo") &&
+             !has_explicit_disabled_flag(google_camera_namespace, "MicroVideo"));
 
         // Optional timing is still protocol-owned input. Reject malformed or
         // duplicate values rather than silently dropping them from confirmed facts.
@@ -796,9 +961,17 @@ lpb_result inspect_source(
         if(observe_mpf_vendor_primary(primary_data,vendor)) {
             if(!publish_auxiliary_item(out_facts,primary_data,LPB_IMAGE_CONTAINER_JPEG,
                 {vendor.auxiliary_offset,vendor.auxiliary_length},LPB_AUX_REPRESENTATION_EMBEDDED,
-                LPB_AUX_OWNER_PRIMARY,2,"mpf-image","MpfAuxiliaryImage","mpf-image:2","primary:0",LPB_AUX_CODEC_JPEG))return LPB_RESULT_INVALID_ARGUMENT;
+                LPB_AUX_OWNER_PRIMARY,2,"mpf-image","MpfAuxiliaryImage","mpf-image:2","primary:0",LPB_AUX_CODEC_JPEG)) {
+                set_error(context,"MPF ordinary primary auxiliary item could not be published.");
+                set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER);
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
             if(vendor.metadata_length&&!publish_preservation_carrier(out_facts,primary_data,LPB_PRESERVATION_CARRIER_CONTAINER_METADATA,
-                {vendor.metadata_offset,vendor.metadata_length},"primary-metadata:VLDMAGIC","CameraMetadata","primary:0","opaque-camera-metadata"))return LPB_RESULT_INVALID_ARGUMENT;
+                {vendor.metadata_offset,vendor.metadata_length},"primary-metadata:VLDMAGIC","CameraMetadata","primary:0","opaque-camera-metadata")) {
+                set_error(context,"MPF ordinary primary camera metadata carrier could not be published.");
+                set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER);
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
             retained_mpf_nonlive=true;
         }
     }
@@ -874,7 +1047,11 @@ lpb_result inspect_source(
                         out_facts->protocol_tail_range.length = 0;
                         if(gainmap_offset>jpeg_end) {
                             const std::vector<uint8_t> owner(primary_data.begin(),primary_data.begin()+static_cast<ptrdiff_t>(gainmap_offset));
-                            if(!publish_samsung_sef_preservation_carriers(out_facts,owner,jpeg_end,true))return LPB_RESULT_INVALID_ARGUMENT;
+                            if(!publish_samsung_sef_preservation_carriers(out_facts,owner,jpeg_end,true)) {
+                                set_error(context, "Neutral GainMap retained SEF preservation carriers could not be published.");
+                                set_inspection_status(context, LPB_INSPECTION_FAILURE_MALFORMED, LPB_INSPECTION_STAGE_CONTAINER);
+                                return LPB_RESULT_INVALID_ARGUMENT;
+                            }
                         }
                         if (!publish_gainmap_auxiliary(out_facts, primary_data, LPB_IMAGE_CONTAINER_JPEG,
                                 out_facts->gain_map.file_range)) {
@@ -883,6 +1060,17 @@ lpb_result inspect_source(
                                 LPB_INSPECTION_STAGE_CONTAINER);
                             return LPB_RESULT_INVALID_ARGUMENT;
                         }
+                        std::string gainmap_apple_cid;
+                        bool gainmap_mn_conflict = false;
+                        if (extract_apple_cid_from_image(context, primary_data, img_cont, gainmap_apple_cid, gainmap_mn_conflict)) {
+                            strncpy_s(out_facts->pairing_identifier, gainmap_apple_cid.c_str(), _TRUNCATE);
+                        } else if (gainmap_mn_conflict) {
+                            set_error(context, "Apple image contains conflicting ContentIdentifiers in MakerNote.");
+                            set_inspection_status(context, LPB_INSPECTION_FAILURE_AMBIGUOUS,
+                                LPB_INSPECTION_STAGE_PAIRING, LPB_CAPABILITY_APPLE);
+                            return LPB_RESULT_INVALID_ARGUMENT;
+                        }
+                        set_inspection_status(context, LPB_INSPECTION_FAILURE_NONE, LPB_INSPECTION_STAGE_NONE);
                         return LPB_RESULT_OK;
                     }
                 }
@@ -915,6 +1103,8 @@ lpb_result inspect_source(
             int64_t cover_us = -1;
             if (!inspect_isobmff_still_image_time(primary_data, cover_present, cover_us)) {
                 set_error(context, "Apple still-image-time is malformed or ambiguous.");
+                set_inspection_status(context, LPB_INSPECTION_FAILURE_MALFORMED,
+                    LPB_INSPECTION_STAGE_PROTOCOL, LPB_CAPABILITY_APPLE);
                 return LPB_RESULT_INVALID_ARGUMENT;
             }
             out_facts->timing.cover_timestamp_us = cover_present ? cover_us : -1;

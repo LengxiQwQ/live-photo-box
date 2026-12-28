@@ -99,12 +99,13 @@ std::optional<lpb_result> try_inspect_huawei_single(
         }
 
         if (img_cont == LPB_IMAGE_CONTAINER_HEIC) {
-            std::vector<lpb_auxiliary_item_facts> auxiliary_items;
-            lpb::containers::heif_graph_diagnostic diagnostic;
-            if (!lpb::containers::enumerate_auxiliary_items(
-                    {primary_data.data(), static_cast<size_t>(huawei_primary_length)}, auxiliary_items, diagnostic)) {
-                set_error(context, diagnostic.message.c_str());
-                set_inspection_status(context, lpb::containers::inspection_category(diagnostic.code),
+            const std::span<const uint8_t> heic_prefix(
+                primary_data.data(), static_cast<size_t>(huawei_primary_length));
+            if (!populate_heif_auxiliary(context, heic_prefix, out_facts, LPB_CAPABILITY_HUAWEI_HONOR)) {
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
+            if (!bind_gainmap_from_heif_auxiliary(context, out_facts)) {
+                set_inspection_status(context, LPB_INSPECTION_FAILURE_AMBIGUOUS,
                     LPB_INSPECTION_STAGE_CONTAINER, LPB_CAPABILITY_HUAWEI_HONOR);
                 return LPB_RESULT_INVALID_ARGUMENT;
             }
@@ -209,6 +210,8 @@ std::optional<lpb_result> try_inspect_huawei_single(
                     if (!publish_gainmap_auxiliary(out_facts, primary_data, LPB_IMAGE_CONTAINER_JPEG,
                             out_facts->gain_map.file_range)) {
                         set_error(context, "Huawei/Honor GainMap could not be bound to an auxiliary identity.");
+                        set_inspection_status(context, LPB_INSPECTION_FAILURE_AMBIGUOUS,
+                            LPB_INSPECTION_STAGE_CONTAINER, LPB_CAPABILITY_HUAWEI_HONOR);
                         return LPB_RESULT_INVALID_ARGUMENT;
                     }
                 }
@@ -220,9 +223,17 @@ std::optional<lpb_result> try_inspect_huawei_single(
             if(observe_mpf_vendor_primary(std::span<const uint8_t>(primary_data).first(static_cast<size_t>(huawei_vid_off)),vendor)) {
                 if(!publish_auxiliary_item(out_facts,primary_data,LPB_IMAGE_CONTAINER_JPEG,
                     {vendor.auxiliary_offset,vendor.auxiliary_length},LPB_AUX_REPRESENTATION_EMBEDDED,
-                    LPB_AUX_OWNER_PRIMARY,2,"mpf-image","MpfAuxiliaryImage","mpf-image:2","primary:0",LPB_AUX_CODEC_JPEG))return LPB_RESULT_INVALID_ARGUMENT;
+                    LPB_AUX_OWNER_PRIMARY,2,"mpf-image","MpfAuxiliaryImage","mpf-image:2","primary:0",LPB_AUX_CODEC_JPEG)) {
+                    set_error(context,"Huawei/Honor MPF auxiliary item could not be published.");
+                    set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_HUAWEI_HONOR);
+                    return LPB_RESULT_INVALID_ARGUMENT;
+                }
                 if(vendor.metadata_length&&!publish_preservation_carrier(out_facts,primary_data,LPB_PRESERVATION_CARRIER_CONTAINER_METADATA,
-                    {vendor.metadata_offset,vendor.metadata_length},"primary-metadata:VLDMAGIC","CameraMetadata","primary:0","opaque-camera-metadata"))return LPB_RESULT_INVALID_ARGUMENT;
+                    {vendor.metadata_offset,vendor.metadata_length},"primary-metadata:VLDMAGIC","CameraMetadata","primary:0","opaque-camera-metadata")) {
+                    set_error(context,"Huawei/Honor camera metadata carrier could not be published.");
+                    set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_HUAWEI_HONOR);
+                    return LPB_RESULT_INVALID_ARGUMENT;
+                }
                 retained_mpf_vendor=true;
             }
             else {
@@ -231,21 +242,30 @@ std::optional<lpb_result> try_inspect_huawei_single(
                    (inventory.mpf_status!=jpeg_gainmap_mpf::status::absent &&
                     !jpeg_gainmap_mpf::singleton_primary(inventory))) {
                     set_error(context,"Huawei MPF prefix cannot be retained as a complete image inventory.");
+                    set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_HUAWEI_HONOR);
                     return LPB_RESULT_INVALID_ARGUMENT;
                 }
                 if(jpeg_end!=huawei_vid_off) {
                     set_error(context,"Huawei image prefix has unclassified bytes without preservation lineage.");
+                    set_inspection_status(context,LPB_INSPECTION_FAILURE_UNSUPPORTED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_HUAWEI_HONOR);
                     return LPB_RESULT_UNSUPPORTED;
                 }
             }
         }
         if(img_cont==LPB_IMAGE_CONTAINER_JPEG&&out_facts->gain_map.is_present) {
             const uint64_t known_end=out_facts->gain_map.file_range.offset+out_facts->gain_map.file_range.length;
-            if(known_end>huawei_vid_off)return LPB_RESULT_INVALID_ARGUMENT;
+            if(known_end>huawei_vid_off) {
+                set_error(context,"Huawei/Honor GainMap range overlaps the embedded motion video.");
+                set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_HUAWEI_HONOR);
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
             if(known_end<huawei_vid_off) {
                 if(!publish_preservation_carrier(out_facts,primary_data,LPB_PRESERVATION_CARRIER_OPAQUE_FRAGMENT,
-                    {known_end,huawei_vid_off-known_end},"opaque-source-prefix:0","OpaqueSourcePrefix","primary:0","preserved-source-prefix"))
+                    {known_end,huawei_vid_off-known_end},"opaque-source-prefix:0","OpaqueSourcePrefix","primary:0","preserved-source-prefix")) {
+                    set_error(context,"Huawei/Honor opaque source prefix carrier could not be published.");
+                    set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_HUAWEI_HONOR);
                     return LPB_RESULT_INVALID_ARGUMENT;
+                }
                 retained_mpf_vendor=true; // full static prefix; later access requires Native lineage
             }
         }

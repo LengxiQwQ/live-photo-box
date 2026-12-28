@@ -337,6 +337,8 @@ typedef struct lpb_video_preservation_result_v2 {
 // Five uint32 values: aperture present, top, bottom, left, right, in coded pixels.
 LPB_API lpb_result LPB_CALL lpb_probe_video_display_geometry_v1(
     lpb_context* context, const char* path, uint32_t* edges, uint32_t count);
+LPB_API lpb_result LPB_CALL lpb_probe_video_target_normalization_v1(
+    lpb_context* context, const char* path, int32_t require_mp4_ftyp, int32_t* out_needs_normalization);
 LPB_API lpb_result LPB_CALL lpb_probe_video_repair(
     lpb_context* context, const char* path, lpb_video_item_facts* facts, uint32_t* reflection);
 

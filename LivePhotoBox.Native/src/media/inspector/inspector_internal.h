@@ -239,7 +239,7 @@ void add_residue(
 
 bool publish_auxiliary_item(
     lpb_source_media_facts* facts,
-    const std::vector<uint8_t>& source_data,
+    std::span<const uint8_t> source_data,
     lpb_image_container container,
     lpb_media_range range,
     lpb_auxiliary_representation representation,
@@ -321,7 +321,7 @@ bool extract_vivo_id_from_video(const std::vector<uint8_t>& data, std::string& o
 bool bind_gainmap_from_heif_auxiliary(lpb_context* context,
     lpb_source_media_facts* facts) noexcept;
 
-bool populate_heif_auxiliary(lpb_context* context, const std::vector<uint8_t>& data,
+bool populate_heif_auxiliary(lpb_context* context, std::span<const uint8_t> data,
     lpb_source_media_facts* facts, uint64_t capability) noexcept;
 
 std::optional<lpb_result> try_inspect_apple_dual_file(

@@ -368,25 +368,53 @@ iso_metadata_parse_result get_iso_gainmap_metadata(const std::vector<xmp_node>& 
     };
     std::string_view values[std::size(names)]{};
     size_t found_count = 0;
+    bool present[std::size(names)]{};
     for (size_t index = 0; index < std::size(names); ++index) {
         const int result = get_global_attribute_string(nodes, uri, names[index], values[index]);
         if (result < 0) return iso_metadata_parse_result::malformed;
-        if (result > 0) ++found_count;
+        if (result > 0) {
+            present[index] = true;
+            ++found_count;
+        }
     }
     if (found_count == 0) return iso_metadata_parse_result::absent;
     // An isolated version declaration is emitted by some HEIF producers as
     // a top-level marker while the complete metadata is cdsc-owned by the
     // GainMap image item. The full packet is selected separately below.
-    if (found_count == 1 && values[0] == "1.0") return iso_metadata_parse_result::marker_only;
-    if (found_count != std::size(names) || values[0] != "1.0") return iso_metadata_parse_result::malformed;
+    if (found_count == 1 && present[0] && values[0] == "1.0") return iso_metadata_parse_result::marker_only;
+    // Per ISO 21496-1 / Adobe Gain Map XMP spec, Version ("1.0"), GainMapMax, and HDRCapacityMax are
+    // required; omitted optional attributes take normative defaults, while present empty attributes are malformed.
+    if (!present[0] || values[0] != "1.0" || !present[2] || values[2].empty() || !present[7] || values[7].empty())
+        return iso_metadata_parse_result::malformed;
 
-    double min{}, max{}, gamma{}, offset_sdr{}, offset_hdr{}, capacity_min{}, capacity_max{};
-    if (!parse_double_exact(values[1], min) || !parse_double_exact(values[2], max) ||
-        !parse_double_exact(values[3], gamma) || !parse_double_exact(values[4], offset_sdr) ||
-        !parse_double_exact(values[5], offset_hdr) || !parse_double_exact(values[6], capacity_min) ||
-        !parse_double_exact(values[7], capacity_max) || gamma <= 0.0 || min > max ||
-        offset_sdr < 0.0 || offset_hdr < 0.0 || capacity_min < 0.0 || capacity_max <= capacity_min ||
-        (values[8] != "True" && values[8] != "False")) return iso_metadata_parse_result::malformed;
+    double min = 0.0, max = 0.0, gamma = 1.0, offset_sdr = 1.0 / 64.0, offset_hdr = 1.0 / 64.0;
+    double capacity_min = 0.0, capacity_max = 0.0;
+    bool base_is_hdr = false;
+    if ((present[1] && (values[1].empty() || !parse_double_exact(values[1], min))) ||
+        !parse_double_exact(values[2], max) ||
+        (present[3] && (values[3].empty() || !parse_double_exact(values[3], gamma))) ||
+        (present[4] && (values[4].empty() || !parse_double_exact(values[4], offset_sdr))) ||
+        (present[5] && (values[5].empty() || !parse_double_exact(values[5], offset_hdr))) ||
+        (present[6] && (values[6].empty() || !parse_double_exact(values[6], capacity_min))) ||
+        !parse_double_exact(values[7], capacity_max))
+        return iso_metadata_parse_result::malformed;
+
+    if (present[8]) {
+        const auto eq_ci = [](std::string_view a, std::string_view b) {
+            if (a.size() != b.size()) return false;
+            for (size_t i = 0; i < a.size(); ++i)
+                if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
+                    return false;
+            return true;
+        };
+        if (eq_ci(values[8], "True")) base_is_hdr = true;
+        else if (eq_ci(values[8], "False")) base_is_hdr = false;
+        else return iso_metadata_parse_result::malformed;
+    }
+
+    if (gamma <= 0.0 || min > max || offset_sdr < 0.0 || offset_hdr < 0.0 ||
+        capacity_min < 0.0 || capacity_max <= capacity_min)
+        return iso_metadata_parse_result::malformed;
 
     out_metadata = {};
     out_metadata.gain_map_min.fill(min);
@@ -396,7 +424,7 @@ iso_metadata_parse_result get_iso_gainmap_metadata(const std::vector<xmp_node>& 
     out_metadata.offset_hdr.fill(offset_hdr);
     out_metadata.hdr_capacity_min = capacity_min;
     out_metadata.hdr_capacity_max = capacity_max;
-    out_metadata.base_rendition_is_hdr = values[8] == "True";
+    out_metadata.base_rendition_is_hdr = base_is_hdr;
     return iso_metadata_parse_result::complete;
 }
 

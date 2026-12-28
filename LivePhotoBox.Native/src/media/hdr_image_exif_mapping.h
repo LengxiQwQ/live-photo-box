@@ -4,9 +4,8 @@
 #include "media/pixel_orientation.h"
 
 namespace lpb::media {
-// HDR proof producer only. Preserve the original TIFF bytes and append the
-// physically normalized thumbnail; only typed active geometry/offset fields
-// change. This does not broaden the ordinary-image proof's thumbnail scope.
+// Keep TIFF bytes and append the physically normalized thumbnail; update
+// explicit active geometry and offset fields when present.
 inline bool map_hdr_image_exif(lpb_context* context,std::vector<uint8_t>& payload,
     const target_primary_observation& facts) {
     if(payload.empty()||facts.orientation==1)return map_image_exif_orientation(payload,facts);
@@ -27,7 +26,7 @@ inline bool map_hdr_image_exif(lpb_context* context,std::vector<uint8_t>& payloa
     if(thumb>size||size-thumb<6)return false;
     const auto n=read(thumb,2);if(n>(size-thumb-6)/12||read(thumb+2+12*n,4))return false;
     size_t offset_field{},length_field{},width_field{},height_field{},orientation_field{};
-    uint32_t offset{},length{},width{},height{},compression{};std::set<uint32_t> tags;
+    uint32_t offset{},length{},width{},height{},compression{},thumbnail_direction=direction;std::set<uint32_t> tags;
     for(size_t i=0;i<n;++i) {
         const size_t at=thumb+2+12*i;const auto tag=read(at,2),type=read(at+2,2),elements=read(at+4,4);
         if(!tags.insert(tag).second)return false;
@@ -41,18 +40,25 @@ inline bool map_hdr_image_exif(lpb_context* context,std::vector<uint8_t>& payloa
         if(tag==0x100){width=v;width_field=at;}
         if(tag==0x101){height=v;height_field=at;}
         if(tag==0x103)compression=v;
-        if(tag==0x112){if(type!=3||v!=direction)return false;orientation_field=at;}
+        if(tag==0x112){if(type!=3||(v!=1&&v!=direction))return false;thumbnail_direction=v;orientation_field=at;}
         if(tag==0x201){if(type!=4)return false;offset=v;offset_field=at;}
         if(tag==0x202){if(type!=4)return false;length=v;length_field=at;}
     }
-    if(compression!=6||!offset_field||!length_field||!width_field||!height_field||!width||!height||
-        !length||offset>size||length>size-offset||uint64_t(width)*facts.height!=uint64_t(height)*facts.width)return false;
+    if(compression!=6||!offset_field||!length_field||!length||offset>size||length>size-offset)return false;
     for(const auto& range:observed.occupied_tiff_ranges)
         if(offset<range.second&&range.first<uint64_t(offset)+length)return false;
     const auto thumbnail=std::span<const uint8_t>(result).subspan(6+offset,length);
     lpb::memory_random_access reader{thumbnail};jpeg_observation jpeg;uint64_t bad{};
     if(!observe_jpeg(reader.view(),jpeg,failure,bad,{true,false,false,false})||jpeg.eoi_end!=thumbnail.size()||
-        jpeg.width!=width||jpeg.height!=height||!jpeg.exif_payload.empty()||!jpeg.xmp.empty()||jpeg.metadata_after_scan)return false;
+        (width_field&&jpeg.width!=width)||(height_field&&jpeg.height!=height)||
+        !jpeg.exif_payload.empty()||!jpeg.xmp.empty()||jpeg.metadata_after_scan)return false;
+    width=jpeg.width;height=jpeg.height;
+    const bool follows_stored=uint64_t(width)*facts.height==uint64_t(height)*facts.width;
+    const bool follows_display=direction<5?follows_stored:uint64_t(width)*facts.width==uint64_t(height)*facts.height;
+    // Some camera thumbnails declare orientation 1 even when the raster
+    // still follows the stored portrait/landscape dimensions.
+    if(thumbnail_direction==1&&!follows_display&&follows_stored)thumbnail_direction=direction;
+    if(!(thumbnail_direction==1?follows_display:follows_stored))return false;
     uint64_t end{},icc_bytes{};std::vector<uint8_t> original_jfif;
     if(!walk_jpeg_markers(reader.view(),end,[&](const jpeg_marker_range& marker){
         if(marker.marker==0xc0||marker.marker==0xc1||marker.marker==0xc2) {
@@ -72,7 +78,7 @@ inline bool map_hdr_image_exif(lpb_context* context,std::vector<uint8_t>& payloa
     jpeg_rgb_image decoded;if(decode_jpeg_rgb_bytes(context,thumbnail,decoded)!=LPB_RESULT_OK||icc_bytes!=decoded.icc_profile.size())return false;
     pixel_surface pixels;pixels.width=decoded.width;pixels.height=decoded.height;pixels.channels=3;
     pixels.signal_bit_depth=pixels.storage_bit_depth=8;pixels.stride=uint64_t(pixels.width)*3;pixels.pixels=std::move(decoded.pixels);
-    if(!normalize_pixel_orientation(pixels,direction))return false;
+    if(!normalize_pixel_orientation(pixels,thumbnail_direction))return false;
     std::vector<uint8_t> encoded;
     if(encode_rgb_jpeg_bytes(context,pixels.width,pixels.height,pixels.pixels,95,decoded.icc_profile,encoded)!=LPB_RESULT_OK||
         encoded.size()>UINT32_MAX||size>UINT32_MAX)return false;
@@ -93,8 +99,8 @@ inline bool map_hdr_image_exif(lpb_context* context,std::vector<uint8_t>& payloa
     put(next,4,0);
     if(!map_image_exif_orientation(result,facts))return false;
     put(next,4,thumb);put(offset_field+8,4,static_cast<uint32_t>(size));put(length_field+8,4,static_cast<uint32_t>(encoded.size()));
-    put(width_field+8,read(width_field+2,2)==3?2:4,pixels.width);
-    put(height_field+8,read(height_field+2,2)==3?2:4,pixels.height);
+    if(width_field)put(width_field+8,read(width_field+2,2)==3?2:4,pixels.width);
+    if(height_field)put(height_field+8,read(height_field+2,2)==3?2:4,pixels.height);
     if(orientation_field)put(orientation_field+8,2,1);
     result.insert(result.end(),encoded.begin(),encoded.end());
     target_primary_observation normal=facts;normal.width=direction>=5?facts.height:facts.width;

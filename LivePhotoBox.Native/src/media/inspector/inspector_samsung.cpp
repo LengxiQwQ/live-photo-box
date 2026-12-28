@@ -669,7 +669,10 @@ std::optional<lpb_result> try_inspect_samsung_heic(
             out_facts->motion_video.file_range.offset = heic_vid_off;
             out_facts->motion_video.file_range.length = heic_vid_len;
             if(!publish_samsung_sef_preservation_carriers(out_facts,primary_data,sefd_box_hdr.start+sefd_box_hdr.header_size,false,LPB_IMAGE_CONTAINER_HEIC)) {
-                set_error(context,"Samsung HEIC ordinary SEF carriers cannot be bound.");return LPB_RESULT_INVALID_ARGUMENT;
+                set_error(context,"Samsung HEIC ordinary SEF carriers cannot be bound.");
+                set_inspection_status(context, LPB_INSPECTION_FAILURE_AMBIGUOUS,
+                    LPB_INSPECTION_STAGE_CONTAINER, LPB_CAPABILITY_SAMSUNG_HEIC);
+                return LPB_RESULT_INVALID_ARGUMENT;
             }
 
             if (out_residues) {

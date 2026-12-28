@@ -24,8 +24,7 @@ double rec709_eotf(double encoded) noexcept {
 bool apple_gainmap_headroom(double maker_note_33, double maker_note_48,
     double& out_headroom) noexcept {
     out_headroom = 0.0;
-    if (!std::isfinite(maker_note_33) || !std::isfinite(maker_note_48) ||
-        maker_note_33 < 0.0 || maker_note_48 < 0.0) {
+    if (!std::isfinite(maker_note_33) || !std::isfinite(maker_note_48) || maker_note_48 < 0.0) {
         return false;
     }
 

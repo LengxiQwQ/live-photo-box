@@ -1194,6 +1194,12 @@ LPB_API lpb_result LPB_CALL lpb_probe_video_display_geometry_v1(
     return probe_video_display_geometry(context,path,edges);
 }
 
+LPB_API lpb_result LPB_CALL lpb_probe_video_target_normalization_v1(
+    lpb_context* context, const char* path, int32_t require_mp4_ftyp, int32_t* out_needs_normalization)
+{
+    return probe_video_target_normalization(context, path, require_mp4_ftyp, out_needs_normalization);
+}
+
 LPB_API lpb_result LPB_CALL lpb_probe_video(
     lpb_context* context,
     const char* video_path,

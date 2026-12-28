@@ -237,7 +237,8 @@ bool find_jpeg_end(const std::vector<uint8_t>& data, uint64_t& out_end) noexcept
         while (pos < data.size() && data[pos] == 0xFF) ++pos;
         if (pos >= data.size()) return false;
         uint8_t marker = data[pos++];
-        if (marker == 0x00 || marker == 0xFF || (marker >= 0xD0 && marker <= 0xD7)) return false;
+        if (marker == 0x00 || marker == 0xFF || marker == 0xD8 || (marker >= 0xD0 && marker <= 0xD7)) return false;
+        if (marker == 0x01) continue; // TEM standalone marker
         if (marker == 0xD9) { out_end = pos; return true; }
         if (marker == 0xDA)
         {
@@ -245,17 +246,26 @@ bool find_jpeg_end(const std::vector<uint8_t>& data, uint64_t& out_end) noexcept
             const size_t len = (static_cast<size_t>(data[pos]) << 8) | data[pos + 1];
             if (len < 2 || len > data.size() - pos) return false;
             pos += len;
+            bool reentered_marker = false;
             while (pos + 1 < data.size())
             {
                 if (data[pos] == 0xFF)
                 {
-                    const uint8_t scan_marker = data[pos + 1];
-                    if (scan_marker == 0xD9) { out_end = pos + 2; return true; }
+                    size_t mpos = pos + 1;
+                    while (mpos < data.size() && data[mpos] == 0xFF) ++mpos;
+                    if (mpos >= data.size()) return false;
+                    const uint8_t scan_marker = data[mpos];
+                    if (scan_marker == 0xD9) { out_end = mpos + 1; return true; }
                     if (scan_marker == 0x00 || (scan_marker >= 0xD0 && scan_marker <= 0xD7))
-                    { pos += 2; continue; }
+                    { pos = mpos + 1; continue; }
+                    // Inter-scan marker (Progressive JPEG DHT/SOS/DRI/etc.): return to outer marker parser.
+                    pos = mpos - 1;
+                    reentered_marker = true;
+                    break;
                 }
                 ++pos;
             }
+            if (reentered_marker) continue;
             return false;
         }
         if (pos + 2 > data.size()) return false;
@@ -284,7 +294,8 @@ bool is_valid_jpeg_media_range(
         while (pos < end && data[pos] == 0xFF) ++pos;
         if (pos >= end) return false;
         uint8_t marker = data[pos++];
-        if (marker == 0x00 || marker == 0xFF || (marker >= 0xD0 && marker <= 0xD7)) return false;
+        if (marker == 0x00 || marker == 0xFF || marker == 0xD8 || (marker >= 0xD0 && marker <= 0xD7)) return false;
+        if (marker == 0x01) continue; // TEM standalone marker
         if (marker == 0xD9)
         {
             while (pos < end && (data[pos] == 0x00 || data[pos] == 0xFF)) ++pos;
@@ -296,25 +307,34 @@ bool is_valid_jpeg_media_range(
             const size_t len = (static_cast<size_t>(data[pos]) << 8) | data[pos + 1];
             if (len < 2 || len > end - pos) return false;
             pos += len;
+            bool reentered_marker = false;
             while (pos + 1 < end)
             {
                 if (data[pos] == 0xFF)
                 {
-                    const uint8_t scan_marker = data[pos + 1];
+                    size_t mpos = pos + 1;
+                    while (mpos < end && data[mpos] == 0xFF) ++mpos;
+                    if (mpos >= end) return false;
+                    const uint8_t scan_marker = data[mpos];
                     if (scan_marker == 0xD9)
                     {
-                        pos += 2;
+                        pos = mpos + 1;
                         while (pos < end && (data[pos] == 0x00 || data[pos] == 0xFF)) ++pos;
                         return pos == end;
                     }
                     if (scan_marker == 0x00 || (scan_marker >= 0xD0 && scan_marker <= 0xD7))
                     {
-                        pos += 2;
+                        pos = mpos + 1;
                         continue;
                     }
+                    // Inter-scan marker (Progressive JPEG): resume outer marker loop.
+                    pos = mpos - 1;
+                    reentered_marker = true;
+                    break;
                 }
                 ++pos;
             }
+            if (reentered_marker) continue;
             return false;
         }
         if (pos + 2 > end) return false;
@@ -384,7 +404,8 @@ bool is_valid_jpeg_or_composite_media_range(
             while (pos < end && data[pos] == 0xFF) ++pos;
             if (pos >= end) return false;
             uint8_t marker = data[pos++];
-            if (marker == 0x00 || marker == 0xFF || (marker >= 0xD0 && marker <= 0xD7)) return false;
+            if (marker == 0x00 || marker == 0xFF || marker == 0xD8 || (marker >= 0xD0 && marker <= 0xD7)) return false;
+            if (marker == 0x01) continue; // TEM standalone marker
             if (marker == 0xD9) {
                 while (pos + 1 < end && data[pos] == 0xFF && data[pos + 1] == 0xFF) ++pos;
                 found_eoi = true;
@@ -396,23 +417,31 @@ bool is_valid_jpeg_or_composite_media_range(
                 const size_t len = (static_cast<size_t>(data[pos]) << 8) | data[pos + 1];
                 if (len < 2 || len > end - pos) return false;
                 pos += len;
+                bool reentered = false;
                 while (pos + 1 < end) {
                     if (data[pos] == 0xFF) {
-                        const uint8_t scan_marker = data[pos + 1];
+                        size_t mpos = pos + 1;
+                        while (mpos < end && data[mpos] == 0xFF) ++mpos;
+                        if (mpos >= end) return false;
+                        const uint8_t scan_marker = data[mpos];
                         if (scan_marker == 0xD9) {
-                            pos += 2;
+                            pos = mpos + 1;
                             while (pos + 1 < end && data[pos] == 0xFF && data[pos + 1] == 0xFF) ++pos;
                             found_eoi = true;
                             cur = pos;
                             break;
                         }
                         if (scan_marker == 0x00 || (scan_marker >= 0xD0 && scan_marker <= 0xD7)) {
-                            pos += 2;
+                            pos = mpos + 1;
                             continue;
                         }
+                        pos = mpos - 1;
+                        reentered = true;
+                        break;
                     }
                     ++pos;
                 }
+                if (reentered) continue;
                 break;
             }
             if (pos + 2 > end) return false;
@@ -590,7 +619,7 @@ void add_residue(
 
 bool publish_auxiliary_item(
     lpb_source_media_facts* facts,
-    const std::vector<uint8_t>& source_data,
+    std::span<const uint8_t> source_data,
     lpb_image_container container,
     lpb_media_range range,
     lpb_auxiliary_representation representation,

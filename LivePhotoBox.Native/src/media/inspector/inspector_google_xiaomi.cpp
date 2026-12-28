@@ -448,11 +448,13 @@ lpb_result inspect_google_motion_photo_v2(
                 return LPB_RESULT_INVALID_ARGUMENT;
             }
         }
+        const bool valid_heic_mime = heic_primary_item.mime == "image/heic" || heic_primary_item.mime == "image/heif";
+        const bool valid_video_mime = heic_motion_item != nullptr &&
+            (heic_motion_item->mime == "video/quicktime" || heic_motion_item->mime == "video/mp4");
         if (heic_primary_count != 1 || heic_motion_count != 1 ||
             dir.items.size() != 2 || heic_motion_item == nullptr ||
             dir.items.back().semantic != "MotionPhoto" ||
-            heic_primary_item.mime != "image/heic" ||
-            heic_motion_item->mime != "video/quicktime" ||
+            !valid_heic_mime || !valid_video_mime ||
             heic_primary_item.malformed_length || heic_primary_item.malformed_padding ||
             !heic_motion_item->has_length || heic_motion_item->malformed_length ||
             heic_motion_item->length != video_length ||
@@ -484,7 +486,9 @@ lpb_result inspect_google_motion_photo_v2(
         out_facts->primary_image.file_range.offset = 0;
         out_facts->primary_image.file_range.length = primary_end;
         out_facts->motion_video.is_present = 1;
-        out_facts->motion_video.container = LPB_VIDEO_CONTAINER_MOV;
+        out_facts->motion_video.container = heic_motion_item->mime == "video/mp4"
+            ? LPB_VIDEO_CONTAINER_MP4
+            : LPB_VIDEO_CONTAINER_MOV;
         out_facts->motion_video.file_range.offset = video_offset;
         out_facts->motion_video.file_range.length = video_length;
         out_facts->protocol_tail_range.offset = primary_end;
@@ -650,7 +654,7 @@ lpb_result inspect_google_motion_photo_v2(
             return LPB_RESULT_INVALID_ARGUMENT;
         }
         if (pri_item.has_padding) {
-            if (pri_len + pri_item.padding != next_resource_offset) {
+            if (next_resource_offset < pri_len || pri_item.padding != next_resource_offset - pri_len) {
                 set_error(context, "Google Motion Photo V2 Primary length + padding does not equal next resource offset.");
                 return LPB_RESULT_INVALID_ARGUMENT;
             }
@@ -671,7 +675,7 @@ lpb_result inspect_google_motion_photo_v2(
         }
         pri_len = jpeg_end;
         if (pri_item.has_padding) {
-            if (pri_len + pri_item.padding != next_resource_offset) {
+            if (next_resource_offset < pri_len || pri_item.padding != next_resource_offset - pri_len) {
                 set_error(context, "Google Motion Photo V2 Primary jpeg_end + padding does not equal next resource offset.");
                 return LPB_RESULT_INVALID_ARGUMENT;
             }
@@ -693,6 +697,7 @@ lpb_result inspect_google_motion_photo_v2(
                 LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_GOOGLE_V2);
             return LPB_RESULT_INVALID_ARGUMENT;
         }
+        pri_len = vid_offset;
     }
     out_facts->protocol = LPB_SOURCE_PROTOCOL_GOOGLE_MOTION_PHOTO_V2;
     out_facts->motion_video.is_present = 1;
@@ -917,7 +922,7 @@ bool remove_micamera_asset_description(std::string_view packet,std::string& outp
     }catch(...){output.clear();return false;}
 }
 
-bool rebase_micamera_offsets(std::string_view packet,uint64_t appended_length,std::string& output) noexcept {
+bool rebase_micamera_offsets_delta(std::string_view packet,int64_t delta,std::string& output) noexcept {
     output.clear();
     try {
         std::vector<xmp_node> nodes;
@@ -942,11 +947,20 @@ bool rebase_micamera_offsets(std::string_view packet,uint64_t appended_length,st
         std::string replacement(encoded);
         struct edit {size_t at,length;std::string text;};std::vector<edit> edits;
         for(const auto old:{pair.subimage.offset,pair.lenswatermark.offset}){
-            if(old>UINT64_MAX-appended_length)return false;
+            uint64_t updated = 0;
+            if (delta >= 0) {
+                const uint64_t add = static_cast<uint64_t>(delta);
+                if (old > UINT64_MAX - add) return false;
+                updated = old + add;
+            } else {
+                const uint64_t sub = static_cast<uint64_t>(-(delta + 1)) + 1ULL;
+                if (old < sub) return false;
+                updated = old - sub;
+            }
             const std::string needle="offset=&quot;"+std::to_string(old)+"&quot;";
             const size_t at=encoded.find(needle);
             if(at==std::string_view::npos||encoded.find(needle,at+needle.size())!=std::string_view::npos)return false;
-            edits.push_back({at+13,std::to_string(old).size(),std::to_string(old+appended_length)});
+            edits.push_back({at+13,std::to_string(old).size(),std::to_string(updated)});
         }
         std::sort(edits.begin(),edits.end(),[](const edit& a,const edit& b){return a.at>b.at;});
         for(const auto& edit:edits)replacement.replace(edit.at,edit.length,edit.text);
@@ -954,6 +968,11 @@ bool rebase_micamera_offsets(std::string_view packet,uint64_t appended_length,st
         output.replace(static_cast<size_t>(encoded.data()-packet.data()),encoded.size(),replacement);
         return true;
     }catch(...){output.clear();return false;}
+}
+
+bool rebase_micamera_offsets(std::string_view packet,uint64_t appended_length,std::string& output) noexcept {
+    if (appended_length > static_cast<uint64_t>(INT64_MAX)) { output.clear(); return false; }
+    return rebase_micamera_offsets_delta(packet, static_cast<int64_t>(appended_length), output);
 }
 
 } // namespace lpb::media

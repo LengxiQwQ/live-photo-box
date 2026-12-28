@@ -2,6 +2,7 @@
 #include "xmp_cleaner.h"
 #include "media/media_cleaner.h"
 #include "media/xmp_observation.h"
+#include "media/jpeg_gainmap_mpf.h"
 #include "foundation/residue_fingerprint.h"
 #include "foundation/internal.h"
 #include "platform/windows_filesystem.h"
@@ -52,52 +53,52 @@ static void add_fact(
     out_facts.push_back(fact);
 }
 
-static size_t find_jpeg_eoi(const std::vector<uint8_t>& data, size_t max_search) {
-    if (data.size() < 4 || data[0] != 0xFF || data[1] != 0xD8) return data.size();
-    size_t pos = 2;
-    size_t limit = std::min(data.size(), max_search);
+static size_t find_jpeg_eoi(const std::vector<uint8_t>& data, size_t start_pos, size_t max_search) {
+    const size_t limit = std::min(data.size(), max_search);
+    if (start_pos + 4 > limit || data[start_pos] != 0xFF || data[start_pos + 1] != 0xD8) return limit;
+    size_t pos = start_pos + 2;
 
     while (pos + 1 < limit) {
-        if (data[pos] != 0xFF) {
-            pos++;
-            continue;
-        }
-
-        uint8_t marker = data[pos + 1];
-        if (marker == 0x00 || marker == 0xFF) {
-            pos += 2;
-            continue;
-        }
-
-        if (marker == 0xD9) {
-            return pos + 2;
-        }
+        if (data[pos] != 0xFF) return limit;
+        while (pos < limit && data[pos] == 0xFF) ++pos;
+        if (pos >= limit) return limit;
+        const uint8_t marker = data[pos++];
+        if (marker == 0x00 || marker == 0xFF || marker == 0xD8 || (marker >= 0xD0 && marker <= 0xD7)) return limit;
+        if (marker == 0x01) continue; // TEM standalone marker
+        if (marker == 0xD9) return pos;
 
         if (marker == 0xDA) { // SOS
-            if (pos + 4 > limit) break;
-            uint16_t header_len = (static_cast<uint16_t>(data[pos + 2]) << 8) | data[pos + 3];
-            if (header_len < 2 || static_cast<size_t>(header_len) > limit - pos - 2) break;
-            pos += 2 + header_len;
-
+            if (pos + 2 > limit) return limit;
+            const size_t header_len = (static_cast<size_t>(data[pos]) << 8) | data[pos + 1];
+            if (header_len < 2 || header_len > limit - pos) return limit;
+            pos += header_len;
+            bool reentered = false;
             while (pos + 1 < limit) {
                 if (data[pos] == 0xFF) {
-                    uint8_t m = data[pos + 1];
-                    if (m == 0xD9) {
-                        return pos + 2;
-                    }
+                    size_t mpos = pos + 1;
+                    while (mpos < limit && data[mpos] == 0xFF) ++mpos;
+                    if (mpos >= limit) return limit;
+                    const uint8_t m = data[mpos];
+                    if (m == 0xD9) return mpos + 1;
                     if (m == 0x00 || (m >= 0xD0 && m <= 0xD7)) {
-                        pos += 2;
+                        pos = mpos + 1;
                         continue;
                     }
+                    // Inter-scan marker (Progressive JPEG): return to outer marker parser.
+                    pos = mpos - 1;
+                    reentered = true;
+                    break;
                 }
-                pos++;
+                ++pos;
             }
-            break;
+            if (reentered) continue;
+            return limit;
         }
 
-        if (pos + 4 > limit) break;
-        uint16_t seg_len = (static_cast<uint16_t>(data[pos + 2]) << 8) | data[pos + 3];
-        pos += 2 + seg_len;
+        if (pos + 2 > limit) return limit;
+        const size_t seg_len = (static_cast<size_t>(data[pos]) << 8) | data[pos + 1];
+        if (seg_len < 2 || seg_len > limit - pos) return limit;
+        pos += seg_len;
     }
     return limit;
 }
@@ -155,6 +156,7 @@ lpb_result clean_samsung_sef_jpeg(
     std::vector<SefEntry> retained_entries;
     uint32_t sef_version = 107;
     size_t eoi = input_size;
+    std::vector<uint8_t> embedded_gainmap;
     bool parsed_sef = false;
     bool had_motion_photo = false;
     uint64_t removed_video_offset=UINT64_MAX;
@@ -301,15 +303,27 @@ lpb_result clean_samsung_sef_jpeg(
                     }
                     max_payload_offset = std::max(max_payload_offset, static_cast<size_t>(offset));
                 }
-                if (parsed_sef && had_motion_photo) {
-                    add_fact(out_facts, "Samsung", "SEF Trailer", "Removed 0x0A30 MotionPhoto_Data from SEF",
-                        "samsung-jpeg-sef-0a30", LPB_ARTIFACT_PRIMARY_IMAGE, LPB_RESIDUE_SEF_ENTRY, "Removed", "Removed", fp_0a30_matched.c_str());
+                if (parsed_sef) {
+                    if (had_motion_photo) {
+                        add_fact(out_facts, "Samsung", "SEF Trailer", "Removed 0x0A30 MotionPhoto_Data from SEF",
+                            "samsung-jpeg-sef-0a30", LPB_ARTIFACT_PRIMARY_IMAGE, LPB_RESIDUE_SEF_ENTRY, "Removed", "Removed", fp_0a30_matched.c_str());
+                    }
                     const size_t payload_start = actual_sefh >= max_payload_offset ? actual_sefh - max_payload_offset : actual_sefh;
-                    eoi = find_jpeg_eoi(data, payload_start);
-                    if (eoi < 2 || eoi > payload_start || data[eoi - 2] != 0xFF || data[eoi - 1] != 0xD9) {
+                    const size_t primary_eoi = find_jpeg_eoi(data, 0, payload_start);
+                    if (primary_eoi < 2 || primary_eoi > payload_start || data[primary_eoi - 2] != 0xFF || data[primary_eoi - 1] != 0xD9) {
                         set_error(context, "Samsung SEF payload is not preceded by a complete JPEG EOI.");
                         return LPB_RESULT_INVALID_ARGUMENT;
                     }
+                    // Preserve any complete GainMap JPEG sitting between primary EOI and SEF start;
+                    // always strip the original SEF trailer so rebuilding never duplicates SEFT.
+                    if (payload_start >= primary_eoi + 4 && data[primary_eoi] == 0xFF && data[primary_eoi + 1] == 0xD8) {
+                        const size_t gm_end = find_jpeg_eoi(data, primary_eoi, payload_start);
+                        if (gm_end == payload_start && data[gm_end - 2] == 0xFF && data[gm_end - 1] == 0xD9) {
+                            embedded_gainmap.assign(data.begin() + static_cast<ptrdiff_t>(primary_eoi),
+                                data.begin() + static_cast<ptrdiff_t>(payload_start));
+                        }
+                    }
+                    eoi = primary_eoi;
                 }
             }
         }
@@ -345,10 +359,17 @@ lpb_result clean_samsung_sef_jpeg(
             });
             lpb::media::target_xmp_observation before;
             lpb::media::xmp_observation_failure xmp_failure{};
-            if(removed_item && removed_video_offset>=eoi &&
-                lpb::media::observe_target_xmp(xmp_str,before,xmp_failure) && before.items.size()==2 &&
-                before.items[0].semantic=="Primary" && before.items[1].semantic=="MotionPhoto" &&
-                before.items[0].padding==removed_video_offset-eoi) {
+            const bool observed_before = removed_item && lpb::media::observe_target_xmp(xmp_str, before, xmp_failure);
+            const bool two_item_match = observed_before && removed_video_offset >= eoi &&
+                before.items.size() == 2 &&
+                before.items[0].semantic == "Primary" && before.items[1].semantic == "MotionPhoto" &&
+                before.items[0].padding == removed_video_offset - eoi;
+            const bool three_item_gainmap_match = observed_before && !embedded_gainmap.empty() &&
+                before.items.size() == 3 &&
+                before.items[0].semantic == "Primary" &&
+                before.items[1].semantic == "GainMap" &&
+                before.items[2].semantic == "MotionPhoto";
+            if (two_item_match || three_item_gainmap_match) {
                 uint64_t retained_padding=0;
                 if(!retained_entries.empty()) {
                     retained_padding=20+12ULL*retained_entries.size();
@@ -468,8 +489,32 @@ lpb_result clean_samsung_sef_jpeg(
             return LPB_RESULT_INTERNAL_ERROR;
         }
 
-        // Append rebuilt SEF directly after the clean JPEG
+        // Append rebuilt SEF directly after the clean primary JPEG
         data.insert(data.end(), new_sef.begin(), new_sef.end());
+    }
+
+    // Re-attach embedded GainMap AFTER retained SEF ([Primary][SEF][GainMap]) and reflow MPF.
+    if (!embedded_gainmap.empty()) {
+        const size_t gainmap_offset = data.size();
+        data.insert(data.end(), embedded_gainmap.begin(), embedded_gainmap.end());
+        lpb::media::jpeg_gainmap_mpf::jpeg_info mpf_info;
+        if (lpb::media::jpeg_gainmap_mpf::parse_jpeg(data, mpf_info) &&
+            mpf_info.mpf_status == lpb::media::jpeg_gainmap_mpf::status::present &&
+            mpf_info.mpf.image_count == 2) {
+            if (mpf_info.eoi_end > UINT32_MAX ||
+                gainmap_offset < mpf_info.mpf.tiff_header_offset ||
+                gainmap_offset - mpf_info.mpf.tiff_header_offset > UINT32_MAX) {
+                set_error(context, "Samsung cleaned GainMap MPF offset overflows 32-bit range.");
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
+            lpb::media::jpeg_gainmap_mpf::write_u32(
+                data, mpf_info.mpf.entries[0].size_field_offset,
+                static_cast<uint32_t>(mpf_info.eoi_end), mpf_info.mpf.little_endian);
+            lpb::media::jpeg_gainmap_mpf::write_u32(
+                data, mpf_info.mpf.entries[1].offset_field_offset,
+                static_cast<uint32_t>(gainmap_offset - mpf_info.mpf.tiff_header_offset),
+                mpf_info.mpf.little_endian);
+        }
     }
 
     auto p_out = utf8_to_path(output_path.c_str());

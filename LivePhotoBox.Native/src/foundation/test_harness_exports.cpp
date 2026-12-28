@@ -2,6 +2,7 @@
 
 #include "foundation/internal.h"
 #include "foundation/sha256.h"
+#include "containers/isobmff_mebx_transplant.h"
 #include "media/media_extractor.h"
 
 #include <algorithm>
@@ -644,6 +645,35 @@ LPB_API lpb_result LPB_CALL lpb_test_get_cleanup_plan_accounting(
     {
         return LPB_RESULT_INTERNAL_ERROR;
     }
+    return LPB_RESULT_OK;
+}
+
+LPB_API lpb_result LPB_CALL lpb_test_preserve_isobmff_additional_tracks_v1(
+    const uint8_t* source_data,
+    size_t source_size,
+    const uint8_t* stage_data,
+    size_t stage_size,
+    uint32_t rotation,
+    uint8_t* out_buffer,
+    size_t out_capacity,
+    size_t* out_size)
+{
+    if (!source_data || source_size == 0U || !stage_data || stage_size == 0U || !out_size)
+        return LPB_RESULT_INVALID_ARGUMENT;
+    *out_size = 0U;
+    std::vector<uint8_t> output;
+    if (!lpb::media::preserve_isobmff_additional_tracks(
+            std::span<const uint8_t>(source_data, source_size),
+            std::span<const uint8_t>(stage_data, stage_size),
+            output,
+            rotation))
+    {
+        return LPB_RESULT_INVALID_ARGUMENT;
+    }
+    *out_size = output.size();
+    if (!out_buffer || out_capacity < output.size())
+        return LPB_RESULT_BUFFER_TOO_SMALL;
+    std::memcpy(out_buffer, output.data(), output.size());
     return LPB_RESULT_OK;
 }
 

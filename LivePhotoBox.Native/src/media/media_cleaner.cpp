@@ -359,7 +359,9 @@ static lpb_result clean_jpeg_xmp(
         return write_file_binary(context, LPB_ARTIFACT_PRIMARY_IMAGE, out_path, data) ? LPB_RESULT_OK : LPB_RESULT_INTERNAL_ERROR;
     }
 
-    if (protocol == LPB_SOURCE_PROTOCOL_GOOGLE_MICRO_VIDEO_V1) {
+    if (protocol == LPB_SOURCE_PROTOCOL_GOOGLE_MICRO_VIDEO_V1 ||
+        (protocol == LPB_SOURCE_PROTOCOL_GOOGLE_MOTION_PHOTO_V2 && source_facts != nullptr &&
+         cleaned_xmp.find("XMPMeta") != std::string::npos)) {
         if (!source_facts) {
             set_error(context, "Google MicroVideo V1 cleaning requires its Inspector source facts.");
             return LPB_RESULT_INVALID_ARGUMENT;
@@ -1119,8 +1121,7 @@ lpb_result clean_source_protocol_with_plan(
         case LPB_SOURCE_PROTOCOL_GOOGLE_MICRO_VIDEO_V1:
         case LPB_SOURCE_PROTOCOL_GOOGLE_MOTION_PHOTO_V2:
         case LPB_SOURCE_PROTOCOL_OPPO_LIVE_PHOTO:
-            if (facts->protocol == LPB_SOURCE_PROTOCOL_GOOGLE_MOTION_PHOTO_V2 &&
-                facts->primary_image.container == LPB_IMAGE_CONTAINER_HEIC) {
+            if (facts->primary_image.container == LPB_IMAGE_CONTAINER_HEIC) {
                 res = clean_heif_xmp(context, input_image_bytes, output_image_path,
                     static_cast<lpb_source_protocol>(facts->protocol), actions, action_count, true, removed_facts);
             } else {

@@ -610,6 +610,7 @@ lpb_result normalize_repair_jpeg_bytes(lpb_context* context, std::span<const uin
             put(next,4,thumb_ifd);
         }
         if(exif.size()>65533)return LPB_RESULT_UNSUPPORTED;
+        bool main_reencoded = false;
         std::vector<uint8_t> coded;
         if(orientation<=1) coded.assign(input.begin(),input.end());
         else {
@@ -628,6 +629,7 @@ lpb_result normalize_repair_jpeg_bytes(lpb_context* context, std::span<const uin
                 surface.signal_bit_depth=surface.storage_bit_depth=8;surface.stride=uint64_t(surface.width)*3;surface.pixels=std::move(decoded.pixels);
                 if(!normalize_pixel_orientation(surface,orientation)||encode_rgb_jpeg_bytes(context,surface.width,surface.height,surface.pixels,92,{},coded)!=LPB_RESULT_OK)
                     return LPB_RESULT_UNSUPPORTED;
+                main_reencoded=true;
                 reencoded=true;
             }
         }
@@ -637,6 +639,8 @@ lpb_result normalize_repair_jpeg_bytes(lpb_context* context, std::span<const uin
         if(!walk_jpeg_markers(memory.view(),eoi,[&](const jpeg_marker_range& m){
             if((m.marker<0xe0||m.marker>0xef)&&m.marker!=0xfe)return true;
             if(m.after_scan)return false;
+            // Skip source APP14 (Adobe color transform) only when the main image was re-encoded to standard YCbCr.
+            if(main_reencoded && m.marker==0xee)return true;
             auto p=input.subspan(static_cast<size_t>(m.payload),static_cast<size_t>(m.length));
             if(m.marker==0xe1&&p.size()>=6&&!std::memcmp(p.data(),"Exif\0\0",6)) {
                 output.insert(output.end(),{0xff,0xe1,uint8_t((exif.size()+2)>>8),uint8_t(exif.size()+2)});

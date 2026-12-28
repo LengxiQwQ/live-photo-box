@@ -153,22 +153,6 @@ bool same_object_identity(const lpb_file_identity& left, const lpb_file_identity
     return left.volume_serial == right.volume_serial && left.file_index == right.file_index;
 }
 
-std::wstring normalized_absolute_path(const std::filesystem::path& path) noexcept
-{
-    try {
-        std::error_code ec;
-        auto absolute = std::filesystem::absolute(path, ec);
-        if (ec) absolute = path;
-        std::wstring result = absolute.lexically_normal().wstring();
-        if (result.size() >= 4 && result.compare(0, 4, L"\\\\?\\") == 0) {
-            result.erase(0, 4);
-        }
-        return result;
-    } catch (...) {
-        return {};
-    }
-}
-
 bool path_matches_handle(
     HANDLE handle,
     const std::filesystem::path& expected_path,
@@ -181,13 +165,7 @@ bool path_matches_handle(
         return false;
     }
 
-    std::wstring normalized_actual = actual_path;
-    if (normalized_actual.size() >= 4 && normalized_actual.compare(0, 4, L"\\\\?\\") == 0) {
-        normalized_actual.erase(0, 4);
-    }
-    const std::wstring normalized_expected = normalized_absolute_path(expected_path);
-    return !normalized_expected.empty() &&
-        _wcsicmp(normalized_actual.c_str(), normalized_expected.c_str()) == 0;
+    return lpb_platform_same_named_path(expected_path, actual_path);
 }
 
 bool same_bounded_string_n(const char* left, const char* right, size_t capacity) noexcept
@@ -1788,20 +1766,16 @@ lpb_result verify_extraction_outputs_with_plan(
 
     try
     {
-        std::vector<lpb_published_artifact_record> artifacts;
+        std::scoped_lock lock(context->plan_mutex);
+        lpb_extraction_plan_record* record = find_plan_locked(context, plan_token_from_handle(plan));
+        if (record == nullptr || record->owner_context != context ||
+            record->generation != generation || !record->extraction_succeeded ||
+            record->rollback_completed || record->published_artifacts.empty())
         {
-            std::scoped_lock lock(context->plan_mutex);
-            lpb_extraction_plan_record* record = find_plan_locked(context, plan_token_from_handle(plan));
-            if (record == nullptr || record->owner_context != context ||
-                record->generation != generation || !record->extraction_succeeded ||
-                record->rollback_completed || record->published_artifacts.empty())
-            {
-                set_failure(context, LPB_FAILURE_AUTHORITY, "[AuthorityViolation] No active Native-published extraction artifacts are bound to this plan.");
-                return LPB_RESULT_AUTHORITY_VIOLATION;
-            }
-            artifacts = record->published_artifacts;
+            set_failure(context, LPB_FAILURE_AUTHORITY, "[AuthorityViolation] No active Native-published extraction artifacts are bound to this plan.");
+            return LPB_RESULT_AUTHORITY_VIOLATION;
         }
-        for (const auto& artifact : artifacts)
+        for (const auto& artifact : record->published_artifacts)
         {
             const lpb_result result = verify_recorded_artifact(context, artifact);
             if (result != LPB_RESULT_OK) return result;

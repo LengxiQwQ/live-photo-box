@@ -50,7 +50,7 @@ bool bind_gainmap_from_heif_auxiliary(lpb_context* context,
     return true;
 }
 
-bool populate_heif_auxiliary(lpb_context* context, const std::vector<uint8_t>& data,
+bool populate_heif_auxiliary(lpb_context* context, std::span<const uint8_t> data,
     lpb_source_media_facts* facts, uint64_t capability) noexcept {
     if (!context || !facts) return false;
     std::vector<lpb_auxiliary_item_facts> items;

@@ -37,14 +37,10 @@ static void write_u32(uint8_t* p, uint32_t val, bool big_endian) {
 static size_t type_to_data_length(uint16_t type, uint32_t count) {
     size_t unit = 0;
     switch (type) {
-        case 1: case 2: case 7: case 129: unit = 1; break;
+        case 1: case 2: case 6: case 7: case 129: unit = 1; break;
         case 3: case 8: unit = 2; break;
-        case 4: case 9: unit = 4; break;
-        case 5: case 10: unit = 8; break;
-        case 6: case 11: unit = 4; break;
-        case 12: unit = 8; break;
-        case 13: case 14: unit = 4; break;
-        case 16: unit = 8; break;
+        case 4: case 9: case 11: case 13: case 14: unit = 4; break;
+        case 5: case 10: case 12: case 16: unit = 8; break;
     }
     if (unit == 0 || count > std::numeric_limits<size_t>::max() / unit) return 0;
     const size_t len = unit * static_cast<size_t>(count);
@@ -88,6 +84,23 @@ static void collect_makernote_cleanup(
         }
     }
 
+    uint32_t thumb_byte_len = 0;
+    uint32_t strip_byte_len = 0;
+    uint32_t tile_byte_len = 0;
+    for (uint16_t i = 0; i < count; i++) {
+        size_t e = p + 2 + i * 12;
+        if (e + 12 > data_size) break;
+        uint16_t tag = read_u16(data + e, big_endian);
+        uint16_t type = read_u16(data + e + 2, big_endian);
+        uint32_t cnt = read_u32(data + e + 4, big_endian);
+        if (cnt == 1 && (type == 3 || type == 4)) {
+            uint32_t val = (type == 3) ? read_u16(data + e + 8, big_endian) : read_u32(data + e + 8, big_endian);
+            if (tag == 0x0202) thumb_byte_len = val;
+            else if (tag == 0x0117) strip_byte_len = val;
+            else if (tag == 0x0145) tile_byte_len = val;
+        }
+    }
+
     for (uint16_t i = 0; i < count; i++) {
         size_t e = p + 2 + i * 12;
         if (e + 12 > data_size) break;
@@ -112,8 +125,54 @@ static void collect_makernote_cleanup(
 
         if (tag == 0x8769 || tag == 0x8825 || tag == 0xA005 || tag == 0x014A) {
             fixups.push_back({value_pos, off});
-            if (off > 0 && (tag != 0x014A || cnt == 1)) {
+            if (tag == 0x014A && cnt > 1) {
+                if ((type == 4 || type == 13) && cnt <= 64) {
+                    const size_t arr_len = type_to_data_length(type, cnt);
+                    if (arr_len > 0 && static_cast<size_t>(off) <= data_size &&
+                        arr_len <= data_size - static_cast<size_t>(off)) {
+                        protected_ranges.push_back({static_cast<size_t>(off), arr_len});
+                        for (uint32_t k = 0; k < cnt; ++k) {
+                            const size_t rel = static_cast<size_t>(k) * 4;
+                            if (rel + 4 > arr_len) break;
+                            size_t elem_pos = static_cast<size_t>(off) + rel;
+                            uint32_t sub_off = read_u32(data + elem_pos, big_endian);
+                            fixups.push_back({elem_pos, sub_off});
+                            if (sub_off > 0) {
+                                collect_makernote_cleanup(data, data_size, sub_off, big_endian, removal_starts, count_positions, fixups, visited, data_ranges, protected_ranges);
+                            }
+                        }
+                    }
+                }
+            } else if (off > 0) {
                 collect_makernote_cleanup(data, data_size, off, big_endian, removal_starts, count_positions, fixups, visited, data_ranges, protected_ranges);
+            }
+            continue;
+        }
+
+        // Inline 4-byte TIFF-relative offset tags (IFD1 JPEG thumbnail 0x0201, single-entry StripOffsets 0x0111, TileOffsets 0x0144).
+        if ((tag == 0x0201 || tag == 0x0111 || tag == 0x0144) && cnt == 1 && (type == 4 || type == 13)) {
+            if (off > 0 && static_cast<size_t>(off) < data_size) {
+                fixups.push_back({value_pos, off});
+                const uint32_t paired_len = tag == 0x0201 ? thumb_byte_len : (tag == 0x0111 ? strip_byte_len : tile_byte_len);
+                if (paired_len > 0 && static_cast<size_t>(paired_len) <= data_size - static_cast<size_t>(off)) {
+                    protected_ranges.push_back({static_cast<size_t>(off), static_cast<size_t>(paired_len)});
+                }
+            }
+            continue;
+        }
+        if ((tag == 0x0111 || tag == 0x0144) && cnt > 1 && (type == 4 || type == 13)) {
+            const size_t arr_len = type_to_data_length(type, cnt);
+            if (arr_len > 0 && static_cast<size_t>(off) <= data_size &&
+                arr_len <= data_size - static_cast<size_t>(off)) {
+                fixups.push_back({value_pos, off});
+                protected_ranges.push_back({static_cast<size_t>(off), arr_len});
+                for (uint32_t k = 0; k < cnt && static_cast<size_t>(k) * 4 + 4 <= arr_len; ++k) {
+                    size_t elem_pos = static_cast<size_t>(off) + static_cast<size_t>(k) * 4;
+                    uint32_t strip_off = read_u32(data + elem_pos, big_endian);
+                    if (strip_off > 0 && static_cast<size_t>(strip_off) < data_size) {
+                        fixups.push_back({elem_pos, strip_off});
+                    }
+                }
             }
             continue;
         }
@@ -162,8 +221,47 @@ static void collect_ifd_fixups(
 
         if (tag == 0x8769 || tag == 0x8825 || tag == 0xA005 || tag == 0x014A) {
             if (off >= insert_at_rel) fixups.push_back({value_pos, off});
-            if (off > 0 && (tag != 0x014A || cnt == 1)) {
+            if (tag == 0x014A && cnt > 1) {
+                if ((type == 4 || type == 13) && cnt <= 64) {
+                    const size_t arr_len = type_to_data_length(type, cnt);
+                    if (arr_len > 0 && static_cast<size_t>(off) <= data_size &&
+                        arr_len <= data_size - static_cast<size_t>(off)) {
+                        for (uint32_t k = 0; k < cnt; ++k) {
+                            const size_t rel = static_cast<size_t>(k) * 4;
+                            if (rel + 4 > arr_len) break;
+                            size_t elem_pos = static_cast<size_t>(off) + rel;
+                            uint32_t sub_off = read_u32(data + elem_pos, big_endian);
+                            if (sub_off >= insert_at_rel) fixups.push_back({elem_pos, sub_off});
+                            if (sub_off > 0) {
+                                collect_ifd_fixups(data, data_size, sub_off, insert_at_rel, big_endian, fixups, visited);
+                            }
+                        }
+                    }
+                }
+            } else if (off > 0) {
                 collect_ifd_fixups(data, data_size, off, insert_at_rel, big_endian, fixups, visited);
+            }
+            continue;
+        }
+
+        if ((tag == 0x0201 || tag == 0x0111 || tag == 0x0144) && cnt == 1 && (type == 4 || type == 13)) {
+            if (off >= insert_at_rel && static_cast<size_t>(off) < data_size) {
+                fixups.push_back({value_pos, off});
+            }
+            continue;
+        }
+        if ((tag == 0x0111 || tag == 0x0144) && cnt > 1 && (type == 4 || type == 13)) {
+            const size_t arr_len = type_to_data_length(type, cnt);
+            if (arr_len > 0 && static_cast<size_t>(off) <= data_size &&
+                arr_len <= data_size - static_cast<size_t>(off)) {
+                if (off >= insert_at_rel) fixups.push_back({value_pos, off});
+                for (uint32_t k = 0; k < cnt && static_cast<size_t>(k) * 4 + 4 <= arr_len; ++k) {
+                    size_t elem_pos = static_cast<size_t>(off) + static_cast<size_t>(k) * 4;
+                    uint32_t strip_off = read_u32(data + elem_pos, big_endian);
+                    if (strip_off >= insert_at_rel && static_cast<size_t>(strip_off) < data_size) {
+                        fixups.push_back({elem_pos, strip_off});
+                    }
+                }
             }
             continue;
         }
@@ -333,8 +431,17 @@ std::vector<uint8_t> lpb_tiff_insert_makernote(const uint8_t* tiff, size_t tiff_
     if (entry_count > 256) return std::vector<uint8_t>();
     
     if (tiff_size - target_ifd - 2 < static_cast<size_t>(entry_count) * 12) return std::vector<uint8_t>();
-    size_t insert_at = target_ifd + 2 + entry_count * 12;
-    if (insert_at > tiff_size || tiff_size - insert_at < 4) { return std::vector<uint8_t>(); }
+    const size_t ifd_end = target_ifd + 2 + static_cast<size_t>(entry_count) * 12;
+    if (ifd_end > tiff_size || tiff_size - ifd_end < 4) { return std::vector<uint8_t>(); }
+    // Keep ExifIFD entries strictly sorted by ascending TIFF 6.0 tag order when inserting 0x927C.
+    uint16_t insert_idx = entry_count;
+    for (uint16_t i = 0; i < entry_count; ++i) {
+        if (read_u16(tiff + target_ifd + 2 + static_cast<size_t>(i) * 12, big_endian) > 0x927C) {
+            insert_idx = i;
+            break;
+        }
+    }
+    size_t insert_at = target_ifd + 2 + static_cast<size_t>(insert_idx) * 12;
     
     size_t pad = (tiff_size % 2 == 0) ? 0 : 1;
     if (tiff_size > std::numeric_limits<uint32_t>::max() - 12 - pad ||

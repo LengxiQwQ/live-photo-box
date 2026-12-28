@@ -112,6 +112,17 @@ LPB_API lpb_result LPB_CALL lpb_test_sha256_file(
     void* file_handle,
     uint8_t out_hash[32]);
 
+/* Test-only helper to directly exercise preserve_isobmff_additional_tracks on synthetic/adversarial stages */
+LPB_API lpb_result LPB_CALL lpb_test_preserve_isobmff_additional_tracks_v1(
+    const uint8_t* source_data,
+    size_t source_size,
+    const uint8_t* stage_data,
+    size_t stage_size,
+    uint32_t rotation,
+    uint8_t* out_buffer,
+    size_t out_capacity,
+    size_t* out_size);
+
 #ifdef __cplusplus
 }
 #endif

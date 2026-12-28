@@ -175,8 +175,36 @@ bool paths_alias(const char* first, const char* second) noexcept
         auto right_absolute = std::filesystem::absolute(right, right_ec);
         if (left_ec) left_absolute = left;
         if (right_ec) right_absolute = right;
-        std::wstring left_norm = left_absolute.lexically_normal().wstring();
-        std::wstring right_norm = right_absolute.lexically_normal().wstring();
+        const auto expand_long = [](const std::filesystem::path& p) -> std::wstring {
+            std::wstring value = p.lexically_normal().make_preferred().wstring();
+            if (value.find(L'~') != std::wstring::npos) {
+                const DWORD needed = GetLongPathNameW(value.c_str(), nullptr, 0);
+                if (needed > 0) {
+                    std::wstring expanded(needed, L'\0');
+                    const DWORD written = GetLongPathNameW(value.c_str(), expanded.data(), needed);
+                    if (written > 0 && written < needed) {
+                        expanded.resize(written);
+                        return expanded;
+                    }
+                }
+                const auto parent = p.parent_path();
+                if (!parent.empty() && parent != p) {
+                    const std::wstring parent_str = parent.lexically_normal().make_preferred().wstring();
+                    const DWORD pneeded = GetLongPathNameW(parent_str.c_str(), nullptr, 0);
+                    if (pneeded > 0) {
+                        std::wstring pexpanded(pneeded, L'\0');
+                        const DWORD pwritten = GetLongPathNameW(parent_str.c_str(), pexpanded.data(), pneeded);
+                        if (pwritten > 0 && pwritten < pneeded) {
+                            pexpanded.resize(pwritten);
+                            return (std::filesystem::path(pexpanded) / p.filename()).lexically_normal().make_preferred().wstring();
+                        }
+                    }
+                }
+            }
+            return value;
+        };
+        std::wstring left_norm = expand_long(left_absolute);
+        std::wstring right_norm = expand_long(right_absolute);
         if (_wcsicmp(left_norm.c_str(), right_norm.c_str()) == 0) return true;
 
         std::error_code equivalent_ec;
@@ -390,8 +418,36 @@ bool lpb_publish_cleaner_output_handle(
 
 namespace {
 std::wstring normalized_path(const std::filesystem::path& path) {
-    std::wstring value = std::filesystem::absolute(path).lexically_normal().wstring();
-    if (value.compare(0, 4, L"\\\\?\\") == 0) value.erase(0, 4);
+    const auto abs = std::filesystem::absolute(path);
+    auto value = abs.lexically_normal().make_preferred().wstring();
+    if (value.find(L'~') != std::wstring::npos) {
+        const DWORD needed = GetLongPathNameW(value.c_str(), nullptr, 0);
+        if (needed > 0) {
+            std::wstring expanded(needed, L'\0');
+            const DWORD written = GetLongPathNameW(value.c_str(), expanded.data(), needed);
+            if (written > 0 && written < needed) {
+                expanded.resize(written);
+                value = std::move(expanded);
+            }
+        } else {
+            const auto parent = abs.parent_path();
+            if (!parent.empty() && parent != abs) {
+                const std::wstring parent_str = parent.lexically_normal().make_preferred().wstring();
+                const DWORD pneeded = GetLongPathNameW(parent_str.c_str(), nullptr, 0);
+                if (pneeded > 0) {
+                    std::wstring pexpanded(pneeded, L'\0');
+                    const DWORD pwritten = GetLongPathNameW(parent_str.c_str(), pexpanded.data(), pneeded);
+                    if (pwritten > 0 && pwritten < pneeded) {
+                        pexpanded.resize(pwritten);
+                        value = (std::filesystem::path(pexpanded) / abs.filename()).lexically_normal().make_preferred().wstring();
+                    }
+                }
+            }
+        }
+    }
+    if (value.compare(0, 8, L"\\\\?\\UNC\\") == 0) value = L"\\\\" + value.substr(8);
+    else if (value.compare(0, 4, L"\\\\?\\") == 0) value.erase(0, 4);
+    while (value.size() > 3 && value.back() == L'\\') value.pop_back();
     return value;
 }
 
@@ -413,7 +469,7 @@ bool exact_owned_path(HANDLE handle, const std::filesystem::path& path) noexcept
         return valid && owned.volume_serial == named.volume_serial &&
             owned.file_index == named.file_index && owned.link_count == 1 &&
             named.link_count == 1 &&
-            _wcsicmp(normalized_path(path).c_str(), normalized_path(owned_path).c_str()) == 0;
+            lpb_platform_same_named_path(path, owned_path);
     } catch (...) {
         return false;
     }
@@ -435,6 +491,13 @@ bool owned_handle_read_at(void* user, uint64_t offset, std::span<uint8_t> bytes)
     }
     return true;
 }
+}
+
+bool lpb_platform_same_named_path(const std::filesystem::path& expected, const std::filesystem::path& actual) noexcept {
+    try {
+        return !expected.empty() && !actual.empty() &&
+            _wcsicmp(normalized_path(expected).c_str(), normalized_path(actual).c_str()) == 0;
+    } catch (...) { return false; }
 }
 
 bool lpb_platform_path_is_reparse_point(const std::filesystem::path& path) noexcept {
@@ -466,7 +529,7 @@ bool lpb_platform_pin_directory(const std::filesystem::path& directory,
         lpb_file_identity identity{};
         std::wstring actual;
         if (!capture_file_identity_from_handle(handle, identity, actual) ||
-            _wcsicmp(normalized_path(directory).c_str(), normalized_path(actual).c_str()) != 0) {
+            !lpb_platform_same_named_path(directory, actual)) {
             CloseHandle(handle);
             SetLastError(ERROR_INVALID_NAME);
             return false;
@@ -532,16 +595,25 @@ bool windows_readonly_source::open(const std::filesystem::path& source, bool pin
                 }
                 directories_.push_back(dir_handle);
                 FILE_ATTRIBUTE_TAG_INFO directory_tag{};
+                const auto is_benign_cloud_tag = [](ULONG reparse_tag) noexcept {
+                    return (reparse_tag & 0xFFFF0FFFUL) == 0x9000001AUL || reparse_tag == 0x80000021UL;
+                };
                 if (!GetFileInformationByHandleEx(dir_handle, FileAttributeTagInfo, &directory_tag, sizeof(directory_tag)) ||
-                    (directory_tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
-                    directory_tag.ReparseTag != 0 ||
+                    ((directory_tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 &&
+                     !is_benign_cloud_tag(directory_tag.ReparseTag)) ||
+                    (directory_tag.ReparseTag != 0 && !is_benign_cloud_tag(directory_tag.ReparseTag)) ||
                     (directory_tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
                     close();
                     return false;
                 }
             }
         }
-        HANDLE file_handle = CreateFileW(absolute.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+        const auto is_benign_cloud_tag = [](ULONG reparse_tag) noexcept {
+            // Strictly IO_REPARSE_TAG_CLOUD..IO_REPARSE_TAG_CLOUD_F (0x9000x01A) and IO_REPARSE_TAG_ONEDRIVE (0x80000021).
+            return (reparse_tag & 0xFFFF0FFFUL) == 0x9000001AUL || reparse_tag == 0x80000021UL;
+        };
+        constexpr DWORD kReadShare = FILE_SHARE_READ;
+        HANDLE file_handle = CreateFileW(absolute.c_str(), GENERIC_READ, kReadShare, nullptr,
             OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (file_handle == INVALID_HANDLE_VALUE) {
             close();
@@ -549,18 +621,57 @@ bool windows_readonly_source::open(const std::filesystem::path& source, bool pin
         }
         file_ = file_handle;
         FILE_ATTRIBUTE_TAG_INFO tag{};
-        lpb_file_identity identity{};
-        std::wstring final_path;
         if (!GetFileInformationByHandleEx(file_handle, FileAttributeTagInfo, &tag, sizeof(tag)) ||
-            (tag.FileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0 ||
-            tag.ReparseTag != 0 ||
-            !capture_file_identity_from_handle(file_handle, identity, final_path)) {
+            (tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
             close();
             return false;
         }
-        file_size_ = identity.file_size;
-        volume_serial_ = identity.volume_serial;
-        file_index_ = identity.file_index;
+        const bool is_cloud_placeholder = (tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 &&
+            is_benign_cloud_tag(tag.ReparseTag);
+        if (((tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 && !is_cloud_placeholder) ||
+            (tag.ReparseTag != 0 && !is_cloud_placeholder)) {
+            close();
+            return false;
+        }
+        lpb_file_identity initial_identity{};
+        std::wstring initial_final_path;
+        if (!capture_file_identity_from_handle(file_handle, initial_identity, initial_final_path)) {
+            close();
+            return false;
+        }
+        if (is_cloud_placeholder) {
+            // Reopen without FILE_FLAG_OPEN_REPARSE_POINT so Windows Cloud Filter hydrates OneDrive/iCloud files on read,
+            // while holding file_handle open and verifying identical object identity and non-redirecting tag.
+            HANDLE hydrated = CreateFileW(absolute.c_str(), GENERIC_READ, kReadShare, nullptr,
+                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (hydrated == INVALID_HANDLE_VALUE) {
+                close();
+                return false;
+            }
+            FILE_ATTRIBUTE_TAG_INFO hydrated_tag{};
+            lpb_file_identity hydrated_identity{};
+            std::wstring hydrated_final_path;
+            const bool hydrated_tag_ok = GetFileInformationByHandleEx(hydrated, FileAttributeTagInfo, &hydrated_tag, sizeof(hydrated_tag)) != FALSE &&
+                (hydrated_tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 &&
+                (((hydrated_tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0 && hydrated_tag.ReparseTag == 0) ||
+                 is_benign_cloud_tag(hydrated_tag.ReparseTag));
+            const bool hydrated_id_ok = hydrated_tag_ok &&
+                capture_file_identity_from_handle(hydrated, hydrated_identity, hydrated_final_path) &&
+                hydrated_identity.volume_serial == initial_identity.volume_serial &&
+                hydrated_identity.file_index == initial_identity.file_index;
+            if (!hydrated_id_ok) {
+                CloseHandle(hydrated);
+                close();
+                return false;
+            }
+            CloseHandle(file_handle);
+            file_handle = hydrated;
+            file_ = file_handle;
+            initial_identity = hydrated_identity;
+        }
+        file_size_ = initial_identity.file_size;
+        volume_serial_ = initial_identity.volume_serial;
+        file_index_ = initial_identity.file_index;
         return true;
     } catch (...) {
         close();
@@ -614,9 +725,15 @@ bool windows_readonly_source::verify_same_identity(const std::filesystem::path& 
         FILE_ATTRIBUTE_TAG_INFO tag{};
         lpb_file_identity current{};
         std::wstring current_path;
-        const bool ok = GetFileInformationByHandleEx(check_handle, FileAttributeTagInfo, &tag, sizeof(tag)) != FALSE &&
-            (tag.FileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) == 0 &&
-            tag.ReparseTag == 0 &&
+        const auto is_benign_cloud_tag = [](ULONG reparse_tag) noexcept {
+            // Strictly IO_REPARSE_TAG_CLOUD..IO_REPARSE_TAG_CLOUD_F (0x9000x01A) and IO_REPARSE_TAG_ONEDRIVE (0x80000021).
+            return (reparse_tag & 0xFFFF0FFFUL) == 0x9000001AUL || reparse_tag == 0x80000021UL;
+        };
+        const bool tag_ok = GetFileInformationByHandleEx(check_handle, FileAttributeTagInfo, &tag, sizeof(tag)) != FALSE &&
+            (tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 &&
+            (((tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0 && tag.ReparseTag == 0) ||
+             is_benign_cloud_tag(tag.ReparseTag));
+        const bool ok = tag_ok &&
             capture_file_identity_from_handle(check_handle, current, current_path) &&
             current.volume_serial == volume_serial_ &&
             current.file_index == file_index_ &&
@@ -645,7 +762,11 @@ bool windows_owned_output::create(const std::filesystem::path& destination,
             return false;
         }
         handle_ = file;
-        return exact_owned_path(file, temp_path_);
+        if (!exact_owned_path(file, temp_path_)) {
+            abort();
+            return false;
+        }
+        return true;
     } catch (...) {
         abort();
         return false;
