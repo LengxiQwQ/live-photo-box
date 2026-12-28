@@ -171,6 +171,34 @@ public sealed class EditStep3TransformsAndMetadataTests
         await ws.AssertSourceUnmodifiedAsync(doc.PrimaryPath, srcHashBefore);
     }
 
+    [Theory]
+    [InlineData("苹果双文件.HEIC")]
+    [InlineData("三星.heic")]
+    [Trait("Category", "RealSamples")]
+    public async Task ExportRotatedHeicWithAuxiliary_SavesUsablePrimaryWithoutTouchingSource(string sampleName)
+    {
+        using var ws = new TestFixtureWorkspace();
+        string source = TestSampleResolver.ResolveSample(sampleName);
+        string sourceHash = await ws.ComputeFileSha256Async(source);
+        var (sourceGraph, sourceError, sourceAuxiliary) = W3NativeHeif.Enumerate(await File.ReadAllBytesAsync(source));
+        Assert.True(sourceGraph == NativeResult.Ok, sourceError);
+        Assert.NotEmpty(sourceAuxiliary);
+        var original = await NativeMediaService.DecodeHeicPrimaryAsync(source);
+
+        string output = Path.Combine(ws.RootDirectory, "rotated.heic");
+        var result = await NativeMediaService.TryEditImageAsync(source, output,
+            new NativeMediaService.EditImageOptions { RotationDegrees = 90, Quality = 95 });
+        Assert.True(result.Succeeded, result.Diagnostic);
+        var rotated = await NativeMediaService.DecodeHeicPrimaryAsync(output);
+        Assert.Equal(original.Width, rotated.Height);
+        Assert.Equal(original.Height, rotated.Width);
+        var (outputGraph, outputError, outputAuxiliary) = W3NativeHeif.Enumerate(await File.ReadAllBytesAsync(output));
+        Assert.True(outputGraph == NativeResult.Ok, outputError);
+        Assert.Empty(outputAuxiliary);
+
+        await ws.AssertSourceUnmodifiedAsync(source, sourceHash);
+    }
+
     [Fact]
     [Trait("Category", "RealSamples")]
     public async Task SaveCopyAsync_VolumeScale50Percent_PreservesAudioStream()

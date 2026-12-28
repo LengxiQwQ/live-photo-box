@@ -150,10 +150,14 @@ public sealed class EditGifExportTests
             }
         }
 
+        var created = LivePhotoBox.Media.Workspace.MediaWorkspace.TryCreate(parentDirectory: ws.RootDirectory);
+        Assert.Null(created.Failure);
+        var editorWorkspace = created.Workspace!;
+        string editorRoot = editorWorkspace.RootDirectory;
         var gifInputs = new List<NativeMediaService.GifFrameInput>();
         for (int i = 0; i < 4; i++)
         {
-            string framePath = Path.Combine(ws.RootDirectory, $"f_{i}.jpg");
+            string framePath = Path.Combine(editorRoot, $"f_{i}.jpg");
             var ex = await NativeMediaService.TryExtractVideoFrameAsync(
                 tempMp4, framePath, ImageContainer.Jpeg, targetPtsUs: i * 100_000L, targetFrameIndex: -1,
                 metadataSourceImagePath: null, maxDimension: 480, quality: 90, token: CancellationToken.None);
@@ -161,7 +165,11 @@ public sealed class EditGifExportTests
             gifInputs.Add(new NativeMediaService.GifFrameInput(framePath, 83_333L));
         }
 
-        string outGif = Path.Combine(ws.RootDirectory, "oppo_export.gif");
+        var batch = await NativeMediaService.TryExtractVideoTimelineFramesAsync(
+            tempMp4, editorRoot, 480, 4, 90);
+        Assert.True(batch.Succeeded, batch.Diagnostic);
+        Assert.Equal(await File.ReadAllBytesAsync(gifInputs[0].ImagePath), await File.ReadAllBytesAsync(batch.Frames[0].FilePath));
+        string outGif = Path.Combine(editorRoot, "oppo_export.gif");
         var gifAttempt = await NativeMediaService.TryEncodeGifAsync(
             outGif,
             new NativeMediaService.EncodeGifOptions(MaxDimension: 480, LoopCount: 0, Dither: true),
@@ -173,5 +181,7 @@ public sealed class EditGifExportTests
         Assert.Equal("GIF89a", Encoding.ASCII.GetString(bytes, 0, 6));
         Assert.Equal(0x3B, bytes[^1]);
         Assert.Equal(4, ParseGifGceDelaysCs(bytes).Count);
+        editorWorkspace.Dispose();
+        Assert.False(Directory.Exists(editorRoot));
     }
 }

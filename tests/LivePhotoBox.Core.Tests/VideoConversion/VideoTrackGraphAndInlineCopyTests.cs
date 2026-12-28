@@ -70,6 +70,20 @@ public sealed class P9R8TrackGraphPassthroughTests
             }, new JsonSerializerOptions { WriteIndented = true }));
         }
     }
+    [Fact]
+    [Trait("Category", "RealSamples")]
+    public async Task KeepSourceKeepsTheSameNeutralAppleMovieAsProtocolCleaningAlone()
+    {
+        string primary = Cached("苹果-双文件.JPG"), companion = Cached("苹果-双文件.MOV");
+        using var cleanedWorkspace = new MediaWorkspace();
+        using var keptWorkspace = new MediaWorkspace();
+        var service = new NeutralMediaService();
+        var cleaned = await service.CreateNeutralBundleAsync(primary, companion, cleanedWorkspace);
+        var kept = await service.CreateNeutralBundleAsync(primary, companion, keptWorkspace,
+            SplitMediaRequirements.Get(SplitMediaFormat.KeepSource));
+        Assert.Equal(Hash(cleaned.MotionVideo!.Path), Hash(kept.MotionVideo!.Path));
+    }
+
     private static string Cached(string name)
     {
         string path = TestSampleResolver.ResolveSample(name);

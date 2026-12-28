@@ -29,6 +29,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\LivePhotoBox.Core\LivePhotoBox.Core.csproj" />
+    <ProjectReference Include="..\..\LivePhotoBox\LivePhotoBox.csproj" />
   </ItemGroup>
 
   <ItemGroup Condition="Exists('..\..\artifacts\native\TestHarness\$(Configuration)\win-x64\LivePhotoBox.Native.TestHarness.dll')">

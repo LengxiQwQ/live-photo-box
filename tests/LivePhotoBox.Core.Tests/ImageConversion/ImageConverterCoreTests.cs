@@ -2540,7 +2540,7 @@ public sealed class P5FacadeRegressionTests
 
     [Fact]
     [Trait("Category", "Synthetic")]
-    public async Task HeicFacade_UnsupportedDepth_DoesNotDeleteExistingCallerDestination()
+    public async Task HeicFacade_HighBitDepthSdrCollision_DoesNotDeleteExistingCallerDestination()
     {
         using var workspace = new TestFixtureWorkspace();
         string source = Path.Combine(workspace.RootDirectory, "source.heic");

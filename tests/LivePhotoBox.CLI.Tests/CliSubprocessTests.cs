@@ -257,8 +257,8 @@ public sealed class CliSubprocessTests
 #endif
         string[] candidateDirs =
         [
-            Path.Combine(repositoryRoot, "LivePhotoBox.CLI", "bin", configuration, "net9.0-windows10.0.19041.0"),
-            Path.Combine(repositoryRoot, "LivePhotoBox.CLI", "bin", "x64", configuration, "net9.0-windows10.0.19041.0"),
+            Path.Combine(repositoryRoot, "LivePhotoBox.CLI", "bin", configuration, "net10.0-windows10.0.19041.0"),
+            Path.Combine(repositoryRoot, "LivePhotoBox.CLI", "bin", "x64", configuration, "net10.0-windows10.0.19041.0"),
         ];
 
         var candidates = new List<string>();

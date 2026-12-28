@@ -59,6 +59,7 @@ public sealed class SplitInputSelectionTests
             using var json = JsonDocument.Parse(result.StdOut);
             var entries = json.RootElement.GetProperty("files").EnumerateArray().ToArray();
             Assert.Equal(4, entries.Length);
+            Assert.False(Directory.Exists(Path.Combine(root, "output")));
             Assert.All(entries, entry => Assert.Equal(video, entry.GetProperty("CompanionPath").GetString()));
         }
         finally { Directory.Delete(root, true); }
@@ -200,9 +201,8 @@ public sealed class P8SplitCancellationOwnershipTests
             Directory.CreateDirectory(nested);
             File.Copy(Sample(), Path.Combine(nested, "live.jpg"));
             string output = Path.Combine(root, "output");
-            object?[] args = [Path.Combine(root, "input"), output, null, 0, 0, null,
-                1, true, true, false, false, false, true, null, false, CancellationToken.None, false];
-            CliResult result = await CaptureInvocation(typeof(SplitCommand), args, "SplitBatchAsync");
+            CliResult result = await CliTestHost.RunAsync(SplitCommand.Create(), "--dir", Path.Combine(root, "input"),
+                "--output", output, "--recursive", "--preserve-subdirs", "--yes", "--json");
             Assert.Equal(0, result.ExitCode);
             Assert.Equal(2, Directory.GetFiles(Path.Combine(output, "nested")).Length);
             Assert.Empty(Directory.GetFiles(output));
@@ -340,6 +340,28 @@ public sealed class P8SplitCancellationOwnershipTests
             return new CliResult(code, stdout.ToString(), stderr.ToString());
         }
         finally { Console.SetOut(oldOut); Console.SetError(oldError); }
+    }
+
+    [Fact]
+    [Trait("Category", "RealSamples")]
+    public async Task BatchSplitRecognizesRenamedAppleAndVivoCompanions()
+    {
+        string root = CliTestHost.CreateTempDir("lpb-confirmed-split-pairs-");
+        try
+        {
+            File.Copy(Sample("苹果-双文件.JPG"), Path.Combine(root, "apple.jpg"));
+            File.Copy(Sample("苹果-双文件.MOV"), Path.Combine(root, "renamed.mov"));
+            File.Copy(Sample("vivo双文件.jpg"), Path.Combine(root, "vivo.jpg"));
+            File.Copy(Sample("vivo双文件.mp4"), Path.Combine(root, "other.mp4"));
+            var result = await CliTestHost.RunAsync(SplitCommand.Create(), "--dir", root, "--dry-run", "--json");
+            Assert.Equal(0, result.ExitCode);
+            using var json = JsonDocument.Parse(result.StdOut);
+            var entries = json.RootElement.GetProperty("files").EnumerateArray().ToArray();
+            Assert.Equal(2, entries.Length);
+            Assert.Contains(entries, e => e.GetProperty("CompanionPath").GetString() == Path.Combine(root, "renamed.mov"));
+            Assert.Contains(entries, e => e.GetProperty("CompanionPath").GetString() == Path.Combine(root, "other.mp4"));
+        }
+        finally { Directory.Delete(root, true); }
     }
 
     private static string Sample(string name = "红米老款-GV1.JPG")

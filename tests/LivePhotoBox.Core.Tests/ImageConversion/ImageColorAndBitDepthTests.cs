@@ -77,12 +77,29 @@ public sealed class ImageColorHighBitDepthTests
         Assert.Equal(ConversionFailureStage.PolicyRejection, strict.ExecutionRecord.Truth.FailureStage);
         Assert.Equal(ConversionFailureCategory.Unsupported, strict.ExecutionRecord.Truth.FailureCategory);
 
+        string bestEffortRawTarget = CreateTargetDirectory(workspace, "apple-p3-best-effort-raw");
+        ImageConversionResult rawBestEffort = await ConvertAsync(
+            CreateArtifact(sample.Path, ImageContainer.Jpeg), ImageContainer.Heic,
+            bestEffortRawTarget, PreservationPolicy.BestEffort);
+        AssertNoPublishedOutput(rawBestEffort, bestEffortRawTarget);
+        // Standalone ImageConverter enforces Source-to-Neutral cleaning before converting any live-bound image.
+        Assert.Equal(ConversionFailureStage.PolicyRejection, rawBestEffort.ExecutionRecord.Truth.FailureStage);
+        Assert.Equal(ConversionFailureCategory.Unsupported, rawBestEffort.ExecutionRecord.Truth.FailureCategory);
+
+        using var neutralWs = new LivePhotoBox.Media.Workspace.MediaWorkspace();
+        var cleanPrep = await new LivePhotoBox.Media.NeutralMediaService().TryCreateStandaloneImageBundleAsync(
+            sample.Path, neutralWs,
+            new MediaFormatRequirement { ImageContainer = ImageContainer.Jpeg, VideoContainer = VideoContainer.Unknown, VideoCodec = VideoCodec.Copy },
+            PreservationPolicy.BestEffort, CancellationToken.None);
+        Assert.True(cleanPrep.Succeeded, cleanPrep.Failure?.Message);
+        Assert.NotNull(cleanPrep.Bundle?.PrimaryImage);
+
         string bestEffortTarget = CreateTargetDirectory(workspace, "apple-p3-best-effort");
         ImageConversionResult result = await ConvertAsync(
-            CreateArtifact(sample.Path, ImageContainer.Jpeg), ImageContainer.Heic,
+            CreateArtifact(cleanPrep.Bundle!.PrimaryImage.Path, ImageContainer.Jpeg), ImageContainer.Heic,
             bestEffortTarget, PreservationPolicy.BestEffort);
 
-        AssertSuccessfulLossyIccCarriage(result, ImageContainer.Heic);
+        AssertSuccessfulLossyIccCarriage(result, ImageContainer.Heic, PreservationOutcome.Preserved);
         Assert.NotNull(result.OutputArtifact);
         PreservationObservation outputColor = await NativeMediaService.CapturePreservationObservationAsync(
             result.OutputArtifact.Path, SourceProtocol.Unknown, ImageContainer.Heic);
@@ -225,11 +242,14 @@ public sealed class ImageColorHighBitDepthTests
         ImageConversionResult bestEffort = await ConvertAsync(
             CreateArtifact(samplePath, ImageContainer.Heic), ImageContainer.Jpeg,
             bestEffortTarget, PreservationPolicy.BestEffort);
-        AssertNoPublishedOutput(bestEffort, bestEffortTarget);
-        Assert.Equal(ConversionOperationKind.Unsupported, bestEffort.ExecutionRecord.Truth.ActualOperationKind);
-        Assert.Equal(ConversionFailureStage.PolicyRejection, bestEffort.ExecutionRecord.Truth.FailureStage);
-        Assert.Equal(ConversionFailureCategory.Unsupported, bestEffort.ExecutionRecord.Truth.FailureCategory);
-        Assert.False(bestEffort.ExecutionRecord.Truth.FallbackOccurred);
+        Assert.True(bestEffort.Success, bestEffort.ErrorMessage);
+        Assert.Equal(ConversionOperationKind.LossyReencode, bestEffort.ExecutionRecord.Truth.ActualOperationKind);
+        Assert.Equal(PreservationOutcome.PartiallyPreserved, bestEffort.ExecutionRecord.PreservationOutcome);
+        Assert.Single(Directory.GetFiles(bestEffortTarget));
+        using var decoded = new ImageMagick.MagickImage(bestEffort.OutputArtifact!.Path);
+        Assert.Equal(ImageMagick.MagickFormat.Jpeg, decoded.Format);
+        Assert.Equal(input.Width, decoded.Width);
+        Assert.Equal(input.Height, decoded.Height);
         await AssertSampleIdentityAsync(sample);
     }
 
@@ -349,7 +369,10 @@ public sealed class ImageColorHighBitDepthTests
         ByteLength = new FileInfo(path).Length
     };
 
-    private static void AssertSuccessfulLossyIccCarriage(ImageConversionResult result, ImageContainer target)
+    private static void AssertSuccessfulLossyIccCarriage(
+        ImageConversionResult result,
+        ImageContainer target,
+        PreservationOutcome expectedOutcome = PreservationOutcome.PartiallyPreserved)
     {
         Assert.True(result.Success, result.ErrorMessage);
         Assert.NotNull(result.OutputArtifact);
@@ -358,7 +381,7 @@ public sealed class ImageColorHighBitDepthTests
         Assert.Equal(ConversionOperationKind.LossyReencode, result.ExecutionRecord.Truth.ActualOperationKind);
         Assert.Equal(ConversionCapability.ImageCodec, result.ExecutionRecord.Truth.ActualCapability);
         Assert.Equal(ConversionComponentOutcome.Preserved, result.ExecutionRecord.Truth.ColorIcc);
-        Assert.Equal(PreservationOutcome.PartiallyPreserved, result.ExecutionRecord.Truth.PreservationOutcome);
+        Assert.Equal(expectedOutcome, result.ExecutionRecord.Truth.PreservationOutcome);
         Assert.False(result.ExecutionRecord.Truth.FallbackOccurred);
     }
 

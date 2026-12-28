@@ -1,3 +1,6 @@
+using System;
+using System.CommandLine;
+using System.Globalization;
 using System.IO;
 using System.Threading.Tasks;
 using LivePhotoBox.Cli.Commands;
@@ -66,6 +69,47 @@ namespace LivePhotoBox.Cli.Tests
             Assert.Equal(1, r.ExitCode);
             Assert.Contains("Did you mean: --parallel", r.StdErr);
             Assert.Contains("Run 'lpb repair --help'", r.StdErr);
+        }
+
+        [Fact]
+        public async Task Merge_ProtocolTypoApple_SuggestsAppleWithoutStaleNote()
+        {
+            string dir = CliTestHost.CreateTempDir("lpb_test_apple_merge_");
+            string photo = CliTestHost.CreateDummyFile(dir, "pair.jpg");
+            string video = CliTestHost.CreateDummyFile(dir, "pair.mp4");
+            try
+            {
+                var r = await CliTestHost.RunAsync(MergeCommand.Create(), photo, video, "-p", "applx", "--dry-run");
+                Assert.Equal(1, r.ExitCode);
+                Assert.Contains("Did you mean: apple", r.StdErr);
+                Assert.DoesNotContain("not a merge protocol", r.StdErr);
+            }
+            finally { Directory.Delete(dir, recursive: true); }
+        }
+
+        [Fact]
+        public void ParseError_NegativeDecimalUnderCommaCulture_NotReportedAsUnknownOption()
+        {
+            var previousCulture = CultureInfo.CurrentCulture;
+            var oldErr = Console.Error;
+            var errWriter = new StringWriter();
+            try
+            {
+                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("ru-RU");
+                Console.SetError(errWriter);
+                var root = new RootCommand("lpb");
+                root.Subcommands.Add(MergeCommand.Create());
+                var parseResult = root.Parse(["merge", "--key-timestamp", "-1.5", "--bogus-flag"]);
+                LivePhotoBox.Cli.Program.PrintParseError(parseResult, root);
+                string stderr = errWriter.ToString();
+                Assert.Contains("Unknown option '--bogus-flag'", stderr);
+                Assert.DoesNotContain("Unknown option '-1.5'", stderr);
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = previousCulture;
+                Console.SetError(oldErr);
+            }
         }
     }
 }

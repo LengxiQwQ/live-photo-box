@@ -28,6 +28,44 @@ public sealed class SourceInspectorTests
 
     private static string ResolveSample(string fileName) => TestSampleResolver.ResolveSample(fileName);
 
+    [Theory]
+    [Trait("Category", "RealSamples")]
+    [InlineData("三星.heic", SourceProtocol.SamsungMotionPhotoHeic)]
+    [InlineData("荣耀.jpg", SourceProtocol.HonorMovingPhoto)]
+    [InlineData("华为-Mate80.jpg", SourceProtocol.HuaweiMovingPhoto)]
+    public async Task QuickMarker_MatchesFullInspection(string file, SourceProtocol expected)
+    {
+        var path = ResolveSample(file);
+        var quick = await LivePhotoDiscoveryService.DetectSingleFileWithDiagnosticAsync(path);
+        Assert.Equal(expected, quick.Protocol);
+        Assert.Equal(expected, (await new SourceInspector().InspectAsync(path)).Protocol);
+    }
+
+    [Fact]
+    [Trait("Category", "DerivedRealSamples")]
+    public async Task QuickMarker_RecognizesNestedSamsungSefButNotBareMpvd()
+    {
+        using var workspace = new TestFixtureWorkspace();
+        byte[] bytes = await File.ReadAllBytesAsync(ResolveSample("三星.heic"));
+        int mpvd = 0;
+        while (!bytes.AsSpan(mpvd + 4, 4).SequenceEqual("mpvd"u8))
+            mpvd += checked((int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(mpvd, 4)));
+        int sefd = mpvd + checked((int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(mpvd, 4)));
+        Assert.True(bytes.AsSpan(sefd + 4, 4).SequenceEqual("sefd"u8));
+
+        // Preserve movie offsets and payloads; the final sefd is now a child of mpvd.
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(mpvd, 4), (uint)(bytes.Length - mpvd));
+        string nested = workspace.AllocateFilePath("nested", ".heic");
+        await File.WriteAllBytesAsync(nested, bytes);
+        Assert.Equal(SourceProtocol.SamsungMotionPhotoHeic, (await new SourceInspector().InspectAsync(nested)).Protocol);
+        Assert.Equal(SourceProtocol.SamsungMotionPhotoHeic, (await LivePhotoDiscoveryService.DetectSingleFileWithDiagnosticAsync(nested)).Protocol);
+
+        "free"u8.CopyTo(bytes.AsSpan(sefd + 4)); // Opaque padding, not Samsung-owned metadata.
+        string noSef = workspace.AllocateFilePath("no-sef", ".heic");
+        await File.WriteAllBytesAsync(noSef, bytes);
+        Assert.NotEqual(SourceProtocol.SamsungMotionPhotoHeic, (await LivePhotoDiscoveryService.DetectSingleFileWithDiagnosticAsync(noSef)).Protocol);
+    }
+
     [Fact]
     [Trait("Category", "RealSamples")]
     public async Task Inspect_OppoRealSample_IdentifiesProtocolAndRanges()
