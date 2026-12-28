@@ -99,7 +99,7 @@ internal static class WindowsOwnedFilePublisher
     internal static (SafeFileHandle? Handle, Exception? Failure) TryOpenOwnedStagedFile(string path, WindowsFileIdentity expected)
     {
         SafeFileHandle handle = CreateFileForCommit(
-            path,
+            WindowsNativePath.Extended(path),
             CommitDesiredAccess,
             FileShareRead | FileShareDelete,
             IntPtr.Zero,
@@ -316,7 +316,7 @@ internal static class WindowsOwnedFilePublisher
     public static SafeFileHandle OpenOwnedDirectory(string path)
     {
         SafeFileHandle handle = CreateFileForCommit(
-            path,
+            WindowsNativePath.Extended(path),
             CommitDesiredAccess,
             FileShareRead | FileShareDelete,
             IntPtr.Zero,
@@ -414,7 +414,7 @@ internal static class WindowsOwnedFilePublisher
     public static SafeFileHandle CreateOwnedDirectory(string path)
     {
         ArgumentNullException.ThrowIfNull(path);
-        byte[] nameBytes = Encoding.Unicode.GetBytes(@"\??\" + path);
+        byte[] nameBytes = Encoding.Unicode.GetBytes(WindowsNativePath.NtObjectPath(path));
         IntPtr nameBuffer = Marshal.AllocHGlobal(nameBytes.Length + 2);
         Marshal.Copy(nameBytes, 0, nameBuffer, nameBytes.Length);
         try
@@ -515,7 +515,7 @@ internal static class WindowsOwnedFilePublisher
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         string normalizedPath = Path.GetFullPath(path);
-        byte[] nameBytes = Encoding.Unicode.GetBytes(@"\??\" + normalizedPath);
+        byte[] nameBytes = Encoding.Unicode.GetBytes(WindowsNativePath.NtObjectPath(normalizedPath));
         IntPtr nameBuffer = Marshal.AllocHGlobal(nameBytes.Length + 2);
         Marshal.Copy(nameBytes, 0, nameBuffer, nameBytes.Length);
         try
@@ -593,7 +593,7 @@ internal static class WindowsOwnedFilePublisher
         ArgumentNullException.ThrowIfNull(expected);
         string normalizedPath = Path.GetFullPath(path);
         SafeFileHandle handle = CreateFileForCommit(
-            normalizedPath,
+            WindowsNativePath.Extended(normalizedPath),
             WorkspaceDirectoryReadAccess,
             FileShareRead | FileShareWrite | FileShareDelete,
             IntPtr.Zero,
@@ -626,7 +626,7 @@ internal static class WindowsOwnedFilePublisher
         ArgumentNullException.ThrowIfNull(expected);
         string normalizedPath = Path.GetFullPath(path);
         SafeFileHandle handle = CreateFileForCommit(
-            normalizedPath,
+            WindowsNativePath.Extended(normalizedPath),
             WorkspaceDirectoryCleanupAccess,
             FileShareRead,
             IntPtr.Zero,

@@ -105,6 +105,11 @@ public static class SourceFileOverwriteGuard
                 AddIfPresent(clip.AssetPath);
                 AddIfPresent(clip.FrameImagePath);
             }
+
+            foreach (TimelineAudioClip audioClip in draft.AudioClips)
+            {
+                AddIfPresent(audioClip.AssetPath);
+            }
         }
 
         if (extraPaths != null)
@@ -219,7 +224,7 @@ public static class SourceFileOverwriteGuard
         try
         {
             using SafeFileHandle handle = CreateFileW(
-                path,
+                LivePhotoBox.Interop.WindowsNativePath.Extended(path),
                 dwDesiredAccess: 0,
                 dwShareMode: FileShareAll,
                 lpSecurityAttributes: nint.Zero,
@@ -231,6 +236,9 @@ public static class SourceFileOverwriteGuard
                 return null;
 
             if (!GetFileInformationByHandle(handle, out BY_HANDLE_FILE_INFORMATION info))
+                return null;
+
+            if (info.dwVolumeSerialNumber == 0 && info.nFileIndexHigh == 0 && info.nFileIndexLow == 0)
                 return null;
 
             return new FileIdentity(info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow);

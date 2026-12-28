@@ -160,7 +160,8 @@ public sealed record TimelineVideoClip
     public override int GetHashCode()
     {
         return HashCode.Combine(
-            HashCode.Combine(ClipId, EditGroupId, FrameOrigin, Original, BasePeriodUs),
+            HashCode.Combine(ClipId, EditGroupId, FrameOrigin, Original, BasePeriodUs,
+                HeldImagePath is null ? 0 : StringComparer.OrdinalIgnoreCase.GetHashCode(HeldImagePath)),
             Kind,
             AssetPath is null ? 0 : StringComparer.OrdinalIgnoreCase.GetHashCode(AssetPath),
             FrameImagePath is null ? 0 : StringComparer.OrdinalIgnoreCase.GetHashCode(FrameImagePath),

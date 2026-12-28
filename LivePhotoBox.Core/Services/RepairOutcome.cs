@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -40,6 +41,7 @@ public static partial class LivePhotoRepairService
     private static async Task<RepairResult> ExecuteRecordedAsync(string source, RepairOptions options, bool video,
         string outputDirectory, CancellationToken token, RepairBatchContext batch, Func<Task<RepairResult>> execute)
     {
+        var sw = Stopwatch.StartNew();
         using var cleanupScope = WorkspaceCleanupScope.Begin();
         RepairResult result;
         try { result = await execute(); }
@@ -49,6 +51,7 @@ public static partial class LivePhotoRepairService
             LogService.Repair("Repair operation failed: " + source, LogLevel.Error, ex);
             result = new("failed", ex.Message) { InsightsFault = LocalInsights.Describe(ex, "Repair") };
         }
+        sw.Stop();
         var cleanupFailures = cleanupScope.Failures;
         if (cleanupFailures.Count > 0)
         {
@@ -64,6 +67,8 @@ public static partial class LivePhotoRepairService
         if (result.Actions.Length == 0)
             result = result with { Actions = ActionResults(options, 0, 0, result.Status == "planned",
                 result.Status is "healthy" or "copied" ? "not_needed" : "not_checked", video) };
+        if (result.DurationMs <= 0)
+            result = result with { DurationMs = sw.ElapsedMilliseconds };
         string? camera = result.Status != "cancelled" && !video
             ? await LocalInsights.ReadCameraAsync(source, token).ConfigureAwait(false) : null;
         return EnsureRecorded(source, options, result, camera);
@@ -102,6 +107,12 @@ public static partial class LivePhotoRepairService
                 CameraSource: camera != null ? source : null,
                 Skipped: result.Status == "skipped" ? 1 : 0,
                 NotNeeded: result.Status == "healthy" ? 1 : 0,
+                DurationMs: result.DurationMs,
+                Reencoded: result.Reencoded,
+                HdrDegraded: result.HdrDegraded,
+                HardwareFallback: result.HardwareFallback,
+                SelectedEncoder: result.SelectedEncoder,
+                FallbackReason: result.FallbackReason,
                 MediaProfile: repairProfile));
             if (result.Limitations.Any(limitation => limitation.ReasonCode == "workspace_cleanup"))
                 LocalInsights.RecordItem(new("Repair", null, null, 0, 0, 0,

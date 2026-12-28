@@ -77,6 +77,7 @@ public static partial class NativeMediaService
             (int)Marshal.OffsetOf<NativeVideoBackendDiagnostics>(nameof(NativeVideoBackendDiagnostics.SelectedEncoder)) != 16 ||
             (int)Marshal.OffsetOf<NativeVideoBackendDiagnostics>(nameof(NativeVideoBackendDiagnostics.FallbackReason)) != 80 ||
             Marshal.SizeOf<NativePreservationObservation>() != 844 ||
+            Marshal.SizeOf<NativePreservationVerdict>() != 264 ||
             Marshal.SizeOf<NativeImageOrientationObservationV1>() != 32 ||
             (int)Marshal.OffsetOf<NativeImageOrientationObservationV1>(nameof(NativeImageOrientationObservationV1.Status)) != 8 ||
             (int)Marshal.OffsetOf<NativeImageOrientationObservationV1>(nameof(NativeImageOrientationObservationV1.ClockwiseRotationDegrees)) != 12 ||
@@ -359,8 +360,10 @@ public static partial class NativeMediaService
                             out ulong planGeneration);
                         if (res != NativeResult.Ok)
                         {
-                            var error = ctx.ReadInspectionFailure()?.ToException() ??
-                                (Exception)new InvalidOperationException(ctx.GetLastError() ?? $"Native inspection failed ({res}).");
+                            Exception error = res == NativeResult.Cancelled || cancellationToken.IsCancellationRequested
+                                ? new OperationCanceledException(ctx.GetLastError() ?? "Native inspection cancelled.", cancellationToken)
+                                : ctx.ReadInspectionFailure()?.ToException() ??
+                                  ctx.CreateFailure(res);
                             ctx.Dispose();
                             return new InspectionPlanAttempt(null, error);
                         }
@@ -460,8 +463,10 @@ public static partial class NativeMediaService
                             out ulong planGeneration);
                         if (res != NativeResult.Ok)
                         {
-                            var error = ctx.ReadInspectionFailure()?.ToException() ??
-                                (Exception)new InvalidOperationException(ctx.GetLastError() ?? $"Native inspection failed ({res}).");
+                            Exception error = res == NativeResult.Cancelled || cancellationToken.IsCancellationRequested
+                                ? new OperationCanceledException(ctx.GetLastError() ?? "Native inspection cancelled.", cancellationToken)
+                                : ctx.ReadInspectionFailure()?.ToException() ??
+                                  ctx.CreateFailure(res);
                             ctx.Dispose();
                             return new InspectionPlanAttempt(null, error);
                         }

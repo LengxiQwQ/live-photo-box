@@ -542,6 +542,7 @@ public static partial class NativeMediaService
                             (uint)nativeFrames.Length);
                     }
 
+                    RegisterEditorOutputs(context);
                     if (res != NativeResult.Ok)
                         return new EncodeGifAttempt(res, context.GetLastError(), context.CreateFailure(res));
 

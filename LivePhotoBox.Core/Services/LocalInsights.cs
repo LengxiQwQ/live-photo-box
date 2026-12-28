@@ -40,7 +40,8 @@ internal static class LocalInsights
         int NotNeeded = 0,
         int Unstarted = 0,
         string? SelectedEncoder = null,
-        int AvgDurationMs = 0);
+        int AvgDurationMs = 0,
+        int SucceededItems = 0);
 
     internal sealed record TaskResult(
         Guid Id,
@@ -53,7 +54,12 @@ internal static class LocalInsights
         int ReencodeCount = 0,
         int HdrDegradedCount = 0,
         int HwFallbackCount = 0,
-        Dictionary<string, int>? ScanIssues = null);
+        Dictionary<string, int>? ScanIssues = null,
+        int TotalItems = 0,
+        int SucceededItems = 0,
+        string Selection = "Unknown",
+        int? EditFeaturesMask = null,
+        Dictionary<string, object>? MediaSample = null);
 
     internal sealed record Item(
         string Operation,
@@ -81,7 +87,8 @@ internal static class LocalInsights
         bool HardwareFallback = false,
         string? SelectedEncoder = null,
         string? FallbackReason = null,
-        Dictionary<string, object>? MediaProfile = null);
+        Dictionary<string, object>? MediaProfile = null,
+        Dictionary<string, object>? MediaSample = null);
 
     internal sealed record Fault(
         string Stage,
@@ -103,10 +110,36 @@ internal static class LocalInsights
     private sealed record Totals(int Exported, int Failed, int Tasks);
     private sealed record Data(Dictionary<DateOnly, Totals> Days, List<TaskResult> Recent);
 
+    private sealed class InnerOutcomeCapture
+    {
+        public ProductOperationOutcome? Outcome;
+    }
+
+    private sealed class InnerOutcomeCaptureScope : IDisposable
+    {
+        private readonly InnerOutcomeCapture? _previous;
+
+        public InnerOutcomeCaptureScope(InnerOutcomeCapture current)
+        {
+            _previous = ActiveInnerCapture.Value;
+            ActiveInnerCapture.Value = current;
+        }
+
+        public void Dispose() => ActiveInnerCapture.Value = _previous;
+    }
+
     private static readonly AsyncLocal<Batch?> Current = new();
+    private static readonly AsyncLocal<InnerOutcomeCapture?> ActiveInnerCapture = new();
+    private static bool _lastBatchRecorded;
+    private static readonly HashSet<string> PlaceholderCameraTokens = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "unknown", "n/a", "none", "null", "default", "generic", "-"
+    };
     private static readonly Regex UnsafeCameraChars = new(@"[^A-Za-z0-9 ._+/\-]", RegexOptions.Compiled);
     private static readonly Regex LongDigitRun = new(@"\d{8,}", RegexOptions.Compiled);
-    private static readonly Regex NativeTokenPattern = new(@"\b(LPB_[A-Z0-9_]+|NativeResult\.[A-Za-z0-9_]+|Win32-\d+|0x[0-9A-Fa-f]{8})\b", RegexOptions.Compiled);
+    private static readonly Regex NativeTokenPattern = new(
+        @"(?:\b(LPB_[A-Z0-9_]+|NativeResult\.[A-Za-z0-9_]+|Win32-\d+|0x[0-9A-Fa-f]{8}|Http-\d{3}|target_writer:[A-Za-z0-9_.-]+)\b|\[(Unsupported|Malformed|InvalidInput|IoError|TargetValidation|AuthorityViolation)\])",
+        RegexOptions.Compiled);
 
     internal static string Root { get; private set; } = ResolveDefaultRoot();
     private static string SummaryPath => Path.Combine(Root, "summary.json");
@@ -128,6 +161,65 @@ internal static class LocalInsights
     }
 
     internal static string? ActiveOperation => Current.Value?.Operation;
+    internal static bool LastBatchRecorded => Volatile.Read(ref _lastBatchRecorded);
+    internal static bool HasRecordedItems => Current.Value?.HasRecordedItems == true;
+
+    internal static void SetEditFeaturesMask(int mask)
+    {
+        if (Current.Value is { Enabled: true } batch)
+            batch.SetEditFeaturesMask(mask);
+    }
+
+    private static bool IsVideoRecordReencoded(VideoExecutionRecord video, bool operationCompleted)
+    {
+        if (video.RemuxUsed || video.StreamCopied) return false;
+        if (video.Truth.FailureStage is ConversionFailureStage.SourceInspection
+            or ConversionFailureStage.InvalidRequest
+            or ConversionFailureStage.TrustedFactsMismatch
+            or ConversionFailureStage.PolicyRejection
+            or ConversionFailureStage.BackendUnavailable)
+            return false;
+        string normalized = NormalizeEncoder(video.SelectedEncoder);
+        bool hasRealEncoder = !string.IsNullOrEmpty(normalized) &&
+            !string.Equals(normalized, "ProjectIsoBmffStreamRemux", StringComparison.OrdinalIgnoreCase);
+        return operationCompleted || hasRealEncoder;
+    }
+
+    private static (bool RemuxUsed, bool Reencoded, string? SelectedEncoder, bool HwFallback, string? FallbackReason) SummarizeVideoExecution(
+        IReadOnlyList<VideoExecutionRecord>? videos,
+        bool operationCompleted)
+    {
+        var primaryVideo = videos is { Count: > 0 } ? videos[^1] : null;
+        bool anyReencoded = videos != null && videos.Any(v =>
+            IsVideoRecordReencoded(v, operationCompleted && ReferenceEquals(v, primaryVideo)));
+        bool primaryRemux = primaryVideo is { RemuxUsed: true } or { StreamCopied: true };
+        bool remuxUsed = primaryRemux && !anyReencoded;
+        bool hwFallback = videos?.Any(v => v.HardwareFallbackOccurred) == true;
+
+        string? selectedEncoder = primaryVideo is { SelectedEncoder.Length: > 0 }
+            ? NormalizeEncoder(primaryVideo.SelectedEncoder)
+            : null;
+        if (string.IsNullOrEmpty(selectedEncoder) ||
+            (anyReencoded && string.Equals(selectedEncoder, "ProjectIsoBmffStreamRemux", StringComparison.OrdinalIgnoreCase)))
+        {
+            string? fallbackEnc = videos?
+                .Select(v => NormalizeEncoder(v.SelectedEncoder))
+                .FirstOrDefault(e => !string.IsNullOrEmpty(e) &&
+                    !string.Equals(e, "ProjectIsoBmffStreamRemux", StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrEmpty(fallbackEnc))
+                selectedEncoder = fallbackEnc;
+        }
+        if (string.IsNullOrEmpty(selectedEncoder)) selectedEncoder = null;
+
+        string? rawFallback = hwFallback
+            ? videos?.Where(v => v.HardwareFallbackOccurred)
+                .Select(v => v.HardwareFallbackReason)
+                .FirstOrDefault(r => !string.IsNullOrWhiteSpace(r))
+            : null;
+        string? fallbackReason = hwFallback ? NormalizeFallbackKey(rawFallback) : null;
+
+        return (remuxUsed, anyReencoded, selectedEncoder, hwFallback, fallbackReason);
+    }
 
     internal static string NormalizeEncoder(string? raw)
     {
@@ -163,6 +255,7 @@ internal static class LocalInsights
             "exportframe" => "ExportFrame",
             "exportframes" => "ExportFrames",
             "exportvideo" => "ExportVideo",
+            "exportgif" => "ExportGif",
             "update" => "Update",
             "editor" => "Editor",
             "startup" => "Startup",
@@ -176,86 +269,175 @@ internal static class LocalInsights
     internal static IDisposable Begin(string operation, bool enabled = true, string selection = "Unknown") =>
         new Batch(NormalizeOperation(operation), enabled, selection);
 
+    internal static void Discard()
+    {
+        Current.Value?.DiscardChain();
+    }
+
+    internal static IDisposable CaptureInnerOutcome(out Func<ProductOperationOutcome?> getCaptured)
+    {
+        var capture = new InnerOutcomeCapture();
+        getCaptured = () => Volatile.Read(ref capture.Outcome);
+        return new InnerOutcomeCaptureScope(capture);
+    }
+
+    internal static Item BuildItemFromCapturedOutcome(
+        string operation,
+        ProductOperationOutcome? inner,
+        string? target,
+        string? format,
+        int exported,
+        int failed,
+        int cancelled,
+        Fault? fallbackError = null,
+        string? source = null,
+        string? camera = null,
+        string? actualFormat = null,
+        string? cameraSource = null,
+        long durationMs = 0,
+        Dictionary<string, object>? extraMediaProfile = null)
+    {
+        string normOp = NormalizeOperation(operation);
+        var videos = inner?.PreparationExecution?.Videos;
+        var primaryVideo = videos is { Count: > 0 } ? videos[^1] : null;
+        var primaryImage = inner?.PreparationExecution?.Image;
+
+        bool completed = exported > 0 && failed == 0 && cancelled == 0;
+        var (remuxUsed, reencoded, selectedEncoder, hwFallback, fallbackReason) =
+            SummarizeVideoExecution(videos, completed);
+        bool hdrDegraded = videos?.Any(v => v.Truth.HdrGainMap == ConversionComponentOutcome.Degraded) == true
+            || primaryImage?.Truth.HdrGainMap == ConversionComponentOutcome.Degraded;
+
+        long resolvedDurationMs = durationMs > 0
+            ? durationMs
+            : inner != null && inner.CompletedUtc > inner.StartedUtc
+                ? (long)Math.Max(0, (inner.CompletedUtc - inner.StartedUtc).TotalMilliseconds)
+                : 0;
+
+        bool innerUnsupported = cancelled == 0 && exported == 0 && inner?.Status == ProductOperationStatus.Unsupported;
+        int resolvedFailed = innerUnsupported ? 0 : failed;
+        int resolvedUnsupported = innerUnsupported ? 1 : 0;
+
+        Fault? fault = null;
+        if (cancelled == 0 && (resolvedFailed > 0 || resolvedUnsupported > 0))
+        {
+            fault = inner != null && inner.Status is ProductOperationStatus.Failed or ProductOperationStatus.Unsupported
+                ? BuildDiagnosticFault(normOp, inner.Diagnostic)
+                : fallbackError;
+        }
+
+        Dictionary<string, object>? mediaProfile = null;
+        if (resolvedFailed > 0 || resolvedUnsupported > 0 || hwFallback)
+        {
+            if (inner != null)
+                mediaProfile = BuildMediaProfile(inner, primaryImage, primaryVideo);
+            if (extraMediaProfile is { Count: > 0 })
+            {
+                mediaProfile ??= new Dictionary<string, object>(StringComparer.Ordinal);
+                foreach (var kv in extraMediaProfile)
+                    mediaProfile[kv.Key] = kv.Value;
+            }
+        }
+
+        Dictionary<string, object>? mediaSample = completed && inner != null
+            ? BuildMediaSample(inner, primaryImage, primaryVideo)
+            : null;
+
+        return new Item(
+            Operation: normOp,
+            Target: target ?? inner?.RequestedSelection.TargetProtocol?.ToString(),
+            Format: format ?? inner?.RequestedSelection.OutputFormat?.ToString() ?? inner?.RequestedSelection.SplitFormat?.ToString(),
+            Exported: exported,
+            Failed: resolvedFailed,
+            Cancelled: cancelled,
+            Error: fault,
+            Source: source ?? inner?.SourceProtocol?.ToString(),
+            Camera: camera,
+            ActualFormat: actualFormat,
+            CameraSource: cameraSource,
+            Unsupported: resolvedUnsupported,
+            DurationMs: resolvedDurationMs,
+            RemuxUsed: remuxUsed,
+            Reencoded: reencoded,
+            HdrDegraded: hdrDegraded,
+            HardwareFallback: hwFallback,
+            SelectedEncoder: selectedEncoder,
+            FallbackReason: fallbackReason,
+            MediaProfile: mediaProfile,
+            MediaSample: mediaSample);
+    }
+
+    private static Fault BuildDiagnosticFault(string operation, ProductOperationDiagnostic diagnostic)
+    {
+        var baseFault = diagnostic.InsightsFault;
+        string stage = diagnostic.Stage.ToString();
+        string? subStage = baseFault?.SubStage
+            ?? diagnostic.ConversionStage?.ToString()
+            ?? diagnostic.InspectionStage?.ToString()
+            ?? diagnostic.CleanerStage?.ToString();
+        string category = diagnostic.Category.ToString();
+        string code = diagnostic.ConversionCategory?.ToString()
+            ?? diagnostic.InspectionCategory?.ToString()
+            ?? diagnostic.CleanerCategory?.ToString()
+            ?? baseFault?.Code
+            ?? category;
+        string? exType = diagnostic.ExceptionType ?? baseFault?.ExceptionType;
+        string? nativeCode = diagnostic.NativeErrorCode ?? baseFault?.NativeCode;
+        string? hresult = diagnostic.HResultHex ?? baseFault?.HResult;
+        string? stack = diagnostic.StackSummary ?? baseFault?.StackSummary;
+        string fp = ComputeFingerprint(operation, stage, exType, code, nativeCode, stack);
+        return new Fault(
+            Stage: stage,
+            Code: code,
+            Evidence: nativeCode ?? exType ?? code,
+            Confidence: baseFault?.Confidence ?? "confirmed",
+            SubStage: subStage,
+            Category: category,
+            ExceptionType: exType,
+            NativeCode: nativeCode,
+            HResult: hresult,
+            StackSummary: stack,
+            Fingerprint: fp);
+    }
+
     internal static void Record(ProductOperationOutcome result)
     {
+        if (ActiveInnerCapture.Value is { } capture)
+        {
+            Volatile.Write(ref capture.Outcome, result);
+            return;
+        }
         if (Current.Value is not { Enabled: true } batch) return;
 
         var videos = result.PreparationExecution?.Videos;
         var primaryVideo = videos is { Count: > 0 } ? videos[^1] : null;
         var primaryImage = result.PreparationExecution?.Image;
 
-        bool remuxUsed = primaryVideo is { RemuxUsed: true } || primaryVideo is { StreamCopied: true };
-        bool reencoded = primaryVideo != null && !remuxUsed;
-        bool hwFallback = videos?.Any(v => v.HardwareFallbackOccurred) == true;
-        string? selectedEncoder = primaryVideo is { SelectedEncoder.Length: > 0 }
-            ? NormalizeEncoder(primaryVideo.SelectedEncoder)
-            : null;
-        if (string.IsNullOrEmpty(selectedEncoder)) selectedEncoder = null;
-        string? rawFallback = videos?.Select(v => v.HardwareFallbackReason).FirstOrDefault(r => !string.IsNullOrWhiteSpace(r));
-        string? fallbackReason = NormalizeFallbackKey(rawFallback);
-        bool hdrDegraded = primaryVideo?.Truth.HdrGainMap == ConversionComponentOutcome.Degraded
+        bool completed = result.HasUsableOutputs;
+        var (remuxUsed, reencoded, selectedEncoder, hwFallback, fallbackReason) =
+            SummarizeVideoExecution(videos, completed);
+        bool hdrDegraded = videos?.Any(v => v.Truth.HdrGainMap == ConversionComponentOutcome.Degraded) == true
             || primaryImage?.Truth.HdrGainMap == ConversionComponentOutcome.Degraded;
 
         long durationMs = result.CompletedUtc > result.StartedUtc
             ? (long)Math.Max(0, (result.CompletedUtc - result.StartedUtc).TotalMilliseconds)
             : 0;
 
-        var diagnostic = result.Diagnostic;
         bool failed = result.Status == ProductOperationStatus.Failed;
         bool unsupported = result.Status == ProductOperationStatus.Unsupported;
 
-        Fault? fault = null;
-        if (failed || unsupported)
-        {
-            var baseFault = diagnostic.InsightsFault;
-            string stage = diagnostic.Stage.ToString();
-            string? subStage = baseFault?.SubStage
-                ?? diagnostic.ConversionStage?.ToString()
-                ?? diagnostic.InspectionStage?.ToString()
-                ?? diagnostic.CleanerStage?.ToString();
-            string category = diagnostic.Category.ToString();
-            string code = diagnostic.ConversionCategory?.ToString()
-                ?? diagnostic.InspectionCategory?.ToString()
-                ?? diagnostic.CleanerCategory?.ToString()
-                ?? baseFault?.Code
-                ?? category;
-            string? exType = diagnostic.ExceptionType ?? baseFault?.ExceptionType;
-            string? nativeCode = diagnostic.NativeErrorCode ?? baseFault?.NativeCode;
-            string? hresult = diagnostic.HResultHex ?? baseFault?.HResult;
-            string? stack = diagnostic.StackSummary ?? baseFault?.StackSummary;
-            string fp = ComputeFingerprint(result.Operation.ToString(), stage, exType, code, nativeCode, stack);
-            fault = new Fault(
-                Stage: stage,
-                Code: code,
-                Evidence: nativeCode ?? exType ?? code,
-                Confidence: baseFault?.Confidence ?? "confirmed",
-                SubStage: subStage,
-                Category: category,
-                ExceptionType: exType,
-                NativeCode: nativeCode,
-                HResult: hresult,
-                StackSummary: stack,
-                Fingerprint: fp);
-        }
-        else if (hwFallback)
-        {
-            string code = "HardwareFallback";
-            string fp = ComputeFingerprint(result.Operation.ToString(), "VideoConversion", null, code, fallbackReason, null);
-            fault = new Fault(
-                Stage: "VideoConversion",
-                Code: code,
-                Evidence: fallbackReason ?? "HardwareFallbackOccurred",
-                Confidence: "confirmed",
-                Category: "Conversion",
-                NativeCode: selectedEncoder,
-                Fingerprint: fp);
-        }
+        Fault? fault = (failed || unsupported)
+            ? BuildDiagnosticFault(NormalizeOperation(result.Operation.ToString()), result.Diagnostic)
+            : null;
 
         Dictionary<string, object>? mediaProfile = (failed || unsupported || hwFallback)
             ? BuildMediaProfile(result, primaryImage, primaryVideo)
             : null;
 
-        bool completed = result.HasUsableOutputs;
+        Dictionary<string, object>? mediaSample = completed
+            ? BuildMediaSample(result, primaryImage, primaryVideo)
+            : null;
+
         bool live = completed && result.CompletionKind == ProductCompletionKind.TargetCompleted &&
             result.RequestedSelection.TargetProtocol.HasValue;
 
@@ -281,7 +463,59 @@ internal static class LocalInsights
             HardwareFallback: hwFallback,
             SelectedEncoder: selectedEncoder,
             FallbackReason: fallbackReason,
-            MediaProfile: mediaProfile));
+            MediaProfile: mediaProfile,
+            MediaSample: mediaSample));
+    }
+
+    private static Dictionary<string, object>? BuildMediaSample(
+        ProductOperationOutcome result,
+        ImageExecutionRecord? image,
+        VideoExecutionRecord? video)
+    {
+        var sample = new Dictionary<string, object>(StringComparer.Ordinal);
+        var sem = result.PreparationSemantics;
+
+        ImageContainer ic = image is { InputContainer: not ImageContainer.Unknown }
+            ? image.InputContainer
+            : sem?.PrimaryImage.ImageContainer ?? ImageContainer.Unknown;
+        if (ic != ImageContainer.Unknown)
+            sample["imageContainer"] = ic.ToString();
+
+        VideoCodec vc = video is { InputCodec: not VideoCodec.Unknown }
+            ? video.InputCodec
+            : sem?.MotionVideo?.VideoCodec ?? VideoCodec.Unknown;
+        if (vc != VideoCodec.Unknown)
+            sample["videoCodec"] = vc.ToString();
+
+        bool hasGainMap = sem?.GainMap != null
+            || sem?.ColorHdr.HdrState == NeutralHdrState.GainMapPresent
+            || image?.HdrConversionEvidence != null;
+
+        static bool IsHdrProfile(string? profile) =>
+            !string.IsNullOrWhiteSpace(profile) &&
+            (profile.Contains("HDR", StringComparison.OrdinalIgnoreCase) ||
+             profile.Contains("HLG", StringComparison.OrdinalIgnoreCase) ||
+             profile.Contains("PQ", StringComparison.OrdinalIgnoreCase) ||
+             profile.Contains("10bit", StringComparison.OrdinalIgnoreCase) ||
+             profile.Contains("10-bit", StringComparison.OrdinalIgnoreCase) ||
+             profile.Contains("BT2020", StringComparison.OrdinalIgnoreCase));
+
+        bool isHdr = hasGainMap
+            || IsHdrProfile(image?.Truth.InputProfile)
+            || IsHdrProfile(video?.Truth.InputProfile)
+            || image?.Truth.HdrGainMap is ConversionComponentOutcome.Preserved or ConversionComponentOutcome.Reencoded or ConversionComponentOutcome.Degraded
+            || video?.Truth.HdrGainMap is ConversionComponentOutcome.Preserved or ConversionComponentOutcome.Reencoded or ConversionComponentOutcome.Degraded;
+
+        if (image != null || video != null || sem != null)
+        {
+            sample["isHdr"] = isHdr;
+            sample["hasGainMap"] = hasGainMap;
+        }
+
+        if (video is { Duration.Ticks: > 0 })
+            sample["videoDurationBucket"] = BucketDuration(video.Duration.TotalSeconds);
+
+        return sample.Count == 0 ? null : sample;
     }
 
     private static Dictionary<string, object>? BuildMediaProfile(
@@ -429,6 +663,7 @@ internal static class LocalInsights
             ".mov" => "Mov",
             ".mp4" => "Mp4",
             ".png" => "Png",
+            ".gif" => "Gif",
             _ => "Other"
         }).Distinct().Order(StringComparer.Ordinal).ToArray();
         return formats.Length == 0 ? null : string.Join("-", formats);
@@ -440,6 +675,8 @@ internal static class LocalInsights
     {
         string m1 = (make ?? string.Empty).Trim();
         string m2 = (model ?? string.Empty).Trim();
+        if (PlaceholderCameraTokens.Contains(m1)) m1 = string.Empty;
+        if (PlaceholderCameraTokens.Contains(m2)) m2 = string.Empty;
         if (m1.Length == 0 && m2.Length == 0) return null;
 
         string combined;
@@ -466,7 +703,7 @@ internal static class LocalInsights
         // Remove unsafe chars and collapse whitespace
         combined = UnsafeCameraChars.Replace(combined, " ");
         combined = Regex.Replace(combined, @"\s+", " ").Trim();
-        if (combined.Length == 0)
+        if (combined.Length == 0 || PlaceholderCameraTokens.Contains(combined))
             return null;
         return combined.Length <= 48 ? combined : combined[..48].TrimEnd();
     }
@@ -565,7 +802,7 @@ internal static class LocalInsights
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)))[..16].ToLowerInvariant();
     }
 
-    internal static Fault Describe(Exception error, string stage, string? subStage = null)
+    internal static Fault Describe(Exception error, string stage, string? subStage = null, string? operationOverride = null)
     {
         var baseError = error.GetBaseException() ?? error;
         string exType = baseError.GetType().Name;
@@ -573,15 +810,27 @@ internal static class LocalInsights
         if (tick > 0) exType = exType[..tick];
         string hresult = $"0x{unchecked((uint)baseError.HResult):x8}";
 
+        bool hasWriterDiag = TargetWriterDiagnostics.TryRead(baseError, out var writerDiag);
+
         string? resolvedSubStage = subStage ?? baseError switch
         {
             SourceInspectionException sie => sie.Stage.ToString(),
             CleanerException ce => ce.Stage.ToString(),
             ExtractionException ee when ee.ArtifactKind.HasValue => ee.ArtifactKind.Value.ToString(),
-            _ => null
+            _ => hasWriterDiag ? writerDiag.WriterStage : null
         };
 
-        string code = baseError switch
+        string code = hasWriterDiag
+            ? writerDiag.Result switch
+            {
+                LivePhotoBox.Interop.NativeResult.InvalidArgument => "InvalidArgument",
+                LivePhotoBox.Interop.NativeResult.Unsupported => "Unsupported",
+                LivePhotoBox.Interop.NativeResult.SourceChanged => "SourceChanged",
+                LivePhotoBox.Interop.NativeResult.AuthorityViolation => "AuthorityViolation",
+                LivePhotoBox.Interop.NativeResult.InternalError => "InternalError",
+                _ => writerDiag.Result.ToString()
+            }
+            : baseError switch
         {
             SourceInspectionException sie => sie.Category.ToString(),
             ExtractionException ee => ee.Category.ToString(),
@@ -618,13 +867,33 @@ internal static class LocalInsights
         {
             nativeCode = $"Clean:{ce.Stage}:{ce.Category}";
         }
+        else if (hasWriterDiag)
+        {
+            string? token = null;
+            if (!string.IsNullOrEmpty(baseError.Message))
+            {
+                var match = NativeTokenPattern.Match(baseError.Message);
+                if (match.Success) token = match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
+            }
+            nativeCode = !string.IsNullOrEmpty(token)
+                ? $"Writer:{token}:{writerDiag.Result}"
+                : $"Writer:{writerDiag.WriterStage}:{writerDiag.Result}";
+        }
         else if (!string.IsNullOrEmpty(baseError.Message))
         {
             var match = NativeTokenPattern.Match(baseError.Message);
-            if (match.Success) nativeCode = match.Groups[1].Value;
+            if (match.Success) nativeCode = match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
         }
 
-        string category = baseError switch
+        string category = hasWriterDiag
+            ? writerDiag.Result switch
+            {
+                LivePhotoBox.Interop.NativeResult.Unsupported => "Unsupported",
+                LivePhotoBox.Interop.NativeResult.InvalidArgument => "Inspection",
+                LivePhotoBox.Interop.NativeResult.SourceChanged => "Io",
+                _ => "Internal"
+            }
+            : baseError switch
         {
             SourceInspectionException => "Inspection",
             ExtractionException => "Extraction",
@@ -637,7 +906,10 @@ internal static class LocalInsights
         };
 
         string? stack = ExtractSanitizedStack(error);
-        string fp = ComputeFingerprint(ActiveOperation, stage, exType, code, nativeCode, stack);
+        string? resolvedOp = !string.IsNullOrWhiteSpace(operationOverride)
+            ? NormalizeOperation(operationOverride)
+            : ActiveOperation;
+        string fp = ComputeFingerprint(resolvedOp, stage, exType, code, nativeCode, stack);
 
         return new Fault(
             Stage: stage,
@@ -688,7 +960,12 @@ internal static class LocalInsights
         private readonly Guid _id = Guid.NewGuid();
         private readonly Stopwatch _stopwatch = Stopwatch.StartNew();
         private string? _status;
+        private int? _editFeaturesMask;
+        private Dictionary<string, object>? _mediaSample;
+        private bool _discarded;
         private readonly Dictionary<string, Task<string?>> _cameras = new(StringComparer.OrdinalIgnoreCase);
+
+        internal bool HasRecordedItems => _parent is { Enabled: true } ? _parent.HasRecordedItems : !Items.IsEmpty;
 
         internal Batch(string operation, bool enabled, string selection)
         {
@@ -696,7 +973,24 @@ internal static class LocalInsights
             _operation = operation;
             _selection = selection;
             Enabled = enabled && _parent?.Enabled != false;
+            if (_parent == null) Volatile.Write(ref _lastBatchRecorded, false);
             Current.Value = this;
+        }
+
+        internal void DiscardChain()
+        {
+            _discarded = true;
+            _parent?.DiscardChain();
+        }
+
+        internal void SetEditFeaturesMask(int mask)
+        {
+            if (_parent is { Enabled: true })
+            {
+                _parent.SetEditFeaturesMask(mask);
+                return;
+            }
+            _editFeaturesMask = mask;
         }
 
         internal void Record(Guid id, Item item)
@@ -706,6 +1000,10 @@ internal static class LocalInsights
                 _parent.Record(id, item);
                 return;
             }
+            if (_operation == "QuickRepair" && string.Equals(item.Operation, "Repair", StringComparison.OrdinalIgnoreCase))
+                item = item with { Operation = "QuickRepair" };
+            if (item.MediaSample is { Count: > 0 } sample)
+                Interlocked.CompareExchange(ref _mediaSample, sample, null);
             Items[id] = item;
         }
 
@@ -725,7 +1023,14 @@ internal static class LocalInsights
 
         internal void SetStatus(string status)
         {
-            if (Items.IsEmpty && status is "NoWork" or "PreparationFailed" or "CancelledBeforeWork")
+            if (_parent is { Enabled: true })
+            {
+                _parent.SetStatus(status);
+                return;
+            }
+            if (status == "PreparationFailed")
+                _status = status;
+            else if (Items.IsEmpty && status is "NoWork" or "CancelledBeforeWork")
                 _status = status;
         }
 
@@ -735,7 +1040,7 @@ internal static class LocalInsights
             lock (_cameras)
             {
                 if (_cameras.TryGetValue(path, out var pending)) return pending;
-                if (_cameras.Count >= 32) return Task.FromResult<string?>(null);
+                if (_cameras.Count >= 128) return Task.FromResult<string?>(null);
                 var read = ReadCameraCoreAsync(path, token);
                 _cameras.Add(path, read);
                 return read;
@@ -770,7 +1075,7 @@ internal static class LocalInsights
         public void Dispose()
         {
             Current.Value = _parent;
-            if (!Enabled) return;
+            if (!Enabled || _discarded) return;
             if (_parent is { Enabled: true })
             {
                 foreach (var item in Items) _parent.Items[item.Key] = item.Value;
@@ -810,16 +1115,24 @@ internal static class LocalInsights
                         NotNeeded: group.Sum(i => i.NotNeeded),
                         Unstarted: group.Sum(i => i.Unstarted),
                         SelectedEncoder: group.Key.SelectedEncoder,
-                        AvgDurationMs: avgMs);
+                        AvgDurationMs: avgMs,
+                        SucceededItems: group.Count(i => i.Exported > 0 || i.Images > 0 || i.Videos > 0));
                 })
                 .ToArray();
 
             var scanMap = ScanIssues.IsEmpty ? null : new Dictionary<string, int>(ScanIssues);
             int succeeded = routes.Sum(r => r.Exported + r.Images + r.Videos);
+            int succeededItems = activeItems.Count(i => i.Exported > 0 || i.Images > 0 || i.Videos > 0);
             int failed = routes.Sum(r => r.Failed);
-            string resolvedStatus = routes.Length == 0
-                ? _status ?? "NoWork"
-                : failed > 0 ? (succeeded > 0 ? "PartialFailed" : "Failed") : "Completed";
+            string resolvedStatus = _status == "PreparationFailed" && succeeded == 0
+                ? "PreparationFailed"
+                : routes.Length == 0
+                    ? _status ?? "NoWork"
+                    : failed > 0 ? (succeeded > 0 ? "PartialFailed" : "Failed")
+                    : succeeded > 0 ? "Completed"
+                    : routes.Any(r => r.Cancelled > 0) ? "Cancelled"
+                    : routes.Any(r => r.Unsupported > 0) ? "Unsupported"
+                    : routes.Any(r => r.NotNeeded > 0) ? "NotNeeded" : "Skipped";
 
             var task = new TaskResult(
                 Id: _id,
@@ -832,28 +1145,43 @@ internal static class LocalInsights
                 ReencodeCount: activeItems.Count(i => i.Reencoded),
                 HdrDegradedCount: activeItems.Count(i => i.HdrDegraded),
                 HwFallbackCount: activeItems.Count(i => i.HardwareFallback),
-                ScanIssues: scanMap);
+                ScanIssues: scanMap,
+                TotalItems: activeItems.Count(i => i.Unstarted == 0),
+                SucceededItems: succeededItems,
+                Selection: _selection,
+                EditFeaturesMask: _editFeaturesMask,
+                MediaSample: _mediaSample);
 
-            // Always update local offline Home statistics
-            WithStore(() =>
+            // Only update local offline Home statistics when the task had actual processed routes
+            if (routes.Length > 0)
             {
-                var data = Read();
-                var date = DateOnly.FromDateTime(task.Completed.LocalDateTime);
-                var previous = data.Days.GetValueOrDefault(date) ?? new Totals(0, 0, 0);
-                data.Days[date] = new(previous.Exported + routes.Sum(r => r.Exported),
-                    previous.Failed + failed, previous.Tasks + 1);
-                foreach (var expired in data.Days.Keys.Where(key => key < date.AddDays(-89)).ToArray())
-                    data.Days.Remove(expired);
-                data.Recent.Insert(0, task);
-                if (data.Recent.Count > 5) data.Recent.RemoveRange(5, data.Recent.Count - 5);
-                Directory.CreateDirectory(Root);
-                WriteAtomic(SummaryPath, data);
-            });
+                WithStore(() =>
+                {
+                    var data = Read();
+                    var date = DateOnly.FromDateTime(task.Completed.LocalDateTime);
+                    var previous = data.Days.GetValueOrDefault(date) ?? new Totals(0, 0, 0);
+                    data.Days[date] = new(previous.Exported + routes.Sum(r => r.SucceededItems > 0 ? r.SucceededItems : r.Exported),
+                        previous.Failed + failed, previous.Tasks + 1);
+                    foreach (var expired in data.Days.Keys.Where(key => key < date.AddDays(-89)).ToArray())
+                        data.Days.Remove(expired);
+                    data.Recent.Insert(0, task);
+                    if (data.Recent.Count > 5) data.Recent.RemoveRange(5, data.Recent.Count - 5);
+                    Directory.CreateDirectory(Root);
+                    WriteAtomic(SummaryPath, data);
+                });
+            }
+
+            if (routes.Length > 0 && InsightsUpload.IsCliSurface)
+                InsightsUpload.QueueCliSessionStartIfNeeded();
 
             InsightsUpload.QueueTask(task, BuildErrorSummaries());
+            Volatile.Write(ref _lastBatchRecorded, true);
 
-            try { Changed?.Invoke(); }
-            catch (Exception error) { LogService.Warn($"Local statistics refresh failed ({error.GetType().Name})."); }
+            if (routes.Length > 0)
+            {
+                try { Changed?.Invoke(); }
+                catch (Exception error) { LogService.Warn($"Local statistics refresh failed ({error.GetType().Name})."); }
+            }
         }
     }
 

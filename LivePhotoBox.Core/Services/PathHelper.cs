@@ -23,17 +23,8 @@ namespace LivePhotoBox.Services
         public static string GetPairingKey(string inputDirectory, string filePath)
         {
             string name = Path.GetFileNameWithoutExtension(filePath);
-            string? dir = Path.GetDirectoryName(filePath);
-
-            if (dir != null && dir.Length > inputDirectory.Length)
-            {
-                string sub = dir[inputDirectory.Length..]
-                    .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                if (sub.Length > 0)
-                    return $"{sub}\\{name}";
-            }
-
-            return name;
+            string? sub = GetRelativeSubDirectory(inputDirectory, filePath);
+            return string.IsNullOrEmpty(sub) ? name : $"{sub}\\{name}";
         }
 
         // 获取文件相对于输入目录的子文件夹路径（不含文件名）。
@@ -42,17 +33,11 @@ namespace LivePhotoBox.Services
         public static string? GetRelativeSubDirectory(string inputDirectory, string filePath)
         {
             string? dir = Path.GetDirectoryName(filePath);
-            if (dir != null && dir.Length > inputDirectory.Length
-                && dir.StartsWith(inputDirectory, StringComparison.OrdinalIgnoreCase))
-            {
-                // 确保命中在目录边界处（如 C:\Photos 不匹配 C:\PhotosExtra）
-                char boundaryChar = dir[inputDirectory.Length];
-                if (boundaryChar == Path.DirectorySeparatorChar || boundaryChar == Path.AltDirectorySeparatorChar)
-                {
-                    return dir[(inputDirectory.Length + 1)..];
-                }
-            }
-            return null;
+            if (string.IsNullOrEmpty(dir)) return null;
+            string relative = Path.GetRelativePath(inputDirectory, dir);
+            return relative == "." || relative == ".." || Path.IsPathRooted(relative) ||
+                   relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                ? null : relative;
         }
 
         // 在输出目录中获取一个不冲突的文件路径，并原子性预留该路径。

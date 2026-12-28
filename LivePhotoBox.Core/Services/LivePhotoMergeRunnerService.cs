@@ -91,6 +91,7 @@ namespace LivePhotoBox.Services
         // 是否在输出目录下保留源文件的相对子目录结构。
 
         public bool PreserveSubfolders { get; init; } = false;
+        internal bool CaptureSourceAction { get; init; } = true;
 
         // 输入目录（PreserveSubfolders 为 true 时用于计算相对路径）。
 
@@ -282,7 +283,9 @@ namespace LivePhotoBox.Services
                         RequestedDestination=options.OutputDirectory,
 
                         Diagnostic=new(){Stage=ProductOperationStage.Inspection,Category=ProductFailureCategory.Io,
-
+                            InsightsFault = new("Inspection", "SourceProtectionFailed", "SourceProtection", "confirmed",
+                                SubStage: "InputProtection", Category: "Io", NativeCode: "SourceProtectionFailed",
+                                Fingerprint: LocalInsights.ComputeFingerprint("Merge", "Inspection", null, "SourceProtectionFailed", "SourceProtectionFailed", null)),
                             Message=inputProtection.Diagnostic ?? "来源保护未完成，未生成输出。"}});
 
                     onTaskCompleted?.Invoke(task,outcome,++initiallyFailed);
@@ -301,9 +304,85 @@ namespace LivePhotoBox.Services
 
                 var snapshot = await LivePhotoMergeScanService.ScanAsync(scope!, cancellationToken).ConfigureAwait(false);
 
-                if (!snapshot.IsPartial && snapshot.Status == ScanOperationStatus.Completed)
+                bool hasScopeReadOrEnumerationFailure = snapshot.Diagnostics.Any(d =>
+                    d.Severity == ScanDiagnosticSeverity.Error &&
+                    d.Stage is ScanDiagnosticStage.Enumeration or ScanDiagnosticStage.Read);
+                if (snapshot.Status == ScanOperationStatus.Completed && !hasScopeReadOrEnumerationFailure)
+                {
+                    // Fast discovery marks DiscoveryIncomplete both for corrupt non-media files
+                    // and for budget-exceeded / conflicting-ID media. Authoritatively verify each
+                    // incomplete file so corrupt unrelated files never block valid pairs while
+                    // duplicate/conflicting identities or unreadable files still fail closed.
+                    bool scopeUnverified = false;
+                    var collidingIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var incompleteDiagnostics = snapshot.Diagnostics
+                        .Where(d => d.DiagnosticCode == "DiscoveryIncomplete")
+                        .ToArray();
+                    if ((snapshot.IsPartial && incompleteDiagnostics.Length == 0) ||
+                        incompleteDiagnostics.Any(d => string.IsNullOrWhiteSpace(d.PrimaryPath)))
+                    {
+                        scopeUnverified = true;
+                    }
+                    var incompletePaths = incompleteDiagnostics
+                        .Where(d => !string.IsNullOrWhiteSpace(d.PrimaryPath))
+                        .Select(d => d.PrimaryPath!)
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToArray();
+                    if (!scopeUnverified && incompletePaths.Length > 0)
+                    {
+                        var inspector = new LivePhotoBox.Media.Inspection.SourceInspector();
+                        foreach (string incompletePath in incompletePaths)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            var fullCheck = await inspector.InspectForDiscoveryAsync(incompletePath, null, cancellationToken).ConfigureAwait(false);
+                            if (fullCheck.Facts is { } facts)
+                            {
+                                if (!string.IsNullOrWhiteSpace(facts.PairingIdentifier))
+                                {
+                                    collidingIds.Add(facts.PairingIdentifier);
+                                    if (scope!.Mode == PairingMode.Cid && Guid.TryParse(facts.PairingIdentifier, out var guid))
+                                        collidingIds.Add(guid.ToString("D"));
+                                }
+                            }
+                            else if (fullCheck.Failure is { } failure)
+                            {
+                                // Fail closed unless authoritative single-file full inspection proves the file
+                                // is not a supported JPEG/HEIC/MP4/MOV container at all (Unsupported/Container,
+                                // capability=0, unrecognized format). Truncated or malformed JPEG/HEIC/MP4/MOV
+                                // containers (Malformed/Container) can still contain a colliding Apple/Vivo
+                                // pairing identifier before the truncation point, so they MUST fail closed
+                                // alongside protocol/metadata/ambiguous/IO failures.
+                                bool provenHarmless =
+                                    failure.Capability == 0 &&
+                                    failure.Stage == LivePhotoBox.Media.Inspection.SourceInspectionStage.Container &&
+                                    failure.Category == LivePhotoBox.Media.Inspection.SourceInspectionFailureCategory.Unsupported &&
+                                    failure.Reason.Contains("unrecognized or unsupported", StringComparison.OrdinalIgnoreCase);
+                                if (!provenHarmless)
+                                {
+                                    scopeUnverified = true;
+                                    break;
+                                }
+                            }
+                            else
+                            {
+                                scopeUnverified = true;
+                                break;
+                            }
+                        }
+                    }
 
-                    foreach (var pair in snapshot.Pairs) confirmed.Add((Path.GetFullPath(pair.ImagePath).ToUpperInvariant(),Path.GetFullPath(pair.VideoPath).ToUpperInvariant()));
+                    if (!scopeUnverified)
+                    {
+                        foreach (var pair in snapshot.Pairs)
+                        {
+                            if (!string.IsNullOrWhiteSpace(pair.PairingIdentifier) && collidingIds.Contains(pair.PairingIdentifier))
+                                continue;
+                            if (TryNormalizePath(pair.ImagePath, out string fullImage) &&
+                                TryNormalizePath(pair.VideoPath, out string fullVideo))
+                                confirmed.Add((fullImage, fullVideo));
+                        }
+                    }
+                }
 
             }
 
@@ -377,7 +456,7 @@ namespace LivePhotoBox.Services
 
                         task.SelectionIntent is not (SelectionIntent.AppleIdentity or SelectionIntent.VivoIdentity) ||
 
-                            confirmed.Contains((Path.GetFullPath(task.ImagePath).ToUpperInvariant(),Path.GetFullPath(task.VideoPath).ToUpperInvariant())),
+                            (!string.IsNullOrEmpty(task.VideoPath) && confirmed.Contains((Path.GetFullPath(task.ImagePath).ToUpperInvariant(),Path.GetFullPath(task.VideoPath).ToUpperInvariant()))),
 
                         cancellationToken).ConfigureAwait(false);
 
@@ -438,7 +517,7 @@ namespace LivePhotoBox.Services
             if (outcome.Status == ProductOperationStatus.Success)
                 outcome = outcome with
                 {
-                    SourceActionGuard = CaptureSourceActionGuard(outcome.Inputs, outcome.CommittedOutputs),
+                    SourceActionGuard = options.CaptureSourceAction ? CaptureSourceActionGuard(outcome.Inputs, outcome.CommittedOutputs, token) : null,
                     InsightsCamera = await LocalInsights.ReadCameraAsync(imagePath, token).ConfigureAwait(false)
                 };
             else
@@ -488,6 +567,8 @@ namespace LivePhotoBox.Services
             string? finalOutputPath = options.OutputFilePath;
 
             string? candidateReservationKey = null;
+
+            string? companionReservationKey = null;
 
             var baseline = new ProductOperationOutcome
 
@@ -558,7 +639,9 @@ namespace LivePhotoBox.Services
                         Status = ProductOperationStatus.Failed, CompletionKind = ProductCompletionKind.NoOutput,
 
                         Diagnostic = new() { Stage = stage, Category = ProductFailureCategory.Inspection,
-
+                            InsightsFault = new(stage.ToString(), "SelectionUnconfirmed", "SelectionUnconfirmed", "confirmed",
+                                SubStage: "BatchSelection", Category: "Inspection", NativeCode: "SelectionUnconfirmed",
+                                Fingerprint: LocalInsights.ComputeFingerprint("Merge", stage.ToString(), null, "SelectionUnconfirmed", "SelectionUnconfirmed", null)),
                             Message = "Identity selection scope changed or is incomplete; rescan before processing this pair." } });
 
                 if (await ProductInputAssessment.RejectionAsync(imagePath,
@@ -798,13 +881,22 @@ namespace LivePhotoBox.Services
                     ? Path.GetFullPath(requestedExplicitPath)
                     : Path.GetFullPath(Path.Combine(requestedOutputDirectory, outputName));
 
+                string? companionExtension = DualFileCompanionExtension(options.OutputProfile.TargetProtocol);
+                string? requestedCompanionPath = companionExtension is null ? null : Path.ChangeExtension(requestedOutputPath, companionExtension);
+
                 // 绝不覆盖用户原文件（包含 NTFS 硬链接/符号链接同体检查）。
-                if (MatchesOriginalSourceInput(requestedOutputPath, imagePath, imageLease, videoPath, videoLease))
+                if (((options.OutputFilePath != null || options.OverwriteExisting) &&
+                     MatchesOriginalSourceInput(requestedOutputPath, imagePath, imageLease, videoPath, videoLease)) ||
+                    (requestedCompanionPath is not null && (options.OutputFilePath != null || options.OverwriteExisting) &&
+                     MatchesOriginalSourceInput(requestedCompanionPath, imagePath, imageLease, videoPath, videoLease)))
                     return Unrecorded(baseline with { CompletedUtc = DateTimeOffset.UtcNow,
                         Status = ProductOperationStatus.Failed, CompletionKind = ProductCompletionKind.NoOutput,
                         SourceProtocol = bundle.SourceProvenance.Protocol,
                         CommittedOutputs = [],
                         Diagnostic = new() { Stage = ProductOperationStage.Publication, Category = ProductFailureCategory.Io,
+                            InsightsFault = new("Publication", "SourceOverwriteRefused", "SourceOverwriteRefused", "confirmed",
+                                SubStage: "OverwriteGuard", Category: "Io", NativeCode: "SourceOverwriteRefused",
+                                Fingerprint: LocalInsights.ComputeFingerprint("Merge", "Publication", null, "SourceOverwriteRefused", "SourceOverwriteRefused", null)),
                             Message = "Target publication cannot overwrite an original input." } });
 
                 if (options.OutputFilePath != null)
@@ -830,18 +922,24 @@ namespace LivePhotoBox.Services
                     finalOutputPath = Path.Combine(outputDirectory, outputName);
                     if (!options.OverwriteExisting)
                     {
-                        (finalOutputPath, candidateReservationKey) = AllocateUniqueOutputPathCandidate(
+                        (finalOutputPath, candidateReservationKey, companionReservationKey) = AllocateUniqueOutputPathCandidate(
                             outputDirectory,
-                            outputName);
+                            outputName,
+                            companionExtension);
                     }
                 }
 
-                if (MatchesOriginalSourceInput(finalOutputPath, imagePath, imageLease, videoPath, videoLease))
+                string? finalCompanionPath = companionExtension is null ? null : Path.ChangeExtension(finalOutputPath, companionExtension);
+                if (MatchesOriginalSourceInput(finalOutputPath, imagePath, imageLease, videoPath, videoLease) ||
+                    (finalCompanionPath is not null && MatchesOriginalSourceInput(finalCompanionPath, imagePath, imageLease, videoPath, videoLease)))
                     return Unrecorded(baseline with { CompletedUtc = DateTimeOffset.UtcNow,
                         Status = ProductOperationStatus.Failed, CompletionKind = ProductCompletionKind.NoOutput,
                         SourceProtocol = bundle.SourceProvenance.Protocol,
                         CommittedOutputs = [],
                         Diagnostic = new() { Stage = ProductOperationStage.Publication, Category = ProductFailureCategory.Io,
+                            InsightsFault = new("Publication", "SourceOverwriteRefused", "SourceOverwriteRefused", "confirmed",
+                                SubStage: "OverwriteGuard", Category: "Io", NativeCode: "SourceOverwriteRefused",
+                                Fingerprint: LocalInsights.ComputeFingerprint("Merge", "Publication", null, "SourceOverwriteRefused", "SourceOverwriteRefused", null)),
                             Message = "Target publication cannot overwrite an original input." } });
 
                 stage = ProductOperationStage.Writer;
@@ -975,6 +1073,10 @@ namespace LivePhotoBox.Services
 
                     s_outputPathCandidates.TryRemove(candidateReservationKey, out _);
 
+                if (companionReservationKey != null)
+
+                    s_outputPathCandidates.TryRemove(companionReservationKey, out _);
+
             }
 
             // Includes workspace disposal and reservation release. No earlier
@@ -987,7 +1089,7 @@ namespace LivePhotoBox.Services
 
 
 
-        private static bool MatchesOriginalSourceInput(
+        internal static bool MatchesOriginalSourceInput(
             string candidatePath,
             string imagePath,
             SourceReadAttempt imageLease,
@@ -1020,7 +1122,7 @@ namespace LivePhotoBox.Services
                     return true;
                 if (directId!.IsReparsePoint)
                 {
-                    using var resolved = SourceReadAttempt.Open(fullCandidate, share: 7);
+                    using var resolved = SourceReadAttempt.Open(fullCandidate, share: 7, followReparsePoints: true);
                     if (resolved.Succeeded && WindowsFileIdentity.TryCapture(resolved.Handle, out WindowsFileIdentity? resolvedId, out _) &&
                         (SameObject(resolvedId, imageId) || SameObject(resolvedId, videoId)))
                         return true;
@@ -1030,7 +1132,7 @@ namespace LivePhotoBox.Services
             return false;
         }
 
-        internal static ProductSourceActionGuard? CaptureSourceActionGuard(IEnumerable<string> inputs, IEnumerable<ProductCommittedArtifact> outputs)
+        internal static ProductSourceActionGuard? CaptureSourceActionGuard(IEnumerable<string> inputs, IEnumerable<ProductCommittedArtifact> outputs, CancellationToken token = default)
 
         {
 
@@ -1038,7 +1140,7 @@ namespace LivePhotoBox.Services
 
             {
 
-                var attempt = ProductSourceActionGuard.TryCapture(inputs, outputs);
+                var attempt = ProductSourceActionGuard.TryCapture(inputs, outputs, token);
 
                 if (attempt.Failure is { } failure) LogService.Warn("Source post-processing unavailable; export retained. " + failure.Message);
 
@@ -1252,11 +1354,35 @@ namespace LivePhotoBox.Services
 
         // closed and preserves that writer's object.
 
-        private static (string CandidatePath, string ReservationKey) AllocateUniqueOutputPathCandidate(
+        private static bool TryNormalizePath(string? path, out string normalized)
+        {
+            normalized = string.Empty;
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            try
+            {
+                normalized = Path.GetFullPath(path).ToUpperInvariant();
+                return true;
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return false;
+            }
+        }
+
+        private static string? DualFileCompanionExtension(TargetProtocol targetProtocol) => targetProtocol switch
+        {
+            TargetProtocol.AppleLivePhoto => ".MOV",
+            TargetProtocol.VivoLegacyDualFile => ".MP4",
+            _ => null
+        };
+
+        private static (string CandidatePath, string ReservationKey, string? CompanionReservationKey) AllocateUniqueOutputPathCandidate(
 
             string directory,
 
-            string fileName)
+            string fileName,
+
+            string? companionExtension = null)
 
         {
 
@@ -1276,9 +1402,9 @@ namespace LivePhotoBox.Services
 
                 string candidate = Path.Combine(directory, candidateName);
 
-                if (TryReserveCandidate(candidate, out string? reservationKey))
+                if (TryReserveCandidate(candidate, companionExtension, out string? reservationKey, out string? companionKey))
 
-                    return (candidate, reservationKey!);
+                    return (candidate, reservationKey!, companionKey);
 
             }
 
@@ -1294,9 +1420,9 @@ namespace LivePhotoBox.Services
 
                     $"{nameWithoutExtension} ({Guid.NewGuid():N}){extension}");
 
-                if (TryReserveCandidate(candidate, out string? reservationKey))
+                if (TryReserveCandidate(candidate, companionExtension, out string? reservationKey, out string? companionKey))
 
-                    return (candidate, reservationKey!);
+                    return (candidate, reservationKey!, companionKey);
 
             }
 
@@ -1304,15 +1430,24 @@ namespace LivePhotoBox.Services
 
 
 
-        private static bool TryReserveCandidate(string candidate, out string? reservationKey)
+        private static bool TryReserveCandidate(string candidate, string? companionExtension, out string? reservationKey, out string? companionReservationKey)
 
         {
 
             string fullPath = Path.GetFullPath(candidate);
+            string? companionPath = companionExtension is null
+                ? null
+                : Path.GetFullPath(Path.ChangeExtension(fullPath, companionExtension));
+            bool reserveCompanion = companionPath is not null && !string.Equals(companionPath, fullPath, StringComparison.OrdinalIgnoreCase);
 
             reservationKey = null;
+            companionReservationKey = null;
 
             if (File.Exists(fullPath) || Directory.Exists(fullPath))
+
+                return false;
+
+            if (reserveCompanion && (File.Exists(companionPath!) || Directory.Exists(companionPath!)))
 
                 return false;
 
@@ -1320,9 +1455,7 @@ namespace LivePhotoBox.Services
 
                 return false;
 
-
-
-            if (File.Exists(fullPath) || Directory.Exists(fullPath))
+            if (reserveCompanion && !s_outputPathCandidates.TryAdd(companionPath!, 0))
 
             {
 
@@ -1334,7 +1467,25 @@ namespace LivePhotoBox.Services
 
 
 
+            if (File.Exists(fullPath) || Directory.Exists(fullPath) ||
+                (reserveCompanion && (File.Exists(companionPath!) || Directory.Exists(companionPath!))))
+
+            {
+
+                s_outputPathCandidates.TryRemove(fullPath, out _);
+
+                if (reserveCompanion)
+
+                    s_outputPathCandidates.TryRemove(companionPath!, out _);
+
+                return false;
+
+            }
+
+
+
             reservationKey = fullPath;
+            companionReservationKey = reserveCompanion ? companionPath : null;
 
             return true;
 

@@ -9,12 +9,13 @@ namespace LivePhotoBox.Interop;
 internal sealed record SourceReadAttempt(SafeFileHandle Handle, int Error) : IDisposable
 {
     internal bool Succeeded => !Handle.IsInvalid;
-    internal static SourceReadAttempt Open(string path,uint share = 1,uint access = 0x80000000)
+    internal static SourceReadAttempt Open(string path,uint share = 1,uint access = 0x80000000,bool followReparsePoints = false)
     {
         string full = Path.GetFullPath(path);
         string extended = full.StartsWith(@"\\?\", StringComparison.Ordinal) ? full
             : full.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + full[2..] : @"\\?\" + full;
-        var handle = CreateFileW(extended, access, share, 0, 3, 0x00200000, 0);
+        uint flags = followReparsePoints ? 0u : 0x00200000u;
+        var handle = CreateFileW(extended, access, share, 0, 3, flags, 0);
         return new(handle, handle.IsInvalid ? Marshal.GetLastWin32Error() : 0);
     }
     public void Dispose() => Handle.Dispose();

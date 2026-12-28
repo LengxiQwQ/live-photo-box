@@ -171,7 +171,7 @@ internal static partial class WindowsSplitOutputPublisher
                     var proof = WindowsOwnedFilePublisher.DeleteOwnedObjectWithProof(file.Handle, file.Identity, RecoveryRoot, out _);
                     if (proof is not (OwnedObjectCleanupProof.Gone or OwnedObjectCleanupProof.Unlinked))
                         failures.Add(new IOException($"Uncommitted recovery object cleanup is unproven: '{file.Path}' ({proof})."));
-                    file.Handle.Dispose();
+                    if (!ReferenceEquals(file, manifest)) file.Handle.Dispose();
                 }
                 lease.Dispose();
                 return (null, failures.Count == 1 ? failure : new AggregateException("Recovery preparation failed; retained cleanup evidence.", failures));

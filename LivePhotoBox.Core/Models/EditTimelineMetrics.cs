@@ -34,9 +34,57 @@ public static class EditTimelineMetrics
         if (framePtsUs.Count == 1)
             return 0;
 
+        // Exact O(N) scan for short sequences (preserves -1 / non-monotonic contract in <300ns);
+        // O(log N) binary search for long (>256) monotonic video probe arrays with overflow-safe ulong distance.
+        int n = framePtsUs.Count;
+        if (n >= 256 && framePtsUs[0] >= 0 && framePtsUs[n - 1] >= framePtsUs[0])
+        {
+            int lo = 0, hi = n - 1;
+            bool monotonic = true;
+            while (lo < hi)
+            {
+                int mid = lo + ((hi - lo) >> 1);
+                long mp = framePtsUs[mid];
+                long mpNext = framePtsUs[mid + 1];
+                if (mp < 0 || mpNext < mp)
+                {
+                    monotonic = false;
+                    break;
+                }
+                if (mp < targetPtsUs)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            if (monotonic && framePtsUs[lo] >= 0)
+            {
+                static ulong UnsignedAbsDiff(long a, long b) =>
+                    a >= b ? (ulong)(a - b) : (ulong)(b - a);
+
+                int best = lo;
+                ulong bestD = UnsignedAbsDiff(framePtsUs[lo], targetPtsUs);
+                int prevIdx = lo - 1;
+                while (prevIdx >= 0 && framePtsUs[prevIdx] < 0)
+                    prevIdx--;
+                if (prevIdx >= 0)
+                {
+                    ulong prevD = UnsignedAbsDiff(framePtsUs[prevIdx], targetPtsUs);
+                    // Preserve earlier index on tie.
+                    if (prevD <= bestD)
+                    {
+                        best = prevIdx;
+                        bestD = prevD;
+                    }
+                }
+                while (best > 0 && framePtsUs[best - 1] == framePtsUs[best])
+                    best--;
+                return best;
+            }
+        }
+
         int bestIndex = 0;
         long bestDiff = long.MaxValue;
-        for (int i = 0; i < framePtsUs.Count; i++)
+        for (int i = 0; i < n; i++)
         {
             long pts = framePtsUs[i];
             if (pts < 0) continue;

@@ -23,9 +23,13 @@ internal sealed class NeutralPreparationSessionCache : IDisposable
     internal sealed record CreationAttempt(NeutralPreparationSessionCache? Cache, Exception? Failure);
 
     private readonly MediaWorkspace _workspace;
-    private readonly ConcurrentDictionary<BundleKey, Lazy<Task<NeutralPreparationAttempt>>> _bundleCache = new();
-    private readonly ConcurrentDictionary<ImageConversionKey, Lazy<Task<ImageConversionResult>>> _imageCache = new();
-    private readonly ConcurrentDictionary<VideoConversionKey, Lazy<Task<VideoConversionResult>>> _videoCache = new();
+    private readonly CancellationTokenSource _lifetimeCts = new();
+    private readonly object _lifecycleGate = new();
+    private readonly Dictionary<BundleKey, Task<NeutralPreparationAttempt>> _bundleCache = new();
+    private readonly Dictionary<ImageConversionKey, Task<ImageConversionResult>> _imageCache = new();
+    private readonly Dictionary<VideoConversionKey, Task<VideoConversionResult>> _videoCache = new();
+    private readonly List<Task> _activeTasks = new();
+    private readonly List<Task<NeutralPreparationAttempt>> _trackedBundles = new();
 
     private long _bundleHits;
     private long _bundleMisses;
@@ -33,7 +37,9 @@ internal sealed class NeutralPreparationSessionCache : IDisposable
     private long _imageMisses;
     private long _videoHits;
     private long _videoMisses;
-    private int _disposed;
+    private int _activeOperations;
+    private bool _disposing;
+    private bool _resourcesDisposed;
 
     private NeutralPreparationSessionCache(MediaWorkspace workspace) => _workspace = workspace;
 
@@ -63,39 +69,111 @@ internal sealed class NeutralPreparationSessionCache : IDisposable
     {
         ArgumentNullException.ThrowIfNull(primaryPath);
         ArgumentNullException.ThrowIfNull(requirement);
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-
-        if (token.IsCancellationRequested)
-        {
-            return Task.FromResult(new NeutralPreparationAttempt(
-                null,
-                new OperationCanceledException(token),
-                ProductOperationStage.Inspection));
-        }
 
         string normalizedPrimary = Path.GetFullPath(primaryPath);
         string? normalizedSecondary = string.IsNullOrEmpty(secondaryPath) ? null : Path.GetFullPath(secondaryPath);
-        var key = new BundleKey(normalizedPrimary, normalizedSecondary, selectionIntent, preservationPolicy, requirement);
+        var (primaryLength, primaryWriteTicks) = TryReadFileStamp(normalizedPrimary);
+        var (secondaryLength, secondaryWriteTicks) = TryReadFileStamp(normalizedSecondary);
+        string? hardwarePreference = HardwareService.GetVideoHardwarePreference();
+        var key = new BundleKey(
+            normalizedPrimary,
+            normalizedSecondary,
+            primaryLength,
+            primaryWriteTicks,
+            secondaryLength,
+            secondaryWriteTicks,
+            hardwarePreference,
+            selectionIntent,
+            preservationPolicy,
+            requirement);
 
-        var created = new Lazy<Task<NeutralPreparationAttempt>>(
-            () =>
+        Task<NeutralPreparationAttempt> task;
+        lock (_lifecycleGate)
+        {
+            ObjectDisposedException.ThrowIf(_disposing, this);
+            if (token.IsCancellationRequested)
             {
-                var service = new NeutralMediaService(this);
-                return selectionIntent == SelectionIntent.UserComposition && !string.IsNullOrEmpty(normalizedSecondary)
-                    ? service.TryCreateCompositionBundleAsync(
-                        normalizedPrimary, normalizedSecondary, _workspace, requirement, preservationPolicy, token)
-                    : service.TryCreateNeutralBundleAsync(
-                        normalizedPrimary, normalizedSecondary, _workspace, requirement, preservationPolicy, token);
-            },
-            LazyThreadSafetyMode.ExecutionAndPublication);
+                return Task.FromResult(new NeutralPreparationAttempt(
+                    null,
+                    new OperationCanceledException(token),
+                    ProductOperationStage.Inspection));
+            }
+            if (_bundleCache.TryGetValue(key, out Task<NeutralPreparationAttempt>? existing))
+            {
+                Interlocked.Increment(ref _bundleHits);
+                task = existing;
+            }
+            else
+            {
+                Interlocked.Increment(ref _bundleMisses);
+                CancellationToken cacheToken = _lifetimeCts.Token;
+                _activeOperations++;
+                task = RunTrackedBundleAsync(
+                    key,
+                    () =>
+                    {
+                        var service = new NeutralMediaService(this);
+                        return selectionIntent == SelectionIntent.UserComposition && !string.IsNullOrEmpty(normalizedSecondary)
+                            ? service.TryCreateCompositionBundleAsync(
+                                normalizedPrimary, normalizedSecondary, _workspace, requirement, preservationPolicy, cacheToken)
+                            : service.TryCreateNeutralBundleAsync(
+                                normalizedPrimary, normalizedSecondary, _workspace, requirement, preservationPolicy, cacheToken);
+                    });
+                _bundleCache[key] = task;
+                _activeTasks.Add(task);
+                _trackedBundles.Add(task);
+            }
+        }
 
-        var existing = _bundleCache.GetOrAdd(key, created);
-        if (ReferenceEquals(existing, created))
-            Interlocked.Increment(ref _bundleMisses);
-        else
-            Interlocked.Increment(ref _bundleHits);
+        return AwaitBundleAsync(task, token);
+    }
 
-        return AwaitWithEvictionAsync(_bundleCache, key, existing, static attempt => attempt.Succeeded);
+    private async Task<NeutralPreparationAttempt> RunTrackedBundleAsync(
+        BundleKey key,
+        Func<Task<NeutralPreparationAttempt>> work)
+    {
+        try
+        {
+            NeutralPreparationAttempt result = await work().ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                lock (_lifecycleGate)
+                {
+                    if (_bundleCache.TryGetValue(key, out var current) && current.IsCompleted)
+                        _bundleCache.Remove(key);
+                }
+            }
+            return result;
+        }
+        catch
+        {
+            lock (_lifecycleGate)
+            {
+                _bundleCache.Remove(key);
+            }
+            throw;
+        }
+        finally
+        {
+            ReleaseTrackedOperation();
+        }
+    }
+
+    private static async Task<NeutralPreparationAttempt> AwaitBundleAsync(
+        Task<NeutralPreparationAttempt> task,
+        CancellationToken callerToken)
+    {
+        try
+        {
+            return await task.WaitAsync(callerToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (callerToken.IsCancellationRequested)
+        {
+            return new NeutralPreparationAttempt(
+                null,
+                new OperationCanceledException(callerToken),
+                ProductOperationStage.Inspection);
+        }
     }
 
     internal Task<ImageConversionResult> ConvertImageAsync(
@@ -105,7 +183,11 @@ internal sealed class NeutralPreparationSessionCache : IDisposable
     {
         ArgumentNullException.ThrowIfNull(converter);
         ArgumentNullException.ThrowIfNull(request);
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+        lock (_lifecycleGate)
+        {
+            ObjectDisposedException.ThrowIf(_disposing, this);
+        }
 
         if (token.IsCancellationRequested || request.SourceArtifact.Sha256 is not { Length: 64 } sha256)
             return converter.TryConvertAsync(request, token);
@@ -122,21 +204,31 @@ internal sealed class NeutralPreparationSessionCache : IDisposable
             request.HdrOutputPolicy,
             request.Transform);
 
-        var created = new Lazy<Task<ImageConversionResult>>(
-            () => converter.TryConvertAsync(request with { TargetDirectory = _workspace.RootDirectory }, token),
-            LazyThreadSafetyMode.ExecutionAndPublication);
+        Task<ImageConversionResult> task;
+        lock (_lifecycleGate)
+        {
+            ObjectDisposedException.ThrowIf(_disposing, this);
+            if (_imageCache.TryGetValue(key, out Task<ImageConversionResult>? existing))
+            {
+                Interlocked.Increment(ref _imageHits);
+                task = existing;
+            }
+            else
+            {
+                Interlocked.Increment(ref _imageMisses);
+                CancellationToken cacheToken = _lifetimeCts.Token;
+                _activeOperations++;
+                task = RunTrackedMediaAsync(
+                    _imageCache,
+                    key,
+                    () => converter.TryConvertAsync(request with { TargetDirectory = _workspace.RootDirectory }, cacheToken),
+                    static result => result.Success && result.OutputArtifact is not null);
+                _imageCache[key] = task;
+                _activeTasks.Add(task);
+            }
+        }
 
-        var existing = _imageCache.GetOrAdd(key, created);
-        if (ReferenceEquals(existing, created))
-            Interlocked.Increment(ref _imageMisses);
-        else
-            Interlocked.Increment(ref _imageHits);
-
-        return AwaitWithEvictionAsync(
-            _imageCache,
-            key,
-            existing,
-            static result => result.Success && result.OutputArtifact is not null);
+        return AwaitMediaConversionAsync(task, () => converter.TryConvertAsync(request, token), token);
     }
 
     internal Task<VideoConversionResult> ConvertVideoAsync(
@@ -146,7 +238,11 @@ internal sealed class NeutralPreparationSessionCache : IDisposable
     {
         ArgumentNullException.ThrowIfNull(converter);
         ArgumentNullException.ThrowIfNull(request);
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+        lock (_lifecycleGate)
+        {
+            ObjectDisposedException.ThrowIf(_disposing, this);
+        }
 
         if (token.IsCancellationRequested || request.SourceArtifact.Sha256 is not { Length: 64 } sha256)
             return converter.TryConvertAsync(request, token);
@@ -162,62 +258,189 @@ internal sealed class NeutralPreparationSessionCache : IDisposable
             request.TargetFps,
             request.RequireAllIntra,
             request.PreferHardwareAcceleration,
+            HardwareService.GetVideoHardwarePreference(),
             request.PreservationPolicy,
             request.TrustedSourceFacts);
 
-        var created = new Lazy<Task<VideoConversionResult>>(
-            () => converter.TryConvertAsync(request with { TargetDirectory = _workspace.RootDirectory }, token),
-            LazyThreadSafetyMode.ExecutionAndPublication);
+        Task<VideoConversionResult> task;
+        lock (_lifecycleGate)
+        {
+            ObjectDisposedException.ThrowIf(_disposing, this);
+            if (_videoCache.TryGetValue(key, out Task<VideoConversionResult>? existing))
+            {
+                Interlocked.Increment(ref _videoHits);
+                task = existing;
+            }
+            else
+            {
+                Interlocked.Increment(ref _videoMisses);
+                CancellationToken cacheToken = _lifetimeCts.Token;
+                _activeOperations++;
+                task = RunTrackedMediaAsync(
+                    _videoCache,
+                    key,
+                    () => converter.TryConvertAsync(request with { TargetDirectory = _workspace.RootDirectory }, cacheToken),
+                    static result => result.Success && result.OutputArtifact is not null);
+                _videoCache[key] = task;
+                _activeTasks.Add(task);
+            }
+        }
 
-        var existing = _videoCache.GetOrAdd(key, created);
-        if (ReferenceEquals(existing, created))
-            Interlocked.Increment(ref _videoMisses);
-        else
-            Interlocked.Increment(ref _videoHits);
-
-        return AwaitWithEvictionAsync(
-            _videoCache,
-            key,
-            existing,
-            static result => result.Success && result.OutputArtifact is not null);
+        return AwaitMediaConversionAsync(task, () => converter.TryConvertAsync(request, token), token);
     }
 
-    private static async Task<TResult> AwaitWithEvictionAsync<TKey, TResult>(
-        ConcurrentDictionary<TKey, Lazy<Task<TResult>>> cache,
+    private async Task<TResult> RunTrackedMediaAsync<TKey, TResult>(
+        Dictionary<TKey, Task<TResult>> cache,
         TKey key,
-        Lazy<Task<TResult>> entry,
+        Func<Task<TResult>> work,
         Func<TResult, bool> isSuccess)
         where TKey : notnull
     {
         try
         {
-            TResult result = await entry.Value.ConfigureAwait(false);
+            TResult result = await work().ConfigureAwait(false);
             if (!isSuccess(result))
-                cache.TryRemove(KeyValuePair.Create(key, entry));
+            {
+                lock (_lifecycleGate)
+                {
+                    cache.Remove(key);
+                }
+            }
             return result;
         }
         catch
         {
-            cache.TryRemove(KeyValuePair.Create(key, entry));
+            lock (_lifecycleGate)
+            {
+                cache.Remove(key);
+            }
             throw;
         }
+        finally
+        {
+            ReleaseTrackedOperation();
+        }
+    }
+
+    private static async Task<TResult> AwaitMediaConversionAsync<TResult>(
+        Task<TResult> task,
+        Func<Task<TResult>> onCallerCancelled,
+        CancellationToken callerToken)
+    {
+        try
+        {
+            return await task.WaitAsync(callerToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (callerToken.IsCancellationRequested)
+        {
+            return await onCallerCancelled().ConfigureAwait(false);
+        }
+    }
+
+    private void ReleaseTrackedOperation()
+    {
+        List<Task<NeutralPreparationAttempt>>? bundlesToDispose = null;
+        lock (_lifecycleGate)
+        {
+            if (_activeOperations > 0) _activeOperations--;
+            if (_disposing && _activeOperations == 0 && !_resourcesDisposed)
+            {
+                _resourcesDisposed = true;
+                bundlesToDispose = new List<Task<NeutralPreparationAttempt>>(_trackedBundles);
+                _trackedBundles.Clear();
+                _activeTasks.Clear();
+            }
+        }
+        if (bundlesToDispose != null)
+            DisposeOwnedResources(bundlesToDispose);
+    }
+
+    private void DisposeOwnedResources(List<Task<NeutralPreparationAttempt>> bundles)
+    {
+        foreach (var task in bundles)
+        {
+            if (task.IsCompletedSuccessfully)
+            {
+                try { task.Result.Bundle?.PrimaryImage.CompoundPrimary?.Dispose(); } catch { }
+            }
+        }
+        try { _workspace.Dispose(); } catch { }
+        try { _lifetimeCts.Dispose(); } catch { }
     }
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            return;
+        Task[] inFlight;
+        List<Task<NeutralPreparationAttempt>>? immediateDisposeBundles = null;
+        lock (_lifecycleGate)
+        {
+            if (_disposing) return;
+            _disposing = true;
+            _bundleCache.Clear();
+            _imageCache.Clear();
+            _videoCache.Clear();
+            inFlight = _activeTasks.ToArray();
+            if (_activeOperations == 0 && !_resourcesDisposed)
+            {
+                _resourcesDisposed = true;
+                immediateDisposeBundles = new List<Task<NeutralPreparationAttempt>>(_trackedBundles);
+                _trackedBundles.Clear();
+                _activeTasks.Clear();
+            }
+        }
 
-        _bundleCache.Clear();
-        _imageCache.Clear();
-        _videoCache.Clear();
-        _workspace.Dispose();
+        if (immediateDisposeBundles != null)
+        {
+            try { _lifetimeCts.Cancel(); } catch { }
+            DisposeOwnedResources(immediateDisposeBundles);
+            return;
+        }
+
+        try { _lifetimeCts.Cancel(); } catch { }
+        if (inFlight.Length > 0)
+        {
+            try { Task.WhenAll(inFlight).Wait(TimeSpan.FromSeconds(5)); } catch { }
+        }
+        // If all tasks finished during the wait, ReleaseTrackedOperation already disposed resources;
+        // check once more in case the final decrement happened concurrently before _disposing became visible.
+        List<Task<NeutralPreparationAttempt>>? postWaitBundles = null;
+        lock (_lifecycleGate)
+        {
+            if (_activeOperations == 0 && !_resourcesDisposed)
+            {
+                _resourcesDisposed = true;
+                postWaitBundles = new List<Task<NeutralPreparationAttempt>>(_trackedBundles);
+                _trackedBundles.Clear();
+                _activeTasks.Clear();
+            }
+        }
+        if (postWaitBundles != null)
+            DisposeOwnedResources(postWaitBundles);
+    }
+
+    private static (long Length, long LastWriteTicks) TryReadFileStamp(string? path)
+    {
+        if (string.IsNullOrEmpty(path)) return (0, 0);
+        try
+        {
+            var info = new FileInfo(path);
+            return info.Exists ? (info.Length, info.LastWriteTimeUtc.Ticks) : (-1, -1);
+        }
+        catch
+        {
+            return (-1, -1);
+        }
     }
 
     private sealed class BundleKey : IEquatable<BundleKey>
     {
         public string PrimaryPath { get; }
         public string? SecondaryPath { get; }
+        public long PrimaryLength { get; }
+        public long PrimaryWriteTicks { get; }
+        public long SecondaryLength { get; }
+        public long SecondaryWriteTicks { get; }
+        public string? HardwarePreference { get; }
         public SelectionIntent SelectionIntent { get; }
         public PreservationPolicy PreservationPolicy { get; }
         public MediaFormatRequirement Requirement { get; }
@@ -225,12 +448,22 @@ internal sealed class NeutralPreparationSessionCache : IDisposable
         public BundleKey(
             string primaryPath,
             string? secondaryPath,
+            long primaryLength,
+            long primaryWriteTicks,
+            long secondaryLength,
+            long secondaryWriteTicks,
+            string? hardwarePreference,
             SelectionIntent selectionIntent,
             PreservationPolicy preservationPolicy,
             MediaFormatRequirement requirement)
         {
             PrimaryPath = primaryPath;
             SecondaryPath = secondaryPath;
+            PrimaryLength = primaryLength;
+            PrimaryWriteTicks = primaryWriteTicks;
+            SecondaryLength = secondaryLength;
+            SecondaryWriteTicks = secondaryWriteTicks;
+            HardwarePreference = hardwarePreference;
             SelectionIntent = selectionIntent;
             PreservationPolicy = preservationPolicy;
             Requirement = requirement;
@@ -242,6 +475,11 @@ internal sealed class NeutralPreparationSessionCache : IDisposable
             if (ReferenceEquals(this, other)) return true;
             return string.Equals(PrimaryPath, other.PrimaryPath, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(SecondaryPath, other.SecondaryPath, StringComparison.OrdinalIgnoreCase)
+                && PrimaryLength == other.PrimaryLength
+                && PrimaryWriteTicks == other.PrimaryWriteTicks
+                && SecondaryLength == other.SecondaryLength
+                && SecondaryWriteTicks == other.SecondaryWriteTicks
+                && string.Equals(HardwarePreference, other.HardwarePreference, StringComparison.OrdinalIgnoreCase)
                 && SelectionIntent == other.SelectionIntent
                 && PreservationPolicy == other.PreservationPolicy
                 && Requirement.Equals(other.Requirement);
@@ -254,6 +492,11 @@ internal sealed class NeutralPreparationSessionCache : IDisposable
             var hash = new HashCode();
             hash.Add(PrimaryPath, StringComparer.OrdinalIgnoreCase);
             hash.Add(SecondaryPath, StringComparer.OrdinalIgnoreCase);
+            hash.Add(PrimaryLength);
+            hash.Add(PrimaryWriteTicks);
+            hash.Add(SecondaryLength);
+            hash.Add(SecondaryWriteTicks);
+            hash.Add(HardwarePreference, StringComparer.OrdinalIgnoreCase);
             hash.Add(SelectionIntent);
             hash.Add(PreservationPolicy);
             hash.Add(Requirement);
@@ -330,6 +573,7 @@ internal sealed class NeutralPreparationSessionCache : IDisposable
         int TargetFps,
         bool RequireAllIntra,
         bool PreferHardwareAcceleration,
+        string? HardwarePreference,
         PreservationPolicy PreservationPolicy,
         VideoConversionSourceFacts? TrustedSourceFacts);
 }

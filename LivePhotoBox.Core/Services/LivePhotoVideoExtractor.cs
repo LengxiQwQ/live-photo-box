@@ -106,6 +106,7 @@ namespace LivePhotoBox.Services
 
                                 if (new FileInfo(outPath).Length == verifiedByteLength)
                                     return outPath;
+                                try { if (File.Exists(outPath)) File.Delete(outPath); } catch { }
                             }
                             catch
                             {
@@ -141,18 +142,27 @@ namespace LivePhotoBox.Services
 
                 string extension = videoFacts.Container == VideoContainer.Mov ? ".mov" : ".mp4";
                 string outputPath = Path.Combine(Path.GetTempPath(), $"lpb_live_{Guid.NewGuid():N}{extension}");
-                await NativeMediaService.ExtractMediaAsync(
-                    inspected.ExtractionPlan,
-                    filePath,
-                    null,
-                    null,
-                    outputPath,
-                    null,
-                    ct).ConfigureAwait(false);
+                try
+                {
+                    await NativeMediaService.ExtractMediaAsync(
+                        inspected.ExtractionPlan,
+                        filePath,
+                        null,
+                        null,
+                        outputPath,
+                        null,
+                        ct).ConfigureAwait(false);
 
-                return File.Exists(outputPath) && new FileInfo(outputPath).Length == videoFacts.ByteLength
-                    ? outputPath
-                    : null;
+                    if (File.Exists(outputPath) && new FileInfo(outputPath).Length == videoFacts.ByteLength)
+                        return outputPath;
+                    try { if (File.Exists(outputPath)) File.Delete(outputPath); } catch { }
+                    return null;
+                }
+                catch
+                {
+                    try { if (File.Exists(outputPath)) File.Delete(outputPath); } catch { }
+                    throw;
+                }
             }
             catch (OperationCanceledException)
             {

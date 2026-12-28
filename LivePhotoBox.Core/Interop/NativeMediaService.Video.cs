@@ -95,6 +95,22 @@ public static partial class NativeMediaService
         }, null);
     }
 
+    internal static Task<(bool Succeeded, bool NeedsNormalization, string? Diagnostic)> TryCheckVideoNeedsTargetNormalizationAsync(
+        string videoPath, bool requireMp4Ftyp, CancellationToken token)
+    {
+        return Task.Run(() =>
+        {
+            if (token.IsCancellationRequested)
+                return (false, false, "Video target compatibility check cancelled.");
+            using var context = NativeContext.Create(token);
+            NativeResult result = NativeMethods.ProbeVideoTargetNormalization(
+                context.Handle, videoPath, requireMp4Ftyp ? 1 : 0, out int needs);
+            return result == NativeResult.Ok
+                ? (true, needs != 0, (string?)null)
+                : (false, false, context.GetLastError());
+        }, CancellationToken.None);
+    }
+
     public static Task<VideoFacts> ProbeVideoAsync(
         string videoPath,
         CancellationToken cancellationToken = default)
@@ -382,6 +398,22 @@ public static partial class NativeMediaService
         }
 
         return result;
+    }
+
+    // The editor writes directly through Native. Hand its creating-handle receipts to
+    // the workspace, including completed frames from a subsequently cancelled batch.
+    private static void RegisterEditorOutputs(NativeContext context)
+    {
+        foreach (var record in QueryContextStagedOutputs(context.Handle))
+        {
+            var identity = new WindowsFileIdentity
+            {
+                VolumeSerialNumber = record.VolumeSerial, FileIndex = record.FileIndex,
+                LinkCount = record.LinkCount, FileAttributes = 0
+            };
+            WorkspaceOwnershipRegistry.RegisterCreatedFile(
+                record.FinalPath, identity, checked((long)record.FileSize), null, "Native editor output");
+        }
     }
 
     internal static IReadOnlyDictionary<string, NativeRegisteredOutputEvidence> CaptureSamsungRepairOutputs(
@@ -807,6 +839,7 @@ public static partial class NativeMediaService
                     metadataSourceImagePath,
                     in request,
                     ref info);
+                RegisterEditorOutputs(context);
                 if (res != NativeResult.Ok)
                     return new ExtractVideoFrameAttempt(res, null, context.GetLastError(), context.CreateFailure(res));
 
@@ -872,6 +905,7 @@ public static partial class NativeMediaService
                         out count);
                 }
 
+                RegisterEditorOutputs(context);
                 if (res != NativeResult.Ok)
                     return new ExtractTimelineFramesAttempt(
                         res, Array.Empty<TimelineFrameMetadata>(), context.GetLastError(), context.CreateFailure(res));
@@ -1027,6 +1061,7 @@ public static partial class NativeMediaService
                     ref req,
                     ref nativeResult);
 
+                RegisterEditorOutputs(context);
                 if (res != NativeResult.Ok)
                     return new EditVideoAttempt(
                         res, null, context.GetLastError(), context.CreateFailure(res));
@@ -1114,6 +1149,7 @@ public static partial class NativeMediaService
                     outputImagePath,
                     ref req);
 
+                RegisterEditorOutputs(context);
                 if (res != NativeResult.Ok)
                     return new EditImageAttempt(res, context.GetLastError(), context.CreateFailure(res));
 
@@ -1256,6 +1292,7 @@ public static partial class NativeMediaService
                             ref nativeResult);
                     }
 
+                    RegisterEditorOutputs(context);
                     if (res != NativeResult.Ok)
                         return new EditVideoAttempt(
                             res, null, context.GetLastError(), context.CreateFailure(res));
@@ -1384,6 +1421,7 @@ public static partial class NativeMediaService
                             ref nativeResult);
                     }
 
+                    RegisterEditorOutputs(context);
                     if (res != NativeResult.Ok)
                         return new EditVideoAttempt(
                             res, null, context.GetLastError(), context.CreateFailure(res));

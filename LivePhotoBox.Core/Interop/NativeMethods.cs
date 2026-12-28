@@ -70,23 +70,27 @@
         [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
         internal static partial NativeResult GetFailureDiagnosticV1(nint context, ref NativeFailureDiagnosticV1 diagnostic);
 
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate NativeResult FailureDiagnosticReader(nint context, ref NativeFailureDiagnosticV1 diagnostic);
+        private static int s_failureDiagnosticV1Supported = -1;
 
-        // This endpoint is additive within ABI19. Older ABI19 libraries can
-        // still report their result code without an EntryPointNotFound event.
+        // This endpoint is additive within ABI19. Probe once instead of
+        // loading/freeing the native library on every failure diagnostic read.
         internal static NativeResult TryGetFailureDiagnosticV1(nint context, ref NativeFailureDiagnosticV1 diagnostic)
         {
-            if (!NativeLibrary.TryLoad(LibraryName, typeof(NativeMethods).Assembly,
-                DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32, out nint library))
-                return NativeResult.Unsupported;
-            try
+            int state = System.Threading.Volatile.Read(ref s_failureDiagnosticV1Supported);
+            if (state == 0) return NativeResult.Unsupported;
+            if (state < 0)
             {
-                if (!NativeLibrary.TryGetExport(library, "lpb_get_failure_diagnostic_v1", out nint address))
-                    return NativeResult.Unsupported;
-                return Marshal.GetDelegateForFunctionPointer<FailureDiagnosticReader>(address)(context, ref diagnostic);
+                bool supported = false;
+                if (NativeLibrary.TryLoad(LibraryName, typeof(NativeMethods).Assembly,
+                    DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32, out nint library))
+                {
+                    try { supported = NativeLibrary.TryGetExport(library, "lpb_get_failure_diagnostic_v1", out _); }
+                    finally { NativeLibrary.Free(library); }
+                }
+                System.Threading.Volatile.Write(ref s_failureDiagnosticV1Supported, supported ? 1 : 0);
+                if (!supported) return NativeResult.Unsupported;
             }
-            finally { NativeLibrary.Free(library); }
+            return GetFailureDiagnosticV1(context, ref diagnostic);
         }
 
         [LibraryImport(LibraryName, EntryPoint = "lpb_get_abi_version")]

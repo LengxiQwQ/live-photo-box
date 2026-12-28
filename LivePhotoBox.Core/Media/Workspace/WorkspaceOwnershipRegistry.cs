@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using LivePhotoBox.Interop;
 using LivePhotoBox.Media.Models;
@@ -189,7 +190,7 @@ internal static class WorkspaceOwnershipRegistry
             : fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
     }
 
-    private static bool TryGetWorkspace(string artifactPath, out MediaWorkspace? workspace)
+    private static bool TryGetWorkspace(string artifactPath, [NotNullWhen(true)] out MediaWorkspace? workspace)
     {
         workspace = null;
         string normalizedArtifactPath = NormalizePath(artifactPath);
@@ -219,7 +220,7 @@ internal static class WorkspaceOwnershipRegistry
         return false;
     }
 
-    private static bool TryGetLiveWorkspace(string root, out MediaWorkspace? workspace)
+    private static bool TryGetLiveWorkspace(string root, [NotNullWhen(true)] out MediaWorkspace? workspace)
     {
         workspace = null;
         if (!LiveWorkspaces.TryGetValue(root, out WeakReference<MediaWorkspace>? reference))

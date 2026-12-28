@@ -38,6 +38,10 @@ public sealed class EditSaveResult
     public bool VideoReencoded { get; init; }
     public string? Details { get; init; }
     internal ProductOperationOutcome? Outcome { get; init; }
+    internal string? PreTranscodeEncoder { get; init; }
+    internal bool PreTranscodeHardwareFallback { get; init; }
+    internal string? PreTranscodeFallbackReason { get; init; }
+    internal bool PreTranscodeHdrDegraded { get; init; }
 }
 
 /// <summary>
@@ -160,11 +164,12 @@ public static class EditSavePipeline
         ImageContainer sourceImg,
         VideoContainer sourceVid,
         TargetProtocol? requestedProtocol,
-        OutputMediaFormat? requestedFormat)
+        OutputMediaFormat? requestedFormat,
+        VideoCodec sourceVidCodec = VideoCodec.Unknown)
     {
         if (requestedProtocol is null)
         {
-            var mapped = MapKeepOriginalProfile(sourceProtocol, sourceImg, sourceVid);
+            var mapped = MapKeepOriginalProfile(sourceProtocol, sourceImg, sourceVid, sourceVidCodec);
             if (requestedFormat.HasValue && OutputProfile.IsSupported(mapped.Profile.TargetProtocol, requestedFormat.Value))
             {
                 return (OutputProfile.Create(mapped.Profile.TargetProtocol, requestedFormat.Value), mapped.Options);
@@ -248,7 +253,8 @@ public static class EditSavePipeline
     internal static (OutputProfile Profile, StructuredMergeOptions Options)? TryMapKeepOriginalProfile(
         SourceProtocol sourceProtocol,
         ImageContainer img,
-        VideoContainer vid)
+        VideoContainer vid,
+        VideoCodec vidCodec = VideoCodec.Unknown)
     {
         return sourceProtocol switch
         {
@@ -289,13 +295,17 @@ public static class EditSavePipeline
             SourceProtocol.HuaweiMovingPhoto => (
                 OutputProfile.Create(
                     TargetProtocol.HuaweiMovingPhoto,
-                    img == ImageContainer.Heic ? OutputMediaFormat.HeicMp4 : OutputMediaFormat.JpegMp4),
+                    img == ImageContainer.Heic
+                        ? (vidCodec == VideoCodec.Hevc ? OutputMediaFormat.HeicMp4Hevc : OutputMediaFormat.HeicMp4)
+                        : OutputMediaFormat.JpegMp4),
                 new StructuredMergeOptions { HuaweiVariant = HuaweiTargetVariant.HuaweiV6 }),
 
             SourceProtocol.HonorMovingPhoto => (
                 OutputProfile.Create(
                     TargetProtocol.HuaweiMovingPhoto,
-                    img == ImageContainer.Heic ? OutputMediaFormat.HeicMp4 : OutputMediaFormat.JpegMp4),
+                    img == ImageContainer.Heic
+                        ? (vidCodec == VideoCodec.Hevc ? OutputMediaFormat.HeicMp4Hevc : OutputMediaFormat.HeicMp4)
+                        : OutputMediaFormat.JpegMp4),
                 new StructuredMergeOptions { HuaweiVariant = HuaweiTargetVariant.HonorV2 }),
 
             SourceProtocol.AppleLivePhoto => (
@@ -311,9 +321,10 @@ public static class EditSavePipeline
     private static (OutputProfile Profile, StructuredMergeOptions Options) MapKeepOriginalProfile(
         SourceProtocol sourceProtocol,
         ImageContainer img,
-        VideoContainer vid)
+        VideoContainer vid,
+        VideoCodec vidCodec = VideoCodec.Unknown)
     {
-        return TryMapKeepOriginalProfile(sourceProtocol, img, vid) ?? (
+        return TryMapKeepOriginalProfile(sourceProtocol, img, vid, vidCodec) ?? (
             OutputProfile.Create(
                 TargetProtocol.GoogleMotionPhotoV2,
                 img == ImageContainer.Heic ? OutputMediaFormat.HeicMov : OutputMediaFormat.JpegMp4),
@@ -399,9 +410,30 @@ public static class EditSavePipeline
         }
         else if (!ordinaryImage)
         {
-            facts = await new SourceInspector()
-                .InspectAsync(fullSourceImage, fullSourceVideo, token)
-                .ConfigureAwait(false);
+            bool canRescueOrphanStill = fullSourceVideo is null &&
+                (fullReplacedVideo is not null || encodeMotionFromImageSequence || request.Draft.ExternalVideoSource is not null);
+            try
+            {
+                facts = await new SourceInspector()
+                    .InspectAsync(fullSourceImage, fullSourceVideo, token)
+                    .ConfigureAwait(false);
+            }
+            catch (SourceInspectionException ex) when (
+                canRescueOrphanStill &&
+                ex.Category == SourceInspectionFailureCategory.Ambiguous &&
+                ex.Stage == SourceInspectionStage.Pairing)
+            {
+                // User is explicitly composing an orphan still image (e.g., vivo legacy JPEG or
+                // MPF+Apple-CID JPEG without its original companion) with a motion video.
+                // Inspect the image component independently so downstream UserComposition cleans
+                // the orphan pairing marker while preserving GainMap / MPF carriers.
+                var independent = await NativeMediaService.TryInspectComponentWithPlanAsync(
+                    1, fullSourceImage, null, token).ConfigureAwait(false);
+                if (!independent.Succeeded || independent.Source is null)
+                    throw;
+                using var independentPlan = independent.Source;
+                facts = independentPlan.Facts with { Protocol = SourceProtocol.NonLive, MotionVideo = null };
+            }
 
             sourceProtocol = facts.Protocol;
             sourceIsLive = sourceProtocol is not (SourceProtocol.Unknown or SourceProtocol.NonLive) &&
@@ -435,12 +467,17 @@ public static class EditSavePipeline
                     ? InferVideoContainerFromPath(fullSourceImage)
                     : (facts?.MotionVideo?.Container ?? VideoContainer.Unknown)));
 
+        VideoCodec sourceVideoCodec = fullReplacedVideo is not null || isImageSequence || isSourceVideo
+            ? VideoCodec.Unknown
+            : (facts?.MotionVideo?.Codec ?? VideoCodec.Unknown);
+
         (OutputProfile profile, StructuredMergeOptions structuredOptions) = ResolveOutputProfileWithOptions(
             sourceProtocol,
             sourceImageContainer,
             sourceVideoContainer,
             effectiveRequestedProtocol,
-            request.Draft.TargetMediaFormat);
+            request.Draft.TargetMediaFormat,
+            sourceVideoCodec);
 
         if (profile.TargetProtocol is TargetProtocol.AppleLivePhoto or TargetProtocol.VivoLegacyDualFile)
         {
@@ -479,6 +516,11 @@ public static class EditSavePipeline
         string cleanVideoPath;
         long? keyPhotoTimestampUs = null;
         bool videoAlreadyEncodedBySequence = false;
+        bool preTranscodeReencoded = false;
+        string? preTranscodeEncoder = null;
+        bool preTranscodeHwFallback = false;
+        string? preTranscodeFallbackReason = null;
+        bool preTranscodeHdrDegraded = false;
 
         async Task<(string Path, long? Time)> ExtractCoverAsync(string source, string? metadata)
         {
@@ -549,6 +591,12 @@ public static class EditSavePipeline
 
             cleanVideoPath = seqVideoPath;
             videoAlreadyEncodedBySequence = true;
+            preTranscodeReencoded = true;
+            if (!string.IsNullOrWhiteSpace(seqAttempt.Output?.EncoderName))
+            {
+                string norm = LocalInsights.NormalizeEncoder(seqAttempt.Output.EncoderName);
+                if (!string.IsNullOrEmpty(norm)) preTranscodeEncoder = norm;
+            }
 
             if (fullReplacedCover is not null)
             {
@@ -627,6 +675,31 @@ public static class EditSavePipeline
                     "Failed to prepare clean neutral media bundle from source live photo.");
             }
 
+            if (bundle.PreparationExecution is { } prepExec)
+            {
+                if (prepExec.Image?.Truth.HdrGainMap == ConversionComponentOutcome.Degraded ||
+                    prepExec.Videos.Any(v => v.Truth.HdrGainMap == ConversionComponentOutcome.Degraded))
+                {
+                    preTranscodeHdrDegraded = true;
+                }
+                if (prepExec.Videos.Any(v => v.HardwareFallbackOccurred))
+                {
+                    preTranscodeHwFallback = true;
+                    string? rawReason = prepExec.Videos
+                        .Where(v => v.HardwareFallbackOccurred)
+                        .Select(v => v.HardwareFallbackReason)
+                        .FirstOrDefault(r => !string.IsNullOrWhiteSpace(r));
+                    preTranscodeFallbackReason = LocalInsights.NormalizeFallbackKey(rawReason);
+                }
+                var reencodedVid = prepExec.Videos.LastOrDefault(v => !v.RemuxUsed && !v.StreamCopied);
+                if (reencodedVid != null)
+                {
+                    preTranscodeReencoded = true;
+                    string norm = LocalInsights.NormalizeEncoder(reencodedVid.SelectedEncoder);
+                    if (!string.IsNullOrEmpty(norm)) preTranscodeEncoder = norm;
+                }
+            }
+
             if (fullReplacedVideo is not null)
             {
                 cleanVideoPath = fullReplacedVideo;
@@ -657,7 +730,10 @@ public static class EditSavePipeline
             else if (evaluation.HasCoverChange &&
                      (request.Draft.SelectedCoverFrameIndex.HasValue || request.Draft.SelectedCoverTimestampUs.HasValue))
             {
-                (primaryImageInputPath, keyPhotoTimestampUs) = await ExtractCoverAsync(cleanVideoPath, cleanImagePath).ConfigureAwait(false);
+                bool externalCoverClip = selectedImage is { Kind: TimelineClipKind.ExternalVideo, AssetPath.Length: > 0 };
+                string coverSourceVideo = externalCoverClip ? selectedImage!.AssetPath! : cleanVideoPath;
+                string? coverMetadata = externalCoverClip ? null : cleanImagePath;
+                (primaryImageInputPath, keyPhotoTimestampUs) = await ExtractCoverAsync(coverSourceVideo, coverMetadata).ConfigureAwait(false);
             }
             else
             {
@@ -684,8 +760,10 @@ public static class EditSavePipeline
             }
             else if (request.Draft.SelectedCoverFrameIndex.HasValue || request.Draft.SelectedCoverTimestampUs.HasValue)
             {
-                (primaryImageInputPath, keyPhotoTimestampUs) = await ExtractCoverAsync(cleanVideoPath,
-                    isSourceVideo || ordinaryImage || isImageSequence ? null : fullSourceImage).ConfigureAwait(false);
+                bool externalCoverClip = selectedImage is { Kind: TimelineClipKind.ExternalVideo, AssetPath.Length: > 0 };
+                string coverSourceVideo = externalCoverClip ? selectedImage!.AssetPath! : cleanVideoPath;
+                string? coverMetadata = externalCoverClip || isSourceVideo || ordinaryImage || isImageSequence ? null : fullSourceImage;
+                (primaryImageInputPath, keyPhotoTimestampUs) = await ExtractCoverAsync(coverSourceVideo, coverMetadata).ConfigureAwait(false);
             }
             else
             {
@@ -742,18 +820,26 @@ public static class EditSavePipeline
             }
 
             cleanVideoPath = editedVideoPath;
+            preTranscodeReencoded = true;
+            if (!string.IsNullOrWhiteSpace(videoEditAttempt.Output?.EncoderName))
+            {
+                string norm = LocalInsights.NormalizeEncoder(videoEditAttempt.Output.EncoderName);
+                if (!string.IsNullOrEmpty(norm)) preTranscodeEncoder = norm;
+            }
             if (request.Draft.Position == null && keyPhotoTimestampUs.HasValue)
             {
                 long shiftedUs = keyPhotoTimestampUs.Value;
                 if (request.Draft.HasModifiedTimelineClips(request.Document))
                 {
                     var proj = TimelineProjection.Build(request.Draft.VideoClips, request.Draft.AudioClips);
+                    bool selectedIsExternalVideo = selectedImage is { Kind: TimelineClipKind.ExternalVideo };
                     // 在有序片段中优先按 SelectedCoverClipId 定位封面源时间对应的新有效时间轴位置
                     bool remapped = false;
                     var held = proj.VideoClips.FirstOrDefault(p =>
-                        p.Clip.Original is { Kind: TimelineClipKind.VideoSource } original &&
+                        p.Clip.Original is { Kind: TimelineClipKind.VideoSource or TimelineClipKind.ExternalVideo } original &&
                         (p.Clip.ClipId == request.Draft.SelectedCoverClipId ||
-                         (request.Draft.SelectedCoverClipId == null && shiftedUs >= original.Start && shiftedUs < original.End)));
+                         (!selectedIsExternalVideo && request.Draft.SelectedCoverClipId == null &&
+                          original.Kind == TimelineClipKind.VideoSource && shiftedUs >= original.Start && shiftedUs < original.End)));
                     if (held.Clip != null)
                     {
                         shiftedUs = held.TimelineStartUs;
@@ -761,13 +847,13 @@ public static class EditSavePipeline
                     }
                     else if (request.Draft.SelectedCoverClipId is Guid preferredCoverClipId &&
                         proj.FindVideoClip(preferredCoverClipId) is { } prefClip &&
-                        prefClip.Clip.Kind == TimelineClipKind.VideoSource &&
+                        prefClip.Clip.Kind is TimelineClipKind.VideoSource or TimelineClipKind.ExternalVideo &&
                         shiftedUs >= prefClip.Clip.SourceStartUs && shiftedUs <= prefClip.Clip.SourceEndUs)
                     {
                         shiftedUs = prefClip.TimelineStartUs + (shiftedUs - prefClip.Clip.SourceStartUs);
                         remapped = true;
                     }
-                    if (!remapped)
+                    if (!remapped && !selectedIsExternalVideo)
                     {
                         for (int ci = 0; ci < proj.VideoClips.Count; ci++)
                         {
@@ -790,7 +876,7 @@ public static class EditSavePipeline
                 }
 
                 if (videoEditAttempt.Output is { DurationUs: > 0 } editedInfo)
-                    shiftedUs = Math.Min(shiftedUs, (long)editedInfo.DurationUs);
+                    shiftedUs = Math.Min(shiftedUs, Math.Max(0L, (long)editedInfo.DurationUs - 1L));
                 keyPhotoTimestampUs = shiftedUs;
             }
         }
@@ -800,7 +886,7 @@ public static class EditSavePipeline
         if (request.Draft.Position is { } position)
         {
             keyPhotoTimestampUs = position.TimelineUs;
-            if (keyPhotoTimestampUs is long time && evaluation.HasTrimChange)
+            if (keyPhotoTimestampUs is long time && evaluation.HasTrimChange && !request.Draft.HasModifiedTimelineClips(request.Document))
             {
                 long start = request.Draft.TrimStartUs ?? 0;
                 keyPhotoTimestampUs = time < start || time >= (request.Draft.TrimEndUs ?? long.MaxValue)
@@ -890,9 +976,13 @@ public static class EditSavePipeline
             OutputVideoPath = committedVideo,
             AppliedProfile = profile,
             AppliedKeyPhotoTimestampUs = keyPhotoTimestampUs,
-            VideoReencoded = evaluation.RequiresVideoReencode || videoAlreadyEncodedBySequence,
+            VideoReencoded = evaluation.RequiresVideoReencode || videoAlreadyEncodedBySequence || preTranscodeReencoded,
             Details = outcome.Details,
-            Outcome = outcome
+            Outcome = outcome,
+            PreTranscodeEncoder = preTranscodeEncoder,
+            PreTranscodeHardwareFallback = preTranscodeHwFallback,
+            PreTranscodeFallbackReason = preTranscodeFallbackReason,
+            PreTranscodeHdrDegraded = preTranscodeHdrDegraded
         };
     }
 

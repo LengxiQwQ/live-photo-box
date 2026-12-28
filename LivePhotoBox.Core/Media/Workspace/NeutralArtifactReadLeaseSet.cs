@@ -62,6 +62,7 @@ internal sealed class NeutralArtifactReadLeaseSet : IDisposable
 
     internal Exception? TryPinDirectory(string? path)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (path is null || _directories.Contains(path)) return null;
         if (TryPinDirectory(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path))) is { } parentFailure) return parentFailure;
         // READ_ATTRIBUTES, share READ/WRITE but not DELETE: sibling output

@@ -207,38 +207,55 @@ internal sealed class NativeContext : IDisposable
 
     internal LivePhotoBox.Media.Inspection.SourceInspectionFailure? ReadInspectionFailure()
     {
-        unsafe
+        NativeContextLease lease;
+        try
         {
-            var status = new NativeInspectionStatus
-            {
-                StructSize = checked((uint)sizeof(NativeInspectionStatus))
-            };
-            if (NativeMethods.GetLastInspectionStatus(Handle, ref status) == NativeResult.Ok &&
-                status.Category != NativeInspectionFailureCategory.None)
-            {
-                string? diagnostic = GetLastError();
-                return new LivePhotoBox.Media.Inspection.SourceInspectionFailure(
-                    status.Category switch
-                    {
-                        NativeInspectionFailureCategory.Unsupported => LivePhotoBox.Media.Inspection.SourceInspectionFailureCategory.Unsupported,
-                        NativeInspectionFailureCategory.Ambiguous => LivePhotoBox.Media.Inspection.SourceInspectionFailureCategory.Ambiguous,
-                        NativeInspectionFailureCategory.Malformed => LivePhotoBox.Media.Inspection.SourceInspectionFailureCategory.Malformed,
-                        NativeInspectionFailureCategory.InvalidArgument => LivePhotoBox.Media.Inspection.SourceInspectionFailureCategory.InvalidArgument,
-                        _ => LivePhotoBox.Media.Inspection.SourceInspectionFailureCategory.Io
-                    },
-                    status.Stage switch
-                    {
-                        NativeInspectionStage.Read => LivePhotoBox.Media.Inspection.SourceInspectionStage.Read,
-                        NativeInspectionStage.Container => LivePhotoBox.Media.Inspection.SourceInspectionStage.Container,
-                        NativeInspectionStage.Metadata => LivePhotoBox.Media.Inspection.SourceInspectionStage.Metadata,
-                        NativeInspectionStage.Pairing => LivePhotoBox.Media.Inspection.SourceInspectionStage.Pairing,
-                        _ => LivePhotoBox.Media.Inspection.SourceInspectionStage.Protocol
-                    },
-                    status.Capability,
-                    diagnostic ?? "Native source inspection failed.");
-            }
+            lease = AcquireOperationLease(allowDisposeRequested: true);
         }
-        return null;
+        catch (ObjectDisposedException)
+        {
+            return null;
+        }
+
+        try
+        {
+            unsafe
+            {
+                var status = new NativeInspectionStatus
+                {
+                    StructSize = checked((uint)sizeof(NativeInspectionStatus))
+                };
+                if (NativeMethods.GetLastInspectionStatus(lease.Handle, ref status) == NativeResult.Ok &&
+                    status.Category != NativeInspectionFailureCategory.None)
+                {
+                    string? diagnostic = GetLastError();
+                    return new LivePhotoBox.Media.Inspection.SourceInspectionFailure(
+                        status.Category switch
+                        {
+                            NativeInspectionFailureCategory.Unsupported => LivePhotoBox.Media.Inspection.SourceInspectionFailureCategory.Unsupported,
+                            NativeInspectionFailureCategory.Ambiguous => LivePhotoBox.Media.Inspection.SourceInspectionFailureCategory.Ambiguous,
+                            NativeInspectionFailureCategory.Malformed => LivePhotoBox.Media.Inspection.SourceInspectionFailureCategory.Malformed,
+                            NativeInspectionFailureCategory.InvalidArgument => LivePhotoBox.Media.Inspection.SourceInspectionFailureCategory.InvalidArgument,
+                            _ => LivePhotoBox.Media.Inspection.SourceInspectionFailureCategory.Io
+                        },
+                        status.Stage switch
+                        {
+                            NativeInspectionStage.Read => LivePhotoBox.Media.Inspection.SourceInspectionStage.Read,
+                            NativeInspectionStage.Container => LivePhotoBox.Media.Inspection.SourceInspectionStage.Container,
+                            NativeInspectionStage.Metadata => LivePhotoBox.Media.Inspection.SourceInspectionStage.Metadata,
+                            NativeInspectionStage.Pairing => LivePhotoBox.Media.Inspection.SourceInspectionStage.Pairing,
+                            _ => LivePhotoBox.Media.Inspection.SourceInspectionStage.Protocol
+                        },
+                        status.Capability,
+                        diagnostic ?? "Native source inspection failed.");
+                }
+            }
+            return null;
+        }
+        finally
+        {
+            lease.Dispose();
+        }
     }
 
     public void ThrowIfFailed(NativeResult res)

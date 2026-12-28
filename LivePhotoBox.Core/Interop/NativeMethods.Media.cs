@@ -249,6 +249,12 @@ internal static partial class NativeMethods
     internal static unsafe partial NativeResult ProbeVideoDisplayGeometry(
         nint context, string path, uint* edges, uint count);
 
+    [LibraryImport(LibraryName, EntryPoint = "lpb_probe_video_target_normalization_v1", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeResult ProbeVideoTargetNormalization(
+        nint context, string path, int requireMp4Ftyp, out int needsNormalization);
+
     [LibraryImport(LibraryName, EntryPoint = "lpb_probe_video_repair", StringMarshalling = StringMarshalling.Utf8)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -472,42 +478,117 @@ internal static partial class NativeMethods
         out byte outOverallPassed);
 }
 
-[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
-internal struct NativePreservationObservation
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativePreservationObservation
 {
     public uint StructSize;
     public uint Flags;
 
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 65)]
-    public string ImageCodestreamSha256;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 65)]
-    public string ExifIfd0NonPtrSha256;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 65)]
-    public string ExifExifIfdSha256;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
-    public string DatetimeOriginal;
+    private fixed byte _imageCodestreamSha256[65];
+    private fixed byte _exifIfd0NonPtrSha256[65];
+    private fixed byte _exifExifIfdSha256[65];
+    private fixed byte _datetimeOriginal[32];
     public ushort Orientation;
     public ushort Pad0;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 65)]
-    public string GpsSha256;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 65)]
-    public string IccSha256;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 65)]
-    public string MakernoteNonliveSha256;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 65)]
-    public string XmpNonprotocolSha256;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 65)]
-    public string ExtendedXmpSha256;
+    private fixed byte _gpsSha256[65];
+    private fixed byte _iccSha256[65];
+    private fixed byte _makernoteNonliveSha256[65];
+    private fixed byte _xmpNonprotocolSha256[65];
+    private fixed byte _extendedXmpSha256[65];
     public uint HeicPrimaryItemId;
     public uint HeicAuxItemId;
     public uint HeicAuxFromItemId;
     public uint HeicAuxToItemId;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 65)]
-    public string HeicAuxItemSha256;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
-    public string HeicAuxType;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 65)]
-    public string VideoMdatSha256;
+    private fixed byte _heicAuxItemSha256[65];
+    private fixed byte _heicAuxType[128];
+    private fixed byte _videoMdatSha256[65];
+
+    public string ImageCodestreamSha256
+    {
+        readonly get => NativePreservationUtf8.Read(in _imageCodestreamSha256[0], 65);
+        set { fixed (byte* p = _imageCodestreamSha256) NativePreservationUtf8.Write(p, 65, value); }
+    }
+    public string ExifIfd0NonPtrSha256
+    {
+        readonly get => NativePreservationUtf8.Read(in _exifIfd0NonPtrSha256[0], 65);
+        set { fixed (byte* p = _exifIfd0NonPtrSha256) NativePreservationUtf8.Write(p, 65, value); }
+    }
+    public string ExifExifIfdSha256
+    {
+        readonly get => NativePreservationUtf8.Read(in _exifExifIfdSha256[0], 65);
+        set { fixed (byte* p = _exifExifIfdSha256) NativePreservationUtf8.Write(p, 65, value); }
+    }
+    public string DatetimeOriginal
+    {
+        readonly get => NativePreservationUtf8.Read(in _datetimeOriginal[0], 32);
+        set { fixed (byte* p = _datetimeOriginal) NativePreservationUtf8.Write(p, 32, value); }
+    }
+    public string GpsSha256
+    {
+        readonly get => NativePreservationUtf8.Read(in _gpsSha256[0], 65);
+        set { fixed (byte* p = _gpsSha256) NativePreservationUtf8.Write(p, 65, value); }
+    }
+    public string IccSha256
+    {
+        readonly get => NativePreservationUtf8.Read(in _iccSha256[0], 65);
+        set { fixed (byte* p = _iccSha256) NativePreservationUtf8.Write(p, 65, value); }
+    }
+    public string MakernoteNonliveSha256
+    {
+        readonly get => NativePreservationUtf8.Read(in _makernoteNonliveSha256[0], 65);
+        set { fixed (byte* p = _makernoteNonliveSha256) NativePreservationUtf8.Write(p, 65, value); }
+    }
+    public string XmpNonprotocolSha256
+    {
+        readonly get => NativePreservationUtf8.Read(in _xmpNonprotocolSha256[0], 65);
+        set { fixed (byte* p = _xmpNonprotocolSha256) NativePreservationUtf8.Write(p, 65, value); }
+    }
+    public string ExtendedXmpSha256
+    {
+        readonly get => NativePreservationUtf8.Read(in _extendedXmpSha256[0], 65);
+        set { fixed (byte* p = _extendedXmpSha256) NativePreservationUtf8.Write(p, 65, value); }
+    }
+    public string HeicAuxItemSha256
+    {
+        readonly get => NativePreservationUtf8.Read(in _heicAuxItemSha256[0], 65);
+        set { fixed (byte* p = _heicAuxItemSha256) NativePreservationUtf8.Write(p, 65, value); }
+    }
+    public string HeicAuxType
+    {
+        readonly get => NativePreservationUtf8.Read(in _heicAuxType[0], 128);
+        set { fixed (byte* p = _heicAuxType) NativePreservationUtf8.Write(p, 128, value); }
+    }
+    public string VideoMdatSha256
+    {
+        readonly get => NativePreservationUtf8.Read(in _videoMdatSha256[0], 65);
+        set { fixed (byte* p = _videoMdatSha256) NativePreservationUtf8.Write(p, 65, value); }
+    }
+}
+
+internal static unsafe class NativePreservationUtf8
+{
+    internal static string Read(in byte first, int capacity)
+    {
+        var span = MemoryMarshal.CreateReadOnlySpan(ref Unsafe.AsRef(in first), capacity);
+        int length = span.IndexOf((byte)0);
+        if (length < 0) length = capacity;
+        return length == 0 ? string.Empty : Encoding.UTF8.GetString(span[..length]);
+    }
+
+    internal static void Write(byte* dst, int capacity, string? value)
+    {
+        var span = new Span<byte>(dst, capacity);
+        span.Clear();
+        if (string.IsNullOrEmpty(value) || capacity <= 1) return;
+        int maxBytes = capacity - 1;
+        if (Encoding.UTF8.GetByteCount(value) <= maxBytes)
+        {
+            Encoding.UTF8.GetBytes(value, span);
+            return;
+        }
+        Encoding.UTF8.GetEncoder().Convert(value.AsSpan(), span[..maxBytes], flush: true, out _, out int bytesUsed, out _);
+        span[bytesUsed] = 0;
+    }
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -541,13 +622,18 @@ internal enum NativeImageOrientationEvidence : uint
     Verified = 1
 }
 
-[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
-internal struct NativePreservationVerdict
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativePreservationVerdict
 {
     public uint Category;
     public uint Status;
-    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
-    public string Details;
+    private fixed byte _details[256];
+
+    public string Details
+    {
+        readonly get => NativePreservationUtf8.Read(in _details[0], 256);
+        set { fixed (byte* p = _details) NativePreservationUtf8.Write(p, 256, value); }
+    }
 }
 
 [Flags]

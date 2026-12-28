@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Management;
+using System.Threading;
 using System.Threading.Tasks;
 using LivePhotoBox.Interop;
 using Windows.Devices.Display.Core;
@@ -33,9 +34,11 @@ namespace LivePhotoBox.Services
             public string? DeviceInstanceId { get; init; }
             public ulong AdapterLuid { get; init; }
             public uint VendorId { get; init; }
+            public string? DriverVersion { get; set; }
         }
 
         private static List<HardwareInfo>? _cachedHardwareList;
+        private static List<HardwareInfo>? _cachedDetectedGpus;
         private static readonly object _hwLock = new();
         private static HashSet<string>? _cachedEncoders;
         private static readonly object _encLock = new();
@@ -53,8 +56,9 @@ namespace LivePhotoBox.Services
         // 使用双检锁确保多个并发调用者不会重复执行检测。
         public static List<HardwareInfo> GetAvailableHardware()
         {
-            if (_cachedHardwareList != null)
-                return _cachedHardwareList;
+            var cached = Volatile.Read(ref _cachedHardwareList);
+            if (cached != null)
+                return cached;
 
             lock (_hwLock)
             {
@@ -66,8 +70,9 @@ namespace LivePhotoBox.Services
                     DetectCpu() ?? new HardwareInfo { Name = "CPU", Type = HardwareType.Cpu }
                 };
 
-                var gpus = DetectGpus()
-                    .Where(g => g.IsHardwareEncodingSupported)
+                var allPhysicalGpus = GetOrDetectPhysicalGpusLocked();
+                var gpus = allPhysicalGpus
+                    .Where(g => GetGpuPerformanceScore(g.VendorId) > 0 && g.IsHardwareEncodingSupported)
                     .OrderByDescending(g => GetGpuPerformanceScore(g.VendorId))
                     .ToList();
                 hardware.AddRange(gpus);
@@ -88,6 +93,38 @@ namespace LivePhotoBox.Services
             }
         }
 
+        private static volatile bool _driverVersionsPopulated;
+
+        private static List<HardwareInfo> GetOrDetectPhysicalGpusLocked()
+        {
+            if (_cachedDetectedGpus == null)
+            {
+                _cachedDetectedGpus = DetectGpus(includeAllPhysical: true)
+                    .OrderByDescending(g => GetDetectedGpuPriority(g.VendorId))
+                    .ToList();
+                _driverVersionsPopulated = false;
+            }
+            return _cachedDetectedGpus;
+        }
+
+        internal static List<HardwareInfo> GetDetectedGpus()
+        {
+            var cached = Volatile.Read(ref _cachedDetectedGpus);
+            if (cached != null && _driverVersionsPopulated)
+                return cached;
+
+            lock (_hwLock)
+            {
+                var detected = GetOrDetectPhysicalGpusLocked();
+                if (!_driverVersionsPopulated)
+                {
+                    PopulatePrimaryGpuDriverVersion(detected);
+                    _driverVersionsPopulated = true;
+                }
+                return detected;
+            }
+        }
+
         private static int GetGpuPerformanceScore(uint vendorId) => vendorId switch
         {
             0x10de => 300,
@@ -95,6 +132,25 @@ namespace LivePhotoBox.Services
             0x8086 => 100,
             _ => 0
         };
+
+        private static int GetDetectedGpuPriority(uint vendorId) => vendorId switch
+        {
+            0x10de => 400,
+            0x1002 => 300,
+            0x8086 => 200,
+            0x5143 or 0x4d4f => 150,
+            _ => 100
+        };
+
+        private static bool IsMicrosoftBasicAdapter(uint vendorId, string? name)
+        {
+            if (vendorId == 0x1414) return true;
+            if (!string.IsNullOrWhiteSpace(name) &&
+                (name.Contains("Microsoft Basic", StringComparison.OrdinalIgnoreCase) ||
+                 name.Contains("Basic Render", StringComparison.OrdinalIgnoreCase)))
+                return true;
+            return vendorId == 0 && string.IsNullOrWhiteSpace(name);
+        }
 
         // 检测 CPU 信息
         private static HardwareInfo? DetectCpu()
@@ -127,18 +183,30 @@ namespace LivePhotoBox.Services
         }
 
         // Keep the persistent PnP identity separate from the current Windows adapter LUID.
-        private static List<HardwareInfo> DetectGpus()
+        private static List<HardwareInfo> DetectGpus(bool includeAllPhysical = false)
         {
             var gpus = new List<HardwareInfo>();
             const string instanceIdKey = "System.Devices.DeviceInstanceId";
 
             try
             {
-                uint compiledEncoders = NativeRuntime.ProbeVideoHardwareEncoders().CompiledFlags;
+                uint compiledEncoders = 0;
+                try
+                {
+                    compiledEncoders = NativeRuntime.ProbeVideoHardwareEncoders().CompiledFlags;
+                }
+                catch (Exception ex)
+                {
+                    if (!includeAllPhysical) throw;
+                    LogService.Debug($"Native encoder probe unavailable during GPU inventory: {ex.Message}", LogSource.System);
+                }
+
                 using var manager = DisplayManager.Create(DisplayManagerOptions.None);
                 foreach (DisplayAdapter adapter in manager.GetCurrentAdapters())
                 {
-                    if (GetGpuPerformanceScore(adapter.PciVendorId) == 0)
+                    if (!includeAllPhysical && GetGpuPerformanceScore(adapter.PciVendorId) == 0)
+                        continue;
+                    if (includeAllPhysical && adapter.PciVendorId == 0x1414)
                         continue;
 
                     try
@@ -154,6 +222,9 @@ namespace LivePhotoBox.Services
 
                         var parent = DeviceInformation.CreateFromIdAsync(
                             instanceId, [], DeviceInformationKind.Device).AsTask().GetAwaiter().GetResult();
+                        if (includeAllPhysical && IsMicrosoftBasicAdapter(adapter.PciVendorId, parent.Name))
+                            continue;
+
                         string? encoder = GetCandidateEncoder(adapter.PciVendorId, compiledEncoders);
                         var id = adapter.Id;
                         gpus.Add(new HardwareInfo
@@ -184,8 +255,9 @@ namespace LivePhotoBox.Services
 
         public static HashSet<string> GetAvailableEncoders()
         {
-            if (_cachedEncoders != null)
-                return new HashSet<string>(_cachedEncoders, StringComparer.OrdinalIgnoreCase);
+            var cached = Volatile.Read(ref _cachedEncoders);
+            if (cached != null)
+                return new HashSet<string>(cached, StringComparer.OrdinalIgnoreCase);
 
             lock (_encLock)
             {
@@ -291,15 +363,74 @@ namespace LivePhotoBox.Services
             return null;
         }
 
+        private static void PopulatePrimaryGpuDriverVersion(List<HardwareInfo> gpus)
+        {
+            if (gpus.Count == 0) return;
+            try
+            {
+                var controllers = new List<(string Name, string PnpId, string DriverVersion)>();
+                using var searcher = new ManagementObjectSearcher("SELECT Name, PNPDeviceID, DriverVersion FROM Win32_VideoController");
+                using var results = searcher.Get();
+                foreach (ManagementObject obj in results)
+                {
+                    using (obj)
+                    {
+                        string driver = obj["DriverVersion"]?.ToString()?.Trim() ?? string.Empty;
+                        if (string.IsNullOrWhiteSpace(driver)) continue;
+                        string name = obj["Name"]?.ToString()?.Trim() ?? string.Empty;
+                        string pnp = obj["PNPDeviceID"]?.ToString()?.Trim() ?? string.Empty;
+                        if (IsMicrosoftBasicAdapter(0, name)) continue;
+                        controllers.Add((name, pnp, driver));
+                    }
+                }
+                if (controllers.Count == 0) return;
+
+                foreach (var gpu in gpus)
+                {
+                    string? matched = null;
+                    if (!string.IsNullOrWhiteSpace(gpu.DeviceInstanceId))
+                    {
+                        matched = controllers
+                            .FirstOrDefault(c => string.Equals(c.PnpId, gpu.DeviceInstanceId, StringComparison.OrdinalIgnoreCase))
+                            .DriverVersion;
+                    }
+                    if (string.IsNullOrWhiteSpace(matched) && !string.IsNullOrWhiteSpace(gpu.Name))
+                    {
+                        matched = controllers
+                            .FirstOrDefault(c => string.Equals(c.Name, gpu.Name, StringComparison.OrdinalIgnoreCase) ||
+                                c.Name.Contains(gpu.Name, StringComparison.OrdinalIgnoreCase) ||
+                                gpu.Name.Contains(c.Name, StringComparison.OrdinalIgnoreCase))
+                            .DriverVersion;
+                    }
+                    if (!string.IsNullOrWhiteSpace(matched))
+                        gpu.DriverVersion = matched.Length <= 32 ? matched : matched[..32];
+                }
+
+                if (string.IsNullOrWhiteSpace(gpus[0].DriverVersion))
+                {
+                    string fallback = controllers[0].DriverVersion;
+                    gpus[0].DriverVersion = fallback.Length <= 32 ? fallback : fallback[..32];
+                }
+            }
+            catch (Exception ex)
+            {
+                LogService.Debug($"WMI GPU driver version query skipped: {ex.Message}", LogSource.System);
+            }
+        }
+
         // 获取 CPU 名称
         private static string GetCpuName()
         {
             try
             {
                 using var searcher = new ManagementObjectSearcher("SELECT Name FROM Win32_Processor");
-                foreach (ManagementObject obj in searcher.Get())
+                using var results = searcher.Get();
+                foreach (ManagementObject obj in results)
                 {
-                    return obj["Name"]?.ToString() ?? string.Empty;
+                    using (obj)
+                    {
+                        return obj["Name"]?.ToString() ?? string.Empty;
+                    }
                 }
             }
             catch { }
@@ -361,6 +492,8 @@ namespace LivePhotoBox.Services
             {
                 ClearEncoderCache();
                 _cachedHardwareList = null;
+                _cachedDetectedGpus = null;
+                _driverVersionsPopulated = false;
             }
         }
 

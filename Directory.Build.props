@@ -5,7 +5,7 @@
     <LivePhotoBoxFileVersion>3.0.0.2</LivePhotoBoxFileVersion>
     <Version>$(LivePhotoBoxVersion)</Version>
     <FileVersion>$(LivePhotoBoxFileVersion)</FileVersion>
-    <InformationalVersion Condition="'$(LivePhotoBoxBetaTag)' != ''">$(LivePhotoBoxBetaTag.Substring(1))</InformationalVersion>
+    <InformationalVersion Condition="'$(LivePhotoBoxBetaTag)' != ''">$(LivePhotoBoxBetaTag.TrimStart('v'))</InformationalVersion>
   </PropertyGroup>
   <ItemGroup Condition="'$(LivePhotoBoxBetaTag)' != ''">
     <AssemblyMetadata Include="BetaTag" Value="$(LivePhotoBoxBetaTag)" />

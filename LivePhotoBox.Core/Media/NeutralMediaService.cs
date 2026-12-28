@@ -493,9 +493,11 @@ public sealed partial class NeutralMediaService : INeutralMediaService
                 };
             }
 
-            // Strict same-format callers retain their original pixels and
-            // display metadata. Compatible exports materialize the display area.
-            bool prepareDisplay = preservationPolicy != PreservationPolicy.Strict &&
+            // KeepSource strips the live wrapper, not pixels, auxiliary tracks or display metadata.
+            // Explicit compatible targets can still materialize the display area.
+            bool keepSource = requirement is { ImageContainer: ImageContainer.Unknown,
+                VideoContainer: VideoContainer.Unknown, VideoCodec: VideoCodec.Copy };
+            bool prepareDisplay = !keepSource && preservationPolicy != PreservationPolicy.Strict &&
                 (resolvedVideoFacts is { RotationDegrees: not 0 } or { Reflection: not 0 } or { HasDisplayAperture: true });
             // The existing compatible MP4 preparation inventories actual audio:
             // AAC is copied; supported non-AAC is encoded once. Do not infer
@@ -504,7 +506,27 @@ public sealed partial class NeutralMediaService : INeutralMediaService
             // container path, including its actual AAC inventory/preparation.
             bool prepareAudio = requirement.RequireAacAudio && resolvedVideoFacts?.HasAudio == true && explicitVideoPreparation is null;
             bool prepareAllIntra = requirement.RequireAllIntra && explicitVideoPreparation is null;
-            bool targetDiffers = prepareAudio || prepareDisplay || prepareAllIntra || (requirement.TargetFps is > 0) ||
+            bool prepareContainerCleanup = false;
+            if (!keepSource && preservationPolicy != PreservationPolicy.Strict &&
+                finalVideo != null && !prepareAudio && !prepareDisplay && !prepareAllIntra &&
+                (requirement.TargetFps is not > 0) &&
+                (requirement.VideoContainer == VideoContainer.Unknown || requirement.VideoContainer == finalVideo.VideoContainer) &&
+                (requirement.VideoCodec is VideoCodec.Copy or VideoCodec.Unknown || requirement.VideoCodec == finalVideo.VideoCodec))
+            {
+                bool requireMp4Ftyp = (requirement.VideoContainer != VideoContainer.Unknown
+                    ? requirement.VideoContainer
+                    : finalVideo.VideoContainer) == VideoContainer.Mp4;
+                var normCheck = await NativeMediaService.TryCheckVideoNeedsTargetNormalizationAsync(
+                    finalVideo.Path, requireMp4Ftyp, cancellationToken).ConfigureAwait(false);
+                if (!normCheck.Succeeded)
+                {
+                    if (cancellationToken.IsCancellationRequested)
+                        return Refused(new OperationCanceledException(cancellationToken));
+                    return Refused(new IOException(normCheck.Diagnostic ?? "Native video target compatibility check failed."));
+                }
+                prepareContainerCleanup = normCheck.NeedsNormalization;
+            }
+            bool targetDiffers = prepareAudio || prepareDisplay || prepareAllIntra || prepareContainerCleanup || (requirement.TargetFps is > 0) ||
                 (requirement.VideoContainer != VideoContainer.Unknown && requirement.VideoContainer != finalVideo?.VideoContainer) ||
                 (requirement.VideoCodec != VideoCodec.Copy && requirement.VideoCodec != VideoCodec.Unknown && requirement.VideoCodec != finalVideo?.VideoCodec);
 
@@ -805,57 +827,69 @@ public sealed partial class NeutralMediaService : INeutralMediaService
         if (cancellationToken.IsCancellationRequested)
             return new(null, new OperationCanceledException(cancellationToken), ProductOperationStage.Inspection);
 
-        var imageInspection = await NativeMediaService.TryInspectComponentWithPlanAsync(1, imagePath, null, cancellationToken).ConfigureAwait(false);
-        if (!imageInspection.Succeeded)
-            return new(null, imageInspection.Failure, ProductOperationStage.Inspection);
-        using var imagePlan = imageInspection.Source!;
-        var imageExtraction = _extractor is SourceExtractor imageExtractor
-            ? await imageExtractor.TryExtractAsync(imagePlan.ExtractionPlan, imagePath, null, workspace, cancellationToken).ConfigureAwait(false)
-            : new ExtractionProductAttempt(await _extractor.ExtractAsync(imagePlan.ExtractionPlan, imagePath, null, workspace, cancellationToken).ConfigureAwait(false), null);
-        if (!imageExtraction.Succeeded)
-            return new(null, imageExtraction.Failure, ProductOperationStage.Extraction);
-        var image = imageExtraction.Bundle!;
-        using var imageAuthority = image.CleanupPlan;
-        var cleanImage = await _cleaner.CleanAsync(new ProtocolCleanRequest
+        var stage = ProductOperationStage.Inspection;
+        try
         {
-            ExtractedBundle = image,
-            ExtractionPlan = imagePlan.ExtractionPlan,
-            PreservationPolicy = preservationPolicy
-        }, workspace, cancellationToken).ConfigureAwait(false);
-        if (!cleanImage.Success || cleanImage.CleanedImage is null)
-        {
-            if (cleanImage.FailureCategory == CleanerFailureCategory.Cancelled || cancellationToken.IsCancellationRequested)
-                return new(null, new OperationCanceledException(cancellationToken), ProductOperationStage.Cleaning);
-            return new(null, new InvalidDataException("Selected image could not be independently cleaned: " + cleanImage.ErrorMessage), ProductOperationStage.Cleaning);
-        }
-
-        MediaArtifact selectedPrimary = cleanImage.CleanedImage;
-        if (cleanImage.CleanedGainMap != null && selectedPrimary.ImageContainer == ImageContainer.Jpeg)
-        {
-            var observedAttempt = await TryInspectPrimaryAsync(selectedPrimary, cancellationToken).ConfigureAwait(false);
-            if (observedAttempt.Failure is { } observedFailure)
-                return new(null, observedFailure, ProductOperationStage.Inspection);
-            if (observedAttempt.Facts!.GainMap is not { IsPresent: true })
+            var imageInspection = await NativeMediaService.TryInspectComponentWithPlanAsync(1, imagePath, null, cancellationToken).ConfigureAwait(false);
+            if (!imageInspection.Succeeded)
+                return new(null, imageInspection.Failure, ProductOperationStage.Inspection);
+            using var imagePlan = imageInspection.Source!;
+            stage = ProductOperationStage.Extraction;
+            var imageExtraction = _extractor is SourceExtractor imageExtractor
+                ? await imageExtractor.TryExtractAsync(imagePlan.ExtractionPlan, imagePath, null, workspace, cancellationToken).ConfigureAwait(false)
+                : new ExtractionProductAttempt(await _extractor.ExtractAsync(imagePlan.ExtractionPlan, imagePath, null, workspace, cancellationToken).ConfigureAwait(false), null);
+            if (!imageExtraction.Succeeded)
+                return new(null, imageExtraction.Failure, ProductOperationStage.Extraction);
+            var image = imageExtraction.Bundle!;
+            using var imageAuthority = image.CleanupPlan;
+            stage = ProductOperationStage.Cleaning;
+            var cleanImage = await _cleaner.CleanAsync(new ProtocolCleanRequest
             {
-                var reassembly = await TryReassembleJpegGainMapAsync(selectedPrimary, cleanImage.CleanedGainMap,
-                    cleanImage.GainMapExpectedSha256, workspace, cancellationToken).ConfigureAwait(false);
-                if (reassembly.Failure is { } reassemblyFailure)
-                    return new(null, reassemblyFailure, ProductOperationStage.Cleaning);
-                selectedPrimary = reassembly.Artifact!;
+                ExtractedBundle = image,
+                ExtractionPlan = imagePlan.ExtractionPlan,
+                PreservationPolicy = preservationPolicy
+            }, workspace, cancellationToken).ConfigureAwait(false);
+            if (!cleanImage.Success || cleanImage.CleanedImage is null)
+            {
+                if (cleanImage.FailureCategory == CleanerFailureCategory.Cancelled || cancellationToken.IsCancellationRequested)
+                    return new(null, new OperationCanceledException(cancellationToken), ProductOperationStage.Cleaning);
+                return new(null, new InvalidDataException("Selected image could not be independently cleaned: " + cleanImage.ErrorMessage), ProductOperationStage.Cleaning);
             }
+
+            MediaArtifact selectedPrimary = cleanImage.CleanedImage;
+            if (cleanImage.CleanedGainMap != null && selectedPrimary.ImageContainer == ImageContainer.Jpeg)
+            {
+                stage = ProductOperationStage.Inspection;
+                var observedAttempt = await TryInspectPrimaryAsync(selectedPrimary, cancellationToken).ConfigureAwait(false);
+                if (observedAttempt.Failure is { } observedFailure)
+                    return new(null, observedFailure, ProductOperationStage.Inspection);
+                if (observedAttempt.Facts!.GainMap is not { IsPresent: true })
+                {
+                    stage = ProductOperationStage.Cleaning;
+                    var reassembly = await TryReassembleJpegGainMapAsync(selectedPrimary, cleanImage.CleanedGainMap,
+                        cleanImage.GainMapExpectedSha256, workspace, cancellationToken).ConfigureAwait(false);
+                    if (reassembly.Failure is { } reassemblyFailure)
+                        return new(null, reassemblyFailure, ProductOperationStage.Cleaning);
+                    selectedPrimary = reassembly.Artifact!;
+                }
+            }
+
+            using var imageLease = new NeutralArtifactReadLeaseSet();
+            if (imageLease.TryPin(selectedPrimary) is { } selectedLeaseFailure)
+                return new(null, selectedLeaseFailure, ProductOperationStage.Cleaning);
+
+            return await TryCreateNeutralBundleAsync(
+                selectedPrimary.Path,
+                secondaryPath: null,
+                workspace,
+                requirement,
+                preservationPolicy,
+                cancellationToken).ConfigureAwait(false);
         }
-
-        using var imageLease = new NeutralArtifactReadLeaseSet();
-        if (imageLease.TryPin(selectedPrimary) is { } selectedLeaseFailure)
-            return new(null, selectedLeaseFailure, ProductOperationStage.Cleaning);
-
-        return await TryCreateNeutralBundleAsync(
-            selectedPrimary.Path,
-            secondaryPath: null,
-            workspace,
-            requirement,
-            preservationPolicy,
-            cancellationToken).ConfigureAwait(false);
+        catch (Exception ex)
+        {
+            return new(null, ex, stage);
+        }
     }
 
     // Each stage owns a fresh exact extraction/cleanup plan. Components never
@@ -871,87 +905,105 @@ public sealed partial class NeutralMediaService : INeutralMediaService
     internal async Task<NeutralPreparationAttempt> TryCreateCompositionBundleAsync(string imagePath, string videoPath,
         IMediaWorkspace workspace, MediaFormatRequirement requirement, PreservationPolicy policy, CancellationToken token)
     {
-        var imageInspection = await NativeMediaService.TryInspectComponentWithPlanAsync(1, imagePath, null, token).ConfigureAwait(false);
-        if (!imageInspection.Succeeded) return new(null, imageInspection.Failure);
-        using var imagePlan = imageInspection.Source!;
-        var imageExtraction = _extractor is SourceExtractor imageExtractor
-            ? await imageExtractor.TryExtractAsync(imagePlan.ExtractionPlan,imagePath,null,workspace,token).ConfigureAwait(false)
-            : new ExtractionProductAttempt(await _extractor.ExtractAsync(imagePlan.ExtractionPlan,imagePath,null,workspace,token).ConfigureAwait(false),null);
-        if (!imageExtraction.Succeeded) return new(null,imageExtraction.Failure,ProductOperationStage.Extraction);
-        var image = imageExtraction.Bundle!;
-        using var imageAuthority = image.CleanupPlan;
-        var cleanImage = await _cleaner.CleanAsync(new ProtocolCleanRequest { ExtractedBundle = image,
-            ExtractionPlan = imagePlan.ExtractionPlan, PreservationPolicy = policy }, workspace, token).ConfigureAwait(false);
-        if (!cleanImage.Success || cleanImage.CleanedImage is null)
+        var stage = ProductOperationStage.Inspection;
+        try
         {
-            if (cleanImage.FailureCategory == CleanerFailureCategory.Cancelled || token.IsCancellationRequested)
-                return new(null, new OperationCanceledException(token), ProductOperationStage.Cleaning);
-            return new(null, new InvalidDataException("Selected image could not be independently cleaned: " + cleanImage.ErrorMessage), ProductOperationStage.Cleaning);
-        }
-        MediaArtifact selectedPrimary = cleanImage.CleanedImage;
-        if (cleanImage.CleanedGainMap != null && selectedPrimary.ImageContainer == ImageContainer.Jpeg)
-        {
-            var observedAttempt = await TryInspectPrimaryAsync(selectedPrimary, token).ConfigureAwait(false);
-            if (observedAttempt.Failure is { } observedFailure) return new(null, observedFailure);
-            var observed = observedAttempt.Facts!;
-            if (observed.GainMap is not { IsPresent: true })
+            var imageInspection = await NativeMediaService.TryInspectComponentWithPlanAsync(1, imagePath, null, token).ConfigureAwait(false);
+            if (!imageInspection.Succeeded) return new(null, imageInspection.Failure);
+            using var imagePlan = imageInspection.Source!;
+            stage = ProductOperationStage.Extraction;
+            var imageExtraction = _extractor is SourceExtractor imageExtractor
+                ? await imageExtractor.TryExtractAsync(imagePlan.ExtractionPlan,imagePath,null,workspace,token).ConfigureAwait(false)
+                : new ExtractionProductAttempt(await _extractor.ExtractAsync(imagePlan.ExtractionPlan,imagePath,null,workspace,token).ConfigureAwait(false),null);
+            if (!imageExtraction.Succeeded) return new(null,imageExtraction.Failure,ProductOperationStage.Extraction);
+            var image = imageExtraction.Bundle!;
+            using var imageAuthority = image.CleanupPlan;
+            stage = ProductOperationStage.Cleaning;
+            var cleanImage = await _cleaner.CleanAsync(new ProtocolCleanRequest { ExtractedBundle = image,
+                ExtractionPlan = imagePlan.ExtractionPlan, PreservationPolicy = policy }, workspace, token).ConfigureAwait(false);
+            if (!cleanImage.Success || cleanImage.CleanedImage is null)
             {
-                var reassembly = await TryReassembleJpegGainMapAsync(selectedPrimary,cleanImage.CleanedGainMap,
-                    cleanImage.GainMapExpectedSha256,workspace,token).ConfigureAwait(false);
-                if (reassembly.Failure is { } reassemblyFailure) return new(null, reassemblyFailure);
-                selectedPrimary = reassembly.Artifact!;
+                if (cleanImage.FailureCategory == CleanerFailureCategory.Cancelled || token.IsCancellationRequested)
+                    return new(null, new OperationCanceledException(token), ProductOperationStage.Cleaning);
+                return new(null, new InvalidDataException("Selected image could not be independently cleaned: " + cleanImage.ErrorMessage), ProductOperationStage.Cleaning);
             }
-        }
-        using var imageLease = new NeutralArtifactReadLeaseSet();
-        if (imageLease.TryPin(selectedPrimary) is { } selectedLeaseFailure) return new(null, selectedLeaseFailure);
-        var videoInspection = await NativeMediaService.TryInspectComponentWithPlanAsync(2, selectedPrimary.Path, videoPath, token).ConfigureAwait(false);
-        if (!videoInspection.Succeeded) return new(null, videoInspection.Failure);
-        using var videoPlan = videoInspection.Source!;
-        var videoExtraction = _extractor is SourceExtractor videoExtractor
-            ? await videoExtractor.TryExtractAsync(videoPlan.ExtractionPlan,selectedPrimary.Path,videoPath,workspace,token).ConfigureAwait(false)
-            : new ExtractionProductAttempt(await _extractor.ExtractAsync(videoPlan.ExtractionPlan,selectedPrimary.Path,videoPath,workspace,token).ConfigureAwait(false),null);
-        if (!videoExtraction.Succeeded) return new(null,videoExtraction.Failure,ProductOperationStage.Extraction);
-        var video = videoExtraction.Bundle!;
-        using var videoAuthority = video.CleanupPlan;
-        var cleanVideo = await _cleaner.CleanAsync(new ProtocolCleanRequest { ExtractedBundle = video,
-            ExtractionPlan = videoPlan.ExtractionPlan, PreservationPolicy = policy }, workspace, token).ConfigureAwait(false);
-        if (!cleanVideo.Success || cleanVideo.CleanedImage is null || cleanVideo.CleanedVideo is null)
-        {
-            if (cleanVideo.FailureCategory == CleanerFailureCategory.Cancelled || token.IsCancellationRequested)
-                return new(null, new OperationCanceledException(token), ProductOperationStage.Cleaning);
-            return new(null, new InvalidDataException("Selected video could not be independently cleaned: " + cleanVideo.ErrorMessage), ProductOperationStage.Cleaning);
-        }
-        MediaArtifact finalPrimary = cleanVideo.CleanedImage;
-        if (cleanVideo.CleanedGainMap != null && finalPrimary.ImageContainer == ImageContainer.Jpeg)
-        {
-            var observedAttempt = await TryInspectPrimaryAsync(finalPrimary, token).ConfigureAwait(false);
-            if (observedAttempt.Failure is { } observedFailure) return new(null, observedFailure);
-            var observed = observedAttempt.Facts!;
-            if (observed.GainMap is not { IsPresent: true })
+            MediaArtifact selectedPrimary = cleanImage.CleanedImage;
+            if (cleanImage.CleanedGainMap != null && selectedPrimary.ImageContainer == ImageContainer.Jpeg)
             {
-                var reassembly = await TryReassembleJpegGainMapAsync(finalPrimary,cleanVideo.CleanedGainMap,
-                    cleanVideo.GainMapExpectedSha256,workspace,token).ConfigureAwait(false);
-                if (reassembly.Failure is { } reassemblyFailure) return new(null, reassemblyFailure);
-                finalPrimary = reassembly.Artifact!;
+                stage = ProductOperationStage.Inspection;
+                var observedAttempt = await TryInspectPrimaryAsync(selectedPrimary, token).ConfigureAwait(false);
+                if (observedAttempt.Failure is { } observedFailure) return new(null, observedFailure);
+                var observed = observedAttempt.Facts!;
+                if (observed.GainMap is not { IsPresent: true })
+                {
+                    stage = ProductOperationStage.Cleaning;
+                    var reassembly = await TryReassembleJpegGainMapAsync(selectedPrimary,cleanImage.CleanedGainMap,
+                        cleanImage.GainMapExpectedSha256,workspace,token).ConfigureAwait(false);
+                    if (reassembly.Failure is { } reassemblyFailure) return new(null, reassemblyFailure);
+                    selectedPrimary = reassembly.Artifact!;
+                }
             }
+            using var imageLease = new NeutralArtifactReadLeaseSet();
+            if (imageLease.TryPin(selectedPrimary) is { } selectedLeaseFailure) return new(null, selectedLeaseFailure);
+            stage = ProductOperationStage.Inspection;
+            var videoInspection = await NativeMediaService.TryInspectComponentWithPlanAsync(2, selectedPrimary.Path, videoPath, token).ConfigureAwait(false);
+            if (!videoInspection.Succeeded) return new(null, videoInspection.Failure);
+            using var videoPlan = videoInspection.Source!;
+            stage = ProductOperationStage.Extraction;
+            var videoExtraction = _extractor is SourceExtractor videoExtractor
+                ? await videoExtractor.TryExtractAsync(videoPlan.ExtractionPlan,selectedPrimary.Path,videoPath,workspace,token).ConfigureAwait(false)
+                : new ExtractionProductAttempt(await _extractor.ExtractAsync(videoPlan.ExtractionPlan,selectedPrimary.Path,videoPath,workspace,token).ConfigureAwait(false),null);
+            if (!videoExtraction.Succeeded) return new(null,videoExtraction.Failure,ProductOperationStage.Extraction);
+            var video = videoExtraction.Bundle!;
+            using var videoAuthority = video.CleanupPlan;
+            stage = ProductOperationStage.Cleaning;
+            var cleanVideo = await _cleaner.CleanAsync(new ProtocolCleanRequest { ExtractedBundle = video,
+                ExtractionPlan = videoPlan.ExtractionPlan, PreservationPolicy = policy }, workspace, token).ConfigureAwait(false);
+            if (!cleanVideo.Success || cleanVideo.CleanedImage is null || cleanVideo.CleanedVideo is null)
+            {
+                if (cleanVideo.FailureCategory == CleanerFailureCategory.Cancelled || token.IsCancellationRequested)
+                    return new(null, new OperationCanceledException(token), ProductOperationStage.Cleaning);
+                return new(null, new InvalidDataException("Selected video could not be independently cleaned: " + cleanVideo.ErrorMessage), ProductOperationStage.Cleaning);
+            }
+            MediaArtifact finalPrimary = cleanVideo.CleanedImage;
+            if (cleanVideo.CleanedGainMap != null && finalPrimary.ImageContainer == ImageContainer.Jpeg)
+            {
+                stage = ProductOperationStage.Inspection;
+                var observedAttempt = await TryInspectPrimaryAsync(finalPrimary, token).ConfigureAwait(false);
+                if (observedAttempt.Failure is { } observedFailure) return new(null, observedFailure);
+                var observed = observedAttempt.Facts!;
+                if (observed.GainMap is not { IsPresent: true })
+                {
+                    stage = ProductOperationStage.Cleaning;
+                    var reassembly = await TryReassembleJpegGainMapAsync(finalPrimary,cleanVideo.CleanedGainMap,
+                        cleanVideo.GainMapExpectedSha256,workspace,token).ConfigureAwait(false);
+                    if (reassembly.Failure is { } reassemblyFailure) return new(null, reassemblyFailure);
+                    finalPrimary = reassembly.Artifact!;
+                }
+            }
+            using var videoLease = new NeutralArtifactReadLeaseSet();
+            if (videoLease.TryPin(finalPrimary) is { } primaryLeaseFailure) return new(null, primaryLeaseFailure);
+            if (videoLease.TryPin(cleanVideo.CleanedVideo) is { } motionLeaseFailure) return new(null, motionLeaseFailure);
+            // The ordinary neutral pair enters the common media converters/writers.
+            // The high-quality selected static image remains the primary throughout.
+            var attempt = await TryCreateNeutralBundleAsync(finalPrimary.Path, cleanVideo.CleanedVideo.Path,
+                workspace, requirement, policy, token).ConfigureAwait(false);
+            if (!attempt.Succeeded) return attempt;
+            var result = attempt.Bundle!;
+            if (result.MotionVideo != null)
+            {
+                stage = ProductOperationStage.Inspection;
+                var timingAttempt = await NativeNeutralTiming.TryObserveCompositionAsync(selectedPrimary.Path,videoPath,
+                    result.MotionVideo,videoPlan.Facts,token).ConfigureAwait(false);
+                if (timingAttempt.Failure is { } timingFailure) return new(null, timingFailure, ProductOperationStage.Inspection);
+                result = result with { Semantics = result.Semantics with { Timing = timingAttempt.Timing! } };
+            }
+            return result;
         }
-        using var videoLease = new NeutralArtifactReadLeaseSet();
-        if (videoLease.TryPin(finalPrimary) is { } primaryLeaseFailure) return new(null, primaryLeaseFailure);
-        if (videoLease.TryPin(cleanVideo.CleanedVideo) is { } motionLeaseFailure) return new(null, motionLeaseFailure);
-        // The ordinary neutral pair enters the common media converters/writers.
-        // The high-quality selected static image remains the primary throughout.
-        var attempt = await TryCreateNeutralBundleAsync(finalPrimary.Path, cleanVideo.CleanedVideo.Path,
-            workspace, requirement, policy, token).ConfigureAwait(false);
-        if (!attempt.Succeeded) return attempt;
-        var result = attempt.Bundle!;
-        if (result.MotionVideo != null)
+        catch (Exception ex)
         {
-            var timingAttempt = await NativeNeutralTiming.TryObserveCompositionAsync(selectedPrimary.Path,videoPath,
-                result.MotionVideo,videoPlan.Facts,token).ConfigureAwait(false);
-            if (timingAttempt.Failure is { } timingFailure) return new(null, timingFailure, ProductOperationStage.Inspection);
-            result = result with { Semantics = result.Semantics with { Timing = timingAttempt.Timing! } };
+            return new(null, ex, stage);
         }
-        return result;
     }
 
     private async Task<NativeMediaService.VideoProbeAttempt> ProbeProductVideoAsync(string path, CancellationToken token)

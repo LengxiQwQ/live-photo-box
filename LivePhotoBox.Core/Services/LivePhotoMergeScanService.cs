@@ -49,6 +49,7 @@ namespace LivePhotoBox.Services
         /// <summary>Require protocol proof even when names select the candidate pair. Default preserves CLI composition.</summary>
         public bool RequireSourcePair { get; init; }
         public bool Recursive { get; init; }
+        internal string? ExcludedDirectory { get; init; }
     }
     public static class LivePhotoMergeScanService
     {
@@ -101,7 +102,19 @@ namespace LivePhotoBox.Services
                         {
                             var candidate = await inspector.ReadFastCandidateAsync(path, cancellationToken,
                                 options.Mode == PairingMode.Cid ? DiscoveryCapability.AppleId : DiscoveryCapability.VivoId).ConfigureAwait(false);
-                            if (candidate?.State is FactState.Incomplete or FactState.ReadFailed)
+                            if (candidate?.State == FactState.ReadFailed)
+                            {
+                                partial = true;
+                                diagnostics.Add(LivePhotoScanSupport.Failure(
+                                    path,
+                                    new SourceInspectionFailure(
+                                        SourceInspectionFailureCategory.Io,
+                                        SourceInspectionStage.Read,
+                                        0,
+                                        candidate.Diagnostic ?? "Identity discovery failed to read file."),
+                                    "DiscoveryReadFailed"));
+                            }
+                            else if (candidate?.State == FactState.Incomplete)
                             {
                                 partial = true;
                                 diagnostics.Add(LivePhotoScanSupport.Info(path, "DiscoveryIncomplete", candidate.Diagnostic ?? "Identity discovery is incomplete."));

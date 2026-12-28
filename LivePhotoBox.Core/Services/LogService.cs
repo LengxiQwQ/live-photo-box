@@ -39,7 +39,7 @@ namespace LivePhotoBox.Services
         #region Constants
 
         private const int MaxLogFiles = 100;
-        private const int MaxDumpFiles = 5;
+        private const int MaxDumpFiles = 10;
         private const int MaxMemoryEntries = 1000;
         private const int CrashContextLineCount = 50;
         private static string LogFilePrefix = "app";
@@ -69,13 +69,19 @@ namespace LivePhotoBox.Services
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx buffer);
 
+        [DllImport("kernel32.dll", ExactSpelling = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int GetCurrentPackageFullName(ref uint packageFullNameLength, IntPtr packageFullName);
+
         #endregion
 
         #region Fields
 
         private static readonly ConcurrentQueue<AppLogEntry> _entries = new();
+        private static readonly object _recentLock = new();
+        private static readonly Queue<AppLogEntry> _recentEntries = new(MaxMemoryEntries);
         private static readonly object _fileLock = new();
-        private static readonly ManualResetEventSlim _flushSignal = new(false);
+        private static readonly SemaphoreSlim _flushSignal = new(0, 1);
         private static readonly CancellationTokenSource _shutdownCts = new();
 
         private static string? _currentLogPath;
@@ -104,10 +110,9 @@ namespace LivePhotoBox.Services
         // before any logging calls.
         // Actions:
         // 1. Creates the Logs directory
-        // 2. Rotates old log files (keeps last 100) and dumps (keeps last 5)
-        // 3. Detects whether the previous session crashed
-        // 4. Opens a new log file for this session
-        // 5. Starts the background flush loop
+        // 2. Detects whether the previous session crashed
+        // 3. Opens a new log file for this session (single combined startup write)
+        // 4. Starts background flush loop and defers old log/dump rotation (keeps last 100 logs & 10 dumps)
         public static void Initialize(string subDirectory = "", string logFilePrefix = "app")
         {
             if (_initialized) return;
@@ -120,34 +125,41 @@ namespace LivePhotoBox.Services
                 Directory.CreateDirectory(_logDirectory);
 
                 DetectPreviousCrash();
-                CleanupOldLogFiles();
-                CleanupOldDumpFiles();
 
                 string path = Path.Combine(_logDirectory, GenerateLogFileName());
-                File.WriteAllText(path,
-                    $"=== Live Photo Box Session Started [{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff}] [v{GetAppVersion()}] ===\n",
-                    Encoding.UTF8);
+                Enqueue(LogSource.System, LogLevel.Info, "LogService initialized.");
+                LogSystemInfo();
+
+                var initialBatch = DrainPendingEntries();
+                var sb = new StringBuilder(1024);
+                sb.AppendLine($"=== Live Photo Box Session Started [{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff}] [v{GetAppVersion()}] ===");
+                AppendFormattedEntries(sb, initialBatch);
+                lock (_fileLock)
+                {
+                    File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
+                }
                 _currentLogPath = path;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // Disk logs are optional. Keep the existing bounded in-memory queue.
+                Enqueue(LogSource.System, LogLevel.Info, "LogService initialized.");
+                LogSystemInfo();
                 Warn("Cannot write session log; using memory only.", details: ex.Message, source: LogSource.System);
                 Console.Error.WriteLine($"[Log] {ex.Message}");
             }
             _initialized = true;
 
-            // Seed the log and flush immediately so startup is persisted
-            Enqueue(LogSource.System, LogLevel.Info, "LogService initialized.");
-            FlushPendingEntries();
-
-            // Log system information (OS, runtime, process architecture, memory)
-            LogSystemInfo();
-            FlushPendingEntries();
-
-            // Start async flush loop
+            // Start async flush loop and defer old log/dump cleanup off cold-start critical path
             if (_currentLogPath != null)
-                Task.Run(BackgroundFlushLoop);
+            {
+                _ = Task.Run(BackgroundFlushLoop);
+                _ = Task.Run(() =>
+                {
+                    CleanupOldLogFiles();
+                    CleanupOldDumpFiles();
+                });
+            }
         }
 
         // Gracefully shuts down the logging service.
@@ -168,12 +180,17 @@ namespace LivePhotoBox.Services
                 // Flush any remaining queued entries first
                 FlushPendingEntries();
 
-                // Write the clean shutdown marker
+                // Write the clean shutdown marker and clear any premature timeout sentinel from this session
                 lock (_fileLock)
                 {
                     File.AppendAllText(_currentLogPath,
                         $"\n=== Session Ended ({CleanShutdownMarker}) [{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff}] ===\n",
                         Encoding.UTF8);
+                    string timeoutSentinel = _currentLogPath + ".timeout";
+                    if (File.Exists(timeoutSentinel))
+                    {
+                        try { File.Delete(timeoutSentinel); } catch { }
+                    }
                 }
             }
             catch { /* Best-effort */ }
@@ -191,8 +208,17 @@ namespace LivePhotoBox.Services
         private static void Shutdown()
         {
             _shutdownCts.Cancel();
-            _flushSignal.Set();
+            SignalFlush();
             FlushPendingEntries();
+        }
+
+        private static void SignalFlush()
+        {
+            if (_flushSignal.CurrentCount == 0)
+            {
+                try { _flushSignal.Release(); }
+                catch (SemaphoreFullException) { }
+            }
         }
 
         #endregion
@@ -224,7 +250,7 @@ namespace LivePhotoBox.Services
             // Warning or above → signal flush so it hits disk sooner
             if (level >= LogLevel.Warning)
             {
-                _flushSignal.Set();
+                SignalFlush();
             }
         }
 
@@ -304,8 +330,8 @@ namespace LivePhotoBox.Services
 
                 if (string.IsNullOrEmpty(_currentLogPath)) return;
 
-                // 2. Snapshot the in-memory entries since last flush (the real crash context)
-                var recentContext = GetRecentEntries(CrashContextLineCount);
+                // 2. Snapshot recent entries from the dedicated ring buffer (survives flush)
+                var recentContext = GetRecentEntriesChronological(CrashContextLineCount);
 
                 // 3. Build the crash section
                 var sb = new StringBuilder();
@@ -394,21 +420,39 @@ namespace LivePhotoBox.Services
 
         internal static IReadOnlyList<ProductOperationOutcome> ReadProductOutcomes(int maxCount = 200)
         {
-            lock (_fileLock)
-                return ProductOutcomeHistoryStore.Read(ResolveLogDirectory(), maxCount);
+            // Read-only scan opens files with FileShare.ReadWrite | FileShare.Delete; do not block logging writes.
+            return ProductOutcomeHistoryStore.Read(ResolveLogDirectory(), maxCount);
         }
 
-        // Returns up to <paramref name="count"/> recent log entries from the in-memory queue.
+        // Returns up to <paramref name="count"/> newest log entries (most recent first) from the in-memory ring buffer.
         public static IReadOnlyList<AppLogEntry> GetRecentEntries(int count = 100)
         {
-            var result = new List<AppLogEntry>();
-            foreach (var entry in _entries)
+            var chronological = GetRecentEntriesChronological(count);
+            if (chronological.Count <= 1)
+                return chronological;
+            var reversed = new List<AppLogEntry>(chronological.Count);
+            for (int i = chronological.Count - 1; i >= 0; i--)
+                reversed.Add(chronological[i]);
+            return reversed;
+        }
+
+        private static List<AppLogEntry> GetRecentEntriesChronological(int count)
+        {
+            if (count <= 0) return [];
+            lock (_recentLock)
             {
-                result.Add(entry);
-                if (result.Count >= count) break;
+                int total = _recentEntries.Count;
+                if (total == 0) return [];
+                int skip = Math.Max(0, total - count);
+                var result = new List<AppLogEntry>(Math.Min(total, count));
+                int idx = 0;
+                foreach (var entry in _recentEntries)
+                {
+                    if (idx++ >= skip)
+                        result.Add(entry);
+                }
+                return result;
             }
-            result.Reverse();
-            return result;
         }
 
         // Total number of log entries processed this session.
@@ -506,24 +550,69 @@ namespace LivePhotoBox.Services
             };
 
             _entries.Enqueue(entry);
+            lock (_recentLock)
+            {
+                if (_recentEntries.Count >= MaxMemoryEntries)
+                    _recentEntries.Dequeue();
+                _recentEntries.Enqueue(entry);
+            }
             Interlocked.Increment(ref _totalCount);
 
             // Prevent unbounded memory growth
             while (_entries.Count > MaxMemoryEntries && _entries.TryDequeue(out _)) { }
 
             if (level >= LogLevel.Warning)
-                _flushSignal.Set();
+                SignalFlush();
         }
 
         private static async Task BackgroundFlushLoop()
         {
             while (!_shutdownCts.Token.IsCancellationRequested)
             {
-                _flushSignal.Wait(TimeSpan.FromSeconds(5));
-                if (_shutdownCts.Token.IsCancellationRequested) break;
+                try
+                {
+                    await _flushSignal.WaitAsync(TimeSpan.FromSeconds(5), _shutdownCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
 
+                if (_shutdownCts.Token.IsCancellationRequested) break;
                 FlushPendingEntries();
-                _flushSignal.Reset();
+            }
+        }
+
+        private static List<AppLogEntry> DrainPendingEntries()
+        {
+            var batch = new List<AppLogEntry>();
+            while (_entries.TryDequeue(out var entry))
+                batch.Add(entry);
+            return batch;
+        }
+
+        private static void AppendFormattedEntries(StringBuilder sb, List<AppLogEntry> batch)
+        {
+            foreach (var entry in batch)
+            {
+                if (!string.IsNullOrEmpty(entry.FilePath))
+                {
+                    sb.AppendLine($"{entry.FormattedMessage} [{ShortFilePath(entry.FilePath)}]");
+                }
+                else
+                {
+                    sb.AppendLine(entry.FormattedMessage);
+                }
+                if (!string.IsNullOrEmpty(entry.Details))
+                    sb.AppendLine($"  Details: {entry.Details}");
+                if (!string.IsNullOrEmpty(entry.ExceptionType))
+                    sb.AppendLine($"  Exception: {entry.ExceptionType}");
+                if (!string.IsNullOrEmpty(entry.StackTrace))
+                {
+                    sb.AppendLine("  StackTrace:");
+                    foreach (var line in entry.StackTrace.Split('\n'))
+                        sb.AppendLine($"    {line.Trim()}");
+                }
             }
         }
 
@@ -531,10 +620,7 @@ namespace LivePhotoBox.Services
         {
             if (string.IsNullOrEmpty(_currentLogPath)) return;
 
-            var batch = new List<AppLogEntry>();
-            while (_entries.TryDequeue(out var entry))
-                batch.Add(entry);
-
+            var batch = DrainPendingEntries();
             if (batch.Count == 0) return;
 
             try
@@ -542,27 +628,7 @@ namespace LivePhotoBox.Services
                 lock (_fileLock)
                 {
                     var sb = new StringBuilder();
-                    foreach (var entry in batch)
-                    {
-                        if (!string.IsNullOrEmpty(entry.FilePath))
-                        {
-                            sb.AppendLine($"{entry.FormattedMessage} [{ShortFilePath(entry.FilePath)}]");
-                        }
-                        else
-                        {
-                            sb.AppendLine(entry.FormattedMessage);
-                        }
-                        if (!string.IsNullOrEmpty(entry.Details))
-                            sb.AppendLine($"  Details: {entry.Details}");
-                        if (!string.IsNullOrEmpty(entry.ExceptionType))
-                            sb.AppendLine($"  Exception: {entry.ExceptionType}");
-                        if (!string.IsNullOrEmpty(entry.StackTrace))
-                        {
-                            sb.AppendLine("  StackTrace:");
-                            foreach (var line in entry.StackTrace.Split('\n'))
-                                sb.AppendLine($"    {line.Trim()}");
-                        }
-                    }
+                    AppendFormattedEntries(sb, batch);
                     File.AppendAllText(_currentLogPath, sb.ToString(), Encoding.UTF8);
                 }
             }
@@ -580,14 +646,13 @@ namespace LivePhotoBox.Services
             if (string.IsNullOrEmpty(_logDirectory) || !Directory.Exists(_logDirectory))
                 return;
 
-            // Find the most recent app-*.log (this is from the previous session,
-            // since we haven't created the current one yet)
+            // Find the most recent finished app-*.log (skip logs owned by still-running sibling PIDs under --allow-multi)
             var previousLog = Directory.GetFiles(_logDirectory, $"{LogFilePrefix}-*{LogFileExtension}")
                 .OrderByDescending(File.GetLastWriteTimeUtc)
-                .FirstOrDefault();
+                .FirstOrDefault(path => !IsOwnedByLiveSiblingProcess(path));
 
             if (previousLog == null)
-                return; // First ever run — no previous session
+                return; // First ever run or only live sibling sessions exist
 
             PreviousLogPath = previousLog;
 
@@ -604,15 +669,15 @@ namespace LivePhotoBox.Services
                     tail = reader.ReadToEnd();
                 }
 
+                if (tail.Contains(CleanShutdownMarker, StringComparison.Ordinal))
+                    return;
+
                 if (File.Exists(PreviousLogPath + ".timeout"))
                 {
                     LastSessionShutdownTimedOut = true;
                     return;
                 }
-                if (!tail.Contains(CleanShutdownMarker, StringComparison.Ordinal))
-                {
-                    LastSessionCrashed = true;
-                }
+                LastSessionCrashed = true;
             }
             catch
             {
@@ -741,13 +806,16 @@ namespace LivePhotoBox.Services
             {
                 var dumpFiles = Directory.GetFiles(dumpDir, "*.dmp")
                     .Select(f => new FileInfo(f))
-                    .OrderByDescending(f => f.CreationTime)
+                    .OrderByDescending(f => f.LastWriteTimeUtc)
                     .ToList();
 
                 if (dumpFiles.Count > MaxDumpFiles)
                 {
+                    DateTime recentCutoffUtc = DateTime.UtcNow.AddHours(-24);
                     foreach (var file in dumpFiles.Skip(MaxDumpFiles))
                     {
+                        if (file.LastWriteTimeUtc >= recentCutoffUtc)
+                            continue;
                         try { file.Delete(); }
                         catch { }
                     }
@@ -784,23 +852,41 @@ namespace LivePhotoBox.Services
                 "Logs");
         }
 
-        // Detect whether the process is running inside an MSIX/AppX packaged context.
-        // Cached after first call; the answer never changes for the lifetime of the process.
-        private static bool? _isPackagedMode;
-        private static bool IsPackagedMode()
+        private static bool IsOwnedByLiveSiblingProcess(string logPath)
         {
-            if (_isPackagedMode.HasValue) return _isPackagedMode.Value;
+            string stem = Path.GetFileNameWithoutExtension(logPath);
+            int lastDash = stem.LastIndexOf('-');
+            if (lastDash < 0 || lastDash + 1 >= stem.Length)
+                return false;
+            if (!int.TryParse(stem[(lastDash + 1)..], out int pid) || pid <= 0 || pid == Environment.ProcessId)
+                return false;
             try
             {
-                _ = global::Windows.ApplicationModel.Package.Current;
-                _isPackagedMode = true;
+                using var proc = System.Diagnostics.Process.GetProcessById(pid);
+                return !proc.HasExited;
             }
             catch
             {
-                _isPackagedMode = false;
+                return false;
             }
-            return _isPackagedMode.Value;
         }
+
+        // Detect whether the process is running inside an MSIX/AppX packaged context without throwing first-chance WinRT exceptions.
+        private static readonly Lazy<bool> CachedIsPackagedMode = new(() =>
+        {
+            try
+            {
+                uint length = 0;
+                int status = GetCurrentPackageFullName(ref length, IntPtr.Zero);
+                return status is 0 or 122;
+            }
+            catch
+            {
+                return false;
+            }
+        });
+
+        private static bool IsPackagedMode() => CachedIsPackagedMode.Value;
 
         #endregion
     }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Security.Cryptography;
 using LivePhotoBox.Media.Models;
 using LivePhotoBox.Interop;
@@ -27,19 +28,19 @@ internal sealed class ProductSourceActionGuard
 
     internal sealed record CaptureAttempt(ProductSourceActionGuard? Guard, Exception? Failure);
 
-    internal static CaptureAttempt TryCapture(IEnumerable<string> inputs, IEnumerable<ProductCommittedArtifact> outputs)
+    internal static CaptureAttempt TryCapture(IEnumerable<string> inputs, IEnumerable<ProductCommittedArtifact> outputs, CancellationToken token = default)
     {
         var sourceSnapshots = new List<Snapshot>();
         var outputSnapshots = new List<Snapshot>();
         foreach (string path in inputs.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            var snapshot = TryCaptureFile(path);
+            var snapshot = TryCaptureFile(path, token);
             if (snapshot.Failure is { } failure) return new(null, failure);
             sourceSnapshots.Add(snapshot.Snapshot!);
         }
         foreach (var output in outputs)
         {
-            var snapshot = TryCaptureFile(output.Path);
+            var snapshot = TryCaptureFile(output.Path, token);
             if (snapshot.Failure is { } failure) return new(null, failure);
             var observed = snapshot.Snapshot!;
             if ((output.ByteLength.HasValue && output.ByteLength.Value != observed.Length) ||
@@ -50,7 +51,7 @@ internal sealed class ProductSourceActionGuard
         return new(new ProductSourceActionGuard(sourceSnapshots.ToArray(), outputSnapshots.ToArray()), null);
     }
 
-    private static (Snapshot? Snapshot, Exception? Failure) TryCaptureFile(string path)
+    private static (Snapshot? Snapshot, Exception? Failure) TryCaptureFile(string path, CancellationToken token = default)
     {
         using var leases = new NeutralArtifactReadLeaseSet();
         if (leases.TryPin(new MediaArtifact { Path = path, Kind = MediaArtifactKind.PrimaryImage }) is { } leaseFailure) return (null, leaseFailure);
@@ -62,7 +63,7 @@ internal sealed class ProductSourceActionGuard
             return (null, new IOException("Source post-processing cannot authorize a reparse point or multiply linked file."));
         if (!file.TryGetLength(out long length, out int lengthError))
             return (null, new IOException($"Cannot capture source action length (system error {lengthError})."));
-        var hash = MediaFileHashAttempt.ComputeHeld(file.Handle, length, default);
+        var hash = MediaFileHashAttempt.ComputeHeld(file.Handle, length, token);
         if (hash.Failure is { } failure) return (null, failure);
         return (new(Path.GetFullPath(path), identity, hash.Sha256!, length), null);
     }

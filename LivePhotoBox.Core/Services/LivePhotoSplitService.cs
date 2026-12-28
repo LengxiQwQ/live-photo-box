@@ -96,11 +96,11 @@ namespace LivePhotoBox.Services
             string sourcePath, string outputDirectory, SplitMediaFormat format, CancellationToken token,
 
             string? inputDirectory = null, string? outputBaseName = null, bool overwriteExisting = false, string? secondaryPath = null, long? keyTimestampUs = null,
-            bool keepVideoStabilizationEdges = false, NeutralPreparationSessionCache? preparationCache = null)
+            bool keepVideoStabilizationEdges = false, NeutralPreparationSessionCache? preparationCache = null, bool captureSourceAction = true)
 
             => (await ExecuteSplitWithOutcomeAsync(sourcePath, outputDirectory, format, token,
 
-                inputDirectory, outputBaseName, overwriteExisting, secondaryPath, keyTimestampUs, keepVideoStabilizationEdges, preparationCache).ConfigureAwait(false)).Outcome;
+                inputDirectory, outputBaseName, overwriteExisting, secondaryPath, keyTimestampUs, keepVideoStabilizationEdges, preparationCache, captureSourceAction).ConfigureAwait(false)).Outcome;
 
 
 
@@ -113,7 +113,7 @@ namespace LivePhotoBox.Services
         private static async Task<SplitAttempt> ExecuteSplitWithOutcomeAsync(
             string sourcePath, string outputDirectory, SplitMediaFormat format, CancellationToken token,
             string? inputDirectory, string? outputBaseName, bool overwriteExisting, string? secondaryPath,
-            long? keyTimestampUs, bool keepVideoStabilizationEdges = false, NeutralPreparationSessionCache? preparationCache = null)
+            long? keyTimestampUs, bool keepVideoStabilizationEdges = false, NeutralPreparationSessionCache? preparationCache = null, bool captureSourceAction = true)
         {
             using var cleanupScope = WorkspaceCleanupScope.Begin();
             var attempt = await ExecuteSplitCoreAsync(sourcePath, outputDirectory, format, token, inputDirectory,
@@ -122,7 +122,7 @@ namespace LivePhotoBox.Services
             if (outcome.Status == ProductOperationStatus.Success)
                 outcome = outcome with
                 {
-                    SourceActionGuard = LivePhotoMergeRunnerService.CaptureSourceActionGuard(outcome.Inputs, outcome.CommittedOutputs),
+                    SourceActionGuard = captureSourceAction ? LivePhotoMergeRunnerService.CaptureSourceActionGuard(outcome.Inputs, outcome.CommittedOutputs, token) : null,
                     InsightsCamera = await LocalInsights.ReadCameraAsync(sourcePath, token).ConfigureAwait(false)
                 };
             else
@@ -195,6 +195,9 @@ namespace LivePhotoBox.Services
                     var blocked = Unrecorded(baseline with { CompletedUtc=DateTimeOffset.UtcNow,
                         Status=ProductOperationStatus.Failed,CompletionKind=ProductCompletionKind.NoOutput,
                         Diagnostic=new(){Stage=ProductOperationStage.Inspection,Category=ProductFailureCategory.Io,
+                            InsightsFault = new("Inspection", "SourceProtectionFailed", "SourceProtection", "confirmed",
+                                SubStage: "InputProtection", Category: "Io", NativeCode: "SourceProtectionFailed",
+                                Fingerprint: LocalInsights.ComputeFingerprint("Split", "Inspection", null, "SourceProtectionFailed", "SourceProtectionFailed", null)),
                             Message=sourceProtection.Diagnostic ?? "来源保护未完成，未生成输出。"} });
                     return new SplitAttempt(blocked,null,new IOException(blocked.Details));
                 }
@@ -381,6 +384,8 @@ namespace LivePhotoBox.Services
 
             using var sourceRead = SourceReadAttempt.Open(sourcePath);
             if (!sourceRead.Succeeded) return new(null, null, new IOException($"Cannot retain split source (system error {sourceRead.Error})."));
+            using var secondaryRead = secondaryPath is null ? null : SourceReadAttempt.Open(secondaryPath);
+            if (secondaryRead is { Succeeded: false }) return new(null, null, new IOException($"Cannot retain split companion (system error {secondaryRead.Error})."));
 
 
 
@@ -477,6 +482,34 @@ namespace LivePhotoBox.Services
             if (OutputDirectoryAttempt.Ensure(Path.GetDirectoryName(imageOutputPath)!) is { } directoryFailure)
                 return await RecoverAsync(directoryFailure, ProductOperationStage.Publication).ConfigureAwait(false);
 
+            string? targetCompanionPath = targetProfile is not null &&
+                targetProfile.TargetProtocol is TargetProtocol.AppleLivePhoto or TargetProtocol.VivoLegacyDualFile
+                ? Path.ChangeExtension(imageOutputPath, targetProfile.TargetProtocol == TargetProtocol.AppleLivePhoto ? ".MOV" : ".MP4")
+                : null;
+            if (LivePhotoMergeRunnerService.MatchesOriginalSourceInput(imageOutputPath, sourcePath, sourceRead, secondaryPath, secondaryRead) ||
+                LivePhotoMergeRunnerService.MatchesOriginalSourceInput(videoOutputPath, sourcePath, sourceRead, secondaryPath, secondaryRead) ||
+                (targetCompanionPath is not null &&
+                 LivePhotoMergeRunnerService.MatchesOriginalSourceInput(targetCompanionPath, sourcePath, sourceRead, secondaryPath, secondaryRead)))
+            {
+                bool matchesSecondary = secondaryPath is not null && secondaryRead is { Succeeded: true } &&
+                    (LivePhotoMergeRunnerService.MatchesOriginalSourceInput(imageOutputPath, secondaryPath, secondaryRead, null, null) ||
+                     LivePhotoMergeRunnerService.MatchesOriginalSourceInput(videoOutputPath, secondaryPath, secondaryRead, null, null) ||
+                     (targetCompanionPath is not null &&
+                      LivePhotoMergeRunnerService.MatchesOriginalSourceInput(targetCompanionPath, secondaryPath, secondaryRead, null, null)));
+                string faultCode = matchesSecondary ? "CompanionOverwriteRefused" : "SourceOverwriteRefused";
+                string refusalMessage = matchesSecondary
+                    ? "Target publication cannot overwrite an original companion."
+                    : "Target publication cannot overwrite an original input.";
+                return new(null, baseline! with { Status = ProductOperationStatus.Failed,
+                    CompletionKind = ProductCompletionKind.NoOutput,
+                    Diagnostic = new() { Stage = ProductOperationStage.Publication, Category = ProductFailureCategory.Io,
+                        InsightsFault = new("Publication", faultCode, faultCode, "confirmed",
+                            SubStage: "OverwriteGuard", Category: "Io", NativeCode: faultCode,
+                            Fingerprint: LocalInsights.ComputeFingerprint("Split", "Publication", null, faultCode, faultCode, null)),
+                        Message = refusalMessage } },
+                    new IOException(refusalMessage));
+            }
+
             if (targetProfile is not null)
 
             {
@@ -571,20 +604,6 @@ namespace LivePhotoBox.Services
                 }
 
             }
-
-
-
-            if (secondaryPath is not null &&
-
-                (string.Equals(Path.GetFullPath(imageOutputPath), Path.GetFullPath(secondaryPath), StringComparison.OrdinalIgnoreCase) ||
-
-                 string.Equals(Path.GetFullPath(videoOutputPath), Path.GetFullPath(secondaryPath), StringComparison.OrdinalIgnoreCase)))
-
-                return new(null, baseline! with { Status = ProductOperationStatus.Failed,
-                    CompletionKind = ProductCompletionKind.NoOutput,
-                    Diagnostic = new() { Stage = ProductOperationStage.Publication, Category = ProductFailureCategory.Io,
-                        Message = "Target publication cannot overwrite an original companion." } },
-                    new IOException("Target publication cannot overwrite an original companion."));
 
 
 

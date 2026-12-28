@@ -89,11 +89,31 @@ namespace LivePhotoBox.Services
                 progress?.Report(new(pending.Count, pending.Count, Stage: ScanWorkStage.PreparingResults));
                 if (ct.IsCancellationRequested) return Cancelled();
                 var byPath = items.ToDictionary(i => i.FilePath, StringComparer.OrdinalIgnoreCase);
+                var deferredUnmatched = new Dictionary<string, ScanDiagnostic>(StringComparer.OrdinalIgnoreCase);
+                var seenDiagnostics = new HashSet<(string Code, string Path)>();
+                foreach (var existingDiag in diagnostics)
+                    seenDiagnostics.Add((existingDiag.DiagnosticCode, existingDiag.PrimaryPath.ToUpperInvariant()));
+                void AppendPassDiagnostics(IReadOnlyList<ScanDiagnostic> passDiagnostics)
+                {
+                    foreach (var d in passDiagnostics)
+                    {
+                        if (d.DiagnosticCode is "UnmatchedImage" or "UnmatchedVideo")
+                        {
+                            deferredUnmatched.TryAdd(d.PrimaryPath, d);
+                            continue;
+                        }
+                        if (seenDiagnostics.Add((d.DiagnosticCode, d.PrimaryPath.ToUpperInvariant())))
+                            diagnostics.Add(d);
+                    }
+                }
                 foreach (var (flag, mode) in new[] { (DiscoveryScanMode.CidMatch, PairingMode.Cid), (DiscoveryScanMode.VivoMatch, PairingMode.Vivo) })
                 {
                     if (!scanMode.HasFlag(flag)) continue;
-                    var result = await LivePhotoMergeScanService.ScanAsync(new MergeScanOptions { ExplicitFiles = paths, Mode = mode }, ct, progress, session).ConfigureAwait(false);
-                    partial |= result.IsPartial;diagnostics.AddRange(result.Diagnostics);
+                    string[] unmatchedPaths = items.Where(i => !i.IsLivePhoto).Select(i => i.FilePath).ToArray();
+                    if (unmatchedPaths.Length == 0) continue;
+                    var result = await LivePhotoMergeScanService.ScanAsync(new MergeScanOptions { ExplicitFiles = unmatchedPaths, Mode = mode }, ct, progress, session).ConfigureAwait(false);
+                    partial |= result.IsPartial;
+                    AppendPassDiagnostics(result.Diagnostics);
                     foreach (var pair in result.Pairs)
                     {
                         if (!byPath.TryGetValue(pair.ImagePath,out var image) || !byPath.TryGetValue(pair.VideoPath,out var video) || image.IsLivePhoto) continue;
@@ -105,20 +125,33 @@ namespace LivePhotoBox.Services
                         itemProgress?.Report(image);
                     }
                 }
-                if (scanMode == DiscoveryScanMode.FilenamePair)
+                if (scanMode.HasFlag(DiscoveryScanMode.FilenamePair))
                 {
-                    var named = await LivePhotoMergeScanService.ScanAsync(new MergeScanOptions { ExplicitFiles = paths, Mode = PairingMode.Name },ct,progress,session).ConfigureAwait(false);
-                    diagnostics.AddRange(named.Diagnostics);
-                    foreach (var pair in named.Pairs)
+                    string[] unmatchedPaths = items.Where(i => !i.IsLivePhoto).Select(i => i.FilePath).ToArray();
+                    if (unmatchedPaths.Length > 0)
                     {
-                        var inspected = await session.InspectForDiscoveryAsync(pair.ImagePath,pair.VideoPath,ct).ConfigureAwait(false);
-                        if (inspected.Failure is { } failure) { diagnostics.Add(LivePhotoScanSupport.Failure(pair.ImagePath,failure));continue; }
-                        if (inspected.Facts is not { Protocol: SourceProtocol.AppleLivePhoto or SourceProtocol.VivoLegacyDualFile } facts) continue;
-                        if (!byPath.TryGetValue(pair.ImagePath,out var image)||!byPath.TryGetValue(pair.VideoPath,out var video))continue;
-                        image.LivePhotoType=video.LivePhotoType=LivePhotoType.DualFile;image.Protocol=video.Protocol=facts.Protocol;
-                        image.ContentIdentifier=video.ContentIdentifier=facts.PairingIdentifier;
-                        image.PairedVideoPath=video.FilePath;video.PairedImagePath=image.FilePath;
+                        var named = await LivePhotoMergeScanService.ScanAsync(new MergeScanOptions { ExplicitFiles = unmatchedPaths, Mode = PairingMode.Name },ct,progress,session).ConfigureAwait(false);
+                        partial |= named.IsPartial;
+                        AppendPassDiagnostics(named.Diagnostics);
+                        foreach (var pair in named.Pairs)
+                        {
+                            if (!byPath.TryGetValue(pair.ImagePath,out var image)||!byPath.TryGetValue(pair.VideoPath,out var video)||image.IsLivePhoto) continue;
+                            var inspected = await session.InspectForDiscoveryAsync(pair.ImagePath,pair.VideoPath,ct).ConfigureAwait(false);
+                            if (inspected.Failure is { } failure) { diagnostics.Add(LivePhotoScanSupport.Failure(pair.ImagePath,failure));continue; }
+                            if (inspected.Facts is not { Protocol: SourceProtocol.AppleLivePhoto or SourceProtocol.VivoLegacyDualFile } facts) continue;
+                            image.LivePhotoType=video.LivePhotoType=LivePhotoType.DualFile;image.Protocol=video.Protocol=facts.Protocol;
+                            image.ContentIdentifier=video.ContentIdentifier=facts.PairingIdentifier;
+                            image.PairedVideoPath=video.FilePath;video.PairedImagePath=image.FilePath;
+                            itemProgress?.Report(image);
+                        }
                     }
+                }
+                var pathsWithNonUnmatchedDiag = diagnostics.Select(d => d.PrimaryPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var (unmatchedPath, unmatchedDiag) in deferredUnmatched)
+                {
+                    if (byPath.TryGetValue(unmatchedPath, out var item) && item.IsLivePhoto) continue;
+                    if (pathsWithNonUnmatchedDiag.Contains(unmatchedPath)) continue;
+                    diagnostics.Add(unmatchedDiag);
                 }
                 if (ct.IsCancellationRequested) return Cancelled();
                 return new() { Items = items, Diagnostics = diagnostics, IsPartial = partial,

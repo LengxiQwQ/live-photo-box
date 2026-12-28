@@ -47,8 +47,8 @@ namespace LivePhotoBox.Services
                 name = protocolSuffix != null ? baseName + protocolSuffix : baseName;
             }
 
-            // 清理首尾冗余分隔符 + 非法文件名字符
-            name = SanitizeFileName(name).Trim('_', '-', ' ', '+');
+            // 清理首尾冗余分隔符、非法文件名字符、末尾点号及 Windows 保留设备名
+            name = SanitizeOutputStem(name, baseName);
 
             if (ProtocolFormatMatrix.IsAvailable(selectedModeIndex, outputFormatIndex))
             {
@@ -75,10 +75,53 @@ namespace LivePhotoBox.Services
             @"[\\/:*?""<>|]",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-        // 清理文件名中的非法字符。
+        // Windows 保留设备名集合（不区分大小写）
+        private static readonly HashSet<string> WindowsReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+        };
+
+        // 统一清理输出文件基本名：非法字符、首尾冗余分隔符、末尾点号及 Windows 保留设备名（含 CON.foo 形式）。
+        internal static string SanitizeOutputStem(string? name, string? fallback = null)
+        {
+            static string CleanCandidate(string? raw)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+                return SanitizeFileName(raw).Trim('_', '-', ' ', '+').TrimEnd('.', ' ');
+            }
+
+            string cleaned = CleanCandidate(name);
+            if (string.IsNullOrWhiteSpace(cleaned))
+                cleaned = CleanCandidate(fallback);
+            if (string.IsNullOrWhiteSpace(cleaned))
+                cleaned = "livephoto";
+
+            int firstDot = cleaned.IndexOf('.');
+            string devicePrefix = firstDot >= 0 ? cleaned[..firstDot] : cleaned;
+            if (WindowsReservedDeviceNames.Contains(devicePrefix))
+                cleaned = firstDot >= 0 ? $"{devicePrefix}_{cleaned[firstDot..]}" : $"{cleaned}_";
+            return cleaned;
+        }
+
+        // 清理文件名中的非法字符（含 ASCII 控制字符 0x00-0x1F）。
         private static string SanitizeFileName(string name)
         {
-            return IllegalFileNameChars.Replace(name, "_");
+            if (string.IsNullOrEmpty(name)) return string.Empty;
+            string cleaned = IllegalFileNameChars.Replace(name, "_");
+            char[] invalid = Path.GetInvalidFileNameChars();
+            if (cleaned.IndexOfAny(invalid) >= 0)
+            {
+                char[] chars = cleaned.ToCharArray();
+                for (int i = 0; i < chars.Length; i++)
+                {
+                    if (Array.IndexOf(invalid, chars[i]) >= 0)
+                        chars[i] = '_';
+                }
+                cleaned = new string(chars);
+            }
+            return cleaned;
         }
 
         // 协议后缀名称 —— 命名规则(suffix)、{protocol} token、CLI 批量输出文件夹名共用同一映射。
@@ -115,6 +158,20 @@ namespace LivePhotoBox.Services
                 return _captureTime ?? DateTime.Now;
             }
 
+            static string FormatDateTime(DateTime value, string? format, string fallbackFormat)
+            {
+                if (string.IsNullOrEmpty(format)) return value.ToString(fallbackFormat);
+                try { return value.ToString(format); }
+                catch (FormatException) { return value.ToString(fallbackFormat); }
+            }
+
+            static string FormatNumber(int value, string? format)
+            {
+                if (string.IsNullOrEmpty(format)) return value.ToString();
+                try { return value.ToString(format); }
+                catch (FormatException) { return value.ToString(); }
+            }
+
             return NamingTokenRegex.Replace(template, match =>
             {
                 string token = match.Groups[1].Value;
@@ -124,12 +181,12 @@ namespace LivePhotoBox.Services
                 {
                     "name" => baseName,
                     "protocol" => GetProtocolSuffixName(protocolIndex) ?? "",
-                    "date" => DateTime.Now.ToString(format ?? "yyyyMMdd"),
-                    "time" => DateTime.Now.ToString(format ?? "HHmmss"),
-                    "exif_date" => GetCaptureTime().ToString(format ?? "yyyyMMdd"),
-                    "exif_time" => GetCaptureTime().ToString(format ?? "HHmmss"),
-                    "counter" => format != null ? taskIndex.ToString(format) : taskIndex.ToString(),
-                    "frame" => format != null ? frameNumber.ToString(format) : frameNumber.ToString(),
+                    "date" => FormatDateTime(DateTime.Now, format, "yyyyMMdd"),
+                    "time" => FormatDateTime(DateTime.Now, format, "HHmmss"),
+                    "exif_date" => FormatDateTime(GetCaptureTime(), format, "yyyyMMdd"),
+                    "exif_time" => FormatDateTime(GetCaptureTime(), format, "HHmmss"),
+                    "counter" => FormatNumber(taskIndex, format),
+                    "frame" => FormatNumber(frameNumber, format),
                     _ => match.Value, // 未知 token：保留原样
                 };
             });

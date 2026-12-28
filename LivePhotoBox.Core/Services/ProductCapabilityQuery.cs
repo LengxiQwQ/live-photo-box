@@ -53,13 +53,14 @@ internal static class ProductCapabilityQuery
             case ImageContainer.Unknown: break;
             default: throw new ArgumentOutOfRangeException(nameof(requirement));
         }
-        operations.Add(requirement.VideoCodec switch
+        switch (requirement.VideoCodec)
         {
-            VideoCodec.Copy => NativeRuntimeOperationClass.VideoRemux,
-            VideoCodec.H264 => NativeRuntimeOperationClass.VideoTranscodeSdrH264,
-            VideoCodec.Hevc => NativeRuntimeOperationClass.VideoTranscodeSdrHevc,
-            _ => throw new ArgumentOutOfRangeException(nameof(requirement))
-        });
+            case VideoCodec.Copy: operations.Add(NativeRuntimeOperationClass.VideoRemux); break;
+            case VideoCodec.H264: operations.Add(NativeRuntimeOperationClass.VideoTranscodeSdrH264); break;
+            case VideoCodec.Hevc: operations.Add(NativeRuntimeOperationClass.VideoTranscodeSdrHevc); break;
+            case VideoCodec.Unknown: break;
+            default: throw new ArgumentOutOfRangeException(nameof(requirement));
+        }
         var components = operations.Select(operation =>
         {
             var identity = runtime.CapabilityIdentities.SingleOrDefault(item => item.Operation == operation);

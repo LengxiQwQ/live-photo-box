@@ -22,27 +22,28 @@ internal sealed class SourceInputProtection : IDisposable
         {
             foreach (string path in paths.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => Path.GetFullPath(p!))
                 .Distinct(StringComparer.OrdinalIgnoreCase))
-                if (File.Exists(path))
+            {
+                var readable = LivePhotoBox.Interop.SourceReadAttempt.Open(path);
+                if (readable.Succeeded) leases.Add(readable);
+                else
                 {
-                    var readable = LivePhotoBox.Interop.SourceReadAttempt.Open(path);
-                    if (readable.Succeeded) leases.Add(readable);
-                    else
+                    int openError = readable.Error;
+                    readable.Dispose();
+                    if (openError is 2 or 3) continue;
+                    var pin = CreateFileW(LivePhotoBox.Interop.WindowsNativePath.Extended(path), 0, 3,
+                        IntPtr.Zero, 3, 0x00200000, IntPtr.Zero);
+                    if (pin.IsInvalid)
                     {
-                        readable.Dispose();
-                        var pin = CreateFileW(LivePhotoBox.Interop.WindowsNativePath.Extended(path), 0, 3,
-                            IntPtr.Zero, 3, 0x00200000, IntPtr.Zero);
-                        if (pin.IsInvalid)
-                        {
-                            int error = Marshal.GetLastWin32Error();
-                            pin.Dispose();
-                            if (!File.Exists(path)) continue;
-                            IsComplete = false;
-                            FailedPaths.Add(path);
-                            Diagnostic = $"无法保护来源文件，已停止相关写入（系统错误 {error}）：{path}";
-                        }
-                        else leases.Add(pin);
+                        int error = Marshal.GetLastWin32Error();
+                        pin.Dispose();
+                        if (error is 2 or 3) continue;
+                        IsComplete = false;
+                        FailedPaths.Add(path);
+                        Diagnostic = $"无法保护来源文件，已停止相关写入（系统错误 {error}）：{path}";
                     }
+                    else leases.Add(pin);
                 }
+            }
         }
         catch { Dispose(); throw; }
     }

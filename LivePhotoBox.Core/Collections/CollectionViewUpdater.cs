@@ -88,6 +88,20 @@ internal sealed class CollectionViewUpdater<T>(ObservableCollection<T> target, F
                     _completion.TrySetResult();
                     return;
                 }
+                // For large non-append reorders/filters (>64 items) on BulkObservableCollection,
+                // replace atomically BEFORE allocating HashSets to avoid O(N^2) target.IndexOf multi-frame jumps,
+                // while preserving Reset-free incremental appends when target is a prefix of _snapshot.
+                if (target is BulkObservableCollection<T> bulkTarget &&
+                    (_snapshot.Count > 64 || target.Count > 64) &&
+                    !IsPrefixAppend(target, _snapshot))
+                {
+                    bulkTarget.ReplaceRange(_snapshot);
+                    _snapshot = null;
+                    _desiredItems = null;
+                    _presentItems = null;
+                    _completion.TrySetResult();
+                    return;
+                }
                 _desiredItems = new HashSet<T>(_snapshot);
                 _presentItems = new HashSet<T>(target);
             }
@@ -128,6 +142,19 @@ internal sealed class CollectionViewUpdater<T>(ObservableCollection<T> target, F
             _projection = null;
             _completion.TrySetException(error);
         }
+    }
+
+    private static bool IsPrefixAppend(IList<T> target, IReadOnlyList<T> snapshot)
+    {
+        if (target.Count == 0 || target.Count > snapshot.Count)
+            return false;
+        var cmp = EqualityComparer<T>.Default;
+        for (int i = 0; i < target.Count; i++)
+        {
+            if (!cmp.Equals(target[i], snapshot[i]))
+                return false;
+        }
+        return true;
     }
 
     private static TaskCompletionSource Completed()

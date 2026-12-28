@@ -72,9 +72,33 @@ public sealed class SourceExtractor : ISourceExtractor
         Action<NativeContext>? configureContext,
         CancellationToken cancellationToken)
     {
-        SourceMediaFacts facts = attempt.Facts;
         ArgumentNullException.ThrowIfNull(primaryPath);
         ArgumentNullException.ThrowIfNull(workspace);
+        try
+        {
+            return await ExtractCoreBodyAsync(
+                attempt,
+                primaryPath,
+                secondaryPath,
+                workspace,
+                configureContext,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            return new(null, ex);
+        }
+    }
+
+    private static async Task<ExtractionProductAttempt> ExtractCoreBodyAsync(
+        ExtractionPlanAttempt attempt,
+        string primaryPath,
+        string? secondaryPath,
+        IMediaWorkspace workspace,
+        Action<NativeContext>? configureContext,
+        CancellationToken cancellationToken)
+    {
+        SourceMediaFacts facts = attempt.Facts;
 
         if(cancellationToken.IsCancellationRequested) return new(null,new OperationCanceledException(cancellationToken));
         AuxiliaryFactsValidator.Validate(facts);

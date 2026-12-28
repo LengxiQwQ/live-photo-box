@@ -53,6 +53,7 @@ public sealed class EditOpenPipeline : IDisposable
     public static bool IsSupportedMedia(string? ext) =>
         IsSupportedImage(ext) || IsSupportedVideo(ext);
 
+    private readonly object _stateLock = new();
     private readonly ISourceInspector _inspector;
     private int _generation;
     private CancellationTokenSource? _activeCts;
@@ -122,17 +123,23 @@ public sealed class EditOpenPipeline : IDisposable
         }
 
         // 2. 确立新的请求代数，并取消前序正在进行的异步任务
-        int myGen = Interlocked.Increment(ref _generation);
-
-        _activeCts?.Cancel();
-        _activeCts?.Dispose();
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _activeCts = cts;
-        var token = cts.Token;
+        int myGen;
+        CancellationTokenSource? oldCts;
+        CancellationToken token;
+        lock (_stateLock)
+        {
+            myGen = Interlocked.Increment(ref _generation);
+            oldCts = _activeCts;
+            var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            _activeCts = cts;
+            token = cts.Token;
+            SessionState = EditSessionState.Loading;
+        }
+        try { oldCts?.Cancel(); } catch { }
+        try { oldCts?.Dispose(); } catch { }
 
         // 3. 切换状态到 Loading 并创建初始占位文档
-        SessionState = EditSessionState.Loading;
-        SessionStateChanged?.Invoke(SessionState);
+        SessionStateChanged?.Invoke(EditSessionState.Loading);
 
         // 3.5 纯多图帧序列打开（≥2 张图片直接创建 ImageSequence 文档）
         if (request.SequenceImagePaths is { Count: >= 2 } rawSeq)
@@ -190,21 +197,17 @@ public sealed class EditOpenPipeline : IDisposable
                     if (myGen != Volatile.Read(ref _generation)) return false;
 
                     var readyDoc = EditDocument.FromImageSequence(validSeq, w, h, container, seqMetadata);
-                    CurrentDocument = readyDoc;
-                    SessionState = EditSessionState.Ready;
-                    DocumentChanged?.Invoke(CurrentDocument);
-                    SessionStateChanged?.Invoke(SessionState);
-                    return true;
+                    return TryCommitReady(myGen, readyDoc);
                 }
                 catch (OperationCanceledException)
                 {
-                    if (myGen == Volatile.Read(ref _generation)) FailClosed();
+                    TryFailClosed(myGen);
                     return false;
                 }
                 catch (Exception ex)
                 {
                     LogService.Error($"[EditOpenPipeline] OpenMediaAsync(ImageSequence) failed: {ex.Message}", ex, LogSource.System);
-                    if (myGen == Volatile.Read(ref _generation)) FailClosed();
+                    TryFailClosed(myGen);
                     return false;
                 }
             }
@@ -231,8 +234,8 @@ public sealed class EditOpenPipeline : IDisposable
             initialDoc = EditDocument.FromPhoto(primaryPath);
         }
 
-        CurrentDocument = initialDoc;
-        DocumentChanged?.Invoke(CurrentDocument);
+        if (!TryCommitInitialDocument(myGen, initialDoc))
+            return false;
 
         // 4. 异步执行 Native Inspection 探测媒体事实
         try
@@ -291,13 +294,7 @@ public sealed class EditOpenPipeline : IDisposable
                         }
                     };
                     token.ThrowIfCancellationRequested();
-                    if (myGen != Volatile.Read(ref _generation)) return false;
-
-                    CurrentDocument = videoDoc;
-                    SessionState = EditSessionState.Ready;
-                    DocumentChanged?.Invoke(CurrentDocument);
-                    SessionStateChanged?.Invoke(SessionState);
-                    return true;
+                    return TryCommitReady(myGen, videoDoc);
                 }
             }
             else
@@ -308,15 +305,35 @@ public sealed class EditOpenPipeline : IDisposable
                 if (isNonNativeStill)
                 {
                     var photoDoc = EditDocument.FromPhoto(primaryPath);
-                    CurrentDocument = photoDoc;
-                    SessionState = EditSessionState.Ready;
-                    DocumentChanged?.Invoke(CurrentDocument);
-                    SessionStateChanged?.Invoke(SessionState);
-                    return true;
+                    return TryCommitReady(myGen, photoDoc);
                 }
 
-                facts = request.PreInspectedFacts ??
-                        await _inspector.InspectAsync(primaryPath, request.MotionPath, token).ConfigureAwait(false);
+                if (request.PreInspectedFacts != null)
+                {
+                    facts = request.PreInspectedFacts;
+                }
+                else
+                {
+                    try
+                    {
+                        facts = await _inspector.InspectAsync(primaryPath, request.MotionPath, token).ConfigureAwait(false);
+                    }
+                    catch (SourceInspectionException ex) when (
+                        string.IsNullOrEmpty(request.MotionPath) &&
+                        ex.Category == SourceInspectionFailureCategory.Ambiguous &&
+                        ex.Stage == SourceInspectionStage.Pairing)
+                    {
+                        // Orphan pairing metadata on a standalone still photo (e.g. vivo legacy trailer or
+                        // MPF+Apple-CID JPEG without its companion video): open cleanly as a NonLive still
+                        // image so the user can inspect, edit, or compose it with a motion video.
+                        var independent = await NativeMediaService.TryInspectComponentWithPlanAsync(
+                            1, primaryPath, null, token).ConfigureAwait(false);
+                        if (!independent.Succeeded || independent.Source is null)
+                            throw;
+                        using var independentPlan = independent.Source;
+                        facts = independentPlan.Facts with { Protocol = SourceProtocol.NonLive, MotionVideo = null };
+                    }
+                }
             }
 
             token.ThrowIfCancellationRequested();
@@ -367,41 +384,68 @@ public sealed class EditOpenPipeline : IDisposable
                 metadata);
 
             token.ThrowIfCancellationRequested();
-            if (myGen != Volatile.Read(ref _generation))
-                return false;
 
-            // 5. 提交就绪状态
-            CurrentDocument = finalDoc;
-            SessionState = EditSessionState.Ready;
-            DocumentChanged?.Invoke(CurrentDocument);
-            SessionStateChanged?.Invoke(SessionState);
-            return true;
+            // 5. 原子提交就绪状态（在锁内校验代数，防止过时打开覆盖新文档）
+            return TryCommitReady(myGen, finalDoc);
         }
         catch (OperationCanceledException)
         {
-            if (myGen == Volatile.Read(ref _generation))
-            {
-                FailClosed();
-            }
+            TryFailClosed(myGen);
             return false;
         }
         catch (Exception ex)
         {
             LogService.Error($"[EditOpenPipeline] OpenMediaAsync failed for '{primaryPath}': {ex.Message}", ex, LogSource.System);
-            if (myGen == Volatile.Read(ref _generation))
-            {
-                FailClosed();
-            }
+            TryFailClosed(myGen);
             return false;
         }
     }
 
+    private bool TryCommitInitialDocument(int expectedGen, EditDocument doc)
+    {
+        lock (_stateLock)
+        {
+            if (expectedGen != _generation) return false;
+            CurrentDocument = doc;
+        }
+        DocumentChanged?.Invoke(doc);
+        return true;
+    }
+
+    private bool TryCommitReady(int expectedGen, EditDocument doc)
+    {
+        lock (_stateLock)
+        {
+            if (expectedGen != _generation) return false;
+            CurrentDocument = doc;
+            SessionState = EditSessionState.Ready;
+        }
+        DocumentChanged?.Invoke(doc);
+        SessionStateChanged?.Invoke(EditSessionState.Ready);
+        return true;
+    }
+
+    private void TryFailClosed(int expectedGen)
+    {
+        lock (_stateLock)
+        {
+            if (expectedGen != _generation) return;
+            CurrentDocument = null;
+            SessionState = EditSessionState.Closed;
+        }
+        DocumentChanged?.Invoke(null);
+        SessionStateChanged?.Invoke(EditSessionState.Closed);
+    }
+
     private void FailClosed()
     {
-        CurrentDocument = null;
-        SessionState = EditSessionState.Closed;
+        lock (_stateLock)
+        {
+            CurrentDocument = null;
+            SessionState = EditSessionState.Closed;
+        }
         DocumentChanged?.Invoke(null);
-        SessionStateChanged?.Invoke(SessionState);
+        SessionStateChanged?.Invoke(EditSessionState.Closed);
     }
 
     /// <summary>
@@ -409,10 +453,15 @@ public sealed class EditOpenPipeline : IDisposable
     /// </summary>
     public void Close()
     {
-        Interlocked.Increment(ref _generation);
-        _activeCts?.Cancel();
-        _activeCts?.Dispose();
-        _activeCts = null;
+        CancellationTokenSource? oldCts;
+        lock (_stateLock)
+        {
+            Interlocked.Increment(ref _generation);
+            oldCts = _activeCts;
+            _activeCts = null;
+        }
+        try { oldCts?.Cancel(); } catch { }
+        try { oldCts?.Dispose(); } catch { }
 
         FailClosed();
     }

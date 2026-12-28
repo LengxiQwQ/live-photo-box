@@ -31,7 +31,8 @@ namespace LivePhotoBox.Services
         public static LivePhotoSplitScanResult Scan(string inputDirectory, CancellationToken cancellationToken = default,
             IProgress<WorkProgressSnapshot>? progress = null, IProgress<LivePhotoSplitFileInfo>? itemProgress = null)
         {
-            var discovery = LivePhotoDiscoveryService.ScanAsync(inputDirectory, DiscoveryScanMode.SplitOnly,
+            var discovery = LivePhotoDiscoveryService.ScanAsync(inputDirectory,
+                DiscoveryScanMode.SplitOnly | DiscoveryScanMode.CidMatch | DiscoveryScanMode.VivoMatch,
                 cancellationToken, progress).GetAwaiter().GetResult();
             var files = discovery.Items.Where(i => i.LivePhotoType is LivePhotoType.SingleFileJpeg or LivePhotoType.SingleFileHeic || i.LivePhotoType == LivePhotoType.DualFile && i.IsImage)
                 .Select(i => new LivePhotoSplitFileInfo

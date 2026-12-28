@@ -25,6 +25,12 @@ namespace LivePhotoBox.Services
             internal RepairActionResult[] Actions { get; init; } = [];
             internal SourceProtocol? InsightsSource { get; init; }
             internal LocalInsights.Fault? InsightsFault { get; init; }
+            internal long DurationMs { get; init; }
+            internal bool Reencoded { get; init; }
+            internal string? SelectedEncoder { get; init; }
+            internal bool HardwareFallback { get; init; }
+            internal string? FallbackReason { get; init; }
+            internal bool HdrDegraded { get; init; }
             internal RepairPublishedOutput[] PublishedOutputs => CreatePublishedOutputs(this);
             internal string Completion => Status == "success" ? "completed" : Status == "healthy" ? "not_needed" : Status;
             internal string OutcomeKey => Status;
@@ -37,6 +43,21 @@ namespace LivePhotoBox.Services
                 "success" or "healthy" or "copied" => Models.ProcessStatus.Success,
                 "failed" => Models.ProcessStatus.Failed,
                 _ => Models.ProcessStatus.Pending
+            };
+        }
+
+        private static LocalInsights.Fault RepairFault(string stage, string code, string evidence, string category = "Inspection", string? nativeCode = null)
+            => new(stage, code, evidence, "confirmed", Category: category, NativeCode: nativeCode,
+                Fingerprint: LocalInsights.ComputeFingerprint(LocalInsights.ActiveOperation ?? "Repair", stage, null, code, nativeCode, null));
+
+        private static LocalInsights.Fault RepairFaultFromException(Exception error, string stage, string codeOverride)
+        {
+            var described = LocalInsights.Describe(error, stage);
+            return described with
+            {
+                Code = codeOverride,
+                Fingerprint = LocalInsights.ComputeFingerprint(
+                    LocalInsights.ActiveOperation ?? "Repair", stage, described.ExceptionType, codeOverride, described.NativeCode, described.StackSummary)
             };
         }
 
@@ -101,7 +122,8 @@ namespace LivePhotoBox.Services
             if (token.IsCancellationRequested) return new("cancelled", "用户取消，本项未完成发布。");
             using var sourceProtection = new NeutralArtifactReadLeaseSet();
             if (sourceProtection.TryPin(new MediaArtifact { Path = sourcePath, Kind = MediaArtifactKind.PrimaryImage }) is { } protectionFailure)
-                return new("failed", protectionFailure.Message);
+                return new("failed", protectionFailure.Message)
+                { InsightsFault = RepairFaultFromException(protectionFailure, "Inspection", "SourceProtectionFailed") };
             using var sourceRead = SourceReadAttempt.Open(sourcePath);
             if (!sourceRead.Succeeded)
                 return new("failed", $"Cannot read source (system error {sourceRead.Error}).")
@@ -113,7 +135,14 @@ namespace LivePhotoBox.Services
             {
                 if (!allDevices && IsLegacyVivoPairingRequirement(inspection.Failure))
                     return new("skipped", "Legacy vivo image is outside the default Apple/Samsung repair scope.");
-                return new("failed", inspection.Failure?.Reason ?? "Cannot inspect input.");
+                string? inspectNative = inspection.Failure != null
+                    ? $"Inspect:{inspection.Failure.Stage}:{inspection.Failure.Category}"
+                    : null;
+                return new("failed", inspection.Failure?.Reason ?? "Cannot inspect input.")
+                {
+                    InsightsFault = RepairFault("Inspection", "InspectionFailed",
+                        inspection.Failure?.Category.ToString() ?? "InspectionFailed", "Inspection", inspectNative)
+                };
             }
             if (source.Protocol is SourceProtocol.SamsungMotionPhotoJpeg or SourceProtocol.SamsungMotionPhotoHeic)
             {
@@ -121,7 +150,7 @@ namespace LivePhotoBox.Services
 
                 return samsung with { InsightsSource = source.Protocol };
             }
-            if (source.Protocol == SourceProtocol.HuaweiMovingPhoto)
+            if (source.Protocol is SourceProtocol.HuaweiMovingPhoto or SourceProtocol.HonorMovingPhoto)
             {
                 if (!allDevices) return new("skipped", "Skipped by default Apple/Samsung repair scope.");
                 var huawei = await RepairHuaweiAsync(sourcePath, outputDirectory, dryRun, options, token, copyPerfect);
@@ -139,18 +168,21 @@ namespace LivePhotoBox.Services
             if (container is not (ImageContainer.Jpeg or ImageContainer.Heic) ||
                 (!jpeg && (source.MotionVideo?.IsPresent == true ||
                     source.Protocol is not (SourceProtocol.NonLive or SourceProtocol.AppleLivePhoto))))
-                return new("failed", "The image contains a media structure this repair cannot safely change.");
+                return new("failed", "The image contains a media structure this repair cannot safely change.")
+                { InsightsFault = RepairFault("Inspection", "UnsupportedStructure", container.ToString(), "Unsupported") };
 
             var beforeAttempt = await NativeMediaService.TryCapturePreservationObservationAsync(sourcePath, source.Protocol, container, token);
             if (beforeAttempt.Failure is { } observationFailure)
-                return new(observationFailure is OperationCanceledException ? "cancelled" : "failed", observationFailure.Message);
+                return new(observationFailure is OperationCanceledException ? "cancelled" : "failed", observationFailure.Message)
+                { InsightsFault = observationFailure is OperationCanceledException ? null : LocalInsights.Describe(observationFailure, "Inspection") };
             var before = beforeAttempt.Observation!;
             bool rotate = jpeg && options.FixImageRotation && before.Orientation > 1;
             bool composite = jpeg && source.PrimaryImage.ByteLength != sourceLease.Length;
             bool incompleteRotation = rotate && composite;
             if (incompleteRotation) rotate = false;
             if (before.CodestreamError)
-                return new("failed", "Image codestream cannot be verified.");
+                return new("failed", "Image codestream cannot be verified.")
+                { InsightsFault = RepairFault("Inspection", "CodestreamInvalid", "CodestreamError", "Inspection") };
             bool limitedExif = before.ExifParseError;
             if (limitedExif) { incompleteRotation |= rotate; rotate = false; }
 
@@ -203,7 +235,8 @@ namespace LivePhotoBox.Services
             if (pair != null && (pair.Protocol != (apple ? SourceProtocol.AppleLivePhoto : source.Protocol) ||
                 !string.Equals(pair.PairingIdentifier, source.PairingIdentifier, StringComparison.OrdinalIgnoreCase) ||
                 (legacyPair && pair.SecondarySha256 != source.SecondarySha256)))
-                return new("failed", "The image/video pair could not be confirmed.");
+                return new("failed", "The image/video pair could not be confirmed.")
+                { InsightsFault = RepairFault("Inspection", "PairingUnconfirmed", "PairingMismatch", "Inspection") };
 
             VideoFacts? video = null;
             uint reflection = 0;
@@ -270,9 +303,10 @@ namespace LivePhotoBox.Services
             if (metadata != 0)
             {
                 var repaired = await NativeMediaService.TryRepairImageExifAsync(sourcePath, staged, actions, token);
-                if (repaired.Failure is { } metadataFailure) return PublicationRefused(metadataFailure);
+                if (repaired.Failure is { } metadataFailure) return PublicationRefused(metadataFailure, "Repair");
                 if (repaired.Changes != metadata || repaired.Evidence == null)
-                    return new("failed", "Image repair result differed from its diagnostic plan.");
+                    return new("failed", "Image repair result differed from its diagnostic plan.")
+                    { InsightsFault = RepairFault("Repair", "RepairValidationFailed", "MetadataPlanMismatch", "Conversion") };
                 evidence = repaired.Evidence;
             }
             if (rotate)
@@ -284,7 +318,12 @@ namespace LivePhotoBox.Services
                 if (attempt.ResultCode == NativeResult.Ok)
                 {
                     if (attempt.OutputEvidence is not { } outputEvidence)
-                        return new("failed", "Could not verify Native JPEG repair output ownership. " + attempt.OutputEvidenceFailure?.Message);
+                        return new("failed", "Could not verify Native JPEG repair output ownership. " + attempt.OutputEvidenceFailure?.Message)
+                        {
+                            InsightsFault = attempt.OutputEvidenceFailure != null
+                                ? RepairFaultFromException(attempt.OutputEvidenceFailure, "Repair", "OutputVerificationFailed")
+                                : RepairFault("Repair", "OutputVerificationFailed", "MissingOutputEvidence", "Io")
+                        };
                     evidence = outputEvidence;
                     staged = rotated;
                     if (attempt.Reencoded)
@@ -303,15 +342,23 @@ namespace LivePhotoBox.Services
                     changes.Add(Text("Repair_Limited_JpegRotation", "JPEG rotation was skipped: {0}", attempt.Diagnostic ?? "JPEG transform is unavailable."));
                     action = string.Join(" ", changes);
                     if (evidence == null) staged = sourcePath;
-                    if (evidence == null && !rotateVideo) return new RepairResult("failed", action) { Actions = ActionResults(options, 0, 1, false) };
+                    if (evidence == null && !rotateVideo)
+                        return new RepairResult("failed", action)
+                        {
+                            Actions = ActionResults(options, 0, 1, false),
+                            InsightsFault = RepairFault("ImageConversion", "JpegTransformFailed", attempt.ResultCode.ToString(), "Conversion", $"NativeResult.{attempt.ResultCode}")
+                        };
                 }
             }
             using var stagedLease = File.Open(staged, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (evidence != null && await TryVerifyStageAsync(stagedLease, staged, evidence, token) is { } stageFailure) return new("failed", stageFailure.Message);
+            if (evidence != null && await TryVerifyStageAsync(stagedLease, staged, evidence, token) is { } stageFailure)
+                return new("failed", stageFailure.Message)
+                { InsightsFault = RepairFaultFromException(stageFailure, "Repair", "OutputVerificationFailed") };
 
             string? stagedVideo = videoPath;
             FileStream? stagedVideoLease = null;
             bool videoMetadataVerified = true;
+            VideoRepairStage? rotatedVideoStage = null;
             try
             {
                 if (rotateVideo)
@@ -323,7 +370,9 @@ namespace LivePhotoBox.Services
                         if (repairAttempt.Failure is { } repairFailure)
                         {
                             if (repairFailure is OperationCanceledException) return new("cancelled", "用户取消，本项未完成发布。");
-                            if (evidence is null) return new("failed", repairFailure.Message);
+                            if (evidence is null)
+                                return new("failed", repairFailure.Message)
+                                { InsightsFault = LocalInsights.Describe(repairFailure, "VideoConversion") };
                             stagedVideo = videoPath;
                             rotateVideo = false;
                             action += Text("Repair_Limited_VideoRotation", " Video rotation could not be verified: {0}", repairFailure.Message);
@@ -332,6 +381,7 @@ namespace LivePhotoBox.Services
                         else
                         {
                             var repairedVideo = repairAttempt.Stage!;
+                            rotatedVideoStage = repairedVideo;
                             stagedVideoLease = repairedVideo.Lease;
                             videoMetadataVerified = repairedVideo.MetadataVerified;
                             action += Text("Repair_Action_PairedVideo", " Video re-encoded; primary audio retained; Apple pairing and cover rebuilt.");
@@ -348,20 +398,22 @@ namespace LivePhotoBox.Services
                     }
                 }
                 if (!copy && evidence == null && !rotateVideo)
-                    return new("failed", "No repair completed; no unchanged output was published. " + action);
+                    return new("failed", "No repair completed; no unchanged output was published. " + action)
+                    { InsightsFault = RepairFault("Repair", "RepairValidationFailed", "NoRepairCompleted", "Conversion") };
 
                 var afterAttempt = await NativeMediaService.TryCapturePreservationObservationAsync(staged, source.Protocol, container, token);
-                if (afterAttempt.Failure is { } afterFailure) return PublicationRefused(afterFailure);
+                if (afterAttempt.Failure is { } afterFailure) return PublicationRefused(afterFailure, "Repair");
                 var after = afterAttempt.Observation!;
                 var resultAttempt = await NativeMediaService.TryInspectMediaWithPlanAsync(staged, stagedVideo, token);
-                if (resultAttempt.Failure is { } resultFailure) return PublicationRefused(resultFailure);
+                if (resultAttempt.Failure is { } resultFailure) return PublicationRefused(resultFailure, "Repair");
                 using var resultSource = resultAttempt.Source!;
                 var result = resultSource.Facts;
                 var postMetadata = metadata == 0 ? new NativeMediaService.ImageExifRepairAttempt(0, null, null)
                     : await NativeMediaService.TryRepairImageExifAsync(staged, null, actions, token);
-                if (postMetadata.Failure is { } metadataFailure) return PublicationRefused(metadataFailure);
+                if (postMetadata.Failure is { } metadataFailure) return PublicationRefused(metadataFailure, "Repair");
                 if (composite && !await HasUnchangedAppendedMediaAsync(sourceLease, stagedLease, source.PrimaryImage.ByteLength, token))
-                    return new("failed", "Appended media bytes or their positions changed during metadata repair.");
+                    return new("failed", "Appended media bytes or their positions changed during metadata repair.")
+                    { InsightsFault = RepairFault("Repair", "AppendedMediaChanged", "AppendedMediaHashMismatch", "Conversion") };
                 bool swapsDimensions = rotate && before.Orientation >= 5;
                 if ((rotate && after.Orientation != 1) || after.ExifParseError != before.ExifParseError || after.CodestreamError ||
                     (jpeg && !rotate && before.ImageCodestreamSha256 != after.ImageCodestreamSha256) ||
@@ -375,20 +427,15 @@ namespace LivePhotoBox.Services
                     (pair != null && (result.Protocol != pair.Protocol ||
                         result.Timing.CoverTimestampUs != pair.Timing.CoverTimestampUs ||
                         (!rotateVideo && result.SecondarySha256 != pair.SecondarySha256))))
-                    return new("failed", "The staged image or Apple pair did not pass repair validation.");
+                    return new("failed", "The staged image or Apple pair did not pass repair validation.")
+                    { InsightsFault = RepairFault("Repair", "RepairValidationFailed", "PostRepairValidationMismatch", "Conversion") };
 
                 if (OutputDirectoryAttempt.Ensure(outputDirectory) is { } directoryFailure) return PublicationRefused(directoryFailure);
                 string stem = Path.GetFileNameWithoutExtension(sourcePath);
-                string imageFinal = Path.Combine(outputDirectory, stem + Path.GetExtension(sourcePath));
-                string? videoFinal = videoPath == null ? null : Path.Combine(outputDirectory, stem + Path.GetExtension(videoPath));
-                int index = 1;
-                while (Path.Exists(imageFinal) || (videoFinal != null && Path.Exists(videoFinal)))
-                {
-                    string name = $"{stem} ({index})";
-                    imageFinal = Path.Combine(outputDirectory, name + Path.GetExtension(sourcePath));
-                    videoFinal = videoPath == null ? null : Path.Combine(outputDirectory, name + Path.GetExtension(videoPath));
-                    index++;
-                }
+                string imageExt = Path.GetExtension(sourcePath);
+                string? videoExt = videoPath == null ? null : Path.GetExtension(videoPath);
+                var (imageFinal, videoFinal, reservation) = ReserveRepairOutputPaths(outputDirectory, stem, imageExt, videoExt);
+                using var outputReservation = reservation;
 
                 var publication = videoFinal != null
                     ? await WindowsSplitOutputPublisher.TryPublishAsync(staged, stagedVideo!, imageFinal, videoFinal, false, null, token)
@@ -402,6 +449,11 @@ namespace LivePhotoBox.Services
                     ImageStatus = evidence == null ? "copied" : "success",
                     VideoStatus = videoFinal == null ? null : !rotateVideo ? "copied" : "success",
                     Limitations = PairLimitations(false, false, false),
+                    Reencoded = rotateVideo && rotatedVideoStage != null,
+                    SelectedEncoder = rotatedVideoStage?.SelectedEncoder,
+                    HardwareFallback = rotatedVideoStage?.HardwareFallback ?? false,
+                    FallbackReason = rotatedVideoStage?.FallbackReason,
+                    HdrDegraded = rotatedVideoStage?.HdrDegraded ?? false,
                     Actions = ActionResults(options, (rotate ? 1u : 0u) | ((metadata & 1) != 0 ? 2u : 0u) |
                         ((metadata & 2) != 0 ? 4u : 0u) | (rotateVideo ? 8u : 0u),
                         (incompleteRotation ? 1u : 0u) | ((!metadataProbe.Supported || limitedExif) ? 6u : 0u) |
@@ -426,9 +478,13 @@ namespace LivePhotoBox.Services
             using var workspace = workspaceAttempt.Workspace!;
             string? staged = dryRun ? null : workspace.AllocateFilePath("huawei", Path.GetExtension(source));
             var attempt = await NativeHuaweiRepair.TryRunAsync(source, staged, SamsungActions(options), token);
-            if (attempt.Failure is { } repairFailure) return new(repairFailure is OperationCanceledException ? "cancelled" : "failed", repairFailure.Message);
+            if (attempt.Failure is { } repairFailure)
+                return new(repairFailure is OperationCanceledException ? "cancelled" : "failed", repairFailure.Message)
+                { InsightsFault = repairFailure is OperationCanceledException ? null : LocalInsights.Describe(repairFailure, "Repair") };
             var repair = attempt.Observation!;
-            if (!repair.Supported) return new RepairResult("failed", repair.Details);
+            if (!repair.Supported)
+                return new RepairResult("failed", repair.Details)
+                { InsightsFault = RepairFault("Inspection", "UnsupportedStructure", "HuaweiUnsupported", "Unsupported") };
             string details = Text("Repair_Action_Huawei", "已识别华为实况结构；按所选选项处理照片和内嵌视频，保留声音与 HDR 信息。") + " " + repair.Details;
             if (repair.Changed == 0)
             {
@@ -449,14 +505,22 @@ namespace LivePhotoBox.Services
                 return new RepairResult("copied", details, copyAttempt.Path) { Actions = ActionResults(options, repair.Changed, repair.Pending, dryRun) };
             }
             if (dryRun) return new RepairResult("planned", details) { Actions = ActionResults(options, repair.Changed, repair.Pending, dryRun) };
-            if (repair.Evidence == null) return new("failed", "Huawei repair has no verified output receipt.");
+            if (repair.Evidence == null)
+                return new("failed", "Huawei repair has no verified output receipt.")
+                { InsightsFault = RepairFault("Repair", "OutputVerificationFailed", "MissingHuaweiReceipt", "Io") };
             using var lease = File.Open(staged!, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (await TryVerifyStageAsync(lease, staged!, repair.Evidence, token) is { } stageFailure) return new("failed", stageFailure.Message);
+            if (await TryVerifyStageAsync(lease, staged!, repair.Evidence, token) is { } stageFailure)
+                return new("failed", stageFailure.Message)
+                { InsightsFault = RepairFaultFromException(stageFailure, "Repair", "OutputVerificationFailed") };
             var publication = await TryPublishSingleCopyAsync(source, directory, lease, token);
             if (publication.Failure is { } publicationFailure) return PublicationRefused(publicationFailure);
             string final = publication.Path!;
             LogService.Repair($"华为实况修复完成 ({Path.GetFileName(source)}): '{final}', changed={repair.Changed}, pending={repair.Pending}");
-            return new RepairResult("success", details, final) { Actions = ActionResults(options, repair.Changed, repair.Pending, dryRun) };
+            return new RepairResult("success", details, final)
+            {
+                Actions = ActionResults(options, repair.Changed, repair.Pending, dryRun),
+                Reencoded = (repair.Changed & 8u) != 0
+            };
         }
 
 
@@ -468,7 +532,9 @@ namespace LivePhotoBox.Services
             using var workspace = workspaceAttempt.Workspace!;
             string? staged = dryRun ? null : workspace.AllocateFilePath("samsung", Path.GetExtension(source));
             var attempt = await NativeSamsungRepair.TryRunAsync(source, workspace.RootDirectory, staged, SamsungActions(options), token);
-            if (attempt.Failure is { } repairFailure) return new(repairFailure is OperationCanceledException ? "cancelled" : "failed", repairFailure.Message);
+            if (attempt.Failure is { } repairFailure)
+                return new(repairFailure is OperationCanceledException ? "cancelled" : "failed", repairFailure.Message)
+                { InsightsFault = repairFailure is OperationCanceledException ? null : LocalInsights.Describe(repairFailure, "Repair") };
             var repair = attempt.Observation!;
             if (repair.Changed == 0)
             {
@@ -496,9 +562,13 @@ namespace LivePhotoBox.Services
                 return new("copied", "Copied the Samsung dynamic photo unchanged.", copy);
             }
             if (dryRun) return new("planned", repair.Details);
-            if (repair.Evidence is null) return new("failed", "Samsung repair has no verified output receipt.");
+            if (repair.Evidence is null)
+                return new("failed", "Samsung repair has no verified output receipt.")
+                { InsightsFault = RepairFault("Repair", "OutputVerificationFailed", "MissingSamsungReceipt", "Io") };
             using var lease = File.Open(staged!, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (await TryVerifyStageAsync(lease, staged!, repair.Evidence, token) is { } stageFailure) return new("failed", stageFailure.Message);
+            if (await TryVerifyStageAsync(lease, staged!, repair.Evidence, token) is { } stageFailure)
+                return new("failed", stageFailure.Message)
+                { InsightsFault = RepairFaultFromException(stageFailure, "Repair", "OutputVerificationFailed") };
             var publication = await TryPublishSingleCopyAsync(source, directory, lease, token);
             if (publication.Failure is { } publicationFailure) return PublicationRefused(publicationFailure);
             string final = publication.Path!;
@@ -510,7 +580,8 @@ namespace LivePhotoBox.Services
             LogService.Repair($"三星动态照片修复完成 ({Path.GetFileName(source)}): '{final}', reencoded={(encoded.Count == 0 ? "none" : string.Join(",", encoded))}");
             return new("success", samsungDetails + " Re-encoded: " + (encoded.Count == 0 ? "none" : string.Join(", ", encoded)) + ".", final)
             {
-                Actions = ActionResults(options, (repair.Changed & 15) | ((repair.Changed & 16) != 0 ? 8u : 0u), repair.IsPartial ? SamsungActions(options) & 7u : 0u, false)
+                Actions = ActionResults(options, (repair.Changed & 15) | ((repair.Changed & 16) != 0 ? 8u : 0u), repair.IsPartial ? SamsungActions(options) & 7u : 0u, false),
+                Reencoded = (repair.Reencoded & (8u | 16u)) != 0
             };
         }
 
@@ -526,12 +597,17 @@ namespace LivePhotoBox.Services
             if (token.IsCancellationRequested) return new("cancelled", "用户取消，本项未完成发布。");
             using var sourceProtection = new NeutralArtifactReadLeaseSet();
             if (sourceProtection.TryPin(new MediaArtifact { Path = sourcePath, Kind = MediaArtifactKind.MotionVideo }) is { } protectionFailure)
-                return new("failed", protectionFailure.Message);
+                return new("failed", protectionFailure.Message)
+                { InsightsFault = RepairFaultFromException(protectionFailure, "Inspection", "SourceProtectionFailed") };
             using var sourceRead = SourceReadAttempt.Open(sourcePath);
-            if (!sourceRead.Succeeded) return new("failed", $"Cannot read source (system error {sourceRead.Error}).");
+            if (!sourceRead.Succeeded)
+                return new("failed", $"Cannot read source (system error {sourceRead.Error}).")
+                { InsightsFault = LocalInsights.DescribeWin32(sourceRead.Error, "Inspection") };
             using var sourceLease = new FileStream(sourceRead.Handle, FileAccess.Read);
             var inspection = await NativeMediaService.TryInspectMediaWithPlanAsync(sourcePath, cancellationToken: token);
-            if (inspection.Failure is { } inspectionFailure) return new(inspectionFailure is OperationCanceledException ? "cancelled" : "failed", inspectionFailure.Message);
+            if (inspection.Failure is { } inspectionFailure)
+                return new(inspectionFailure is OperationCanceledException ? "cancelled" : "failed", inspectionFailure.Message)
+                { InsightsFault = inspectionFailure is OperationCanceledException ? null : LocalInsights.Describe(inspectionFailure, "Inspection") };
             using var inspectedVideo = inspection.Source!;
             var source = inspectedVideo.Facts;
             var hint = string.IsNullOrEmpty(source.PairingIdentifier) ? null : await batchContext.ReadHintAsync(sourcePath, token);
@@ -539,31 +615,38 @@ namespace LivePhotoBox.Services
             {
                 if (!allDevices) return new("skipped", "Legacy vivo video is outside the default Apple/Samsung repair scope.");
                 var candidateAttempt = await batchContext.TryCandidatesAsync(sourcePath, token, SourceProtocol.VivoLegacyDualFile, hint.Identifier);
-                if (candidateAttempt.Failure is { } candidateFailure) return PublicationRefused(candidateFailure);
+                if (candidateAttempt.Failure is { } candidateFailure) return PublicationRefused(candidateFailure, "Inspection");
                 var candidates = candidateAttempt.Candidates;
                 string? image = null; int videos = 0;
                 foreach (var candidate in candidates)
                 {
                     if (Path.GetExtension(candidate.Path).ToLowerInvariant() is ".jpg" or ".jpeg")
                     {
-                        if (image != null) return new("failed", "More than one image has this legacy pairing identifier.");
+                        if (image != null)
+                            return new("failed", "More than one image has this legacy pairing identifier.")
+                            { InsightsFault = RepairFault("Inspection", "AmbiguousPairing", "MultipleLegacyImages", "Inspection") };
                         image = candidate.Path;
                     }
                     else videos++;
                 }
-                if (videos != 1) return new("failed", "Legacy video pairing is ambiguous.");
-                if (image == null) return new("failed", "Legacy video companion is missing; no safe standalone binding rewrite is available.");
+                if (videos != 1)
+                    return new("failed", "Legacy video pairing is ambiguous.")
+                    { InsightsFault = RepairFault("Inspection", "AmbiguousPairing", "MultipleLegacyVideos", "Inspection") };
+                if (image == null)
+                    return new("failed", "Legacy video companion is missing; no safe standalone binding rewrite is available.")
+                    { InsightsFault = RepairFault("Inspection", "CompanionMissing", "LegacyCompanionMissing", "Inspection") };
                 return batch ? new("skipped", "Legacy video is processed with its paired image.")
                     : await RepairImageFileAsync(image, outputDirectory, allDevices, dryRun, options, token, copyPerfect, batchContext);
             }
             bool isApplePaired = !string.IsNullOrEmpty(source.PairingIdentifier);
             if (isApplePaired && hint?.Protocol != SourceProtocol.AppleLivePhoto)
-                return new("failed", "Video pairing ownership could not be classified safely.");
+                return new("failed", "Video pairing ownership could not be classified safely.")
+                { InsightsFault = RepairFault("Inspection", "PairingUnconfirmed", "VideoPairingOwnership", "Inspection") };
             if (isApplePaired)
             {
                 string? imagePath = null;
                 var candidateAttempt = await batchContext.TryCandidatesAsync(sourcePath, token, SourceProtocol.AppleLivePhoto, source.PairingIdentifier);
-                if (candidateAttempt.Failure is { } candidateFailure) return PublicationRefused(candidateFailure);
+                if (candidateAttempt.Failure is { } candidateFailure) return PublicationRefused(candidateFailure, "Inspection");
                 foreach (var candidateEntry in candidateAttempt.Candidates)
                 {
                     string candidate = candidateEntry.Path;
@@ -572,7 +655,9 @@ namespace LivePhotoBox.Services
                     var inspected = candidateEntry;
                     if (!string.Equals(inspected.Identifier, source.PairingIdentifier, StringComparison.OrdinalIgnoreCase))
                         continue;
-                    if (imagePath != null) return new("failed", "More than one image has this Apple pairing identifier.");
+                    if (imagePath != null)
+                        return new("failed", "More than one image has this Apple pairing identifier.")
+                        { InsightsFault = RepairFault("Inspection", "AmbiguousPairing", "MultipleAppleImages", "Inspection") };
                     imagePath = candidate;
                 }
                 if (imagePath != null)
@@ -583,7 +668,9 @@ namespace LivePhotoBox.Services
                 return new("skipped", "Default repair scope is Apple and Samsung Live Photos. Use --all-devices for supported standalone videos.");
 
             var videoProbe = await NativeMediaService.TryProbeVideoRepairAsync(sourcePath, token);
-            if (videoProbe.Failure is { } videoFailure) return new(videoFailure is OperationCanceledException ? "cancelled" : "failed", videoFailure.Message);
+            if (videoProbe.Failure is { } videoFailure)
+                return new(videoFailure is OperationCanceledException ? "cancelled" : "failed", videoFailure.Message)
+                { InsightsFault = videoFailure is OperationCanceledException ? null : LocalInsights.Describe(videoFailure, "Inspection") };
             var video = videoProbe.Facts!;
             uint reflection = videoProbe.Reflection;
             if (!isApplePaired && !repairLongVideos && video.DurationSeconds > 3.5)
@@ -609,26 +696,77 @@ namespace LivePhotoBox.Services
             using var workspace = workspaceAttempt.Workspace!;
             string staged = workspace.AllocateFilePath("repair", Path.GetExtension(sourcePath));
             var repairAttempt = await TryRotateVideoAsync(sourcePath, staged, video, token);
-            if (repairAttempt.Failure is { } repairFailure) return new(repairFailure is OperationCanceledException ? "cancelled" : "failed", repairFailure.Message);
+            if (repairAttempt.Failure is { } repairFailure)
+                return new(repairFailure is OperationCanceledException ? "cancelled" : "failed", repairFailure.Message)
+                { InsightsFault = repairFailure is OperationCanceledException ? null : LocalInsights.Describe(repairFailure, "VideoConversion") };
             var repairedVideo = repairAttempt.Stage!;
             using var stage = repairedVideo.Lease;
             if (!repairedVideo.MetadataVerified)
                 LogService.Repair($"[{Path.GetFileName(sourcePath)}] 视频已成功转正，部分非核心来源元数据未逐字节核验。");
             action += Text("Repair_Action_Video", " Video re-encoded; only primary audio/video and confirmed Apple pairing/cover are carried.");
             var resultInspection = await NativeMediaService.TryInspectMediaWithPlanAsync(staged, cancellationToken: token);
-            if (resultInspection.Failure is { } resultFailure) return new(resultFailure is OperationCanceledException ? "cancelled" : "failed", resultFailure.Message);
+            if (resultInspection.Failure is { } resultFailure)
+                return new(resultFailure is OperationCanceledException ? "cancelled" : "failed", resultFailure.Message)
+                { InsightsFault = resultFailure is OperationCanceledException ? null : LocalInsights.Describe(resultFailure, "Repair") };
             using var resultSource = resultInspection.Source!;
             var result = resultSource.Facts;
             if (!string.Equals(result.PairingIdentifier, source.PairingIdentifier, StringComparison.OrdinalIgnoreCase) ||
                 (!string.IsNullOrEmpty(source.PairingIdentifier) && result.Timing.CoverTimestampUs != source.Timing.CoverTimestampUs))
-                return new("failed", "The repaired video did not preserve the Apple pairing identifier and cover.");
+                return new("failed", "The repaired video did not preserve the Apple pairing identifier and cover.")
+                { InsightsFault = RepairFault("Repair", "RepairValidationFailed", "VideoPairingNotPreserved", "Conversion") };
 
             var publication = await TryPublishSingleCopyAsync(sourcePath, outputDirectory, stage, token);
             if (publication.Failure is { } publicationFailure) return PublicationRefused(publicationFailure);
             string final = publication.Path!;
 
             LogService.Repair($"视频修复完成 ({Path.GetFileName(sourcePath)}): '{final}'");
-            return new("success", action, Video: final) { Actions = ActionResults(options, 8, 0, false) };
+            return new("success", action, Video: final)
+            {
+                Actions = ActionResults(options, 8, 0, false),
+                Reencoded = true,
+                SelectedEncoder = repairedVideo.SelectedEncoder,
+                HardwareFallback = repairedVideo.HardwareFallback,
+                FallbackReason = repairedVideo.FallbackReason,
+                HdrDegraded = repairedVideo.HdrDegraded
+            };
+        }
+
+        private static readonly object RepairOutputReservationGate = new();
+        private static readonly System.Collections.Generic.HashSet<string> ReservedRepairOutputPaths =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        private sealed class RepairOutputReservation : IDisposable
+        {
+            private string? _first;
+            private string? _second;
+            internal RepairOutputReservation(string first, string? second) { _first = first; _second = second; }
+            public void Dispose()
+            {
+                lock (RepairOutputReservationGate)
+                {
+                    if (_first != null) { ReservedRepairOutputPaths.Remove(_first); _first = null; }
+                    if (_second != null) { ReservedRepairOutputPaths.Remove(_second); _second = null; }
+                }
+            }
+        }
+
+        private static (string ImageFinal, string? VideoFinal, IDisposable Reservation) ReserveRepairOutputPaths(
+            string outputDirectory, string stem, string imageExtension, string? videoExtension)
+        {
+            lock (RepairOutputReservationGate)
+            {
+                for (int index = 0; ; index++)
+                {
+                    string name = index == 0 ? stem : $"{stem} ({index})";
+                    string imageFinal = Path.GetFullPath(Path.Combine(outputDirectory, name + imageExtension));
+                    string? videoFinal = videoExtension == null ? null : Path.GetFullPath(Path.Combine(outputDirectory, name + videoExtension));
+                    if (Path.Exists(imageFinal) || ReservedRepairOutputPaths.Contains(imageFinal)) continue;
+                    if (videoFinal != null && (Path.Exists(videoFinal) || ReservedRepairOutputPaths.Contains(videoFinal))) continue;
+                    ReservedRepairOutputPaths.Add(imageFinal);
+                    if (videoFinal != null) ReservedRepairOutputPaths.Add(videoFinal);
+                    return (imageFinal, videoFinal, new RepairOutputReservation(imageFinal, videoFinal));
+                }
+            }
         }
 
         private sealed record RepairCopyAttempt(string? Path, Exception? Failure);
@@ -640,17 +778,23 @@ namespace LivePhotoBox.Services
             if (OutputDirectoryAttempt.Ensure(outputDirectory) is { } directoryFailure) return new(null, directoryFailure);
             string stem = Path.GetFileNameWithoutExtension(sourcePath);
             string extension = Path.GetExtension(sourcePath);
-            string final = Path.Combine(outputDirectory, stem + extension);
-            for (int index = 1; Path.Exists(final); index++)
-                final = Path.Combine(outputDirectory, $"{stem} ({index}){extension}");
             if (stage is not FileStream file) return new(null, new InvalidOperationException("Repair publication requires a retained file object."));
+            var (final, _, reservation) = ReserveRepairOutputPaths(outputDirectory, stem, extension, null);
+            using var outputReservation = reservation;
             var publication = await WindowsSplitOutputPublisher.TryPublishSingleAsync(final, false,
                 (writer, ct) => MediaFileHashAttempt.CopyToAsync(file.SafeFileHandle, writer, ct), null, token).ConfigureAwait(false);
             return publication.Failure is { } failure ? new(null, failure) : new(publication.Receipt!.FinalPath, null);
         }
 
-        private static RepairResult PublicationRefused(Exception failure)
-            => new(failure is OperationCanceledException ? "cancelled" : "failed", failure.Message);
+        private static RepairResult PublicationRefused(Exception failure, string stage = "Publication")
+        {
+            if (failure is OperationCanceledException)
+                return new("cancelled", failure.Message);
+            var fault = LocalInsights.Describe(failure, stage);
+            if (stage == "Publication" && fault.Code is "IO" or "InvalidOperationException")
+                fault = RepairFaultFromException(failure, stage, "PublicationFailed");
+            return new("failed", failure.Message) { InsightsFault = fault };
+        }
 
         private static string DescribeVideoTransform(VideoFacts video, uint reflection) => reflection switch
         {
@@ -659,7 +803,13 @@ namespace LivePhotoBox.Services
             _ => Text("Repair_Action_Rotation", "Apply the display rotation ({0} degrees) to video frames.", video.RotationDegrees)
         };
 
-        private sealed record VideoRepairStage(FileStream Lease, bool MetadataVerified);
+        private sealed record VideoRepairStage(
+            FileStream Lease,
+            bool MetadataVerified,
+            string? SelectedEncoder = null,
+            bool HardwareFallback = false,
+            string? FallbackReason = null,
+            bool HdrDegraded = false);
 
         private sealed record VideoRepairAttempt(VideoRepairStage? Stage, Exception? Failure);
 
@@ -685,16 +835,31 @@ namespace LivePhotoBox.Services
             try
             {
                 if (await TryVerifyStageAsync(lease, staged, evidence, token) is { } stageFailure) return new(null, stageFailure);
-                var probe = await NativeMediaService.TryProbeVideoAsync(staged, token);
-                if (!probe.Succeeded) return new(null, new InvalidOperationException(probe.Diagnostic ?? "Repaired video cannot be verified."));
+                var probe = await NativeMediaService.TryProbeVideoRepairAsync(staged, token);
+                if (probe.Failure is OperationCanceledException oce) return new(null, oce);
+                if (probe.Failure is { } probeFailure) return new(null, new InvalidOperationException(probeFailure.Message));
                 var after = probe.Facts!;
                 bool swap = before.RotationDegrees is 90 or 270;
-                if (after.RotationDegrees != 0 || before.HasAudio != after.HasAudio ||
+                if (after.RotationDegrees != 0 || probe.Reflection != 0 || before.HasAudio != after.HasAudio ||
                     after.Width != (swap ? before.Height : before.Width) ||
                     after.Height != (swap ? before.Width : before.Height))
                     return new(null, new InvalidOperationException("Repaired video geometry or audio did not pass validation."));
                 retained = true;
-                return new(new(lease, attempt.MetadataPreservation != null), null);
+                string? encoder = !string.IsNullOrWhiteSpace(attempt.Diagnostics.SelectedEncoder)
+                    ? LocalInsights.NormalizeEncoder(attempt.Diagnostics.SelectedEncoder)
+                    : null;
+                if (string.IsNullOrEmpty(encoder)) encoder = null;
+                bool hwFallback = attempt.Diagnostics.HardwareFallbackOccurred;
+                string? fallbackReason = hwFallback
+                    ? LocalInsights.NormalizeFallbackKey(attempt.Diagnostics.HardwareFallbackReason)
+                    : null;
+                return new(new(
+                    lease,
+                    attempt.MetadataPreservation != null,
+                    encoder,
+                    hwFallback,
+                    fallbackReason,
+                    attempt.Diagnostics.HdrDegradedToSdr), null);
             }
             finally { if (!retained) lease.Dispose(); }
         }
@@ -869,7 +1034,7 @@ namespace LivePhotoBox.Services
                 analysis.IssueDescription=repair.Details;
                 return analysis;
             }
-            if (facts.Protocol == SourceProtocol.HuaweiMovingPhoto)
+            if (facts.Protocol is SourceProtocol.HuaweiMovingPhoto or SourceProtocol.HonorMovingPhoto)
             {
                 var attempt = await NativeHuaweiRepair.TryRunAsync(filePath, null, actionMask, token);
                 if (attempt.Failure is { } repairFailure) return new() { IssueType = RepairIssueType.Limited, IssueDescription = repairFailure.Message };

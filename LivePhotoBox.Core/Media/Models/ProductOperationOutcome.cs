@@ -144,23 +144,45 @@ internal static class ProductOutcomeCompletion
             ? execution?.Image?.Truth : stage == ProductOperationStage.VideoConversion ? execution?.Videos.LastOrDefault()?.Truth : null;
         var inspection = exception as SourceInspectionException;
         var cleaner = exception as CleanerException;
-        var resolvedStage = inspection is not null ? ProductOperationStage.Inspection : cleaner is not null ? ProductOperationStage.Cleaning : stage;
+        var extraction = exception as LivePhotoBox.Media.Extraction.ExtractionException;
+        bool hasWriterDiag = TargetWriterDiagnostics.TryRead(exception, out var writerDiag);
+        var resolvedStage = inspection is not null ? ProductOperationStage.Inspection
+            : cleaner is not null ? ProductOperationStage.Cleaning
+            : extraction is not null && stage == ProductOperationStage.Unknown ? ProductOperationStage.Extraction
+            : stage;
         var resolvedSubStage = truth?.FailureStage.ToString()
             ?? inspection?.Stage.ToString()
-            ?? cleaner?.Stage.ToString();
+            ?? cleaner?.Stage.ToString()
+            ?? extraction?.Category.ToString()
+            ?? (hasWriterDiag ? writerDiag.WriterStage : null);
         var fault = LocalInsights.Describe(exception, resolvedStage.ToString(), resolvedSubStage);
         return new()
         {
             Stage = resolvedStage,
-            Category = exception is OperationCanceledException ? ProductFailureCategory.Cancelled :
+            Category = exception is OperationCanceledException ||
+                extraction?.Category == LivePhotoBox.Media.Extraction.ExtractionFailureCategory.Cancelled ? ProductFailureCategory.Cancelled :
                 exception is RebuiltPipelineNotReadyException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException ||
                 truth?.FailureCategory == ConversionFailureCategory.BackendUnavailable ? ProductFailureCategory.Environment :
                 truth?.FailureCategory == ConversionFailureCategory.Unsupported || exception is NotSupportedException ||
                 inspection?.Category == SourceInspectionFailureCategory.Unsupported || cleaner?.Category == CleanerFailureCategory.UnsupportedProtocol ||
+                extraction?.Category == LivePhotoBox.Media.Extraction.ExtractionFailureCategory.UnsupportedLayout ||
+                (hasWriterDiag && writerDiag.Result == LivePhotoBox.Interop.NativeResult.Unsupported) ||
                 (stage == ProductOperationStage.Selection && exception is ArgumentException)
-                    ? ProductFailureCategory.Unsupported : cleaner is not null ? ProductFailureCategory.Cleanup :
-                inspection is not null || exception is LivePhotoBox.Interop.TargetValidationException || (stage == ProductOperationStage.Inspection && exception is InvalidDataException)
-                    ? ProductFailureCategory.Inspection : exception is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception ? ProductFailureCategory.Io :
+                    ? ProductFailureCategory.Unsupported :
+                cleaner is not null || extraction?.Category == LivePhotoBox.Media.Extraction.ExtractionFailureCategory.CleanupFailed ? ProductFailureCategory.Cleanup :
+                inspection is not null || exception is LivePhotoBox.Interop.TargetValidationException ||
+                extraction?.Category is LivePhotoBox.Media.Extraction.ExtractionFailureCategory.InvalidFacts or LivePhotoBox.Media.Extraction.ExtractionFailureCategory.InvalidAlias ||
+                (hasWriterDiag && writerDiag.Result == LivePhotoBox.Interop.NativeResult.InvalidArgument) ||
+                (stage == ProductOperationStage.Inspection && exception is InvalidDataException)
+                    ? ProductFailureCategory.Inspection :
+                extraction?.Category is LivePhotoBox.Media.Extraction.ExtractionFailureCategory.DiskFull
+                    or LivePhotoBox.Media.Extraction.ExtractionFailureCategory.SourceRangeUnreadable
+                    or LivePhotoBox.Media.Extraction.ExtractionFailureCategory.OutputWriteFailed
+                    or LivePhotoBox.Media.Extraction.ExtractionFailureCategory.OutputPublishFailed
+                    or LivePhotoBox.Media.Extraction.ExtractionFailureCategory.SourceChanged ? ProductFailureCategory.Io :
+                hasWriterDiag
+                    ? (writerDiag.Result == LivePhotoBox.Interop.NativeResult.SourceChanged ? ProductFailureCategory.Io : ProductFailureCategory.Internal) :
+                exception is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception ? ProductFailureCategory.Io :
                 truth is not null ? ProductFailureCategory.Conversion : ProductFailureCategory.Internal,
             Message = exception.Message,
             InsightsFault = fault,
@@ -194,6 +216,24 @@ internal static class NeutralPreparationDiagnostics
     internal static bool TryRead(Exception exception, out NeutralPreparationDiagnostic diagnostic)
     {
         diagnostic = exception.Data[Key] as NeutralPreparationDiagnostic ?? null!;
+        return diagnostic is not null;
+    }
+}
+
+internal sealed record TargetWriterDiagnostic(LivePhotoBox.Interop.NativeResult Result, string WriterStage);
+
+/// <summary>Attach exact Native target-writer result metadata without altering established exception types.</summary>
+internal static class TargetWriterDiagnostics
+{
+    private const string Key = "LivePhotoBox.TargetWriter.Diagnostic.v1";
+    internal static void Attach(Exception exception, LivePhotoBox.Interop.NativeResult result, string writerStage)
+    {
+        try { exception.Data[Key] = new TargetWriterDiagnostic(result, writerStage); }
+        catch { /* Retain the original failure if its diagnostic bag is unavailable. */ }
+    }
+    internal static bool TryRead(Exception exception, out TargetWriterDiagnostic diagnostic)
+    {
+        diagnostic = exception.Data[Key] as TargetWriterDiagnostic ?? null!;
         return diagnostic is not null;
     }
 }

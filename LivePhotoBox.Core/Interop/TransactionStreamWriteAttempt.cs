@@ -11,7 +11,7 @@ internal static class TransactionStreamWriteAttempt
 {
     internal static (FileStream? Stream, Exception? Failure) TryCreate(string path)
     {
-        var handle = CreateFileW(path, 0xC0000000, 1, 0, 1, 0x00200000, 0);
+        var handle = CreateFileW(WindowsNativePath.Extended(path), 0xC0000000, 1, 0, 1, 0x00200000, 0);
         if (handle.IsInvalid)
         {
             int error = Marshal.GetLastWin32Error(); handle.Dispose();

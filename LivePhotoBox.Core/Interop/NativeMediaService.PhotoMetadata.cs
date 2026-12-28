@@ -103,9 +103,11 @@ public static partial class NativeMediaService
         int end = wire.IndexOf((byte)0);
         if (end < 0) return null;
         var rows = Encoding.ASCII.GetString(wire[..end]).Split('\n');
-        uint? audioTracks = rows.Length == 8 && uint.TryParse(rows[6], out uint count) ? count : null;
+        uint? audioTracks = rows.Length == 8 && uint.TryParse(rows[6], NumberStyles.None, CultureInfo.InvariantCulture, out uint count) ? count : null;
         return rows.Length is 6 or 8 && ulong.TryParse(rows[2], NumberStyles.None, CultureInfo.InvariantCulture, out var epoch) &&
-            uint.TryParse(rows[3], out uint primaries) && uint.TryParse(rows[4], out uint transfer) && uint.TryParse(rows[5], out uint depth)
+            uint.TryParse(rows[3], NumberStyles.None, CultureInfo.InvariantCulture, out uint primaries) &&
+            uint.TryParse(rows[4], NumberStyles.None, CultureInfo.InvariantCulture, out uint transfer) &&
+            uint.TryParse(rows[5], NumberStyles.None, CultureInfo.InvariantCulture, out uint depth)
             ? new EditorVideoMetadata(rows[0], rows[1], epoch, primaries, transfer, depth, audioTracks,
                 rows.Length == 8 ? rows[7] : "") : null;
     }
@@ -115,6 +117,7 @@ public static partial class NativeMediaService
         {
             using var context = NativeContext.Create(token);
             var result = NativeMethods.WriteEditorMovie(context.Handle, source, destination, time, position);
+            RegisterEditorOutputs(context);
             token.ThrowIfCancellationRequested();
             if (result != NativeResult.Ok) throw context.CreateFailure(result);
             var observed = ReadEditorVideo(destination, 0, 0, token);
@@ -179,6 +182,7 @@ public static partial class NativeMediaService
             fixed (byte* bytes = patch)
             {
                 var result = NativeMethods.WritePhotoTags(context.Handle, source, destination, bytes, (uint)patch.Length);
+                RegisterEditorOutputs(context);
                 token.ThrowIfCancellationRequested();
                 if (result != NativeResult.Ok) throw context.CreateFailure(result);
             }

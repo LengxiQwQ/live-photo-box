@@ -25,6 +25,15 @@ internal sealed class FileIndexService
         internal readonly CancellationTokenSource Cancellation = new();
         internal Task<MediaCandidate?> Work = null!;
         internal int Consumers;
+        internal bool Cancelled;
+        internal bool Disposed;
+
+        internal void TryDisposeCancellation()
+        {
+            if (Disposed) return;
+            Disposed = true;
+            try { Cancellation.Dispose(); } catch { }
+        }
     }
     private readonly object gate = new();
     private readonly Dictionary<string, Entry> entries = new(StringComparer.OrdinalIgnoreCase);
@@ -64,54 +73,93 @@ internal sealed class FileIndexService
             }
             entry.Used = Environment.TickCount64;
             if (entry.Facts.TryGetValue(capability, out var old) &&
-                (old.Cancellation.IsCancellationRequested || old.Work.IsFaulted || old.Work.IsCanceled ||
+                (old.Cancelled || old.Work.IsFaulted || old.Work.IsCanceled ||
                  retry && old.Work.IsCompletedSuccessfully && old.Work.Result?.State is FactState.ReadFailed or FactState.Incomplete))
+            {
                 entry.Facts.Remove(capability);
+                if (old.Work.IsCompleted)
+                    old.TryDisposeCancellation();
+            }
             if (!entry.Facts.TryGetValue(capability, out flight!))
             {
                 flight = new();
                 entry.Facts.Add(capability, flight);
-                flight.Work = ReadAsync(path, version, capability, flight.Cancellation.Token);
+                flight.Work = ReadAsync(path, version, capability, flight);
             }
             flight.Consumers++;
-            // Only idle records are evicted. A bounded dispatcher limits active records.
+            // Batch-evict up to 1024 idle entries when exceeding ceiling to avoid O(N^2 log N) eviction cliffs.
             if (entries.Count > 8192)
-                foreach (var key in entries.Where(e => e.Value.Facts.Values.All(f => f.Consumers == 0 && f.Work.IsCompleted))
-                    .OrderBy(e => e.Value.Used).Take(entries.Count - 8192).Select(e => e.Key).ToArray()) entries.Remove(key);
+            {
+                int evictCount = Math.Max(entries.Count - 8192, 1024);
+                var toRemove = entries
+                    .Where(e => e.Value.Facts.Values.All(f => f.Consumers == 0 && f.Work.IsCompleted))
+                    .OrderBy(e => e.Value.Used)
+                    .Take(evictCount)
+                    .Select(e => e.Key)
+                    .ToArray();
+                foreach (var key in toRemove)
+                {
+                    if (entries.Remove(key, out var removed))
+                    {
+                        foreach (var f in removed.Facts.Values)
+                            f.TryDisposeCancellation();
+                    }
+                }
+            }
         }
         try { return await ResultCancellation.ObserveAsync(flight.Work, token).ConfigureAwait(false); }
         finally
         {
+            bool cancelFlight = false;
             lock (gate)
-                if (--flight.Consumers == 0 && !flight.Work.IsCompleted) flight.Cancellation.Cancel();
+            {
+                if (--flight.Consumers == 0 && !flight.Work.IsCompleted && !flight.Cancelled && !flight.Disposed)
+                {
+                    flight.Cancelled = true;
+                    cancelFlight = true;
+                }
+            }
+            if (cancelFlight)
+            {
+                try { flight.Cancellation.Cancel(); } catch (ObjectDisposedException) { }
+            }
         }
     }
-    private async Task<MediaCandidate?> ReadAsync(string path, Version version, DiscoveryCapability capability, CancellationToken token)
+    private async Task<MediaCandidate?> ReadAsync(string path, Version version, DiscoveryCapability capability, Flight flight)
     {
+        CancellationToken token = flight.Cancellation.Token;
         SemaphoreSlim volume;
         lock (gate)
         {
             string root = Path.GetPathRoot(path)!;
             if (!volumes.TryGetValue(root, out volume!)) volumes[root] = volume = new(2, 2);
         }
-        if (!await ResultCancellation.EnterAsync(volume, token).ConfigureAwait(false)) return null;
         try
         {
-            if (!await ResultCancellation.EnterAsync(global, token).ConfigureAwait(false)) return null;
+            if (!await ResultCancellation.EnterAsync(volume, token).ConfigureAwait(false)) return null;
             try
             {
-                Interlocked.Increment(ref Reads);
-                if (capability == DiscoveryCapability.AppleId) Interlocked.Increment(ref AppleReads);
-                else if (capability == DiscoveryCapability.VivoId) Interlocked.Increment(ref VivoReads);
-                else Interlocked.Increment(ref MarkerReads);
-                var fact = await NativeMediaCandidate.ReadAsync(path, token, capability).ConfigureAwait(false);
-                if (Observe(path) != version) return Unavailable("File changed during discovery; rescan this member.");
-                Interlocked.Add(ref BytesRead, checked((long)(fact?.BytesRead ?? 0)));
-                Interlocked.Add(ref ReadCalls, checked((long)(fact?.ReadCount ?? 0)));
-                return fact;
+                if (!await ResultCancellation.EnterAsync(global, token).ConfigureAwait(false)) return null;
+                try
+                {
+                    Interlocked.Increment(ref Reads);
+                    if (capability == DiscoveryCapability.AppleId) Interlocked.Increment(ref AppleReads);
+                    else if (capability == DiscoveryCapability.VivoId) Interlocked.Increment(ref VivoReads);
+                    else Interlocked.Increment(ref MarkerReads);
+                    var fact = await NativeMediaCandidate.ReadAsync(path, token, capability).ConfigureAwait(false);
+                    if (Observe(path) != version) return Unavailable("File changed during discovery; rescan this member.");
+                    Interlocked.Add(ref BytesRead, checked((long)(fact?.BytesRead ?? 0)));
+                    Interlocked.Add(ref ReadCalls, checked((long)(fact?.ReadCount ?? 0)));
+                    return fact;
+                }
+                finally { global.Release(); }
             }
-            finally { global.Release(); }
+            finally { volume.Release(); }
         }
-        finally { volume.Release(); }
+        finally
+        {
+            lock (gate)
+                flight.TryDisposeCancellation();
+        }
     }
 }

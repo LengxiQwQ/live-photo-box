@@ -211,7 +211,8 @@ internal static class LivePhotoScanSupport
                             var attributes = entryRead.Value!.Attributes;
                             if ((attributes & FileAttributes.Directory) != 0)
                             {
-                                if (options.Recursive) pending.Enqueue(entry);
+                                if (options.Recursive && !string.Equals(entry, options.ExcludedDirectory, StringComparison.OrdinalIgnoreCase))
+                                    pending.Enqueue(entry);
                             }
                             else AddFile(Path.GetFullPath(entry));
                         }

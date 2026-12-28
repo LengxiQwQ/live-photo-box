@@ -864,6 +864,7 @@ internal static class StructuredTargetWriterService
             Failure = result == NativeResult.Cancelled ? new OperationCanceledException(message)
                 : result == NativeResult.Unsupported ? new NotSupportedException(message)
                 : new IOException(message);
+            TargetWriterDiagnostics.Attach(Failure, result, stage);
             return false;
         }
 

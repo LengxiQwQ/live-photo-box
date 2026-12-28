@@ -76,6 +76,12 @@
     <PackageReference Include="System.Management" Version="8.0.0" />
   </ItemGroup>
 
+  <!-- Only the existing tag packaging job supplies LPB_RELEASE_TAG. Ordinary local
+       Release builds, branch CI, manual publish and BetaTag alone are not release evidence. -->
+  <ItemGroup Condition="'$(Configuration)' == 'Release' And '$(GITHUB_ACTIONS)' == 'true' And '$(GITHUB_REF_TYPE)' == 'tag' And '$(LPB_RELEASE_TAG)' != ''">
+    <AssemblyMetadata Include="InsightsReleaseTag" Value="$(LPB_RELEASE_TAG)" />
+  </ItemGroup>
+
   <!-- Version is inherited from Directory.Build.props (LivePhotoBoxVersion) -->
 </Project>
 

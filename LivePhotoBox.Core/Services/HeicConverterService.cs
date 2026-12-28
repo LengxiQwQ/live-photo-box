@@ -1,6 +1,8 @@
 using LivePhotoBox.Interop;
+using LivePhotoBox.Media;
 using LivePhotoBox.Media.Image;
 using LivePhotoBox.Media.Models;
+using LivePhotoBox.Media.Workspace;
 using System;
 using System.IO;
 using System.Threading;
@@ -21,15 +23,14 @@ public static class HeicConverterService
     public static async Task<string> ConvertToJpegAsync(string heicPath, CancellationToken token = default)
     {
         if (!IsHeicFile(heicPath)) return heicPath;
+        token.ThrowIfCancellationRequested();
         string fullSource = Path.GetFullPath(heicPath);
         string directory = Path.GetDirectoryName(fullSource)!;
         if (await StandardHdrConversionService.HasHeicGainMapAsync(fullSource, token).ConfigureAwait(false))
             return await ConvertHdrToJpegOrFailAsync(fullSource, directory, token).ConfigureAwait(false);
 
-        MediaArtifact output = await ConvertOrdinaryAsync(fullSource, directory, ImageContainer.Heic,
-            ImageContainer.Jpeg, 100, token).ConfigureAwait(false);
         string destination = Path.ChangeExtension(fullSource, ".jpg");
-        ConverterArtifactPublisher.PublishNoReplace(output, destination, token);
+        await ConvertAndPublishNoReplaceAsync(fullSource, destination, ImageContainer.Jpeg, 100, token).ConfigureAwait(false);
         return destination;
     }
 
@@ -40,18 +41,20 @@ public static class HeicConverterService
         int quality, CancellationToken token = default)
     {
         if (!IsHeicFile(heicPath)) return heicPath;
+        token.ThrowIfCancellationRequested();
         if (await StandardHdrConversionService.HasHeicGainMapAsync(heicPath, token).ConfigureAwait(false))
             return await ConvertHdrToJpegOrFailAsync(heicPath, outputDirectory, token).ConfigureAwait(false);
 
-        MediaArtifact output = await ConvertOrdinaryAsync(heicPath, outputDirectory,
-            ImageContainer.Heic, ImageContainer.Jpeg, quality, token).ConfigureAwait(false);
-        return output.Path;
+        string destination = AllocateOutputPath(outputDirectory, ".jpg");
+        await ConvertAndPublishNoReplaceAsync(heicPath, destination, ImageContainer.Jpeg, quality, token).ConfigureAwait(false);
+        return destination;
     }
 
     public static async Task<string> ConvertToHeicAsync(string sourcePath, string outputDirectory,
         CancellationToken token = default)
     {
         if (IsHeicFile(sourcePath)) return sourcePath;
+        token.ThrowIfCancellationRequested();
         if (await StandardHdrConversionService.HasStandardJpegGainMapAsync(sourcePath, token).ConfigureAwait(false))
         {
             // This legacy signature has no trusted semantic binding. Preserve its
@@ -59,32 +62,58 @@ public static class HeicConverterService
             return await StandardHdrConversionService.ConvertJpegToHeicAsync(
                 sourcePath, outputDirectory, token).ConfigureAwait(false);
         }
-        MediaArtifact output = await ConvertOrdinaryAsync(sourcePath, outputDirectory,
-            ImageContainer.Jpeg, ImageContainer.Heic, 90, token).ConfigureAwait(false);
-        return output.Path;
+        string destination = AllocateOutputPath(outputDirectory, ".heic");
+        await ConvertAndPublishNoReplaceAsync(sourcePath, destination, ImageContainer.Heic, 90, token).ConfigureAwait(false);
+        return destination;
     }
 
-    private static async Task<MediaArtifact> ConvertOrdinaryAsync(string sourcePath, string outputDirectory,
-        ImageContainer sourceContainer, ImageContainer targetContainer, int quality, CancellationToken token)
+    private static string AllocateOutputPath(string outputDirectory, string extension)
+    {
+        string fullDir = Path.GetFullPath(outputDirectory);
+        Directory.CreateDirectory(fullDir);
+        return Path.Combine(fullDir, $"img-conv-{Guid.NewGuid():N}{extension}");
+    }
+
+    private static async Task ConvertAndPublishNoReplaceAsync(string sourcePath, string destinationPath,
+        ImageContainer targetContainer, int quality, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var result = await new ImageConverter().ConvertAsync(new ImageConversionRequest
-        {
-            SourceArtifact = new MediaArtifact
+        var workspaceAttempt = MediaWorkspace.TryCreate(token);
+        if (workspaceAttempt.Failure is { } workspaceFailure)
+            throw workspaceFailure;
+        await using var workspace = workspaceAttempt.Workspace!;
+        var preparation = await new NeutralMediaService(
+            imageConverter: new RequestedQualityImageConverter(quality)).TryCreateStandaloneImageBundleAsync(
+            sourcePath,
+            workspace,
+            new MediaFormatRequirement
             {
-                Path = sourcePath,
-                Kind = MediaArtifactKind.PrimaryImage,
-                ImageContainer = sourceContainer,
-                ByteLength = new FileInfo(sourcePath).Length
+                ImageContainer = targetContainer,
+                VideoContainer = VideoContainer.Unknown,
+                VideoCodec = VideoCodec.Copy
             },
-            TargetContainer = targetContainer,
-            TargetDirectory = Path.GetFullPath(outputDirectory),
-            Quality = quality,
-            PreservationPolicy = PreservationPolicy.BestEffort
-        }, token).ConfigureAwait(false);
-        if (!result.Success || result.OutputArtifact is null)
-            throw new InvalidOperationException($"Native image conversion failed: {result.ErrorMessage}");
-        return result.OutputArtifact;
+            PreservationPolicy.BestEffort,
+            token).ConfigureAwait(false);
+        if (preparation.Failure is { } preparationFailure)
+        {
+            if (preparationFailure is OperationCanceledException)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(preparationFailure).Throw();
+            throw new InvalidOperationException($"Native image conversion failed: {preparationFailure.Message}", preparationFailure);
+        }
+        if (preparation.Bundle?.PrimaryImage is not { } output || !File.Exists(output.Path))
+            throw new InvalidOperationException("Native image conversion produced no output.");
+
+        var publication = await WindowsOutputArtifactPublisher.TryPublishCopyAsync(
+            output, destinationPath, overwriteExisting: false, token).ConfigureAwait(false);
+        if (publication.Failure is { } publicationFailure)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(publicationFailure).Throw();
+    }
+
+    private sealed class RequestedQualityImageConverter(int quality) : IImageConverter
+    {
+        public Task<ImageConversionResult> ConvertAsync(ImageConversionRequest request,
+            CancellationToken cancellationToken = default) =>
+            new ImageConverter().TryConvertAsync(request with { Quality = quality }, cancellationToken);
     }
 
     private static async Task<string> ConvertHdrToJpegOrFailAsync(string sourcePath, string outputDirectory,

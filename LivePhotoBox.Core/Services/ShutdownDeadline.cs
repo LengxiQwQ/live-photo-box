@@ -13,7 +13,10 @@ internal sealed class ShutdownDeadline
         new Thread(() =>
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            if (_exiting.WaitOne(timeout - TimeSpan.FromMilliseconds(100))) return;
+            var diagnosticLead = timeout > TimeSpan.FromMilliseconds(750)
+                ? timeout - TimeSpan.FromMilliseconds(750)
+                : TimeSpan.Zero;
+            if (_exiting.WaitOne(diagnosticLead)) return;
             new Thread(() => { try { timeoutDiagnostic(); } catch { } })
                 { IsBackground = true, Name = "LPB shutdown timeout log" }.Start();
             var remaining = timeout - clock.Elapsed;

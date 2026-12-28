@@ -43,8 +43,24 @@ namespace LivePhotoBox.Services
 
         internal static bool IsJsonStoreReadOnly => _jsonReadFailed && LocalSettings == null;
 
-        private static ApplicationDataContainer? _localSettings;
-        private static bool _localSettingsTried;
+        private static readonly Lazy<ApplicationDataContainer?> CachedLocalSettings = new(() =>
+        {
+            // 非打包模式统一走 JSON 文件，不用 LocalSettings。
+            uint packageNameLength = 0;
+            int packageStatus = GetCurrentPackageFullName(ref packageNameLength, IntPtr.Zero);
+            bool isPackaged = packageStatus is 0 or 122;
+            if (!isPackaged)
+                return null;
+
+            try
+            {
+                return ApplicationData.Current.LocalSettings;
+            }
+            catch
+            {
+                return null;
+            }
+        });
 
         static AppSettingsService()
         {
@@ -81,41 +97,7 @@ namespace LivePhotoBox.Services
         /// <summary>
         /// 获取 LocalSettings。打包模式下可用；非打包模式返回 null。
         /// </summary>
-        private static ApplicationDataContainer? LocalSettings
-        {
-            get
-            {
-                if (_localSettingsTried)
-                    return _localSettings;
-
-                _localSettingsTried = true;
-
-                // 非打包模式统一走 JSON 文件，不用 LocalSettings。
-                // WinAppSDK 1.5+ 虽可在非打包模式下使用 LocalSettings，
-                // 但数据存在 %LocalAppData%\<hash>\ 下，卸载后残留，重装不清。
-                // Query package identity without provoking WinRT's expected
-                // Package.Current exception in portable/CLI/test processes.
-                uint packageNameLength = 0;
-                int packageStatus = GetCurrentPackageFullName(ref packageNameLength, IntPtr.Zero);
-                bool isPackaged = packageStatus is 0 or 122; // ERROR_INSUFFICIENT_BUFFER means an identity exists.
-
-                if (!isPackaged)
-                {
-                    _localSettings = null;
-                    return null;
-                }
-
-                try
-                {
-                    _localSettings = ApplicationData.Current.LocalSettings;
-                }
-                catch
-                {
-                    _localSettings = null;
-                }
-                return _localSettings;
-            }
-        }
+        private static ApplicationDataContainer? LocalSettings => CachedLocalSettings.Value;
 
         [DllImport("kernel32.dll", ExactSpelling = true)]
         private static extern int GetCurrentPackageFullName(ref uint packageFullNameLength, IntPtr packageFullName);
@@ -147,12 +129,28 @@ namespace LivePhotoBox.Services
                 if (jsonValue is T directValue)
                     return directValue;
 
-                // 情况 2：值是 JsonElement（来自 JSON 文件反序列化），需要转换
+                // 情况 2：值是 JsonElement（来自 JSON 文件反序列化），优先走零分配基本类型快路径并回写缓存
                 if (jsonValue is JsonElement je)
                 {
                     try
                     {
-                        return JsonSerializer.Deserialize<T>(je.GetRawText()) ?? defaultValue;
+                        if (TryExtractPrimitive(je, out T parsedValue))
+                        {
+                            lock (_storeLock)
+                            {
+                                if (_jsonStore.TryGetValue(key, out var cur) && cur is JsonElement)
+                                    _jsonStore[key] = parsedValue;
+                            }
+                            return parsedValue;
+                        }
+
+                        T deserialized = JsonSerializer.Deserialize<T>(je.GetRawText()) ?? defaultValue;
+                        lock (_storeLock)
+                        {
+                            if (_jsonStore.TryGetValue(key, out var cur) && cur is JsonElement)
+                                _jsonStore[key] = deserialized;
+                        }
+                        return deserialized;
                     }
                     catch (Exception ex)
                     {
@@ -381,6 +379,38 @@ namespace LivePhotoBox.Services
                 _debounceTimer.Change(DebounceFlushMs, Timeout.Infinite);
         }
 
+        private static bool TryExtractPrimitive<T>(JsonElement je, out T value)
+        {
+            Type t = typeof(T);
+            if (t == typeof(string) && je.ValueKind == JsonValueKind.String)
+            {
+                value = (T)(object)(je.GetString() ?? string.Empty);
+                return true;
+            }
+            if (t == typeof(bool) && (je.ValueKind == JsonValueKind.True || je.ValueKind == JsonValueKind.False))
+            {
+                value = (T)(object)je.GetBoolean();
+                return true;
+            }
+            if (t == typeof(int) && je.ValueKind == JsonValueKind.Number && je.TryGetInt32(out int i))
+            {
+                value = (T)(object)i;
+                return true;
+            }
+            if (t == typeof(long) && je.ValueKind == JsonValueKind.Number && je.TryGetInt64(out long l))
+            {
+                value = (T)(object)l;
+                return true;
+            }
+            if (t == typeof(double) && je.ValueKind == JsonValueKind.Number && je.TryGetDouble(out double d))
+            {
+                value = (T)(object)d;
+                return true;
+            }
+            value = default!;
+            return false;
+        }
+
         private static bool WriteJsonAtomically(string targetPath, string json)
         {
             string? tempPath = null;
@@ -388,14 +418,21 @@ namespace LivePhotoBox.Services
             {
                 Directory.CreateDirectory(JsonDirectory);
                 tempPath = Path.Combine(JsonDirectory, $"appsettings.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp");
-                File.WriteAllText(tempPath, json, new UTF8Encoding(false));
-                if (_preserveInvalidJson)
+                byte[] utf8 = new UTF8Encoding(false).GetBytes(json);
+                using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096))
+                {
+                    fs.Write(utf8, 0, utf8.Length);
+                    fs.Flush(flushToDisk: true);
+                }
+
+                if (_preserveInvalidJson && File.Exists(targetPath))
                 {
                     File.Replace(tempPath, targetPath, targetPath + ".invalid.bak");
                     _preserveInvalidJson = false;
                 }
                 else
                 {
+                    _preserveInvalidJson = false;
                     File.Move(tempPath, targetPath, overwrite: true);
                 }
                 tempPath = null;

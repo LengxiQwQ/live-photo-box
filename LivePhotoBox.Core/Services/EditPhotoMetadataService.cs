@@ -46,15 +46,32 @@ internal static class EditPhotoMetadataService
         var changes = PhotoMetadata.ReadChanges(draft.PhotoMetadataChanges);
         bool coordinateChanged = changes.ContainsKey(PhotoField.Coordinates);
         bool altitudeChanged = changes.ContainsKey(PhotoField.Altitude);
+        bool stripGps = draft.StripGpsLocation;
         DateTime? capture = ChangedCaptureTime(doc, draft);
-        if (capture == null && !coordinateChanged && !altitudeChanged) return new(motion);
+        if (capture == null && !coordinateChanged && !altitudeChanged && !stripGps) return new(motion);
         var photoMetadata = await NativeMediaService.ReadPhotoMetadataAsync(photo, token).ConfigureAwait(false);
         string? time = null;
-        if (capture is { } date && TryCaptureOffset(photoMetadata, out var offset) &&
-            date.Ticks - offset.Ticks >= DateTime.MinValue.Ticks && date.Ticks - offset.Ticks <= DateTime.MaxValue.Ticks)
+        if (capture is { } date)
         {
-            time = new DateTimeOffset(DateTime.SpecifyKind(date, DateTimeKind.Unspecified), offset)
-                .ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture);
+            TimeSpan offset;
+            if (!TryCaptureOffset(photoMetadata, out offset))
+            {
+                var videoMeta = await NativeMediaService.ReadEditorVideoAsync(motion, 0, 0, token).ConfigureAwait(false);
+                if (videoMeta != null && !string.IsNullOrWhiteSpace(videoMeta.Time) &&
+                    DateTimeOffset.TryParse(videoMeta.Time, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var existingVideoTime))
+                {
+                    offset = existingVideoTime.Offset;
+                }
+                else
+                {
+                    offset = TimeZoneInfo.Local.GetUtcOffset(date);
+                }
+            }
+            if (date.Ticks - offset.Ticks >= DateTime.MinValue.Ticks && date.Ticks - offset.Ticks <= DateTime.MaxValue.Ticks)
+            {
+                time = new DateTimeOffset(DateTime.SpecifyKind(date, DateTimeKind.Unspecified), offset)
+                    .ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture);
+            }
         }
         string? location = null;
         if (coordinateChanged || altitudeChanged)
@@ -65,8 +82,12 @@ internal static class EditPhotoMetadataService
                 location = EditorVideoMetadata.FormatPosition(lat, lon, decimal.TryParse(rawAltitude, NumberStyles.Number,
                     CultureInfo.InvariantCulture, out var meters) ? meters : null);
             }
-            else if (coordinateChanged)
+            else if (coordinateChanged || stripGps)
                 location = string.Empty;
+        }
+        else if (stripGps)
+        {
+            location = string.Empty;
         }
         if (time == null && location == null) return new(motion);
         string output = workspace.AllocateFilePath("editor-motion-metadata", Path.GetExtension(motion));

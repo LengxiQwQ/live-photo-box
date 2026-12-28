@@ -337,7 +337,8 @@ public sealed partial class SourceProtocolCleaner : ISourceProtocolCleaner
                 // accepting an empty cleanup action set.
                 var observed=await NativeMediaService.TryInspectMediaWithPlanAsync(bundle.PrimaryImage.Path,null,cancellationToken).ConfigureAwait(false);
                 using var observedPlan=observed.Source;
-                if(!observed.Succeeded || observed.Source!.Facts.Protocol != SourceProtocol.NonLive)
+                if(!observed.Succeeded || observed.Source!.Facts.Protocol != SourceProtocol.NonLive ||
+                    !string.IsNullOrEmpty(observed.Source.Facts.PairingIdentifier))
                     return Refused(new CleanerException(CleanerFailureCategory.CleanupAuthorizationMissing,
                         CleanerFailureStage.Authorization,facts.Protocol,"The extracted vivo still is not independently neutral."));
             }

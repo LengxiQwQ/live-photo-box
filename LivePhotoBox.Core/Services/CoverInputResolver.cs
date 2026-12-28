@@ -104,10 +104,21 @@ namespace LivePhotoBox.Services
             }
 
             // 1. Inspect the selected source once and consume its exact facts.
-            var singleFacts = await new SourceInspector().InspectAsync(imagePath, null, token).ConfigureAwait(false);
-            var singleProtocol = MapSourceProtocol(singleFacts.Protocol);
-            if (singleFacts.PrimaryImage is { IsPresent: true } &&
-                singleFacts.MotionVideo is { IsPresent: true, SourceIndex: 0 } &&
+            SourceMediaFacts? singleFacts = null;
+            try
+            {
+                singleFacts = await new SourceInspector().InspectAsync(imagePath, null, token).ConfigureAwait(false);
+            }
+            catch (SourceInspectionException ex) when (
+                ex.Category == SourceInspectionFailureCategory.Ambiguous &&
+                ex.Stage == SourceInspectionStage.Pairing)
+            {
+                // Single-file inspection of a dual-file image (e.g. legacy vivo JPEG)
+                // reports Pairing ambiguity until its companion video is supplied below.
+            }
+
+            var singleProtocol = singleFacts is not null ? MapSourceProtocol(singleFacts.Protocol) : LivePhotoProtocolType.Unknown;
+            if (singleFacts is { PrimaryImage.IsPresent: true, MotionVideo: { IsPresent: true, SourceIndex: 0 } } &&
                 singleProtocol != LivePhotoProtocolType.Unknown)
             {
                 return new CoverInputResolution
@@ -167,10 +178,12 @@ namespace LivePhotoBox.Services
 
         private static async Task<string?> FindPairedVideoAsync(string imagePath, CancellationToken token)
         {
-            string dir = Path.GetDirectoryName(imagePath)!;
-            // Protocol pairing is metadata-authoritative. A same-name file is
-            // only a candidate for explicit user composition and cannot be
-            // returned as a detected source pair here.
+            string? dir = Path.GetDirectoryName(Path.GetFullPath(imagePath));
+            if (string.IsNullOrEmpty(dir))
+                return null;
+            // Protocol pairing is metadata-authoritative. Scope candidate files strictly
+            // to the target image + videos in the same directory so unrelated duplicate
+            // or malformed sibling images cannot block pairing for this photo.
             var videoPaths = Directory
                 .EnumerateFiles(dir, "*.*")
                 .Where(f => VideoExtensions.Contains(Path.GetExtension(f)))
@@ -179,12 +192,23 @@ namespace LivePhotoBox.Services
             if (videoPaths.Count == 0)
                 return null;
 
-            var match = await LivePhotoMetadataMatcher.MatchAsync(
-                new[] { imagePath },
-                videoPaths,
-                token).ConfigureAwait(false);
+            string fullImage = Path.GetFullPath(imagePath);
+            string[] scopedFiles = new[] { fullImage }.Concat(videoPaths).ToArray();
+            using var session = new DiscoveryInspectionSession();
+            foreach (var mode in new[] { PairingMode.Cid, PairingMode.Vivo })
+            {
+                var scan = await LivePhotoMergeScanService.ScanAsync(
+                    new MergeScanOptions { ExplicitFiles = scopedFiles, Mode = mode },
+                    token,
+                    progress: null,
+                    inspector: session).ConfigureAwait(false);
+                var matched = scan.Pairs.FirstOrDefault(p =>
+                    string.Equals(Path.GetFullPath(p.ImagePath), fullImage, StringComparison.OrdinalIgnoreCase));
+                if (matched != null && !string.IsNullOrEmpty(matched.VideoPath))
+                    return matched.VideoPath;
+            }
 
-            return match.Pairs.FirstOrDefault()?.VideoPath;
+            return null;
         }
 
         private static LivePhotoProtocolType MapSourceProtocol(SourceProtocol protocol) => protocol switch

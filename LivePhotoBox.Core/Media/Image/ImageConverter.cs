@@ -376,82 +376,6 @@ public sealed class ImageConverter : IImageConverter
             };
         }
 
-        // JPEG has no R4-frozen mapping for HEIF NCLX. Refuse high-bit-depth,
-        // HDR-relevant, ambiguous, or otherwise unrepresentable HEIC color
-        // facts before a destination path is allocated. Same-container HEIC
-        // passthrough intentionally bypasses this lossy-reencode preflight.
-        if (request.SourceArtifact.ImageContainer == ImageContainer.Heic &&
-            request.TargetContainer == ImageContainer.Jpeg)
-        {
-            try
-            {
-                var primaryAttempt = await NativeMediaService.TryDecodeHeicPrimaryAsync(request.SourceArtifact.Path,
-                    cancellationToken).ConfigureAwait(false);
-                if (primaryAttempt.Failure is { } primaryFailure)
-                    return Rejected(primaryFailure.Message, primaryFailure is OperationCanceledException ? ConversionFailureStage.Cancelled : ConversionFailureStage.SourceInspection,
-                        primaryFailure is OperationCanceledException ? ConversionFailureCategory.Cancelled : ConversionFailureCategory.SourceInspection);
-                NativeHeicPrimaryDecodeInfo primary = primaryAttempt.Info;
-                var colorAttempt = await NativeMediaService.TryCapturePreservationObservationAsync(
-                    request.SourceArtifact.Path,
-                    SourceProtocol.Unknown,
-                    ImageContainer.Heic,
-                    cancellationToken).ConfigureAwait(false);
-                if (colorAttempt.Failure is { } colorFailure)
-                    return Rejected(colorFailure.Message, colorFailure is OperationCanceledException ? ConversionFailureStage.Cancelled : ConversionFailureStage.SourceInspection,
-                        colorFailure is OperationCanceledException ? ConversionFailureCategory.Cancelled : ConversionFailureCategory.SourceInspection);
-                var color = colorAttempt.Observation!;
-
-                bool directlyRepresentableSrgb = primary.HasNclx != 0 && primary.HasIcc == 0 &&
-                    primary.NclxPrimaries == 1 && primary.NclxTransfer == 13 &&
-                    primary.NclxMatrix is 0 or 1 or 5 or 6;
-                bool unsupported = primary.SourceBitDepth > 8 ||
-                    primary.DecodedSignalBitDepth > 8 ||
-                    primary.DecodedStorageBitDepth > 8 ||
-                    primary.IsHdrRelevant != 0 ||
-                    (primary.HasNclx != 0 && !directlyRepresentableSrgb) ||
-                    color.IccParseError ||
-                    (primary.HasIcc != 0) != color.HasIcc;
-                if (unsupported)
-                {
-                    sw.Stop();
-                    return new ImageConversionResult
-                    {
-                        Success = false,
-                        ErrorMessage = "HEIC primary depth or color properties are ambiguous or unsupported for JPEG under the current R4 policy.",
-                        ExecutionRecord = FailureRecord(
-                            request,
-                            requestedOperation,
-                            factsOrigin,
-                            ConversionFailureStage.PolicyRejection,
-                            ConversionFailureCategory.Unsupported,
-                            sw.Elapsed)
-                    };
-                }
-            }
-            catch (OperationCanceledException) { return Rejected("Image inspection cancelled.", ConversionFailureStage.Cancelled, ConversionFailureCategory.Cancelled); }
-            catch (Exception ex)
-            {
-                sw.Stop();
-                ConversionFailureCategory category = IsBackendUnavailable(ex)
-                    ? ConversionFailureCategory.BackendUnavailable
-                    : ConversionFailureCategory.SourceInspection;
-                return new ImageConversionResult
-                {
-                    Success = false,
-                    ErrorMessage = $"HEIC primary color/depth inspection failed: {ex.Message}",
-                    ExecutionRecord = FailureRecord(
-                        request,
-                        requestedOperation,
-                        factsOrigin,
-                        category == ConversionFailureCategory.BackendUnavailable
-                            ? ConversionFailureStage.BackendUnavailable
-                            : ConversionFailureStage.SourceInspection,
-                        category,
-                        sw.Elapsed)
-                };
-            }
-        }
-
         string? ext = request.TargetContainer switch
         {
             ImageContainer.Heic => ".heic",
@@ -664,7 +588,8 @@ public sealed class ImageConverter : IImageConverter
                         Metadata = postValidation!.Metadata,
                         ColorIcc = postValidation!.ColorIcc,
                         HdrGainMap = ConversionComponentOutcome.NotEvaluated,
-                        Auxiliary = ConversionComponentOutcome.NotEvaluated,
+                        Auxiliary = conversionFacts.HasAuxiliaryMedia && reencoded
+                            ? ConversionComponentOutcome.Lost : ConversionComponentOutcome.NotEvaluated,
                         Audio = ConversionComponentOutcome.NotApplicable,
                         Timing = ConversionComponentOutcome.NotApplicable,
                         Orientation = postValidation!.Orientation,

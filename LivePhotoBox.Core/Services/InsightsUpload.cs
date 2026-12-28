@@ -22,7 +22,8 @@ internal static class InsightsUpload
     internal sealed record Preferences(
         bool DetailedEnabled = true,
         string? Installation = null,
-        string? Token = null);
+        string? Token = null,
+        bool LegacyOptOut = false);
 
     internal sealed record ErrorSummary(
         LocalInsights.Fault Error,
@@ -46,7 +47,15 @@ internal static class InsightsUpload
         string? Locale,
         string? RamBucket = null,
         string? CpuBucket = null,
-        Dictionary<string, object>? SettingsSnapshot = null);
+        Dictionary<string, object>? SettingsSnapshot = null,
+        string? GpuDriver = null,
+        string? AppLanguage = null);
+
+    private sealed record SessionMeta(
+        string? Version,
+        string? Channel,
+        DateTimeOffset StartedUtc,
+        bool FatalCrashReported = false);
 
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -54,7 +63,17 @@ internal static class InsightsUpload
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
     };
 
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private static readonly HttpClient Http = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+    }) { Timeout = TimeSpan.FromSeconds(15) };
+    private static readonly Uri ProductionEndpoint = new("https://livephotobox.lengxiqwq.com/api/insights/v2/events");
+    private static readonly Lazy<HttpClient> LoopbackHttp = new(() => new HttpClient(new HttpClientHandler
+    {
+        AllowAutoRedirect = false,
+        UseProxy = false
+    }) { Timeout = TimeSpan.FromSeconds(15) });
     private static readonly TimeSpan[] BackoffSteps =
     [
         TimeSpan.FromSeconds(10),
@@ -70,12 +89,17 @@ internal static class InsightsUpload
     private const int MaxBatchBytes = 128 * 1024;
     private const int RetentionDays = 14;
 
-    private static readonly DateTimeOffset ProcessStartUtc = DateTimeOffset.UtcNow;
+    private static DateTimeOffset _sessionStartUtc = DateTimeOffset.UtcNow;
+    private static Guid _sessionId = Guid.NewGuid();
+    private static SessionMeta? _previousSessionMeta;
+    private static bool _sessionMetaLoaded;
+    private static int? _startupMs;
+    private static bool _uncleanPrevExit;
     private static readonly object PrefLock = new();
     private static Preferences? _cachedPrefs;
     private static DateTime _cachedPrefsWriteUtc = DateTime.MinValue;
-    private static Uri _endpoint = ResolveDefaultEndpoint();
-    private static bool _allowDevUpload = ResolveDefaultAllowDev();
+    private static Uri? _testEndpoint;
+    private static bool _testUploadEnabled;
     private static string _surface = "Gui";
     private static string? _distribution;
     private static Func<EnvironmentSnapshot?>? _envProvider;
@@ -89,13 +113,19 @@ internal static class InsightsUpload
     private static int _authFailed;
     private static int _consecutiveFailures;
     private static long _nextAllowedSendTicks = DateTimeOffset.MinValue.UtcTicks;
+    private static long _serverRetryTicks = DateTimeOffset.MinValue.UtcTicks;
     private static long _lastFailureUtcTicks = DateTimeOffset.MinValue.UtcTicks;
     private static Exception? _lastReportedCrash;
 
     private static string PreferencesPath => Path.Combine(LocalInsights.Root, "preferences.json");
-    private static string QueuePath => Path.Combine(LocalInsights.Root, "queue.jsonl");
-    private static string HeartbeatPath => Path.Combine(LocalInsights.Root, "heartbeat.txt");
-    private static string FlushLockPath => Path.Combine(LocalInsights.Root, "flush.lock");
+    // Older queues can contain developer data labeled Stable. Leave them untouched and never migrate them.
+    private static string QueuePath => Path.Combine(LocalInsights.Root, "release-queue.jsonl");
+    private static string HeartbeatPath => Path.Combine(LocalInsights.Root, "release-heartbeat.txt");
+    private static string FlushLockPath => Path.Combine(LocalInsights.Root, "release-flush.lock");
+    private static string ReportedCrashArtifactsPath => Path.Combine(LocalInsights.Root, "reported-crash-artifacts.txt");
+    private static string LastSessionMetaPath => Path.Combine(LocalInsights.Root, "last-session-meta.json");
+
+    internal static bool IsCliSurface => string.Equals(_surface, "Cli", StringComparison.OrdinalIgnoreCase);
 
     internal static string Version
     {
@@ -107,41 +137,19 @@ internal static class InsightsUpload
         }
     }
 
-    internal static string Channel
-    {
-        get
-        {
-#if DEBUG
-            return "Dev";
-#else
-            if (Debugger.IsAttached) return "Dev";
-            if (ReleaseChannel.IsBeta) return "Beta";
-            return Version is "unknown" or "0.0.0" ? "Dev" : "Stable";
-#endif
-        }
-    }
+    internal static string Channel => _testEndpoint == null ? InsightsUploadPolicy.ProductionChannel ?? "Dev" : "Dev";
 
     internal static bool IsDetailedEnabled => ReadPreferences().DetailedEnabled;
+    internal static bool CanUpload => _testEndpoint == null
+        ? InsightsUploadPolicy.ProductionChannel != null
+        : _testUploadEnabled;
 
-    private static Uri ResolveDefaultEndpoint()
+    internal static void ResetForTests(string root, Uri endpoint, bool eligible = true, string surface = "Gui")
     {
-        string? explicitUrl = Environment.GetEnvironmentVariable("LPB_INSIGHTS_ENDPOINT");
-        if (!string.IsNullOrWhiteSpace(explicitUrl) && Uri.TryCreate(explicitUrl, UriKind.Absolute, out var custom))
-            return custom;
-        if (int.TryParse(Environment.GetEnvironmentVariable("LPB_INSIGHTS_LOOPBACK_PORT"), out int port) && port is > 0 and <= 65535)
-            return new Uri($"http://127.0.0.1:{port}/v2/events");
-        return new Uri("https://livephotobox.lengxiqwq.com/api/insights/v2/events");
-    }
+        if (!endpoint.IsAbsoluteUri || endpoint.Scheme != Uri.UriSchemeHttp || !endpoint.IsLoopback ||
+            endpoint.HostNameType is not (UriHostNameType.IPv4 or UriHostNameType.IPv6))
+            throw new ArgumentException("Insight tests must use a numeric HTTP loopback address.", nameof(endpoint));
 
-    private static bool ResolveDefaultAllowDev() =>
-        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LPB_INSIGHTS_ENDPOINT")) ||
-        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LPB_INSIGHTS_LOOPBACK_PORT")) ||
-        Environment.GetEnvironmentVariable("LPB_INSIGHTS_ALLOW_DEV") == "1";
-
-    private static bool ShouldUpload() => Channel != "Dev" || _allowDevUpload;
-
-    internal static void ResetForTests(string root, Uri endpoint, bool allowDev = true, string surface = "Gui")
-    {
         StopScheduling();
         LocalInsights.OverrideRootForTests(root);
         lock (PrefLock)
@@ -151,8 +159,8 @@ internal static class InsightsUpload
             try { _detailAbort.Dispose(); } catch { }
             _detailAbort = new CancellationTokenSource();
         }
-        _endpoint = endpoint;
-        _allowDevUpload = allowDev;
+        _testEndpoint = endpoint;
+        _testUploadEnabled = eligible;
         _surface = surface;
         _distribution = "Test";
         _envProvider = null;
@@ -164,8 +172,15 @@ internal static class InsightsUpload
         _authFailed = 0;
         _consecutiveFailures = 0;
         Volatile.Write(ref _nextAllowedSendTicks, DateTimeOffset.MinValue.UtcTicks);
+        Volatile.Write(ref _serverRetryTicks, DateTimeOffset.MinValue.UtcTicks);
         Volatile.Write(ref _lastFailureUtcTicks, DateTimeOffset.MinValue.UtcTicks);
         _lastReportedCrash = null;
+        _sessionStartUtc = DateTimeOffset.UtcNow;
+        _sessionId = Guid.NewGuid();
+        _previousSessionMeta = null;
+        _sessionMetaLoaded = false;
+        _startupMs = null;
+        _uncleanPrevExit = false;
     }
 
     internal static void ConfigureContext(string surface, string? distribution = null, Func<EnvironmentSnapshot?>? envProvider = null)
@@ -175,20 +190,23 @@ internal static class InsightsUpload
         if (envProvider != null) _envProvider = envProvider;
     }
 
+    private static readonly Preferences UnreadablePreferences = new(DetailedEnabled: false, LegacyOptOut: true);
+
     internal static Preferences ReadPreferences()
     {
         DateTime diskWrite = DateTime.MinValue;
         try
         {
-            if (File.Exists(PreferencesPath)) diskWrite = File.GetLastWriteTimeUtc(PreferencesPath);
+            diskWrite = File.GetLastWriteTimeUtc(PreferencesPath);
         }
-        catch { /* ignore stat errors */ }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return UnreadablePreferences; }
 
         lock (PrefLock)
         {
             if (_cachedPrefs != null && diskWrite == _cachedPrefsWriteUtc) return _cachedPrefs;
         }
         Preferences loaded = LoadPreferencesFromDisk();
+        if (ReferenceEquals(loaded, UnreadablePreferences)) return loaded;
         lock (PrefLock)
         {
             _cachedPrefs = loaded;
@@ -201,17 +219,24 @@ internal static class InsightsUpload
     {
         try
         {
-            if (!File.Exists(PreferencesPath)) return new Preferences(DetailedEnabled: true);
             using var doc = JsonDocument.Parse(File.ReadAllBytes(PreferencesPath));
             var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return UnreadablePreferences;
             string? inst = TryGetString(root, "installation") ?? TryGetString(root, "Installation");
             string? token = TryGetString(root, "token") ?? TryGetString(root, "Token");
-            bool detailed = TryGetBool(root, "detailedEnabled") ?? TryGetBool(root, "DetailedEnabled") ?? true;
-            return new Preferences(detailed, inst, token);
+            bool? detailed = TryGetBool(root, "detailedEnabled") ?? TryGetBool(root, "DetailedEnabled");
+            // A v1 user who explicitly disabled usage should not start sending v2 heartbeats.
+            bool legacyOptOut = TryGetBool(root, "legacyOptOut") ??
+                (detailed == null && (TryGetBool(root, "usage") ?? TryGetBool(root, "Usage")) == false);
+            return new Preferences(detailed ?? !legacyOptOut, inst, token, legacyOptOut);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new Preferences(DetailedEnabled: true);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
-            return new Preferences(DetailedEnabled: true);
+            return UnreadablePreferences;
         }
     }
 
@@ -220,10 +245,11 @@ internal static class InsightsUpload
         bool needsHeartbeat = false;
         LocalInsights.WithStore(() =>
         {
-            var current = EnsureIdentity(ReadPreferences());
-            var updated = current with { DetailedEnabled = enabled };
+            var current = ReadPreferences();
+            var updated = current with { DetailedEnabled = enabled, LegacyOptOut = !enabled && current.LegacyOptOut };
+            if (CanUpload && !updated.LegacyOptOut) updated = EnsureIdentity(updated);
             SavePreferencesLocked(updated);
-            if (!enabled)
+            if (!enabled && CanUpload)
             {
                 CancellationTokenSource oldCts;
                 lock (PrefLock)
@@ -232,14 +258,15 @@ internal static class InsightsUpload
                     _detailAbort = new CancellationTokenSource();
                 }
                 try { oldCts.Cancel(); } catch { }
+                try { oldCts.Dispose(); } catch { }
 
                 var all = ReadQueueLocked();
                 bool droppedSession = all.Any(l => l.Type == "session_start");
-                var kept = all.Where(l => l.Type == "heartbeat").ToList();
+                var kept = all.Where(l => !updated.LegacyOptOut && l.Type == "heartbeat").ToList();
                 if (kept.Count != all.Count) RewriteQueueLocked(kept);
                 if (droppedSession && kept.Count == 0)
                 {
-                    try { if (File.Exists(HeartbeatPath)) File.Delete(HeartbeatPath); } catch { }
+                    RemoveSurfaceMarkersLocked(_surface);
                     needsHeartbeat = true;
                 }
             }
@@ -290,34 +317,66 @@ internal static class InsightsUpload
     internal static void EnsureInitialized(string? surface = null, string? distribution = null)
     {
         ConfigureContext(surface ?? _surface, distribution);
-        LocalInsights.WithStore(() =>
-        {
-            var prefs = EnsureIdentity(ReadPreferences());
-            if (!File.Exists(PreferencesPath) || !IsValidHex(ReadPreferences().Installation, 32))
-                SavePreferencesLocked(prefs);
-            CleanupLegacyArtifacts();
-        });
+        if (CanUpload) EnsureUploadIdentity();
     }
 
     internal static void Start(string? surface = null, string? distribution = null, Func<EnvironmentSnapshot?>? envProvider = null)
     {
         ConfigureContext(surface ?? _surface, distribution, envProvider);
-        if (Interlocked.Exchange(ref _started, 1) != 0) return;
+        if (!CanUpload || Interlocked.Exchange(ref _started, 1) != 0) return;
 
+        EnsureUploadIdentity();
         LocalInsights.WithStore(() =>
         {
-            var prefs = EnsureIdentity(ReadPreferences());
-            if (!File.Exists(PreferencesPath) || ReadPreferences().Installation == null)
-                SavePreferencesLocked(prefs);
-            CleanupLegacyArtifacts();
+            var current = ReadPreferences();
+            EnsureSessionMetaLoadedAndSavedLocked(current);
         });
-
         _ = Task.Run(RunWorkerAsync);
     }
 
-    internal static void QueueStartupHeartbeat()
+    private static void EnsureSessionMetaLoadedAndSavedLocked(Preferences current)
     {
-        if (!ShouldUpload()) return;
+        if (!CanUpload || current.LegacyOptOut || !current.DetailedEnabled) return;
+        if (_sessionMetaLoaded) return;
+
+        try
+        {
+            if (File.Exists(LastSessionMetaPath))
+            {
+                _previousSessionMeta = JsonSerializer.Deserialize<SessionMeta>(File.ReadAllBytes(LastSessionMetaPath), Json);
+            }
+        }
+        catch
+        {
+            _previousSessionMeta = null;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(LocalInsights.Root);
+            LocalInsights.WriteAtomic(LastSessionMetaPath, new SessionMeta(Version, Channel, _sessionStartUtc), Json);
+        }
+        catch { /* best effort */ }
+
+        _sessionMetaLoaded = true;
+    }
+
+    private static void EnsureUploadIdentity()
+    {
+        LocalInsights.WithStore(() =>
+        {
+            var current = ReadPreferences();
+            if (current.LegacyOptOut) return;
+            var identified = EnsureIdentity(current);
+            if (!ReferenceEquals(identified, current)) SavePreferencesLocked(identified);
+        });
+    }
+
+    internal static void QueueStartupHeartbeat(int? startupMs = null, bool uncleanPrevExit = false)
+    {
+        if (!CanUpload) return;
+        if (startupMs.HasValue) _startupMs = Math.Max(0, startupMs.Value);
+        _uncleanPrevExit = uncleanPrevExit;
         _ = Task.Run(async () =>
         {
             try { await Task.Delay(TimeSpan.FromSeconds(3), _closing.Token).ConfigureAwait(false); }
@@ -336,24 +395,99 @@ internal static class InsightsUpload
         });
     }
 
+    private static HashSet<string> ReadTodayMarkersLocked(string installation, string todayDate)
+    {
+        var markers = new HashSet<string>(StringComparer.Ordinal);
+        if (!File.Exists(HeartbeatPath)) return markers;
+        string prefix = $"{installation}/{todayDate}/";
+        try
+        {
+            foreach (string raw in File.ReadLines(HeartbeatPath, Utf8NoBom))
+            {
+                string line = raw.TrimStart('\uFEFF').Trim();
+                if (line.StartsWith(prefix, StringComparison.Ordinal))
+                    markers.Add(line);
+            }
+        }
+        catch { /* rewrite below */ }
+        return markers;
+    }
+
+    private static void WriteTodayMarkersLocked(string installation, string todayDate, params string[] keysToAdd)
+    {
+        try
+        {
+            Directory.CreateDirectory(LocalInsights.Root);
+            var markers = ReadTodayMarkersLocked(installation, todayDate);
+            foreach (string key in keysToAdd)
+            {
+                if (!string.IsNullOrWhiteSpace(key))
+                    markers.Add(key);
+            }
+            var ordered = markers.OrderBy(m => m, StringComparer.Ordinal).ToArray();
+            string tmp = HeartbeatPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllLines(tmp, ordered, Utf8NoBom);
+                File.Move(tmp, HeartbeatPath, overwrite: true);
+            }
+            finally
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            }
+        }
+        catch { }
+    }
+
+    private static void RemoveSurfaceMarkersLocked(string surface)
+    {
+        if (!File.Exists(HeartbeatPath)) return;
+        try
+        {
+            string exactSuffix = "/" + surface;
+            string scopedPrefix = "/" + surface + ":";
+            var kept = File.ReadLines(HeartbeatPath, Utf8NoBom)
+                .Select(line => line.TrimStart('\uFEFF').Trim())
+                .Where(line => line.Length > 0
+                    && !line.EndsWith(exactSuffix, StringComparison.Ordinal)
+                    && !line.Contains(scopedPrefix, StringComparison.Ordinal))
+                .ToArray();
+            if (kept.Length == 0)
+            {
+                File.Delete(HeartbeatPath);
+                return;
+            }
+            string tmp = HeartbeatPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllLines(tmp, kept, Utf8NoBom);
+                File.Move(tmp, HeartbeatPath, overwrite: true);
+            }
+            finally
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            }
+        }
+        catch { }
+    }
+
     internal static void QueueHeartbeatIfNeeded()
     {
-        if (!ShouldUpload()) return;
+        if (!CanUpload) return;
         bool queued = false;
         LocalInsights.WithStore(() =>
         {
-            var prefs = EnsureIdentity(ReadPreferences());
+            var current = ReadPreferences();
+            if (current.LegacyOptOut) return;
+            var prefs = EnsureIdentity(current);
             if (prefs.Installation == null) return;
-            if (!File.Exists(PreferencesPath)) SavePreferencesLocked(prefs);
+            if (!ReferenceEquals(current, prefs) || !File.Exists(PreferencesPath)) SavePreferencesLocked(prefs);
 
             var now = DateTimeOffset.UtcNow;
-            string dayKey = $"{prefs.Installation}/{now:yyyy-MM-dd}/{_surface}";
-            try
-            {
-                if (File.Exists(HeartbeatPath) && File.ReadAllText(HeartbeatPath).Trim() == dayKey)
-                    return;
-            }
-            catch { /* rewrite below */ }
+            string today = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            string dayKey = $"{prefs.Installation}/{today}/{_surface}";
+            if (ReadTodayMarkersLocked(prefs.Installation, today).Contains(dayKey))
+                return;
 
             var ev = new
             {
@@ -365,15 +499,100 @@ internal static class InsightsUpload
                 surface = _surface
             };
             AppendEventLocked(ev);
-            try { File.WriteAllText(HeartbeatPath, dayKey); } catch { }
+            WriteTodayMarkersLocked(prefs.Installation, today, dayKey);
             queued = true;
         });
         if (queued) WakeWorker();
     }
 
-    internal static void QueueSessionStart()
+    internal static void QueueCliSessionStartIfNeeded()
     {
-        if (!ShouldUpload()) return;
+        if (!CanUpload) return;
+        var initial = ReadPreferences();
+        if (initial.LegacyOptOut) return;
+        if (!initial.DetailedEnabled)
+        {
+            QueueHeartbeatIfNeeded();
+            return;
+        }
+
+        bool alreadySentToday = false;
+        LocalInsights.WithStore(() =>
+        {
+            var current = ReadPreferences();
+            if (current.LegacyOptOut || !current.DetailedEnabled) { alreadySentToday = true; return; }
+            var prefs = EnsureIdentity(current);
+            if (prefs.Installation == null) { alreadySentToday = true; return; }
+            if (!ReferenceEquals(current, prefs) || !File.Exists(PreferencesPath))
+                SavePreferencesLocked(prefs);
+
+            string today = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            string sessionKey = $"{prefs.Installation}/{today}/Cli:session";
+            if (ReadTodayMarkersLocked(prefs.Installation, today).Contains(sessionKey))
+                alreadySentToday = true;
+        });
+        if (alreadySentToday) return;
+
+        EnvironmentSnapshot env;
+        try { env = _envProvider?.Invoke() ?? CollectDefaultEnvironment(); }
+        catch { env = CollectDefaultEnvironment(); }
+
+        bool queued = false;
+        LocalInsights.WithStore(() =>
+        {
+            var current = ReadPreferences();
+            if (current.LegacyOptOut || !current.DetailedEnabled) return;
+            var prefs = EnsureIdentity(current);
+            if (prefs.Installation == null) return;
+            if (!ReferenceEquals(current, prefs) || !File.Exists(PreferencesPath))
+                SavePreferencesLocked(prefs);
+
+            var now = DateTimeOffset.UtcNow;
+            string today = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            string dayKey = $"{prefs.Installation}/{today}/{_surface}";
+            string sessionKey = $"{prefs.Installation}/{today}/Cli:session";
+            if (ReadTodayMarkersLocked(prefs.Installation, today).Contains(sessionKey))
+                return;
+
+            EnsureSessionMetaLoadedAndSavedLocked(prefs);
+            var ev = new
+            {
+                eventId = Guid.NewGuid(),
+                type = "session_start",
+                occurredAt = now,
+                appVersion = Version,
+                channel = Channel,
+                surface = _surface,
+                sessionId = _sessionId,
+                prevVersion = _previousSessionMeta?.Version,
+                startupMs = _startupMs,
+                uncleanPrevExit = _uncleanPrevExit,
+                os = env.Os,
+                osBuild = env.OsBuild,
+                arch = env.Arch,
+                distribution = env.Distribution ?? _distribution,
+                gpuVendor = env.GpuVendor,
+                gpuModel = env.GpuModel,
+                gpuDriver = env.GpuDriver,
+                hwEncodersMask = env.HwEncodersMask,
+                locale = env.Locale,
+                appLanguage = env.AppLanguage,
+                ramBucket = env.RamBucket,
+                cpuBucket = env.CpuBucket,
+                settingsSnapshot = env.SettingsSnapshot
+            };
+            AppendEventLocked(ev);
+            WriteTodayMarkersLocked(prefs.Installation, today, dayKey, sessionKey);
+            queued = true;
+        });
+        if (queued) WakeWorker();
+    }
+
+    internal static void QueueSessionStart(int? startupMs = null, bool? uncleanPrevExit = null)
+    {
+        if (!CanUpload) return;
+        if (startupMs.HasValue) _startupMs = Math.Max(0, startupMs.Value);
+        if (uncleanPrevExit.HasValue) _uncleanPrevExit = uncleanPrevExit.Value;
         var prefs = ReadPreferences();
         if (!prefs.DetailedEnabled)
         {
@@ -387,10 +606,13 @@ internal static class InsightsUpload
 
         LocalInsights.WithStore(() =>
         {
-            var cur = EnsureIdentity(ReadPreferences());
-            if (!cur.DetailedEnabled) return;
-            if (!File.Exists(PreferencesPath)) SavePreferencesLocked(cur);
+            var current = ReadPreferences();
+            var cur = EnsureIdentity(current);
+            if (!cur.DetailedEnabled || cur.Installation == null) return;
+            if (!ReferenceEquals(current, cur) || !File.Exists(PreferencesPath)) SavePreferencesLocked(cur);
+            EnsureSessionMetaLoadedAndSavedLocked(cur);
             var now = DateTimeOffset.UtcNow;
+            string today = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             var ev = new
             {
                 eventId = Guid.NewGuid(),
@@ -399,36 +621,83 @@ internal static class InsightsUpload
                 appVersion = Version,
                 channel = Channel,
                 surface = _surface,
+                sessionId = _sessionId,
+                prevVersion = _previousSessionMeta?.Version,
+                startupMs = _startupMs,
+                uncleanPrevExit = _uncleanPrevExit,
                 os = env.Os,
                 osBuild = env.OsBuild,
                 arch = env.Arch,
                 distribution = env.Distribution ?? _distribution,
                 gpuVendor = env.GpuVendor,
                 gpuModel = env.GpuModel,
+                gpuDriver = env.GpuDriver,
                 hwEncodersMask = env.HwEncodersMask,
                 locale = env.Locale,
+                appLanguage = env.AppLanguage,
                 ramBucket = env.RamBucket,
                 cpuBucket = env.CpuBucket,
                 settingsSnapshot = env.SettingsSnapshot
             };
             AppendEventLocked(ev);
-            string dayKey = $"{cur.Installation}/{now:yyyy-MM-dd}/{_surface}";
-            try { File.WriteAllText(HeartbeatPath, dayKey); } catch { }
+            string dayKey = $"{cur.Installation}/{today}/{_surface}";
+            WriteTodayMarkersLocked(cur.Installation, today, dayKey);
         });
         WakeWorker();
     }
 
+    internal static void QueueUpdateEvent(
+        string action,
+        string? targetVersion = null,
+        string? errorCode = null,
+        string? nativeCode = null)
+    {
+        if (!CanUpload || string.IsNullOrWhiteSpace(action)) return;
+        if (!ReadPreferences().DetailedEnabled) return;
+
+        bool queued = false;
+        LocalInsights.WithStore(() =>
+        {
+            var current = ReadPreferences();
+            if (current.LegacyOptOut || !current.DetailedEnabled) return;
+            var prefs = EnsureIdentity(current);
+            if (!ReferenceEquals(current, prefs) || !File.Exists(PreferencesPath))
+                SavePreferencesLocked(prefs);
+
+            string? normTarget = string.IsNullOrWhiteSpace(targetVersion)
+                ? null
+                : targetVersion.Trim().TrimStart('v', 'V');
+            var ev = new
+            {
+                eventId = Guid.NewGuid(),
+                type = "update_event",
+                occurredAt = DateTimeOffset.UtcNow,
+                appVersion = Version,
+                channel = Channel,
+                surface = _surface,
+                action = action.Trim(),
+                targetVersion = normTarget,
+                errorCode = string.IsNullOrWhiteSpace(errorCode) ? null : errorCode.Trim(),
+                nativeCode = string.IsNullOrWhiteSpace(nativeCode) ? null : nativeCode.Trim()
+            };
+            AppendEventLocked(ev);
+            queued = true;
+        });
+        if (queued) WakeWorker(allowEarlyRetryProbe: true);
+    }
+
     internal static void QueueTask(LocalInsights.TaskResult task, ErrorSummary[] errors)
     {
-        if (!ShouldUpload()) return;
+        if (!CanUpload) return;
         QueueHeartbeatIfNeeded();
         if (!ReadPreferences().DetailedEnabled) return;
 
         LocalInsights.WithStore(() =>
         {
-            var prefs = EnsureIdentity(ReadPreferences());
+            var current = ReadPreferences();
+            var prefs = EnsureIdentity(current);
             if (!prefs.DetailedEnabled) return;
-            if (!File.Exists(PreferencesPath)) SavePreferencesLocked(prefs);
+            if (!ReferenceEquals(current, prefs) || !File.Exists(PreferencesPath)) SavePreferencesLocked(prefs);
 
             var now = DateTimeOffset.UtcNow;
             if (task.Routes.Length > 0 || task.Status != null)
@@ -441,8 +710,11 @@ internal static class InsightsUpload
                 int skip = task.Routes.Sum(r => r.Skipped);
                 int unsup = task.Routes.Sum(r => r.Unsupported);
                 int notNeed = task.Routes.Sum(r => r.NotNeeded);
-                int total = live + img + vid + fail + cancel + skip + unsup + notNeed;
-                string selection = task.Routes.Select(r => r.Selection).FirstOrDefault(s => !string.IsNullOrEmpty(s)) ?? "Unknown";
+                int succeededItems = task.SucceededItems > 0
+                    ? task.SucceededItems
+                    : task.Routes.Sum(r => r.SucceededItems);
+                string selection = task.Routes.Select(r => r.Selection).FirstOrDefault(s => !string.IsNullOrEmpty(s))
+                    ?? (string.IsNullOrWhiteSpace(task.Selection) ? "Unknown" : task.Selection);
 
                 var taskEv = new
                 {
@@ -457,7 +729,8 @@ internal static class InsightsUpload
                     selection,
                     taskStatus = task.Status ?? "Completed",
                     durationMs = task.DurationMs,
-                    totalItems = total,
+                    totalItems = task.TotalItems,
+                    succeededItems,
                     liveCount = live,
                     imageCount = img,
                     videoCount = vid,
@@ -471,6 +744,8 @@ internal static class InsightsUpload
                     hdrDegradedCount = task.HdrDegradedCount,
                     hwFallbackCount = task.HwFallbackCount,
                     scanIssues = task.ScanIssues,
+                    editFeaturesMask = task.EditFeaturesMask,
+                    mediaSample = task.MediaSample,
                     routes = task.Routes.Select(r => new
                     {
                         operation = r.Operation,
@@ -488,6 +763,7 @@ internal static class InsightsUpload
                         skippedCount = r.Skipped,
                         unsupportedCount = r.Unsupported,
                         notNeededCount = r.NotNeeded,
+                        succeededItems = r.SucceededItems,
                         avgDurationMs = r.AvgDurationMs
                     }).ToArray()
                 };
@@ -532,18 +808,18 @@ internal static class InsightsUpload
 
     internal static void QueueException(string operation, string stage, Exception error, bool immediate = false)
     {
-        if (error is OperationCanceledException) return;
+        if (!CanUpload || error is OperationCanceledException) return;
         if (immediate)
         {
             QueueCrashAndTryFlush(stage, error);
             return;
         }
-        QueueDiagnostic(operation, LocalInsights.Describe(error, stage));
+        QueueDiagnostic(operation, LocalInsights.Describe(error, stage, operationOverride: operation));
     }
 
     internal static void QueueDiagnostic(string operation, LocalInsights.Fault fault, bool crash = false)
     {
-        if (!ShouldUpload() || !ReadPreferences().DetailedEnabled) return;
+        if (!CanUpload || !ReadPreferences().DetailedEnabled) return;
         if (crash)
         {
             QueueCrashFaultAndTryFlush(fault.Stage, fault);
@@ -551,11 +827,28 @@ internal static class InsightsUpload
         }
 
         string normOp = LocalInsights.NormalizeOperation(operation);
+        string? nativeCode = fault.NativeCode
+            ?? (!string.IsNullOrWhiteSpace(fault.Evidence)
+                && !string.Equals(fault.Evidence, fault.Code, StringComparison.Ordinal)
+                && !string.Equals(fault.Evidence, fault.ExceptionType, StringComparison.Ordinal)
+                ? fault.Evidence
+                : null);
+        string? rawFp = fault.Fingerprint;
+        if (rawFp != null && LocalInsights.ActiveOperation == null)
+        {
+            string nullOpFp = LocalInsights.ComputeFingerprint(
+                null, fault.Stage, fault.ExceptionType, fault.Code, fault.NativeCode, fault.StackSummary);
+            if (string.Equals(rawFp, nullOpFp, StringComparison.Ordinal))
+                rawFp = null;
+        }
+        string fingerprint = rawFp
+            ?? LocalInsights.ComputeFingerprint(normOp, fault.Stage, fault.ExceptionType, fault.Code, nativeCode, fault.StackSummary);
         LocalInsights.WithStore(() =>
         {
-            var prefs = EnsureIdentity(ReadPreferences());
+            var current = ReadPreferences();
+            var prefs = EnsureIdentity(current);
             if (!prefs.DetailedEnabled) return;
-            if (!File.Exists(PreferencesPath)) SavePreferencesLocked(prefs);
+            if (!ReferenceEquals(current, prefs) || !File.Exists(PreferencesPath)) SavePreferencesLocked(prefs);
             var errEv = new
             {
                 eventId = Guid.NewGuid(),
@@ -570,9 +863,9 @@ internal static class InsightsUpload
                 category = fault.Category ?? "Internal",
                 exceptionType = fault.ExceptionType,
                 errorCode = fault.Code,
-                nativeCode = fault.NativeCode,
+                nativeCode,
                 hresult = fault.HResult,
-                fingerprint = fault.Fingerprint,
+                fingerprint,
                 stackSummary = fault.StackSummary,
                 occurrences = 1
             };
@@ -583,19 +876,24 @@ internal static class InsightsUpload
 
     internal static void QueueCrashAndTryFlush(string crashSource, Exception error)
     {
-        if (!ShouldUpload() || !ReadPreferences().DetailedEnabled) return;
+        if (!CanUpload || !ReadPreferences().DetailedEnabled) return;
         if (ReferenceEquals(Interlocked.Exchange(ref _lastReportedCrash, error), error)) return;
-        var fault = LocalInsights.Describe(error, crashSource);
+        var fault = LocalInsights.Describe(error, crashSource, operationOverride: "Crash");
         QueueCrashFaultAndTryFlush(crashSource, fault);
     }
 
-    private static void QueueCrashFaultAndTryFlush(string crashSource, LocalInsights.Fault fault)
+    internal static void QueueCrashDeferred(string crashSource, Exception error)
     {
+        if (!CanUpload || !ReadPreferences().DetailedEnabled) return;
+        if (ReferenceEquals(Interlocked.Exchange(ref _lastReportedCrash, error), error)) return;
+        var fault = LocalInsights.Describe(error, crashSource, operationOverride: "Crash");
+        bool queued = false;
         LocalInsights.WithStore(() =>
         {
-            var prefs = EnsureIdentity(ReadPreferences());
-            if (!prefs.DetailedEnabled) return;
-            if (!File.Exists(PreferencesPath)) SavePreferencesLocked(prefs);
+            var current = ReadPreferences();
+            var prefs = EnsureIdentity(current);
+            if (prefs.LegacyOptOut || !prefs.DetailedEnabled) return;
+            if (!ReferenceEquals(current, prefs) || !File.Exists(PreferencesPath)) SavePreferencesLocked(prefs);
 
             var crashEv = new
             {
@@ -611,9 +909,274 @@ internal static class InsightsUpload
                 fingerprint = fault.Fingerprint,
                 stackSummary = fault.StackSummary,
                 activeOperation = LocalInsights.ActiveOperation,
-                uptimeSec = (int)Math.Max(0, (DateTimeOffset.UtcNow - ProcessStartUtc).TotalSeconds)
+                uptimeSec = (int)Math.Max(0, (DateTimeOffset.UtcNow - _sessionStartUtc).TotalSeconds)
             };
             AppendEventLocked(crashEv);
+            queued = true;
+        });
+        if (queued) WakeWorker(allowEarlyRetryProbe: true);
+    }
+
+    internal static void ReportPendingNativeCrashArtifacts(string logDirectory, bool lastSessionCrashed = false)
+    {
+        if (!CanUpload) return;
+        bool hasLogDir = !string.IsNullOrWhiteSpace(logDirectory) && Directory.Exists(logDirectory);
+        if (!hasLogDir && !lastSessionCrashed) return;
+        if (!ReadPreferences().DetailedEnabled) return;
+
+        bool queued = false;
+        LocalInsights.WithStore(() =>
+        {
+            var current = ReadPreferences();
+            if (current.LegacyOptOut || !current.DetailedEnabled) return;
+            var prefs = EnsureIdentity(current);
+            if (!ReferenceEquals(current, prefs) || !File.Exists(PreferencesPath))
+                SavePreferencesLocked(prefs);
+
+            EnsureSessionMetaLoadedAndSavedLocked(prefs);
+            string prevVersion = !string.IsNullOrWhiteSpace(_previousSessionMeta?.Version)
+                ? _previousSessionMeta!.Version!
+                : Version;
+            string prevChannel = !string.IsNullOrWhiteSpace(_previousSessionMeta?.Channel)
+                ? _previousSessionMeta!.Channel!
+                : Channel;
+
+            var reported = new HashSet<string>(StringComparer.Ordinal);
+            if (File.Exists(ReportedCrashArtifactsPath))
+            {
+                try
+                {
+                    foreach (string raw in File.ReadLines(ReportedCrashArtifactsPath, Utf8NoBom))
+                    {
+                        string line = raw.TrimStart('\uFEFF').Trim();
+                        if (line.Length > 0) reported.Add(line);
+                    }
+                }
+                catch { /* best effort */ }
+            }
+
+            bool dirty = false;
+            bool reportedNewArtifact = false;
+            bool managedCrashCovered = _previousSessionMeta?.FatalCrashReported == true;
+
+            if (hasLogDir)
+            {
+                string timeoutPath = Path.Combine(logDirectory, "shutdown-timeout.txt");
+                try
+                {
+                    if (File.Exists(timeoutPath))
+                    {
+                        var fi = new FileInfo(timeoutPath);
+                        string key = $"shutdown-timeout.txt|{fi.LastWriteTimeUtc.Ticks}";
+                        if (!reported.Contains(key))
+                        {
+                            string? stage = null;
+                            string? parsedVersion = null;
+                            try
+                            {
+                                string content = File.ReadAllText(timeoutPath, Utf8NoBom);
+                                var stageMatch = System.Text.RegularExpressions.Regex.Match(content, @"\bStage=([A-Za-z0-9._-]+)");
+                                if (stageMatch.Success) stage = stageMatch.Groups[1].Value;
+                                var verMatch = System.Text.RegularExpressions.Regex.Match(content, @"\bVersion=([A-Za-z0-9._+-]+)");
+                                if (verMatch.Success) parsedVersion = verMatch.Groups[1].Value.TrimStart('v', 'V');
+                            }
+                            catch { }
+
+                            string fp = LocalInsights.ComputeFingerprint(
+                                "Shutdown", "ShutdownTimeout", "ShutdownTimeout", stage ?? "Timeout", "0x000005b4", stage);
+                            var ev = new
+                            {
+                                eventId = Guid.NewGuid(),
+                                type = "crash_reported",
+                                occurredAt = new DateTimeOffset(fi.LastWriteTimeUtc, TimeSpan.Zero),
+                                appVersion = parsedVersion ?? prevVersion,
+                                channel = prevChannel,
+                                surface = _surface,
+                                crashSource = "ShutdownTimeout",
+                                exceptionType = "ShutdownTimeout",
+                                hresult = "0x000005b4",
+                                fingerprint = fp,
+                                stackSummary = stage != null ? $"Shutdown.Stage:{stage}" : null,
+                                activeOperation = "Shutdown",
+                                uptimeSec = 0
+                            };
+                            AppendEventLocked(ev);
+                            reported.Add(key);
+                            queued = true;
+                            dirty = true;
+                            reportedNewArtifact = true;
+                        }
+                    }
+                }
+                catch { /* ignore artifact read failure */ }
+
+                string dumpDir = Path.Combine(logDirectory, "Dumps");
+                try
+                {
+                    if (Directory.Exists(dumpDir))
+                    {
+                        foreach (string dumpPath in Directory.EnumerateFiles(dumpDir, "*.dmp"))
+                        {
+                            string fileName = Path.GetFileName(dumpPath);
+                            if (fileName.StartsWith("crash-UI-", StringComparison.OrdinalIgnoreCase) ||
+                                fileName.StartsWith("crash-AppDomain-", StringComparison.OrdinalIgnoreCase) ||
+                                fileName.StartsWith("crash-TaskScheduler-", StringComparison.OrdinalIgnoreCase))
+                            {
+                                if (!fileName.StartsWith("crash-TaskScheduler-", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    var mfi = new FileInfo(dumpPath);
+                                    string mkey = $"{fileName}|{mfi.LastWriteTimeUtc.Ticks}";
+                                    if (!reported.Contains(mkey))
+                                    {
+                                        reported.Add(mkey);
+                                        dirty = true;
+                                        managedCrashCovered = true;
+                                    }
+                                }
+                                continue;
+                            }
+
+                            var fi = new FileInfo(dumpPath);
+                            string key = $"{fileName}|{fi.LastWriteTimeUtc.Ticks}";
+                            if (!reported.Contains(key))
+                            {
+                                bool dumpFromPrevSession = _previousSessionMeta != null &&
+                                    !string.IsNullOrWhiteSpace(_previousSessionMeta.Version) &&
+                                    (_testEndpoint != null
+                                        ? fi.LastWriteTimeUtc <= DateTime.UtcNow.AddSeconds(1)
+                                        : fi.LastWriteTimeUtc <= _sessionStartUtc.UtcDateTime);
+                                string dumpVersion = dumpFromPrevSession ? prevVersion : Version;
+                                string dumpChannel = dumpFromPrevSession ? prevChannel : Channel;
+
+                                var dumpInfo = MiniDumpHeaderReader.TryRead(dumpPath);
+                                string? hresult = dumpInfo?.ExceptionCodeHex;
+                                string? stackSummary = dumpInfo is { ModuleName.Length: > 0, ModuleRvaHex.Length: > 0 }
+                                    ? $"{dumpInfo.ModuleName}+{dumpInfo.ModuleRvaHex}"
+                                    : dumpInfo?.ModuleName;
+                                string fp = dumpInfo != null
+                                    ? LocalInsights.ComputeFingerprint(
+                                        "Crash", "NativeDump", "NativeCrash", dumpInfo.ExceptionCodeHex, dumpInfo.ModuleName, stackSummary)
+                                    : LocalInsights.ComputeFingerprint(
+                                        "Crash", "NativeDump", "NativeCrash", "NativeDump", null, null);
+
+                                var ev = new
+                                {
+                                    eventId = Guid.NewGuid(),
+                                    type = "crash_reported",
+                                    occurredAt = new DateTimeOffset(fi.LastWriteTimeUtc, TimeSpan.Zero),
+                                    appVersion = dumpVersion,
+                                    channel = dumpChannel,
+                                    surface = _surface,
+                                    crashSource = "NativeDump",
+                                    exceptionType = "NativeCrash",
+                                    hresult,
+                                    fingerprint = fp,
+                                    stackSummary,
+                                    activeOperation = (string?)null,
+                                    uptimeSec = 0
+                                };
+                                AppendEventLocked(ev);
+                                reported.Add(key);
+                                queued = true;
+                                dirty = true;
+                                reportedNewArtifact = true;
+                            }
+                        }
+                    }
+                }
+                catch { /* ignore dump enumeration failure */ }
+            }
+
+            if (lastSessionCrashed && !reportedNewArtifact && !managedCrashCovered)
+            {
+                string uncleanKey = _previousSessionMeta != null
+                    ? $"unclean-exit|{_previousSessionMeta.StartedUtc.UtcTicks}"
+                    : $"unclean-exit|session-{_sessionId:N}";
+                if (!reported.Contains(uncleanKey))
+                {
+                    string fp = LocalInsights.ComputeFingerprint(
+                        "Crash", "UncleanExit", "UncleanShutdown", "UncleanExit", null, null);
+                    var ev = new
+                    {
+                        eventId = Guid.NewGuid(),
+                        type = "crash_reported",
+                        occurredAt = DateTimeOffset.UtcNow,
+                        appVersion = prevVersion,
+                        channel = prevChannel,
+                        surface = _surface,
+                        crashSource = "UncleanExit",
+                        exceptionType = "UncleanShutdown",
+                        hresult = (string?)null,
+                        fingerprint = fp,
+                        stackSummary = (string?)null,
+                        activeOperation = (string?)null,
+                        uptimeSec = 0
+                    };
+                    AppendEventLocked(ev);
+                    reported.Add(uncleanKey);
+                    queued = true;
+                    dirty = true;
+                }
+            }
+
+            if (dirty)
+            {
+                try
+                {
+                    Directory.CreateDirectory(LocalInsights.Root);
+                    var toWrite = reported.Count > 200
+                        ? reported.Skip(reported.Count - 200).ToArray()
+                        : reported.ToArray();
+                    string tmp = ReportedCrashArtifactsPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    try
+                    {
+                        File.WriteAllLines(tmp, toWrite, Utf8NoBom);
+                        File.Move(tmp, ReportedCrashArtifactsPath, overwrite: true);
+                    }
+                    finally
+                    {
+                        try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                    }
+                }
+                catch { }
+            }
+        });
+        if (queued) WakeWorker();
+    }
+
+    private static void QueueCrashFaultAndTryFlush(string crashSource, LocalInsights.Fault fault)
+    {
+        LocalInsights.WithStore(() =>
+        {
+            var current = ReadPreferences();
+            var prefs = EnsureIdentity(current);
+            if (!prefs.DetailedEnabled) return;
+            if (!ReferenceEquals(current, prefs) || !File.Exists(PreferencesPath)) SavePreferencesLocked(prefs);
+            EnsureSessionMetaLoadedAndSavedLocked(prefs);
+
+            var crashEv = new
+            {
+                eventId = Guid.NewGuid(),
+                type = "crash_reported",
+                occurredAt = DateTimeOffset.UtcNow,
+                appVersion = Version,
+                channel = Channel,
+                surface = _surface,
+                crashSource,
+                exceptionType = fault.ExceptionType ?? fault.Code,
+                hresult = fault.HResult,
+                fingerprint = fault.Fingerprint,
+                stackSummary = fault.StackSummary,
+                activeOperation = LocalInsights.ActiveOperation,
+                uptimeSec = (int)Math.Max(0, (DateTimeOffset.UtcNow - _sessionStartUtc).TotalSeconds)
+            };
+            AppendEventLocked(crashEv);
+            try
+            {
+                LocalInsights.WriteAtomic(LastSessionMetaPath,
+                    new SessionMeta(Version, Channel, _sessionStartUtc, FatalCrashReported: true), Json);
+            }
+            catch { /* best effort */ }
         });
 
         // Best-effort 800ms flush so crashes can still be captured even if user never reopens
@@ -622,12 +1185,12 @@ internal static class InsightsUpload
             using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(800));
             SendOnceAsync(cts.Token).GetAwaiter().GetResult();
         }
-        catch { /* Already safely persisted in queue.jsonl for next startup */ }
+        catch { /* Already safely persisted in the release queue for the next startup */ }
     }
 
     internal static async Task<bool> SyncAsync(CancellationToken cancellationToken)
     {
-        if (!ShouldUpload()) return true;
+        if (!CanUpload) return true;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
         await DrainWithRetryAsync(maxAttemptsPerBatch: 2, perAttemptTimeout: TimeSpan.FromSeconds(4), deadline.Token).ConfigureAwait(false);
@@ -653,7 +1216,7 @@ internal static class InsightsUpload
     internal static async Task FinishAsync(TimeSpan budget)
     {
         StopScheduling();
-        if (!ShouldUpload() || budget <= TimeSpan.Zero || !HasQueuedEvents()) return;
+        if (!CanUpload || budget <= TimeSpan.Zero || !HasQueuedEvents()) return;
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_reopened.Token);
         cts.CancelAfter(budget);
         await DrainWithRetryAsync(maxAttemptsPerBatch: 2, perAttemptTimeout: TimeSpan.FromSeconds(3), cts.Token).ConfigureAwait(false);
@@ -667,7 +1230,7 @@ internal static class InsightsUpload
     internal static async Task FlushCliAsync(TimeSpan totalBudget)
     {
         StopScheduling();
-        if (!ShouldUpload() || totalBudget <= TimeSpan.Zero) return;
+        if (!CanUpload || totalBudget <= TimeSpan.Zero) return;
         using var flushLock = TryAcquireFlushLock();
         if (flushLock == null) return;
 
@@ -691,7 +1254,7 @@ internal static class InsightsUpload
 
     internal static bool HasQueuedEvents()
     {
-        if (!ShouldUpload()) return false;
+        if (!CanUpload) return false;
         try
         {
             return File.Exists(QueuePath) && new FileInfo(QueuePath).Length > 0;
@@ -703,7 +1266,7 @@ internal static class InsightsUpload
 
     internal static void TryStartCliFlush()
     {
-        if (!OperatingSystem.IsWindows() || !ShouldUpload() || !HasQueuedEvents()) return;
+        if (!OperatingSystem.IsWindows() || !CanUpload || !HasQueuedEvents()) return;
         // Single-instance guard: if a flush child process is already running, do not fork another one
         using (var probeLock = TryAcquireFlushLock())
         {
@@ -712,8 +1275,20 @@ internal static class InsightsUpload
 
         string? executable = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(executable) || !executable.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
-            !File.Exists(executable) || Path.GetFileName(executable).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase))
+            !File.Exists(executable))
             return;
+
+        // A marked, framework-dependent CLI can also be invoked as dotnet livephotobox-boot.dll.
+        string? managedEntry = null;
+        if (Path.GetFileName(executable).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            // argv[0] is the managed entry path under the dotnet host. Unlike Assembly.Location,
+            // this API is also supported when Core is compiled as part of the single-file payload.
+            managedEntry = Environment.GetCommandLineArgs()[0];
+            if (!managedEntry.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || !File.Exists(managedEntry))
+                return;
+            managedEntry = Path.GetFullPath(managedEntry);
+        }
 
         try
         {
@@ -726,6 +1301,7 @@ internal static class InsightsUpload
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             };
+            if (managedEntry != null) start.ArgumentList.Add(managedEntry);
             start.ArgumentList.Add("--internal-insights-flush");
             using var process = Process.Start(start);
             if (process == null) return;
@@ -778,11 +1354,11 @@ internal static class InsightsUpload
             try
             {
                 long nowTicks = DateTimeOffset.UtcNow.UtcTicks;
-                long nextTicks = Volatile.Read(ref _nextAllowedSendTicks);
+                long nextTicks = Math.Max(Volatile.Read(ref _nextAllowedSendTicks), Volatile.Read(ref _serverRetryTicks));
                 if (nextTicks > nowTicks)
                 {
                     var wait = TimeSpan.FromTicks(nextTicks - nowTicks);
-                    await _wake.WaitAsync(wait, _closing.Token).ConfigureAwait(false);
+                    await _wake.WaitAsync(wait.TotalMilliseconds > int.MaxValue ? TimeSpan.FromMilliseconds(int.MaxValue) : wait, _closing.Token).ConfigureAwait(false);
                 }
                 else
                 {
@@ -847,7 +1423,7 @@ internal static class InsightsUpload
                     batchDone = true;
                     break;
                 }
-                if (outcome is SendOutcome.AuthError or SendOutcome.PermanentError)
+                if (outcome is SendOutcome.AuthError or SendOutcome.PermanentError or SendOutcome.RateLimited)
                 {
                     return false;
                 }
@@ -861,19 +1437,23 @@ internal static class InsightsUpload
     private static Task<SendOutcome> SendOnceAsync(CancellationToken token) =>
         SendBatchAsync(TimeSpan.FromMilliseconds(800), token, prioritizeCrashes: true);
 
-    private enum SendOutcome { NothingToSend, Succeeded, TransientError, PermanentError, AuthError }
+    private enum SendOutcome { NothingToSend, Succeeded, TransientError, PermanentError, AuthError, RateLimited }
 
     private sealed record QueuedLine(Guid EventId, string Type, DateTimeOffset OccurredAt, string RawJson);
 
-    private static async Task<SendOutcome> SendBatchAsync(TimeSpan timeout, CancellationToken token, bool prioritizeCrashes = false)
+    private static async Task<SendOutcome> SendBatchAsync(TimeSpan timeout, CancellationToken token, bool prioritizeCrashes = false, int maxEvents = MaxBatchEvents)
     {
+        if (!CanUpload) return SendOutcome.NothingToSend;
+        if (DateTimeOffset.UtcNow.UtcTicks < Volatile.Read(ref _serverRetryTicks)) return SendOutcome.RateLimited;
+
+        int eventLimit = Math.Clamp(maxEvents, 1, MaxBatchEvents);
         Preferences prefs = new();
         CancellationToken detailAbortToken = CancellationToken.None;
         List<QueuedLine> batch = [];
         LocalInsights.WithStore(() =>
         {
             prefs = ReadPreferences();
-            if (!IsValidHex(prefs.Installation, 32) || !IsValidHex(prefs.Token, 64)) return;
+            if (prefs.LegacyOptOut || !IsValidHex(prefs.Installation, 32) || !IsValidHex(prefs.Token, 64)) return;
             lock (PrefLock) detailAbortToken = _detailAbort.Token;
 
             var all = ReadQueueLocked();
@@ -896,7 +1476,7 @@ internal static class InsightsUpload
             long bytes = 0;
             foreach (var line in ordered)
             {
-                if (batch.Count >= MaxBatchEvents) break;
+                if (batch.Count >= eventLimit) break;
                 int lineBytes = Utf8NoBom.GetByteCount(line.RawJson);
                 if (bytes + lineBytes > MaxBatchBytes && batch.Count > 0) break;
                 batch.Add(line);
@@ -920,7 +1500,8 @@ internal static class InsightsUpload
         }
         sb.Append("]}");
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, _endpoint)
+        Uri? testEndpoint = _testEndpoint;
+        using var request = new HttpRequestMessage(HttpMethod.Post, testEndpoint ?? ProductionEndpoint)
         {
             Content = new StringContent(sb.ToString(), Utf8NoBom, "application/json")
         };
@@ -933,7 +1514,8 @@ internal static class InsightsUpload
                 : CancellationTokenSource.CreateLinkedTokenSource(token);
             linked.CancelAfter(timeout);
 
-            using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token).ConfigureAwait(false);
+            var transport = testEndpoint == null ? Http : LoopbackHttp.Value;
+            using var response = await transport.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token).ConfigureAwait(false);
             int code = (int)response.StatusCode;
 
             if (code == 429)
@@ -941,15 +1523,28 @@ internal static class InsightsUpload
                 var retryAfter = response.Headers.RetryAfter?.Delta
                     ?? (response.Headers.RetryAfter?.Date is { } at ? at - DateTimeOffset.UtcNow : TimeSpan.FromSeconds(30));
                 if (retryAfter < TimeSpan.FromSeconds(5)) retryAfter = TimeSpan.FromSeconds(5);
-                Volatile.Write(ref _nextAllowedSendTicks, (DateTimeOffset.UtcNow + retryAfter).UtcTicks);
-                return SendOutcome.TransientError;
+                Volatile.Write(ref _serverRetryTicks, (DateTimeOffset.UtcNow + retryAfter).UtcTicks);
+                return SendOutcome.RateLimited;
             }
             if (code is 401 or 403)
             {
                 LogService.Warn($"Insights upload rejected with HTTP {code}; pausing uploads for this session.");
                 return SendOutcome.AuthError;
             }
-            if (code is 400 or 413)
+            if (code == 413)
+            {
+                if (batch.Count > 1 && !token.IsCancellationRequested)
+                {
+                    int shrunk = Math.Max(1, batch.Count / 2);
+                    LogService.Warn($"Insights batch HTTP 413 for {batch.Count} events; retrying with batch size {shrunk}.");
+                    return await SendBatchAsync(timeout, token, prioritizeCrashes, shrunk).ConfigureAwait(false);
+                }
+                var dropIds = batch.Select(b => b.EventId).ToHashSet();
+                LocalInsights.WithStore(() => RemoveIdsLocked(dropIds));
+                LogService.Warn("Oversized single insights event discarded due to HTTP 413.");
+                return SendOutcome.Succeeded;
+            }
+            if (code == 400)
             {
                 var dropIds = batch.Select(b => b.EventId).ToHashSet();
                 LocalInsights.WithStore(() => RemoveIdsLocked(dropIds));
@@ -994,6 +1589,7 @@ internal static class InsightsUpload
 
     private static void AppendEventLocked<T>(T ev)
     {
+        if (!CanUpload) return;
         Directory.CreateDirectory(LocalInsights.Root);
         string line = JsonSerializer.Serialize(ev, Json);
         File.AppendAllText(QueuePath, line + "\n", Utf8NoBom);
@@ -1099,19 +1695,16 @@ internal static class InsightsUpload
         }
     }
 
-    private static void CleanupLegacyArtifacts()
+    internal static string ResolveSettingsTheme(Func<string, int, int> readIntSetting)
     {
-        try
-        {
-            string oldOutbox = Path.Combine(LocalInsights.Root, "outbox");
-            if (Directory.Exists(oldOutbox)) Directory.Delete(oldOutbox, recursive: true);
-            foreach (string legacy in new[] { "send-state.json", "send.lock", "activity.json" })
-            {
-                string path = Path.Combine(LocalInsights.Root, legacy);
-                if (File.Exists(path)) File.Delete(path);
-            }
-        }
-        catch { /* non-critical cleanup */ }
+        int themeIdx = readIntSetting("ElementTheme", 0);
+        return themeIdx switch { 1 => "Light", 2 => "Dark", _ => "System" };
+    }
+
+    internal static string ResolveAppLanguage(Func<string, int, int> readOptionIndex)
+    {
+        int langIdx = readOptionIndex("LanguageIndex", 2);
+        return langIdx switch { 1 => "en-US", 2 => "zh-Hans", _ => "Auto" };
     }
 
     internal static EnvironmentSnapshot CollectDefaultEnvironment()
@@ -1123,10 +1716,11 @@ internal static class InsightsUpload
 
         string? gpuVendor = null;
         string? gpuModel = null;
+        string? gpuDriver = null;
         uint? hwMask = null;
         try
         {
-            var gpus = HardwareService.GetAvailableHardware().Where(h => h.Type == HardwareService.HardwareType.Gpu).ToList();
+            var gpus = HardwareService.GetDetectedGpus();
             var primary = gpus.FirstOrDefault();
             if (primary != null)
             {
@@ -1135,11 +1729,17 @@ internal static class InsightsUpload
                     0x10DE => "NVIDIA",
                     0x1002 => "AMD",
                     0x8086 => "Intel",
+                    0x5143 or 0x4D4F => "Qualcomm",
                     _ => InferGpuVendorFromName(primary.Name)
                 };
                 string cleanName = System.Text.RegularExpressions.Regex.Replace(primary.Name, @"[^A-Za-z0-9 ._+\-/:()]", " ").Trim();
                 cleanName = System.Text.RegularExpressions.Regex.Replace(cleanName, @"\s+", " ");
                 gpuModel = cleanName.Length == 0 ? null : cleanName.Length <= 96 ? cleanName : cleanName[..96];
+                if (!string.IsNullOrWhiteSpace(primary.DriverVersion))
+                {
+                    string cleanDriver = System.Text.RegularExpressions.Regex.Replace(primary.DriverVersion, @"[^0-9A-Za-z._\-]", string.Empty);
+                    gpuDriver = cleanDriver.Length == 0 ? null : cleanDriver.Length <= 32 ? cleanDriver : cleanDriver[..32];
+                }
             }
             else
             {
@@ -1169,26 +1769,31 @@ internal static class InsightsUpload
         int cores = Environment.ProcessorCount;
         string cpuBucket = cores <= 4 ? "<=4c" : cores <= 8 ? "6-8c" : cores <= 16 ? "10-16c" : ">16c";
 
+        bool isCli = IsCliSurface;
+        string? appLanguage = isCli ? "en-US" : null;
         Dictionary<string, object>? settings = null;
-        try
+        if (!isCli)
         {
-            string? hwPref = HardwareService.GetVideoHardwarePreference();
-            string hwMode = hwPref == null ? "Auto"
-                : hwPref == HardwareService.CpuVideoHardware ? "Cpu" : "Gpu";
-            int themeIdx = AppSettingsService.GetValue("ElementTheme", 0);
-            string theme = themeIdx switch { 1 => "Light", 2 => "Dark", _ => "System" };
-            int batchTier = AppSettingsService.GetValue(BatchConcurrencyPolicy.SettingsKey, 0);
-            settings = new Dictionary<string, object>(StringComparer.Ordinal)
+            try
             {
-                ["hwMode"] = hwMode,
-                ["theme"] = theme,
-                ["batchTier"] = batchTier switch { 1 => "Low", 2 => "High", _ => "Auto" },
-                ["recursiveScan"] = AppSettingsService.GetValue("IsRecursiveScanEnabled", false),
-                ["preserveSubfolders"] = AppSettingsService.GetValue("IsOutputPreserveSubfolderStructure", true),
-                ["keepStabEdges"] = AppSettingsService.GetValue("KeepVideoStabilizationEdges", false)
-            };
+                appLanguage = ResolveAppLanguage(AppSettingsService.GetOptionIndex);
+                string? hwPref = HardwareService.GetVideoHardwarePreference();
+                string hwMode = hwPref == null ? "Auto"
+                    : hwPref == HardwareService.CpuVideoHardware ? "Cpu" : "Gpu";
+                string theme = ResolveSettingsTheme(AppSettingsService.GetValue);
+                int batchTier = AppSettingsService.GetValue(BatchConcurrencyPolicy.SettingsKey, 0);
+                settings = new Dictionary<string, object>(StringComparer.Ordinal)
+                {
+                    ["hwMode"] = hwMode,
+                    ["theme"] = theme,
+                    ["batchTier"] = batchTier switch { 1 => "Low", 2 => "High", _ => "Auto" },
+                    ["recursiveScan"] = AppSettingsService.GetValue("IsRecursiveScanEnabled", false),
+                    ["preserveSubfolders"] = AppSettingsService.GetValue("IsOutputPreserveSubfolderStructure", true),
+                    ["keepStabEdges"] = AppSettingsService.GetValue("KeepVideoStabilizationEdges", false)
+                };
+            }
+            catch { /* ignore */ }
         }
-        catch { /* ignore */ }
 
         return new EnvironmentSnapshot(
             Os: osName,
@@ -1201,7 +1806,9 @@ internal static class InsightsUpload
             Locale: CultureInfo.CurrentUICulture.Name,
             RamBucket: ramBucket,
             CpuBucket: cpuBucket,
-            SettingsSnapshot: settings);
+            SettingsSnapshot: settings,
+            GpuDriver: gpuDriver,
+            AppLanguage: appLanguage);
     }
 
     private static string InferGpuVendorFromName(string name)
@@ -1212,6 +1819,8 @@ internal static class InsightsUpload
             return "AMD";
         if (name.Contains("Intel", StringComparison.OrdinalIgnoreCase))
             return "Intel";
+        if (name.Contains("Qualcomm", StringComparison.OrdinalIgnoreCase) || name.Contains("Adreno", StringComparison.OrdinalIgnoreCase))
+            return "Qualcomm";
         return "Other";
     }
 
