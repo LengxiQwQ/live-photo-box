@@ -87,18 +87,7 @@ if (-not (Test-Path 'publish\cli_multi\livephotobox-boot.exe')) {
     if (-not (Test-Path 'publish\cli_multi\LivePhotoBox.Native.dll')) {
         throw 'CLI build failed: LivePhotoBox.Native.dll was not produced.'
     }
-    # 只复制 GUI 目录中不存在的文件，避免 CLI 的 SDK 投影 DLL 覆盖 GUI 版本
-    Get-ChildItem 'publish\cli_multi' -Recurse | ForEach-Object {
-        $target = Join-Path $outDir $_.FullName.Substring((Get-Item 'publish\cli_multi').FullName.Length + 1)
-        if ($_.PSIsContainer) {
-            if (-not (Test-Path $target)) { New-Item -ItemType Directory -Path $target -Force | Out-Null }
-        } else {
-            if (-not (Test-Path $target)) { Copy-Item $_.FullName $target }
-        }
-    }
-    Write-Host '       CLI merged into portable' -ForegroundColor Green
-
-    # Build Go alias shims (symlink-safe) — 与 build-release.ps1 的 step 3 一致
+    # Build Go alias shims BEFORE merging into portable_x64 so portable_x64 receives the real shims
     $goCmd = (Get-Command go -ErrorAction SilentlyContinue).Source
     $shimSrc = Join-Path $projectRoot 'scripts\utils\alias-launcher.go'
     if ($goCmd -and (Test-Path $shimSrc)) {
@@ -118,6 +107,17 @@ if (-not (Test-Path 'publish\cli_multi\livephotobox-boot.exe')) {
         if (-not $goCmd) { Write-Host '       Go not found - keeping apphost copies (winget symlinks will NOT work!)' -ForegroundColor DarkYellow }
         if (-not (Test-Path $shimSrc)) { Write-Host "       $shimSrc not found" -ForegroundColor DarkYellow }
     }
+
+    # 只复制 GUI 目录中不存在的文件，避免 CLI 的 SDK 投影 DLL 覆盖 GUI 版本
+    Get-ChildItem 'publish\cli_multi' -Recurse | ForEach-Object {
+        $target = Join-Path $outDir $_.FullName.Substring((Get-Item 'publish\cli_multi').FullName.Length + 1)
+        if ($_.PSIsContainer) {
+            if (-not (Test-Path $target)) { New-Item -ItemType Directory -Path $target -Force | Out-Null }
+        } else {
+            if (-not (Test-Path $target)) { Copy-Item $_.FullName $target }
+        }
+    }
+    Write-Host '       CLI merged into portable' -ForegroundColor Green
 
     # CLI standalone (dev, unzipped)
     $cliDir = 'publish\cli_standalone'

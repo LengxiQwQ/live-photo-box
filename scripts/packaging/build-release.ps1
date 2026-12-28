@@ -92,7 +92,7 @@ catch {
 
 [xml]$propsXml = Get-Content 'Directory.Build.props' -Raw -Encoding UTF8
 $versionFull = ($propsXml.Project.PropertyGroup.LivePhotoBoxVersion | Where-Object { $_ } | Select-Object -First 1)
-$fileVersion = $propsXml.Project.PropertyGroup.LivePhotoBoxFileVersion
+$fileVersion = ($propsXml.Project.PropertyGroup.LivePhotoBoxFileVersion | Where-Object { $_ } | Select-Object -First 1)
 $version = $versionFull -replace '\.0$', ''
 if ($env:LivePhotoBoxBetaTag) {
     $betaPattern = '^v' + [regex]::Escape($version) + '-beta\.[1-9][0-9]*$'
@@ -103,6 +103,9 @@ if ($env:LivePhotoBoxBetaTag) {
 }
 if ($env:LPB_RELEASE_TAG -and $env:LPB_RELEASE_TAG -cne "v$version") {
     throw "Release tag does not match the package version v$version."
+}
+if (-not $env:GITHUB_ACTIONS -or -not $env:LPB_RELEASE_TAG) {
+    Write-Host 'WARN: Non-CI or missing LPB_RELEASE_TAG build — production Insights telemetry is disabled in this package. Use GitHub Actions v* tag workflow for official releases.' -ForegroundColor Yellow
 }
 
 
@@ -129,6 +132,7 @@ $publishArgs = @(
     '-r', 'win-x64',
     '--self-contained', 'true',
     '-p:Platform=x64',
+    '-p:PublishReadyToRun=true',
     '-p:LivePhotoBoxReleaseBuild=true',
     '-p:SkipNativeBuild=true',
     "-p:BaseOutputPath=$guiBuildBin\",
@@ -171,6 +175,8 @@ dotnet publish 'LivePhotoBox.CLI\LivePhotoBox.CLI.csproj' -c Release -r win-x64 
 if ($LASTEXITCODE -ne 0) {
     throw "CLI multi-file dotnet publish failed with exit code $LASTEXITCODE."
 }
+
+& "$PSScriptRoot\build-cli-launchers.ps1" -OutputDirectory $cliMultiDir -FileVersion $fileVersion -ProductVersion $version
 
 if (Test-Path (Join-Path $cliMultiDir 'livephotobox-boot.exe')) {
     $cliMultiFullLength = (Get-Item $cliMultiDir).FullName.Length + 1

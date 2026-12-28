@@ -3,7 +3,7 @@
 #       powershell -ExecutionPolicy Bypass -File scripts/packaging/build-cli-release.ps1 -CI  (GitHub Actions)
 #
 # 产物: publish\Live-Photo-Box-v{version}-x64-cli.zip
-# 内容: livephotobox-boot.exe + 4 个 Go shim 别名 + Tools\ (外部工具链)
+# 内容: livephotobox-boot.exe + 4 个 Go shim 别名 + 原生媒体引擎 DLL + 文档与许可
 #       别名: livephotobox, livebox, lpb, livephoto（winget symlink 兼容）
 
 param([switch]$CI)
@@ -129,7 +129,7 @@ Write-Host '[1.5/4] Building Go alias shims (symlink-safe)...' -ForegroundColor 
 
 # ── 2. Clean unnecessary files ─────────────────────────────────
 Write-Host ''
-Write-Host '[2/3] Cleaning unnecessary files...' -ForegroundColor Yellow
+Write-Host '[2/4] Cleaning unnecessary files...' -ForegroundColor Yellow
 
 # 1. Strip all locale satellite dirs (CLI English-only, resw embedded in Core.dll)
 $count = 0
@@ -149,19 +149,26 @@ Remove-Item -Force "$outDir\appsettings.json" -ErrorAction SilentlyContinue
 $kb = (Get-ChildItem $outDir -Recurse -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum / 1KB
 Write-Host "       Final size: $('{0:N0}' -f $kb) KB" -ForegroundColor Green
 
-# 3.5 拷贝 PATH 辅助脚本（用户可一键把本目录加入用户 PATH）
-Copy-Item 'THIRD-PARTY-NOTICES.md'  "$outDir\THIRD-PARTY-NOTICES.md" -Force
+# 3. 拷贝文档、许可证与 PATH 辅助脚本（与 build-release.ps1 保持一致）
+Write-Host ''
+Write-Host '[3/4] Copying docs, licenses & PATH helper scripts...' -ForegroundColor Yellow
+Copy-Item 'README.md' "$outDir\README.md" -Force
+Copy-Item 'README.en.md' "$outDir\README.en.md" -Force
+Copy-Item 'LICENSE' "$outDir\LICENSE" -Force
+Copy-Item 'THIRD-PARTY-NOTICES.md' "$outDir\THIRD-PARTY-NOTICES.md" -Force
+Copy-Item 'docs\CLI-User-Guide.zh-CN.md' "$outDir\CLI-User-Guide.zh-CN.md" -Force
+Copy-Item 'docs\CLI-User-Guide.en.md'    "$outDir\CLI-User-Guide.en.md"    -Force
 Copy-Item 'scripts\packaging\add-to-path.cmd'      "$outDir\add-to-path.cmd"      -Force
 Copy-Item 'scripts\packaging\remove-from-path.cmd' "$outDir\remove-from-path.cmd" -Force
-Write-Host '       Licenses + PATH helper scripts (add/remove-to-path.cmd) copied' -ForegroundColor Green
+Write-Host '       Docs + licenses + PATH helper scripts copied' -ForegroundColor Green
 
-# ── 3. 打包 zip ───────────────────────────────────────────────
+# ── 4. 打包 zip ───────────────────────────────────────────────
 Write-Host ''
-Write-Host '[3/3] Creating CLI zip...' -ForegroundColor Yellow
+Write-Host '[4/4] Creating CLI zip...' -ForegroundColor Yellow
 
 $zipName = "Live-Photo-Box-v$version-x64-cli.zip"
 $zipPath = "publish\$zipName"
-Invoke-ReliableZip -SourceDir $outDir -ZipPath $zipPath -RequiredNames @('livephotobox-boot.exe','livephotobox.exe','livebox.exe','lpb.exe','livephoto.exe','LivePhotoBox.Native.dll','LivePhotoBox.Video.Libav.dll','FFmpeg-COPYING.GPLv3','x264-copyright.txt','x265-copyright.txt','THIRD-PARTY-NOTICES.md','add-to-path.cmd','remove-from-path.cmd') -CI:$CI
+Invoke-ReliableZip -SourceDir $outDir -ZipPath $zipPath -RequiredNames @('livephotobox-boot.exe','livephotobox.exe','livebox.exe','lpb.exe','livephoto.exe','LivePhotoBox.Native.dll','LivePhotoBox.Video.Libav.dll','FFmpeg-COPYING.GPLv3','x264-copyright.txt','x265-copyright.txt','THIRD-PARTY-NOTICES.md','README.md','README.en.md','LICENSE','CLI-User-Guide.zh-CN.md','CLI-User-Guide.en.md','add-to-path.cmd','remove-from-path.cmd') -CI:$CI
 $zipSize = '{0:N1} MB' -f ((Get-Item $zipPath).Length / 1MB)
 Write-Host "       $zipName  ($zipSize)" -ForegroundColor Green
 

@@ -47,8 +47,10 @@ $stagingDir = Join-Path ([System.IO.Path]::GetTempPath()) ('lpb-msix-staging-' +
 New-Item -ItemType Directory -Force -Path $stagingDir | Out-Null
 
 try {
-    # 1. Copy Release GUI + CLI payload
+    # 1. Copy Release GUI + CLI payload (excluding portable-only PATH helper scripts)
     Copy-Item -Path (Join-Path $PayloadDir '*') -Destination $stagingDir -Recurse -Force
+    Remove-Item -Force (Join-Path $stagingDir 'add-to-path.cmd') -ErrorAction SilentlyContinue
+    Remove-Item -Force (Join-Path $stagingDir 'remove-from-path.cmd') -ErrorAction SilentlyContinue
 
     # 2. Copy MSIX Store visual assets
     $iconDest = Join-Path $stagingDir 'Assets\Icons'

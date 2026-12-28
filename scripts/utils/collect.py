@@ -100,7 +100,7 @@ def api_get(token: str, path: str, retries: int = 3):
 
 
 def fmt_num(v) -> str:
-    return f"{int(v):,}"
+    return "—" if v is None else f"{int(v):,}"
 
 
 # ── A. 抓取 ────────────────────────────────────────────────────────
@@ -135,8 +135,17 @@ def archive_raw(root: Path, payload: dict) -> dict:
     return payload
 
 
+def _days_between(iso_a: str, iso_b: str) -> int:
+    try:
+        da = dt.date.fromisoformat(str(iso_a)[:10])
+        db = dt.date.fromisoformat(str(iso_b)[:10])
+        return abs((db - da).days)
+    except Exception:
+        return 999
+
+
 def merge(payload: dict, traffic_path: Path) -> dict:
-    """把本次抓取合并进存档：views/clones 按日 upsert，其余快照追加。"""
+    """把本次抓取合并进存档：views/clones 按日 upsert，其余快照去重压缩追加。"""
     data = payload.get("data", {})
     fetched_at = payload.get("fetched_at", "")
     existing: dict = {}
@@ -170,26 +179,34 @@ def merge(payload: dict, traffic_path: Path) -> dict:
     }
 
     if data.get("referrers") is not None:
-        result["referrer_snapshots"].append(
-            {"fetched_at": fetched_at, "referrers": data["referrers"]}
-        )
+        refs = data["referrers"]
+        prev_refs = result["referrer_snapshots"][-1].get("referrers") if result["referrer_snapshots"] else None
+        if prev_refs != refs:
+            result["referrer_snapshots"].append({"fetched_at": fetched_at, "referrers": refs})
+
     if data.get("paths") is not None:
-        result["path_snapshots"].append(
-            {"fetched_at": fetched_at, "paths": data["paths"]}
-        )
+        paths = data["paths"]
+        prev_paths = result["path_snapshots"][-1].get("paths") if result["path_snapshots"] else None
+        if prev_paths != paths:
+            result["path_snapshots"].append({"fetched_at": fetched_at, "paths": paths})
+
     if data.get("repo_meta") is not None:
         m = data["repo_meta"]
-        result["repo_meta_snapshots"].append(
-            {
-                "fetched_at": fetched_at,
-                "stars": m.get("stargazers_count"),
-                "forks": m.get("forks_count"),
-                "watchers": m.get("subscribers_count"),
-                "open_issues": m.get("open_issues_count"),
-                "network": m.get("network_count"),
-                "pushed_at": m.get("pushed_at"),
-            }
-        )
+        entry = {
+            "fetched_at": fetched_at,
+            "stars": m.get("stargazers_count"),
+            "forks": m.get("forks_count"),
+            "watchers": m.get("subscribers_count"),
+            "open_issues": m.get("open_issues_count"),
+            "network": m.get("network_count"),
+            "pushed_at": m.get("pushed_at"),
+        }
+        prev_meta = result["repo_meta_snapshots"][-1] if result["repo_meta_snapshots"] else None
+        meta_keys = ("stars", "forks", "watchers", "open_issues")
+        changed = prev_meta is None or any(prev_meta.get(k) != entry.get(k) for k in meta_keys)
+        weekly_due = prev_meta is not None and _days_between(prev_meta.get("fetched_at", ""), fetched_at) >= 7
+        if changed or weekly_due:
+            result["repo_meta_snapshots"].append(entry)
     return result
 
 
@@ -198,10 +215,10 @@ def compute_metrics(merged: dict, data: dict) -> dict:
     views_latest = data.get("views") or {}
     clones_latest = data.get("clones") or {}
     return {
-        "views_14": views_latest.get("count", 0),
-        "views_14_uniq": views_latest.get("uniques", 0),
-        "clones_14": clones_latest.get("count", 0),
-        "clones_14_uniq": clones_latest.get("uniques", 0),
+        "views_14": views_latest.get("count"),
+        "views_14_uniq": views_latest.get("uniques"),
+        "clones_14": clones_latest.get("count"),
+        "clones_14_uniq": clones_latest.get("uniques"),
         "views_all": sum(d.get("count", 0) for d in merged["views"].values()),
         "clones_all": sum(d.get("count", 0) for d in merged["clones"].values()),
         "first_date": min(merged["views"]) if merged["views"] else "",

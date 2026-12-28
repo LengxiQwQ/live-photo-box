@@ -9,15 +9,13 @@
 </p>
 
 ---
-## Current rebuilt behavior
+## Current Native runtime behavior
 
-`merge`, `split`, `convert`, and `protocols` use the rebuilt Native runtime. Apple (`apple`) and legacy vivo (`vivo-legacy`) are available merge targets; split supports `none`, `apple`, and `vivo`. Fusion remains deferred. The registered `cover` / `keyphoto` and `repair` commands currently return `rebuilt_not_ready` before writing; their examples below describe reserved interfaces, not available processing capabilities.
+`merge`, `split`, `cover` (`keyphoto`), `repair`, `convert`, and `protocols` all run on the Rebuilt Native runtime. Apple (`apple`) and legacy vivo (`vivo-legacy`) are available merge targets; split supports `none`, `apple`, and `vivo`. Fusion remains deferred.
 
-The queue and JSON distinguish green completed exports, yellow isolated exports requiring review, red errors, and cancellation. Yellow files go under `Unverified/<operation-id>/` below the requested output directory; the JSON reports the actual output paths, warnings, and isolation directory. Yellow exports retain their originals, never overwrite existing files, and do not count as green success. Unknown vendor-private fields alone do not require isolation. Ordinary naming conflicts continue to use unique filenames.
+Exit codes for batch commands: `0` completed without errors, `1` parameter error / failed task / scan error diagnostic, `2` update check unreachable, `130` cancelled by user (`Ctrl+C`). Read the JSON status and diagnostics alongside the exit code.
 
-Exit codes for merge/split: `0` green completion, `2` yellow-only completion, `1` errors (with independent completed exports retained), `130` cancellation. Batch JSON reports separate success, warning, error, and source post-processing results. Read the status and diagnostics as well as the exit code; other commands may define their own nonzero codes.
-
-`--after move:PATH` and `--after recycle` apply only to green results from this operation whose source and output identities remain valid. Missing or replaced files, archive conflicts, yellow results, and failures never authorize source actions. No separate export undo command is required because exports retain originals by default.
+`--after move:PATH` and `--after recycle` apply only to successfully exported items from this operation whose source and output identities remain valid. Missing or replaced files, archive conflicts, and failures never authorize source actions. No separate export undo command is required because exports retain originals by default.
 
 ## Overview
 
@@ -27,16 +25,17 @@ Live Photo Box is available in two forms — a graphical interface and a command
 
 ## Installation
 
-Four install options are available on the [Releases page](https://github.com/lengxiqwq/live-photo-box/releases):
+Five install options are available on the [Releases page](https://github.com/lengxiqwq/live-photo-box/releases) and package managers:
 
 | Method | Install | Contents | PATH |
 |--------|---------|----------|------|
 | WinGet | `winget install LengxiQwQ.LivePhotoBox` | CLI only | Added automatically — no manual step |
+| Scoop | `scoop install live-photo-box` | CLI or GUI + CLI | Added automatically — no manual step |
 | Installer | Run `*-x64-setup.exe` | GUI + CLI | Optional during install — no manual step |
 | Portable | Extract `*-x64-portable.zip` | GUI + CLI | Add manually |
 | CLI-only | Extract `*-x64-cli.zip` | CLI only | Add manually |
 
-All packages include `livephotobox-boot.exe` and support four commands: `livephotobox`, `livebox`, `lpb`, and `livephoto`. WinGet and installer copies get PATH set up during install — only the portable and CLI-only zips need manual PATH (see below). WinGet-managed copies are updated and uninstalled via WinGet — not `lpb update` (see Updating below).
+All packages include `livephotobox-boot.exe` and support four commands: `livephotobox`, `livebox`, `lpb`, and `livephoto`. WinGet, Scoop, and installer copies get PATH set up during install — only the portable and CLI-only zips need manual PATH (see below). WinGet and Scoop-managed copies are updated and uninstalled via their package manager — not `lpb update` (see Updating below).
 
 ---
 
@@ -85,13 +84,12 @@ Updates are **user-triggered**.
 |--------|------------|-------------|
 | `-y`, `--yes` | `update` | Skip the confirmation prompt and update automatically (required for scripts) |
 
-### WinGet-managed copies
+### WinGet & Scoop-managed copies
 
-A copy installed with WinGet **does not use the built-in update** — WinGet owns installing, upgrading, and uninstalling:
+A copy installed via WinGet or Scoop **does not use the built-in update** — the package manager owns installing, upgrading, and uninstalling:
 
-- `lpb update` / `update-check` still report newer versions, but `lpb update` does not install — it prints `Update with: winget upgrade LengxiQwQ.LivePhotoBox` and exits.
-- Update: `winget upgrade LengxiQwQ.LivePhotoBox` · Uninstall: `winget uninstall LengxiQwQ.LivePhotoBox`.
-- Not sure which channel your copy is? Run `lpb --info` — a WinGet copy reports `Channel: WinGet (CLI-only)`.
+- `lpb update` / `update-check` still report newer versions, but `lpb update` does not overwrite managed directories — it prints `winget upgrade LengxiQwQ.LivePhotoBox` or `scoop update live-photo-box` and exits.
+- Not sure which channel your copy is? Run `lpb --info` — it reports `Channel: WinGet (CLI-only)` or `Channel: Scoop (...)`.
 
 ### Portable & installer copies
 
@@ -140,10 +138,12 @@ lpb cover photo.jpg --at 1.5 -y
 |---------|-------------|
 | `lpb protocols` | View protocol × format compatibility and device support |
 | `lpb merge` | Merge image+video pairs (single pair or batch) |
-| `lpb split` | Export single-file or explicitly paired dual-file Live Photos as protocol-free image and video |
+| `lpb split` | Export single-file or explicitly paired dual-file Live Photos as neutral media or Apple/legacy vivo pairs |
 | `lpb cover` | Change the cover frame (Key Photo) of an existing live photo; alias `keyphoto` |
 | `lpb repair` | Analyze and repair live photo metadata |
-| `lpb --info` / `lpb --version` (`-v`) | Show version, environment, and bundled tool versions |
+| `lpb convert` | Convert an image or video directly through the Native media engine |
+| `lpb insights` | View local 30-day statistics and manage optional diagnostics reporting (`status`, `enable`, `disable`, `sync`) |
+| `lpb --info` / `lpb --version` (`-v`) | Show version, install channel, log location, and Native engine status |
 
 The `update` / `update-check` commands are covered in the Updating section above.
 
@@ -290,7 +290,7 @@ lpb merge photo.jpg video.mp4 --all-variants
 lpb merge photo.jpg video.mp4 --all-variants -o ./Out
 ```
 
-Output: `photo_variants/` (in the image's directory or specified output) contains 12 files:
+Output: `photo_variants/` (in the image's directory or specified output) contains all enabled protocol × format variants (20 variants / 23 files):
 ```
 photo_MicroVideo_JPEG+MP4.jpg
 ...
@@ -396,7 +396,7 @@ Use `lpb split photo.heic --companion renamed.mov -f jpg+mp4 -o ./neutral --json
 | `<file>` | One single-file live photo to split: `.jpg .jpeg .heic .heif` (image with an appended video), or a folder path — a path without a file extension is auto-detected as a folder (batch mode) |
 | `--companion <video>` | Explicit companion for the source image; both originals are protected |
 | `-d, --dir <path>` | Folder with single-file sources or natively confirmed dual-file pairs |
-| `--pairing <protocol>` | Only split live photos of this protocol: `all` (no filter, default), `v1` (MicroVideo), `v2` (MotionPhoto), `oppo`, `vivo`, `samsung`, `huawei` |
+| `--pairing <protocol>` | Only split live photos of this protocol: `all` (no filter, default), `apple`, `v1` (MicroVideo), `v2` (MotionPhoto), `oppo`, `vivo`, `samsung`, `huawei` |
 | `-r, --recursive` | Include subdirectories when scanning |
 
 **Output**
@@ -412,10 +412,10 @@ Use `lpb split photo.heic --companion renamed.mov -f jpg+mp4 -o ./neutral --json
 
 | Option | Description |
 |--------|-------------|
-| `-p, --protocol <p>` | Target phone format (default `none`): `none` (protocol-free). Apple/vivo output selections are explicitly rejected pending their shared target writers |
+| `-p, --protocol <p>` | Target format (default `none`): `none` (protocol-free), `apple` (HEIC/JPG + MOV), `vivo` (legacy JPG + MP4) |
 | `-f, --format <f>` | Output format (default: first available for the protocol): `keep` (no conversion), `jpg+mov` (H.265), `heic+mov` (H.265), `jpg+mp4` (H.264) |
-| `--key-timestamp <time>` | Currently rejected for protocol-free output; source cover timing is included in the JSON preparation semantics |
-| `-n, --naming <rule>` | Output filename rule. Default: `keep`. `keep` (same name) or `custom:TEMPLATE` (tokens below) |
+| `--key-timestamp <time>` | Override cover/keyframe position for target protocols that support keyframe binding (`none` ignores/rejects keyframe override; source cover timing is included in JSON output) |
+| `-n, --naming <rule>` | Output filename rule. Default: single file = `suffix` (`_split`), batch = `keep`. `keep`, `suffix`, or `custom:TEMPLATE` (tokens below) |
 
 Naming tokens:
 
@@ -483,7 +483,8 @@ Which output formats each split protocol supports:
 | Protocol | Keep | JPG + MOV | HEIC + MOV | JPG + MP4 |
 |---|---|---|---|---|
 | `none` (split only) | ✅ | ✅ | ✅ | ✅ |
-| `apple` / `vivo` | Deferred | Deferred | Deferred | Deferred |
+| `apple` | ✖️ | ✅ | ✅ | ✖️ |
+| `vivo` (legacy) | ✖️ | ✖️ | ✖️ | ✅ |
 
 Omitted `--format` defaults to the protocol's first available format: `keep` (`none`), `jpg+mov` (`apple`), `jpg+mp4` (`vivo`).
 
@@ -494,16 +495,17 @@ Omitted `--format` defaults to the protocol's first available format: `keep` (`n
 | Value | Protocol |
 |-------|----------|
 | `all` | No filter (default) |
+| `apple` | Apple Live Photo (HEIC/JPG + MOV) |
 | `v1` | Google Micro Video (v1) |
 | `v2` | Google Motion Photo (v2) |
 | `oppo` | OPPO O-Live Photo |
-| `apple` / `vivo` | Deferred | Deferred | Deferred | Deferred |
+| `vivo` | vivo Live Photo |
 | `samsung` | Samsung Motion Photo |
 | `huawei` | HUAWEI Moving Photo |
 
 #### Naming Templates
 
-Split supports only `keep` (default) and `custom:TEMPLATE` (no `suffix`). The template names both image and video, each keeping its own extension.
+Split supports `keep` (batch default), `suffix` (single-file default, appends `_split`), and `custom:TEMPLATE`. The template names both image and video, each keeping its own extension.
 
 | Goal | Template | Example Output |
 |------|----------|----------------|
@@ -660,11 +662,11 @@ Analyzes and fixes four kinds of metadata problems on existing live photo files:
 
 | Option | Description |
 |--------|-------------|
-| `--no-rotate` | Disable image rotation fix (jpegtran lossless rotation) |
+| `--no-rotate` | Disable image rotation fix (Native lossless JPEG rotation) |
 | `--no-thumbnail` | Disable embedded thumbnail stripping |
 | `--no-heic` | Disable HEIC/HEIF orientation fix |
-| `--no-video` | Disable video rotation bake (FFmpeg re-encode) |
-| `--all-devices` | Repair files from all devices. Default: only Apple Live Photos (identified by their `ContentIdentifier` UUID) are repaired |
+| `--no-video` | Disable video rotation bake (Native video re-encode) |
+| `--all-devices` | Repair files from all devices. Default: Apple Live Photos and Samsung Motion Photos are repaired; other devices are skipped |
 | `--repair-long-videos` | Also repair videos longer than 3.5 s (not real live photos). Default: skipped |
 | `--copy-perfect` | Also copy files that need no repair to the output folder (batch mode only) |
 
@@ -675,7 +677,7 @@ All four fixes are **on by default** — use the `--no-*` flags to turn individu
 | Option | Description |
 |--------|-------------|
 | `-o, --output <folder>` | Output directory. Default: single file → `{name}_repaired{ext}` next to the source; batch → `{input}/{input}_repaired/`. Created as needed |
-| `-w, --overwrite` | Overwrite an existing output in place; otherwise auto-rename (`photo.jpg` → `photo (2).jpg`) |
+| `-w, --overwrite` | Unavailable for repair — repair always writes new files and auto-renames conflicts (`photo.jpg` → `photo (2).jpg`) |
 | `-s, --preserve-subdirs` | Replicate source subdirectory structure in the output |
 
 **Execution**
@@ -691,10 +693,10 @@ All four fixes are **on by default** — use the `--no-*` flags to turn individu
 
 | Fix | What it does | Applies to |
 |-----|--------------|------------|
-| Image rotation | jpegtran lossless rotation, then resets the EXIF orientation tag | JPEG |
+| Image rotation | Native lossless JPEG rotation, then resets the EXIF orientation tag | JPEG |
 | Thumbnail strip | Strips the embedded thumbnail/preview image (reduces file size) | JPEG |
 | HEIC orientation | Fixes EXIF orientation to match the QuickTime `Rotation` (mirror flag or angle mismatch) | HEIC/HEIF |
-| Video rotation bake | FFmpeg re-encode baking the rotation matrix into the pixels | MOV/MP4 |
+| Video rotation bake | Native re-encode baking the rotation matrix into the pixels | MOV/MP4 |
 
 > **Note:** all four fixes are on by default; pass `--no-heic` to disable HEIC orientation (matches the GUI default).
 
@@ -707,9 +709,9 @@ Repair never overwrites the source files. When `-o` is omitted:
 | Single file | `{name}_repaired{ext}` in the source file's directory | `IMG_001.jpg` → `IMG_001_repaired.jpg` |
 | Batch (folder / `-d`) | `{input}/{input}_repaired/`, keeping source names | `lpb repair ./MyPhotos` → `./MyPhotos/MyPhotos_repaired/` |
 
-#### Apple Live Photo Filter
+#### Device Filter
 
-Default: only **Apple Live Photos** (identified by the `ContentIdentifier` UUID in both still and paired video) are repaired; others are skipped. Pass `--all-devices` to repair every device.
+Default: **Apple Live Photos** and **Samsung Motion Photos** are repaired; other devices are skipped. Pass `--all-devices` to repair every device.
 
 #### Script Mode (JSON Output)
 
@@ -749,7 +751,7 @@ JSON is UTF-8 — read stdout as UTF-8 in scripts (e.g. Python `json.loads(sys.s
 
 ### `--info` / `--version` — Show version and environment
 
-`lpb --version` (`-v`) prints the version on one line; `lpb --info` prints install details (build date, runtime, platform, channel, location), the log directory and current log file, bundled tool versions, and repository/feedback links. Both run instantly with no network; output is colorized in interactive terminals, plain text when redirected or `NO_COLOR` is set.
+`lpb --version` (`-v`) prints the version on one line; `lpb --info` prints install details (build date, runtime, platform, channel, location), the log directory and current log file, Native engine ABI/status, and repository/feedback links. Both run instantly with no network; output is colorized in interactive terminals, plain text when redirected or `NO_COLOR` is set.
 
 Note: root-level `-v` means `--version`; inside subcommands (e.g. `lpb merge -v`) it keeps its subcommand meaning (`--verbose`).
 
@@ -793,8 +795,3 @@ Close gallery apps or file explorers that may be accessing the source files. Loc
 - **Repository:** [github.com/lengxiqwq/live-photo-box](https://github.com/lengxiqwq/live-photo-box)
 
 If this project is useful to you, consider giving it a ⭐ Star on GitHub.
-
-
-### Repair actions and actual outputs
-
-`repair --json` retains existing fields and exit codes and adds `completion`, `actions`, `reasons`, `publishedOutputs`, and `historyRecorded`. Action states distinguish `not_selected`, `not_needed`, `completed`, `not_completed`, `not_checked`, and `planned`. Only published files enter `publishedOutputs`; `Kind` distinguishes `repaired`, `copy`, `isolated_repaired`, and `isolated_copy`. A warning without output does not mean a file was isolated, and an unchanged copy is not a repaired file. Warning retains exit code 0, so callers must inspect item actions and outputs. Terminal outcomes use `LPB_REPAIR_OUTCOME_V1` in existing logs; logging failure does not change a completed media operation.

@@ -10,15 +10,13 @@
 
 [![最新发布](https://img.shields.io/github/v/release/lengxiqwq/live-photo-box?style=flat-square&color=0078D7&label=%E6%9C%80%E6%96%B0%E5%8F%91%E5%B8%83)](https://github.com/lengxiqwq/live-photo-box/releases) [![许可证](https://img.shields.io/badge/许可证-GPL%203.0-blue?style=flat-square)](https://github.com/lengxiqwq/live-photo-box/blob/main/LICENSE) [![平台](https://img.shields.io/badge/平台-Windows%2010%20%7C%2011-0078D7?style=flat-square&logo=windows11)](https://github.com/lengxiqwq/live-photo-box) [![项目仓库](https://img.shields.io/badge/%E9%A1%B9%E7%9B%AE%E4%BB%93%E5%BA%93-GitHub-0078D7?style=flat-square&logo=github)](https://github.com/lengxiqwq/live-photo-box) [![反馈](https://img.shields.io/badge/反馈-Issues-red?style=flat-square)](https://github.com/lengxiqwq/live-photo-box/issues)
 
-## 当前 Rebuilt 行为
+## 当前 Native 运行时行为
 
-`merge`、`split`、`convert` 和 `protocols` 使用现行 Native 处理路径。合成已接通 `apple` 和 `vivo-legacy`；拆分支持 `none`、`apple`、`vivo`。Fusion 延期。已注册的 `cover`／`keyphoto` 和 `repair` 当前会在写入前返回 `rebuilt_not_ready`；下方相关示例仅说明保留的接口，不表示该处理能力已经可用。
+`merge`、`split`、`cover`（`keyphoto`）、`repair`、`convert` 和 `protocols` 均运行在现行 Native 引擎上。合成已接通 `apple` 和 `vivo-legacy`；拆分支持 `none`、`apple`、`vivo`。Fusion 延期。
 
-沿用现有队列状态和点击详情：绿色是已通过；黄色是安全导出但仍需确认；红色是没有安全可用处理路径的错误。黄色产物导出到请求目录下独立的 `Unverified/<操作标识>/` 文件夹，JSON 给出实际输出、警告及隔离目录。黄色不计为绿色成功，不覆盖已有文件，不处理其来源；普通命名冲突继续避让。未知厂商私有字段本身不触发隔离。
+批处理退出码：`0` 正常完成；`1` 参数错误、任务失败或扫描错误诊断；`2` 更新检查网络不可达；`130` 用户取消（`Ctrl+C`）。脚本调用请结合 JSON 状态、诊断信息和退出码一起判断。
 
-合成／拆分退出码：`0` 绿色完成；`2` 仅有黄色隔离结果；`1` 存在错误（独立正常项的成品保留）；`130` 取消。批量 JSON 分开报告成功、黄色、错误和来源后处理，需同时查看状态、原因和实际文件位置。其他命令的非零退出码按自身说明解释。
-
-`--after move:目录` 和 `--after recycle` 只处理本次绿色完成且来源／成品身份仍有效的文件。缺失、替换、归档冲突、黄色或失败结果不能授权来源操作。默认导出保留原件，不另建撤销导出命令。
+`--after move:目录` 和 `--after recycle` 只处理本次成功导出且来源／成品身份仍有效的文件。缺失、替换、归档冲突或失败结果不会授权来源操作。默认导出保留原件，不另建撤销导出命令。
 
 ---
 
@@ -30,16 +28,17 @@ Live Photo Box 同时提供图形界面与命令行两种形态。命令行入�
 
 ## 安装
 
-[Releases 页面](https://github.com/lengxiqwq/live-photo-box/releases) 提供四种安装方式：
+[Releases 页面](https://github.com/lengxiqwq/live-photo-box/releases) 及包管理器提供五种安装方式：
 
 | 方式 | 安装 | 内容 | PATH |
 |------|------|------|------|
 | WinGet | `winget install LengxiQwQ.LivePhotoBox` | 仅 CLI | 自动加入，无需手动 |
+| Scoop | `scoop install live-photo-box` | 仅 CLI 或 GUI + CLI | 自动加入，无需手动 |
 | 安装版 | 运行 `*-x64-setup.exe` | GUI + CLI | 安装时可选加入，无需手动 |
 | 便携版 | 解压 `*-x64-portable.zip` | GUI + CLI | 需手动添加 |
 | 纯 CLI | 解压 `*-x64-cli.zip` | 仅 CLI | 需手动添加 |
 
-所有包均包含命令行主程序 `livephotobox-boot.exe`，支持 `livephotobox`、`livebox`、`lpb` 和 `livephoto` 四个命令。WinGet 与安装版在安装时自动配置 PATH，无需手动添加；仅便携版与纯 CLI 包需手动添加（见下文）。WinGet 安装的副本由 WinGet 负责更新/卸载，不使用内置更新（见下文「更新」）。
+所有包均包含命令行主程序 `livephotobox-boot.exe`，支持 `livephotobox`、`livebox`、`lpb` 和 `livephoto` 四个命令。WinGet、Scoop 与安装版在安装时自动配置 PATH，无需手动添加；仅便携版与纯 CLI 包需手动添加（见下文）。WinGet 与 Scoop 安装的副本由对应包管理器负责更新/卸载，不使用内置更新（见下文「更新」）。
 
 ---
 
@@ -88,13 +87,12 @@ Live Photo Box 同时提供图形界面与命令行两种形态。命令行入�
 |------|------|------|
 | `-y`, `--yes` | `update` | 跳过确认提示，直接自动更新（脚本环境必需） |
 
-### WinGet 安装的副本
+### WinGet 与 Scoop 安装的副本
 
-通过 WinGet 安装的副本**不使用内置更新**——安装、升级、卸载均由 WinGet 负责：
+通过 WinGet 或 Scoop 安装的副本**不使用内置更新**——安装、升级、卸载均由对应包管理器负责：
 
-- `lpb update` / `update-check` 仍会报告新版本，但 `lpb update` 不会安装——只打印 `Update with: winget upgrade LengxiQwQ.LivePhotoBox` 后退出。
-- 更新：`winget upgrade LengxiQwQ.LivePhotoBox` · 卸载：`winget uninstall LengxiQwQ.LivePhotoBox`。
-- 不确定自己的副本是哪种渠道？运行 `lpb --info`——WinGet 副本会显示 `Channel: WinGet (CLI-only)`。
+- `lpb update` / `update-check` 仍会报告新版本，但 `lpb update` 不会覆盖托管目录——只打印 `winget upgrade LengxiQwQ.LivePhotoBox` 或 `scoop update live-photo-box` 后退出。
+- 不确定自己的副本是哪种渠道？运行 `lpb --info`——可查看 `Channel: WinGet (CLI-only)` 或 `Channel: Scoop (...)`。
 
 ### 便携版与安装版
 
@@ -143,10 +141,12 @@ lpb cover photo.jpg --at 1.5 -y
 |------|------|
 | `lpb protocols` | 查看协议 × 格式兼容矩阵与设备支持 |
 | `lpb merge` | 合成图片 + 视频（单对或批量） |
-| `lpb split` | 把单文件或明确配对的双文件实况照片导出为无协议图片与视频 |
+| `lpb split` | 将单文件或配对双文件实况照片拆分为无协议媒体或 Apple/旧款 vivo 双文件 |
 | `lpb cover` | 修改已有实况照片的封面帧（Key Photo），别名 `keyphoto` |
 | `lpb repair` | 分析并修复实况照片元数据 |
-| `lpb --info` / `lpb --version`（`-v`） | 查看版本、环境与内置工具版本 |
+| `lpb convert` | 通过 Native 引擎直接转换图片或视频格式 |
+| `lpb insights` | 查看本地 30 天统计并管理可选诊断上报（`status` / `enable` / `disable` / `sync`） |
+| `lpb --info` / `lpb --version`（`-v`） | 查看版本、安装渠道、日志路径与 Native 引擎状态 |
 
 `update` / `update-check` 命令见上文「更新」一节。
 
@@ -283,7 +283,7 @@ lpb protocols --json
 
 #### `--all-variants` — 一键生成所有变体
 
-无需逐个指定 `-p` / `-f`，一次性生成 7 个协议、14 种格式组合的实况照片，适合开发者快速验证所有协议的输出质量。
+无需逐个指定 `-p` / `-f`，一次性生成全部已启用的协议 × 格式组合（不含 Fusion），适合开发者快速验证各目标协议的输出质量。
 
 ```powershell
 # 输出到输入文件所在目录的 {name}_variants/ 下
@@ -293,7 +293,7 @@ lpb merge photo.jpg video.mp4 --all-variants
 lpb merge photo.jpg video.mp4 --all-variants -o ./Out
 ```
 
-输出：`photo_variants/`（或指定目录下的 `photo_variants/`）生成 12 个文件：
+输出：`photo_variants/`（或指定目录下的 `photo_variants/`）生成全部 20 组变体（共 23 个文件）：
 ```
 photo_MicroVideo_JPEG+MP4.jpg
 ...
@@ -416,10 +416,10 @@ lpb merge photo.jpg video.mp4 -p motionphoto --key-timestamp 1:30.500 -y
 
 | 选项 | 说明 |
 |------|------|
-| `-p, --protocol <协议>` | 目标手机格式（默认 `none`）：`none`（无协议）；`apple` / `vivo` 当前明确拒绝，待后续共用目标 Writer 接通 |
+| `-p, --protocol <协议>` | 目标格式（默认 `none`）：`none`（无协议）、`apple`（HEIC/JPG + MOV）、`vivo`（旧款双文件 JPG + MP4） |
 | `-f, --format <格式>` | 输出格式（默认：指定协议的首个可用格式）：`keep`（不转换）、`jpg+mov` (H.265)、`heic+mov` (H.265)、`jpg+mp4` (H.264) |
-| `--key-timestamp <时间>` | 当前 none 导出不支持封面绑定覆盖，传入即拒绝；来源封面时间见 JSON preparation semantics |
-| `-n, --naming <规则>` | 输出文件名规则。默认：`keep`。`keep`（保持原名）或 `custom:模板`（占位符见下） |
+| `--key-timestamp <时间>` | 为支持封面绑定的目标协议指定封面时间点（`none` 无协议模式不支持覆盖；来源封面时间见 JSON 输出） |
+| `-n, --naming <规则>` | 输出文件名规则。默认：单文件 `suffix`（追加 `_split`）、批量 `keep`。可选 `keep`、`suffix` 或 `custom:模板`（占位符见下） |
 
 命名占位符：
 
@@ -487,7 +487,8 @@ lpb split photo.jpg --all-variants -o ./Out
 | 协议 | Keep | JPG + MOV | HEIC + MOV | JPG + MP4 |
 |---|---|---|---|---|
 | `none`（仅拆分） | ✅ | ✅ | ✅ | ✅ |
-| `apple` / `vivo` | 暂未接通目标写入 | 暂未接通 | 暂未接通 | 暂未接通 |
+| `apple` | ✖️ | ✅ | ✅ | ✖️ |
+| `vivo`（旧款双文件） | ✖️ | ✖️ | ✖️ | ✅ |
 
 省略 `--format` 时，默认取该协议的首个可用格式：`none` → `keep`、`apple` → `jpg+mov`、`vivo` → `jpg+mp4`。
 
@@ -498,16 +499,17 @@ lpb split photo.jpg --all-variants -o ./Out
 | 值 | 协议 |
 |----|------|
 | `all` | 不过滤（默认） |
+| `apple` | Apple 实况照片（HEIC/JPG + MOV） |
 | `v1` | Google Micro Video (v1) |
 | `v2` | Google Motion Photo (v2) |
 | `oppo` | OPPO O-Live Photo |
-| `apple` / `vivo` | 暂未接通目标写入 | 暂未接通 | 暂未接通 | 暂未接通 |
+| `vivo` | vivo 实况照片 |
 | `samsung` | Samsung Motion Photo |
 | `huawei` | HUAWEI Moving Photo |
 
 #### 命名模板速查
 
-split 只支持 `keep`（默认）和 `custom:模板`（无 `suffix` 模式）。模板同时命名图片与视频，各自保留自己的扩展名。
+split 支持 `keep`（批量默认）、`suffix`（单文件默认，追加 `_split`）和 `custom:模板`。模板同时命名图片与视频，各自保留自己的扩展名。
 
 | 目的 | 模板 | 输出示例 |
 |------|----------|----------------|
@@ -664,11 +666,11 @@ split 只支持 `keep`（默认）和 `custom:模板`（无 `suffix` 模式）�
 
 | 选项 | 说明 |
 |------|------|
-| `--no-rotate` | 关闭图片旋转修正（jpegtran 无损旋转） |
+| `--no-rotate` | 关闭图片旋转修正（Native 无损 JPEG 旋转） |
 | `--no-thumbnail` | 关闭内嵌缩略图剥离 |
 | `--no-heic` | 关闭 HEIC/HEIF 方向修正 |
-| `--no-video` | 关闭视频旋转烘焙（FFmpeg 重编码） |
-| `--all-devices` | 修复所有设备的文件。默认只修复 Apple 实况照片（通过 `ContentIdentifier` UUID 识别） |
+| `--no-video` | 关闭视频旋转烘焙（Native 视频重编码） |
+| `--all-devices` | 修复所有设备的文件。默认修复 Apple 实况照片与 Samsung 动态照片，其他设备跳过 |
 | `--repair-long-videos` | 同时修复时长超过 3.5 秒的视频（非实况照片）。默认跳过 |
 | `--copy-perfect` | 把无需修复的完好文件也复制到输出目录（仅批量模式） |
 
@@ -679,7 +681,7 @@ split 只支持 `keep`（默认）和 `custom:模板`（无 `suffix` 模式）�
 | 选项 | 说明 |
 |------|------|
 | `-o, --output <文件夹>` | 输出目录。默认：单文件 → 源文件旁 `{文件名}_repaired{扩展名}`；批量 → `{输入目录}/{输入目录名}_repaired/`。自动创建 |
-| `-w, --overwrite` | 直接覆盖已存在输出；否则自动重命名（`photo.jpg` → `photo (2).jpg`） |
+| `-w, --overwrite` | repair 不支持覆盖原文件或已有输出，遇到重名将自动避让（`photo.jpg` → `photo (2).jpg`） |
 | `-s, --preserve-subdirs` | 在输出目录中保留源文件的子目录结构 |
 
 **执行**
@@ -695,10 +697,10 @@ split 只支持 `keep`（默认）和 `custom:模板`（无 `suffix` 模式）�
 
 | 修复项 | 作用 | 适用 |
 |--------|------|------|
-| 图片旋转 | jpegtran 无损旋转后重置 EXIF 方向标签 | JPEG |
+| 图片旋转 | Native 无损 JPEG 旋转后重置 EXIF 方向标签 | JPEG |
 | 缩略图剥离 | 剥离内嵌缩略图/预览图（减小文件体积） | JPEG |
 | HEIC 方向 | 修正 EXIF 方向以匹配 QuickTime `Rotation`（镜像标记或角度不一致） | HEIC/HEIF |
-| 视频旋转烘焙 | FFmpeg 重编码，把旋转矩阵烘焙进像素 | MOV/MP4 |
+| 视频旋转烘焙 | Native 重编码，把旋转矩阵烘焙进像素 | MOV/MP4 |
 
 > **说明：** 四项修复默认全开；传 `--no-heic` 可关闭 HEIC 方向修复（对齐 GUI 默认行为）。
 
@@ -711,9 +713,9 @@ split 只支持 `keep`（默认）和 `custom:模板`（无 `suffix` 模式）�
 | 单文件 | 源文件所在目录下的 `{文件名}_repaired{扩展名}` | `IMG_001.jpg` → `IMG_001_repaired.jpg` |
 | 批量（文件夹 / `-d`） | `{输入目录}/{输入目录名}_repaired/`，文件名保持源名 | `lpb repair ./MyPhotos` → `./MyPhotos/MyPhotos_repaired/` |
 
-#### Apple 实况照片过滤
+#### 设备过滤
 
-默认只修复 **Apple 实况照片**——通过 `ContentIdentifier` UUID（图片和配对视频都携带）识别，其余跳过。传 `--all-devices` 可修复所有设备。
+默认修复 **Apple 实况照片** 与 **Samsung 动态照片**，其余设备跳过。传 `--all-devices` 可修复所有设备。
 
 #### 脚本模式（JSON 输出）
 
@@ -753,7 +755,7 @@ JSON 为 UTF-8 编码；脚本读取时请按 UTF-8 解码（如 Python `json.lo
 
 ### `--info` / `--version` — 查看版本与环境信息
 
-`lpb --version`（`-v`）单行打印版本号；`lpb --info` 打印安装详情（构建日期、运行时、平台、渠道、位置）、日志目录与当前日志文件、内置工具版本、仓库与反馈入口。两者均瞬间完成、不联网；输出在交互终端着色，重定向或设置 `NO_COLOR` 时回退为纯文本。
+`lpb --version`（`-v`）单行打印版本号；`lpb --info` 打印安装详情（构建日期、运行时、平台、渠道、位置）、日志目录与当前日志文件、Native 引擎 ABI/状态、仓库与反馈入口。两者均瞬间完成、不联网；输出在交互终端着色，重定向或设置 `NO_COLOR` 时回退为纯文本。
 
 注意：根级 `-v` 表示 `--version`；子命令内（如 `lpb merge -v`）保持子命令自身含义（`--verbose`）。
 
@@ -763,8 +765,8 @@ JSON 为 UTF-8 编码；脚本读取时请按 UTF-8 解码（如 Python `json.lo
 
 | 退出码 | 含义 |
 |:---:|---------|
-| 0 | 全部任务成功完成 |
-| 1 | 参数错误，或至少有一个任务失败 |
+| 0 | 全部任务成功完成，或未发现配对且无扫描错误 |
+| 1 | 参数错误、至少有一个任务失败，或扫描遇到错误诊断（如冲突、文件不可读） |
 | 2 | 更新检查失败（网络 / GitHub 不可达） |
 | 130 | 用户取消 (Ctrl+C) |
 
@@ -797,8 +799,3 @@ JSON 为 UTF-8 编码；脚本读取时请按 UTF-8 解码（如 Python `json.lo
 - **项目仓库：** [github.com/lengxiqwq/live-photo-box](https://github.com/lengxiqwq/live-photo-box)
 
 如果这个项目对你有帮助，欢迎在 GitHub 上点个 ⭐ Star。
-
-
-### 修复结果的动作与真实输出
-
-`repair --json` 保留旧字段与退出码，新增 `completion`、`actions`、`reasons`、`publishedOutputs`、`historyRecorded`。`actions` 中的状态区分 `not_selected`、`not_needed`、`completed`、`not_completed`、`not_checked`、`planned`；只有已实际发布的文件才进入 `publishedOutputs`，其中 `Kind` 区分 `repaired`、`copy`、`isolated_repaired`、`isolated_copy`。没有输出的 warning 不表示已经隔离；原样副本也不等于已修复。warning 保持原有退出码 0，因此退出码 0 不代表全部修复，应查看逐项动作与输出。终态记录以 `LPB_REPAIR_OUTCOME_V1` 写入既有日志；记录失败不改变已完成的媒体处理结果。

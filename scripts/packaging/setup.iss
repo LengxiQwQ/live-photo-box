@@ -52,7 +52,7 @@ WizardStyle=modern
 AppCopyright=Copyright (C) 2026 LengxiQwQ
 VersionInfoCompany={#AppPublisher}
 VersionInfoCopyright=Copyright (C) 2026 LengxiQwQ. Licensed under GPL v3.0
-VersionInfoDescription=Display & process Apple Live Photos on Windows
+VersionInfoDescription=Unifying all live photo protocols on Windows
 VersionInfoProductName={#AppName}
 VersionInfoProductVersion={#VERSION}
 VersionInfoProductTextVersion={#VERSION_SHORT}
@@ -60,7 +60,7 @@ VersionInfoVersion={#VERSION}
 ; ── 系统要求 ────────────────────────────────────────────────
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-MinVersion=10.0.17763
+MinVersion=10.0.19041
 ; ── 安装行为 ────────────────────────────────────────────────
 PrivilegesRequired=admin
 CloseApplications=yes
@@ -97,7 +97,7 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: deskto
 [Registry]
 Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"; \
     ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; \
-    Tasks: addpath; Check: NeedsAddPath('{app}')
+    Tasks: addpath; Check: NeedsAddPath(ExpandConstant('{app}'))
 
 ; ── 卸载时清理运行时产生的数据 ──────────────────────────
 ; 注意：{app} 中的安装文件由 Inno Setup 自动根据安装日志删除；
@@ -105,19 +105,38 @@ Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environmen
 [UninstallDelete]
 ; 整个 %LOCALAPPDATA%\LivePhotoBox（含 Logs、WebView2、Dumps 等）
 Type: filesandordirs; Name: "{localappdata}\LivePhotoBox"
-; 临时文件：首页示例复制到 %TEMP% 的样本数据
+; 临时文件：预览解包缓存与更新暂存目录
+Type: filesandordirs; Name: "{%TEMP}\LivePhotoBox"
 Type: filesandordirs; Name: "{%TEMP}\LivePhotoBox_Demo"
-; 临时文件：更新下载残留在 %TEMP% 的文件（万一中断没清干净）
 Type: filesandordirs; Name: "{%TEMP}\LivePhotoBox_Update"
+Type: filesandordirs; Name: "{%TEMP}\LivePhotoBox_CliUpdate"
 
 [Run]
-Filename: "{app}\{#AppExeName}"; Description: "Launch {#AppName}"; Flags: nowait postinstall runasoriginaluser
+Filename: "{app}\{#AppExeName}"; Description: "Launch {#AppName}"; Flags: nowait postinstall runasoriginaluser; Check: ShouldLaunchAfterInstall
 
 ; ── PATH 添加 / 移除 ──────────────────────────────────────
 [Code]
+function TrimTrailingSlash(const Value: string): string;
+begin
+  Result := Value;
+  while (Length(Result) > 3) and (Result[Length(Result)] = '\') do
+    Result := Copy(Result, 1, Length(Result) - 1);
+end;
+
+function ShouldLaunchAfterInstall: boolean;
+begin
+  if not WizardSilent then
+  begin
+    Result := True;
+    exit;
+  end;
+  Result := ExpandConstant('{param:LPB_LAUNCH|0}') = '1';
+end;
+
 function NeedsAddPath(Param: string): boolean;
 var
-  OrigPath: string;
+  OrigPath, TargetNorm, EntryNorm: string;
+  StartIdx, SemiIdx: Integer;
 begin
   if not RegQueryStringValue(HKEY_LOCAL_MACHINE,
     'SYSTEM\CurrentControlSet\Control\Session Manager\Environment',
@@ -126,48 +145,81 @@ begin
     Result := True;
     exit;
   end;
-  Result := Pos(';' + UpperCase(Param) + ';', ';' + UpperCase(OrigPath) + ';') = 0;
+
+  TargetNorm := UpperCase(TrimTrailingSlash(ExpandConstant(Param)));
+  Result := True;
+  StartIdx := 1;
+  while StartIdx <= Length(OrigPath) do
+  begin
+    SemiIdx := Pos(';', Copy(OrigPath, StartIdx, MaxInt));
+    if SemiIdx = 0 then
+    begin
+      EntryNorm := UpperCase(TrimTrailingSlash(Trim(Copy(OrigPath, StartIdx, MaxInt))));
+      StartIdx := Length(OrigPath) + 1;
+    end
+    else
+    begin
+      EntryNorm := UpperCase(TrimTrailingSlash(Trim(Copy(OrigPath, StartIdx, SemiIdx - 1))));
+      StartIdx := StartIdx + SemiIdx;
+    end;
+    if (EntryNorm <> '') and (EntryNorm = TargetNorm) then
+    begin
+      Result := False;
+      exit;
+    end;
+  end;
 end;
 
-// 卸载时从 PATH 移除安装目录，并清理残留的应用文件夹
+// 卸载时从 PATH 移除安装目录（严格保持 REG_EXPAND_SZ），仅在安装目录为空时移除空目录
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  OrigPath, NewPath: string;
+  OrigPath, NewPath, Part, AppNorm: string;
   AppPath: string;
-  PosIdx: Integer;
+  StartIdx, SemiIdx: Integer;
   ResultCode: Integer;
 begin
   if CurUninstallStep = usPostUninstall then
   begin
     AppPath := ExpandConstant('{app}');
+    AppNorm := UpperCase(TrimTrailingSlash(AppPath));
 
-    // 1. 从系统 PATH 中移除安装目录
+    // 1. 从系统 PATH 中移除安装目录，并保持 REG_EXPAND_SZ 防止 %SystemRoot% 失效
     if RegQueryStringValue(HKEY_LOCAL_MACHINE,
       'SYSTEM\CurrentControlSet\Control\Session Manager\Environment',
       'Path', OrigPath) then
     begin
-      NewPath := OrigPath;
-      PosIdx := Pos(';' + UpperCase(AppPath) + ';', ';' + UpperCase(NewPath) + ';');
-      if PosIdx > 0 then
+      NewPath := '';
+      StartIdx := 1;
+      while StartIdx <= Length(OrigPath) do
       begin
-        PosIdx := PosIdx - 1;
-        if PosIdx = 0 then
-          NewPath := Copy(NewPath, Length(AppPath) + 2, MaxInt)
-        else if PosIdx + Length(AppPath) >= Length(NewPath) then
-          NewPath := Copy(NewPath, 1, PosIdx - 1)
+        SemiIdx := Pos(';', Copy(OrigPath, StartIdx, MaxInt));
+        if SemiIdx = 0 then
+        begin
+          Part := Copy(OrigPath, StartIdx, MaxInt);
+          StartIdx := Length(OrigPath) + 1;
+        end
         else
-          NewPath := Copy(NewPath, 1, PosIdx - 1) + Copy(NewPath, PosIdx + Length(AppPath) + 1, MaxInt);
+        begin
+          Part := Copy(OrigPath, StartIdx, SemiIdx - 1);
+          StartIdx := StartIdx + SemiIdx;
+        end;
 
-        if NewPath <> OrigPath then
-          RegWriteStringValue(HKEY_LOCAL_MACHINE,
-            'SYSTEM\CurrentControlSet\Control\Session Manager\Environment',
-            'Path', NewPath);
+        if (Trim(Part) <> '') and (UpperCase(TrimTrailingSlash(Trim(Part))) <> AppNorm) then
+        begin
+          if NewPath <> '' then
+            NewPath := NewPath + ';';
+          NewPath := NewPath + Part;
+        end;
       end;
+
+      if NewPath <> OrigPath then
+        RegWriteExpandStringValue(HKEY_LOCAL_MACHINE,
+          'SYSTEM\CurrentControlSet\Control\Session Manager\Environment',
+          'Path', NewPath);
     end;
 
-    // 2. 删除应用安装目录（卸载器自身在此目录中，无法直接删除；
-    //    用 cmd 延迟 3 秒后执行，等卸载器进程退出后清理）
-    Exec('cmd.exe', '/C (ping -n 3 127.0.0.1 >nul) && rmdir /S /Q "' + AppPath + '"',
+    // 2. 卸载器退出后仅移除空安装目录（绝不使用 /S /Q，防止误删自定义目录中的无关文件）
+    Exec(ExpandConstant('{cmd}'), '/C (ping -n 3 127.0.0.1 >nul) && rmdir "' + AppPath + '" 2>nul',
          '', SW_HIDE, ewNoWait, ResultCode);
   end;
 end;
