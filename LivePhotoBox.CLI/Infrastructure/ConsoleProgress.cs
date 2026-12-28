@@ -27,52 +27,91 @@ namespace LivePhotoBox.Cli.Infrastructure
         /// </summary>
         public static void Begin(string label)
         {
-            _label = label;
-            _lastPct = -1;
-            _lastRenderUtc = DateTime.MinValue;
-            if (Animate)
-                Console.Write(label + ": ");
-            else
-                Console.WriteLine(label + " ...");
+            lock (CliConsole.ConsoleLock)
+            {
+                _label = label;
+                _lastPct = -1;
+                _lastRenderUtc = DateTime.MinValue;
+                if (Animate)
+                {
+                    string initial = label + ": ";
+                    _lastWidth = Math.Min(initial.Length, Math.Max(1, SafeWindowWidth() - 1));
+                    Console.Write(initial);
+                }
+                else
+                {
+                    _lastWidth = 0;
+                    Console.WriteLine(label + " ...");
+                }
+            }
         }
 
         /// <summary>渲染一行进度条，形如 "Downloading: [████░░░░] 45%  1.2 MB/s"。</summary>
         public static void Render(bool known, long done, long total, double mibPerSec, bool force = false)
         {
-            if (!Animate || !known) return;
+            if (!Animate) return;
 
-            var pct = (int)Math.Clamp(done * 100.0 / Math.Max(total, 1), 0, 100);
+            lock (CliConsole.ConsoleLock)
+            {
+                var now = DateTime.UtcNow;
+                int maxCols = Math.Max(1, SafeWindowWidth() - 1);
+                if (!known)
+                {
+                    if (!force && (now - _lastRenderUtc).TotalMilliseconds < 150)
+                        return;
+                    _lastRenderUtc = now;
+                    double mb = done / 1024.0 / 1024.0;
+                    string unknownLine = $"{_label}: {mb:F1} MB  {mibPerSec,6:F1} MB/s";
+                    if (unknownLine.Length > maxCols)
+                        unknownLine = unknownLine[..maxCols];
+                    int pad = Math.Max(0, Math.Min(_lastWidth, maxCols) - unknownLine.Length);
+                    _lastWidth = Math.Min(maxCols, Math.Max(unknownLine.Length, unknownLine.Length + pad));
+                    Console.Write($"\r{unknownLine}{(pad > 0 ? new string(' ', pad) : "")}");
+                    return;
+                }
 
-            // 节流：约每 2% 或 100ms 渲染一次
-            var now = DateTime.UtcNow;
-            if (!force && pct - _lastPct < 2 && (now - _lastRenderUtc).TotalMilliseconds < 100)
-                return;
-            _lastPct = pct;
-            _lastRenderUtc = now;
+                var pct = (int)Math.Clamp(done * 100.0 / Math.Max(total, 1), 0, 100);
 
-            var prefix = _label + ": ";
-            // 预留后缀 " 100%  999.9 MB/s"（18）+ 两端方括号（2）
-            int barLen = Math.Clamp(SafeWindowWidth() - prefix.Length - 20, 10, 80);
-            int filled = (int)(barLen * pct / 100.0);
+                // 节流：约每 2% 或 100ms 渲染一次
+                if (!force && pct - _lastPct < 2 && (now - _lastRenderUtc).TotalMilliseconds < 100)
+                    return;
+                _lastPct = pct;
+                _lastRenderUtc = now;
 
-            var filledBlock = new string('█', filled);
-            var emptyBlock = new string('░', barLen - filled);
-            // 黑白配色：填充段白色、剩余段灰色（ANSI 不影响可见宽度）
-            var bar = CliConsole.UseColor
-                ? $"\x1b[38;2;255;255;255m{filledBlock}\x1b[38;2;128;128;128m{emptyBlock}\x1b[0m"
-                : filledBlock + emptyBlock;
+                var prefix = _label + ": ";
+                // 预留后缀 " 100%  999.9 MB/s"（18）+ 两端方括号（2）
+                int availBar = maxCols - prefix.Length - 20;
+                if (availBar < 4)
+                {
+                    // Narrow terminal fallback without progress bar so \r never wraps.
+                    string compact = $"{prefix}{pct,3}%";
+                    if (compact.Length > maxCols) compact = compact[..maxCols];
+                    int pad = Math.Max(0, Math.Min(_lastWidth, maxCols) - compact.Length);
+                    _lastWidth = compact.Length;
+                    Console.Write($"\r{compact}{(pad > 0 ? new string(' ', pad) : "")}");
+                    return;
+                }
 
-            var suffix = $" {pct,3}%  {mibPerSec,6:F1} MB/s";
-            var line = $"\r{prefix}[{bar}]{suffix}";
+                int barLen = Math.Clamp(availBar, 4, 80);
+                int filled = (int)(barLen * pct / 100.0);
 
-            // 按可见宽度补齐，保证较短渲染能覆盖较长上一帧
-            var visibleLen = prefix.Length + 1 + barLen + 1 + suffix.Length;
-            var target = prefix.Length + barLen + 20;
-            if (visibleLen < target)
-                line += new string(' ', target - visibleLen);
-            _lastWidth = target;
+                var filledBlock = new string('█', filled);
+                var emptyBlock = new string('░', barLen - filled);
+                var bar = CliConsole.UseTrueColor
+                    ? $"\x1b[38;2;255;255;255m{filledBlock}\x1b[38;2;128;128;128m{emptyBlock}\x1b[0m"
+                    : filledBlock + emptyBlock;
 
-            Console.Write(line);
+                var suffix = $" {pct,3}%  {mibPerSec,6:F1} MB/s";
+                var line = $"\r{prefix}[{bar}]{suffix}";
+
+                var visibleLen = prefix.Length + 1 + barLen + 1 + suffix.Length;
+                var target = Math.Min(maxCols, Math.Max(visibleLen, _lastWidth));
+                if (visibleLen < target)
+                    line += new string(' ', target - visibleLen);
+                _lastWidth = Math.Min(maxCols, visibleLen);
+
+                Console.Write(line);
+            }
         }
 
         /// <summary>
@@ -81,48 +120,70 @@ namespace LivePhotoBox.Cli.Infrastructure
         /// </summary>
         public static void Finish(string doneLabel)
         {
-            if (Animate)
+            lock (CliConsole.ConsoleLock)
             {
-                // 完成态标签（"Downloaded"）比进行中标签（"Downloading"）短 1 位，
-                // 在冒号后补空格，让进度条起点与下载中那一行对齐。
-                var pad = Math.Max(0, _label.Length - doneLabel.Length);
-                var prefix = doneLabel + ": " + new string(' ', pad);
-                int barLen = Math.Clamp(SafeWindowWidth() - prefix.Length - 20, 10, 80);
-                var bar = CliConsole.UseColor
-                    ? $"\x1b[38;2;255;255;255m{new string('█', barLen)}\x1b[0m"
-                    : new string('█', barLen);
-                var suffix = " 100%";
-                var line = $"\r{prefix}[{bar}]{suffix}";
-                // 按目标宽度补白，覆盖上一帧残留的速度后缀
-                var target = prefix.Length + barLen + 20;
-                var visibleLen = prefix.Length + 1 + barLen + 1 + suffix.Length;
-                if (visibleLen < target)
-                    line += new string(' ', target - visibleLen);
-                Console.Write(line);
-                Console.WriteLine();
+                if (Animate)
+                {
+                    int maxCols = Math.Max(1, SafeWindowWidth() - 1);
+                    var pad = Math.Max(0, _label.Length - doneLabel.Length);
+                    var prefix = doneLabel + ": " + new string(' ', pad);
+                    int availBar = maxCols - prefix.Length - 20;
+                    if (availBar < 4)
+                    {
+                        string compact = $"{prefix}100%";
+                        if (compact.Length > maxCols) compact = compact[..maxCols];
+                        int clearPad = Math.Max(0, Math.Min(_lastWidth, maxCols) - compact.Length);
+                        Console.Write($"\r{compact}{(clearPad > 0 ? new string(' ', clearPad) : "")}");
+                        Console.WriteLine();
+                    }
+                    else
+                    {
+                        int barLen = Math.Clamp(availBar, 4, 80);
+                        var bar = CliConsole.UseTrueColor
+                            ? $"\x1b[38;2;255;255;255m{new string('█', barLen)}\x1b[0m"
+                            : new string('█', barLen);
+                        var suffix = " 100%";
+                        var line = $"\r{prefix}[{bar}]{suffix}";
+                        var visibleLen = prefix.Length + 1 + barLen + 1 + suffix.Length;
+                        var target = Math.Min(maxCols, Math.Max(visibleLen, _lastWidth));
+                        if (visibleLen < target)
+                            line += new string(' ', target - visibleLen);
+                        Console.Write(line);
+                        Console.WriteLine();
+                    }
+                }
+                _lastPct = -1;
+                _lastWidth = 0;
             }
-            _lastPct = -1;
         }
 
         /// <summary>打印重试提示：清掉当前条后，把提示写到条所在行（换行）。</summary>
         public static void ShowRetryMessage(string text)
         {
-            if (!Animate)
+            lock (CliConsole.ConsoleLock)
             {
-                CliConsole.WriteErrorLine(text);
-                return;
+                if (!Animate)
+                {
+                    CliConsole.WriteErrorLine(text);
+                    return;
+                }
+                ClearBar();
+                Console.WriteLine(text);
+                _lastPct = -1;
             }
-            ClearBar();
-            Console.WriteLine(text);
-            _lastPct = -1;
         }
 
         /// <summary>清空当前进度条行（光标回到行首）。</summary>
         public static void ClearBar()
         {
             if (!Animate) return;
-            Console.Write("\r" + new string(' ', Math.Max(_lastWidth, 1)) + "\r");
-            _lastPct = -1;
+            lock (CliConsole.ConsoleLock)
+            {
+                int width = Math.Min(Math.Max(_lastWidth, 1), Math.Max(1, SafeWindowWidth() - 1));
+                Console.Write("\r" + new string(' ', width) + "\r");
+                _lastPct = -1;
+                _lastWidth = 0;
+            }
         }
 
         private static int SafeWindowWidth()

@@ -1,11 +1,15 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 
 namespace LivePhotoBox.Cli.Infrastructure
 {
     /// <summary>CLI 安装渠道。</summary>
     internal enum CliInstallChannel
     {
+        /// <summary>Microsoft Store (MSIX) 安装。</summary>
+        MicrosoftStore,
+
         /// <summary>便携 zip（独立 CLI zip 或便携版解压）。</summary>
         PortableCli,
 
@@ -24,16 +28,39 @@ namespace LivePhotoBox.Cli.Infrastructure
 
     /// <summary>
     /// 检测当前 CLI 副本的安装渠道，用于 --version / --info 展示。
-    /// 判定顺序：WinGet（ARP 注册表）→ Scoop（路径）→ Inno Setup（unins000.exe）→ 便携。
+    /// 判定顺序：Microsoft Store (MSIX) → WinGet（ARP 注册表）→ Scoop（路径）→ Inno Setup（unins000.exe）→ 便携。
     /// </summary>
     internal static class InstallChannelDetector
     {
+        private const int ErrorInsufficientBuffer = 122;
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int GetCurrentPackageFullName(ref uint packageFullNameLength, nint packageFullName);
+
+        private static readonly Lazy<bool> IsPackagedProcess = new(() =>
+        {
+            if (!OperatingSystem.IsWindows()) return false;
+            try
+            {
+                uint len = 0;
+                return GetCurrentPackageFullName(ref len, nint.Zero) == ErrorInsufficientBuffer;
+            }
+            catch
+            {
+                return false;
+            }
+        });
+
         /// <summary>
         /// 返回当前副本的安装渠道。
         /// </summary>
         /// <param name="baseDirectory">运行目录，默认取 AppContext.BaseDirectory。</param>
         public static CliInstallChannel GetChannel(string? baseDirectory = null)
         {
+            if (baseDirectory is null && IsPackagedProcess.Value)
+                return CliInstallChannel.MicrosoftStore;
+
             var dir = baseDirectory ?? AppContext.BaseDirectory;
 
             if (WingetInstallDetector.IsWingetManaged(dir))
@@ -54,14 +81,6 @@ namespace LivePhotoBox.Cli.Infrastructure
             return CliInstallChannel.PortableCli;
         }
 
-        /// <summary>
-        /// 判断目录是否位于 Scoop 应用树内。
-        /// Scoop 没有卸载器（卸载走 scoop uninstall），只能按路径识别：
-        /// 应用被解压到 &lt;Scoop 根&gt;\apps\&lt;app&gt;\current（junction），
-        /// BaseDirectory 无论保留 current 还是解析到版本子目录，都落在 apps\ 前缀下。
-        /// 默认根 %USERPROFILE%\scoop（SCOOP 环境变量可自定义）；
-        /// 全局安装（scoop install --global）在 %ProgramData%\scoop（SCOOP_GLOBAL 可自定义）。
-        /// </summary>
         private static bool IsScoopManaged(string dir)
         {
             if (IsUnderScoopApps(dir, Environment.GetEnvironmentVariable("SCOOP"),
@@ -75,16 +94,23 @@ namespace LivePhotoBox.Cli.Infrastructure
         private static bool IsUnderScoopApps(string dir, string? envOverride,
             Environment.SpecialFolder defaultFolder)
         {
-            // SCOOP 环境变量是完整的 Scoop 根目录（含 apps\shims 的直接父级）；
-            // 无环境变量时按默认根拼装：%USERPROFILE%\scoop 或 %ProgramData%\scoop。
-            string root = !string.IsNullOrEmpty(envOverride)
-                ? envOverride
+            string? trimmedEnv = envOverride?.Trim().Trim('"').Trim();
+            string root = !string.IsNullOrWhiteSpace(trimmedEnv)
+                ? trimmedEnv
                 : Path.Combine(Environment.GetFolderPath(defaultFolder), "scoop");
-            if (string.IsNullOrEmpty(root))
+            if (string.IsNullOrWhiteSpace(root))
                 return false;
 
-            string appsDir = Path.Combine(root, "apps");
-            return dir.StartsWith(appsDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            try
+            {
+                string fullDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir));
+                string appsDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(root, "apps")));
+                return fullDir.StartsWith(appsDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         /// <summary>
@@ -94,8 +120,9 @@ namespace LivePhotoBox.Cli.Infrastructure
         public static string GetChannelDisplay(string? baseDirectory = null)
         {
             var dir = baseDirectory ?? AppContext.BaseDirectory;
-            return GetChannel(dir) switch
+            return GetChannel(baseDirectory) switch
             {
+                CliInstallChannel.MicrosoftStore => "Microsoft Store (MSIX)",
                 // WinGet 包发布的是 CLI-only zip，固定为 CLI-only
                 CliInstallChannel.WinGet => "WinGet (CLI-only)",
                 CliInstallChannel.Scoop => IsGuiCoLocated(dir)
@@ -108,7 +135,7 @@ namespace LivePhotoBox.Cli.Infrastructure
             };
         }
 
-        // GUI 主程序是否与 CLI 同目录（用于区分 便携/Scoop 包内含 GUI 与否）
+        // GUI 主程序是否与 CLI 同目录（注意：Windows NTFS 大小写不敏感，绝不能检查 LivePhotoBox.exe，否则会误命中 CLI 别名 livephotobox.exe）
         internal static bool IsGuiCoLocated(string dir) =>
             File.Exists(Path.Combine(dir, "Live Photo Box.exe")) ||
             File.Exists(Path.Combine(dir, "LivePhotoBox.Avalonia.exe"));

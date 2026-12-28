@@ -105,6 +105,7 @@ namespace LivePhotoBox.Cli.Commands
                     if (CliInputValidator.HasWildcard(singlePath))
                     {
                         CliInputValidator.WriteWildcardNotSupported();
+                        LocalInsights.Discard();
                         Environment.ExitCode = 1;
                         return;
                     }
@@ -113,6 +114,7 @@ namespace LivePhotoBox.Cli.Commands
                     if (CliInputValidator.IsUnknownOption(singlePath, ImageExtensions.Concat(VideoExtensions)))
                     {
                         CliInputValidator.WriteUnknownOptionError(singlePath, cmd);
+                        LocalInsights.Discard();
                         Environment.ExitCode = 1;
                         return;
                     }
@@ -123,6 +125,7 @@ namespace LivePhotoBox.Cli.Commands
                         singlePath, "images need .jpg/.jpeg/.heic/.heif, videos need .mov/.mp4", ref dir);
                     if (folderStatus == CliInputValidator.FolderInputStatus.NotFound)
                     {
+                        LocalInsights.Discard();
                         Environment.ExitCode = 1;
                         return;
                     }
@@ -136,11 +139,13 @@ namespace LivePhotoBox.Cli.Commands
                         if (!ImageExtensions.Contains(ext) && !VideoExtensions.Contains(ext))
                         {
                             CliConsole.WriteErrorLine($"Error: Unsupported file type '{ext}'. Supported: .jpg, .jpeg, .heic, .heif, .mov, .mp4");
+                            LocalInsights.Discard();
                             Environment.ExitCode = 1;
                             return;
                         }
                         if (!CliInputValidator.ValidateInputFile(new FileInfo(singlePath)))
                         {
+                            LocalInsights.Discard();
                             Environment.ExitCode = 1;
                             return;
                         }
@@ -152,6 +157,7 @@ namespace LivePhotoBox.Cli.Commands
                     || !CliInputValidator.ValidateOutputDirectory(output)
                     || !CliInputValidator.ValidateParallel(parallel))
                 {
+                    LocalInsights.Discard();
                     Environment.ExitCode = 1;
                     return;
                 }
@@ -176,6 +182,26 @@ namespace LivePhotoBox.Cli.Commands
             bool overwrite, bool recursive, bool preserveSubdirs,
             CancellationToken ct)
         {
+            if (singlePath == null && dir == null)
+            {
+                const string message = "Specify a file path or --dir <folder> to repair.";
+                if (json)
+                    Console.WriteLine(JsonSerializer.Serialize(new { status = "failed", error = message }));
+                else
+                    CliConsole.WriteErrorLine($"Error: {message}");
+                LocalInsights.Discard();
+                return 1;
+            }
+            if (singlePath != null && dir != null)
+            {
+                const string message = "Specify either a single file or --dir <folder>, not both.";
+                if (json)
+                    Console.WriteLine(JsonSerializer.Serialize(new { status = "failed", error = message }));
+                else
+                    CliConsole.WriteErrorLine($"Error: {message}");
+                LocalInsights.Discard();
+                return 1;
+            }
             if (overwrite || (copyPerfect && dir == null))
             {
                 string message = overwrite
@@ -185,6 +211,7 @@ namespace LivePhotoBox.Cli.Commands
                     Console.WriteLine(JsonSerializer.Serialize(new { status = "failed", error = message }));
                 else
                     CliConsole.WriteErrorLine(message);
+                LocalInsights.Discard();
                 return 1;
             }
 
@@ -194,6 +221,7 @@ namespace LivePhotoBox.Cli.Commands
             string destinationPrefix = Path.TrimEndingDirectorySeparator(destination) + Path.DirectorySeparatorChar;
             var files = new List<string>();
             var scanErrors = new List<object>();
+            var scanErrorCodes = new List<string>();
             if (singlePath != null)
                 files.Add(Path.GetFullPath(singlePath));
             else
@@ -207,6 +235,7 @@ namespace LivePhotoBox.Cli.Commands
                     if (directoryRead.Failure is { } readFailure)
                     {
                         scanErrors.Add(new { path = directory, error = readFailure.Message });
+                        scanErrorCodes.Add(LocalInsights.Describe(readFailure, "Discovery").Code);
                         if (!json) CliConsole.WriteErrorLine($"Cannot scan '{directory}': {readFailure.Message}");
                         continue;
                     }
@@ -216,6 +245,7 @@ namespace LivePhotoBox.Cli.Commands
                     if (enumeration.Failure is { } enumerationFailure)
                     {
                         scanErrors.Add(new { path = directory, error = enumerationFailure.Message });
+                        scanErrorCodes.Add(LocalInsights.Describe(enumerationFailure, "Discovery").Code);
                         if (!json) CliConsole.WriteErrorLine($"Cannot scan '{directory}': {enumerationFailure.Message}");
                         continue;
                     }
@@ -228,6 +258,7 @@ namespace LivePhotoBox.Cli.Commands
                         if (entry.Failure is { } entryFailure)
                         {
                             scanErrors.Add(new { path, error = entryFailure.Message });
+                            scanErrorCodes.Add(LocalInsights.Describe(entryFailure, "Discovery").Code);
                             if (!json) CliConsole.WriteErrorLine($"Cannot inspect '{path}': {entryFailure.Message}");
                             continue;
                         }
@@ -242,12 +273,23 @@ namespace LivePhotoBox.Cli.Commands
                     }
                 }
             }
+            if (scanErrorCodes.Count > 0)
+                LocalInsights.RecordScanIssueCodes(scanErrorCodes);
 
             if (!ct.IsCancellationRequested && !yes && !dryRun && !json && !Console.IsInputRedirected)
             {
                 Console.Write("Create repaired image copies? [y/N] ");
-                if (!string.Equals(Console.ReadLine()?.Trim(), "y", StringComparison.OrdinalIgnoreCase))
+                var reply = Console.ReadLine();
+                if (ct.IsCancellationRequested)
+                {
+                    LocalInsights.Discard();
+                    return 130;
+                }
+                if (!string.Equals(reply?.Trim(), "y", StringComparison.OrdinalIgnoreCase))
+                {
+                    LocalInsights.Discard();
                     return 0;
+                }
             }
 
             var options = new RepairOptions
@@ -267,8 +309,11 @@ namespace LivePhotoBox.Cli.Commands
                 if (ct.IsCancellationRequested) { wasCancelled = true; break; }
                 string extension = Path.GetExtension(file);
                 LivePhotoRepairService.RepairResult result;
-                string folder = preserveSubdirs && dir != null
-                    ? Path.Combine(destination, Path.GetRelativePath(root, Path.GetDirectoryName(file)!))
+                string? relSub = preserveSubdirs && dir != null
+                    ? PathHelper.GetRelativeSubDirectory(root, file)
+                    : null;
+                string folder = !string.IsNullOrEmpty(relSub)
+                    ? Path.Combine(destination, relSub)
                     : destination;
                 try
                 {
@@ -286,7 +331,7 @@ namespace LivePhotoBox.Cli.Commands
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    result = new("failed", ex.Message);
+                    result = new("failed", ex.Message) { InsightsFault = LocalInsights.Describe(ex, "Repair") };
                 }
 
                 result = LivePhotoRepairService.EnsureRecorded(file, options, result);

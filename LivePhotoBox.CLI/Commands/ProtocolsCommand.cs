@@ -88,7 +88,7 @@ namespace LivePhotoBox.Cli.Commands
                 for (int f = 0; f < fmt.Length; f++)
                 {
                     WriteMark(ProtocolFormatMatrix.Matrix[p][f]);
-                    Console.Write(new string(' ', colW[f] - 2)); // ✅/✖️ 在控制台约占 2 个单元宽度
+                    Console.Write(new string(' ', Math.Max(1, colW[f] - 4))); // "  ✅" 占 2 空格 + 2 单元格宽度 = 4 列
                 }
                 Console.WriteLine();
             }
@@ -118,7 +118,7 @@ namespace LivePhotoBox.Cli.Commands
             CliConsole.WriteLine("Repair — metadata fixes (no protocol needed)", CliConsole.Accent);
             Console.WriteLine();
             Console.WriteLine("Fixes rotation, embedded thumbnails, HEIC orientation, and video rotation.");
-            Console.WriteLine("Apple Live Photos only (identified by ContentIdentifier UUID).");
+            Console.WriteLine("Repairs Apple Live Photos and Samsung Motion Photos by default (use --all-devices for other devices).");
         }
 
         // Prints a "protocol × devices × availability" table (merge or split).
@@ -188,7 +188,7 @@ namespace LivePhotoBox.Cli.Commands
                 for (int f = 0; f < fmtNames.Length; f++)
                 {
                     WriteMark(SplitCommand.SplitFormatMatrix[s][f]);
-                    Console.Write(new string(' ', fmtW - 2));
+                    Console.Write(new string(' ', Math.Max(1, fmtW - 4)));
                     Console.Write("   ");
                 }
                 Console.WriteLine();

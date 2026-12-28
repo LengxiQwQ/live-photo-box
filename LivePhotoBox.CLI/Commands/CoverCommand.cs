@@ -14,6 +14,7 @@ using LivePhotoBox.Models;
 using LivePhotoBox.Services;
 using System;
 using System.CommandLine;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -84,6 +85,7 @@ namespace LivePhotoBox.Cli.Commands
                         WriteJsonError("invalid_argument", "Wildcards are not supported.");
                     else
                         CliInputValidator.WriteWildcardNotSupported();
+                    LocalInsights.Discard();
                     Environment.ExitCode = 1;
                     return;
                 }
@@ -95,6 +97,7 @@ namespace LivePhotoBox.Cli.Commands
                         WriteJsonError("invalid_argument", msg);
                     else
                         CliConsole.WriteErrorLine($"Error: {msg}");
+                    LocalInsights.Discard();
                     Environment.ExitCode = 1;
                     return;
                 }
@@ -106,6 +109,7 @@ namespace LivePhotoBox.Cli.Commands
                         WriteJsonError("invalid_argument", msg);
                     else
                         CliConsole.WriteErrorLine($"Error: {msg}");
+                    LocalInsights.Discard();
                     Environment.ExitCode = 1;
                     return;
                 }
@@ -123,6 +127,7 @@ namespace LivePhotoBox.Cli.Commands
                             CliConsole.WriteErrorWithHint(
                                 $"Error: Invalid --at '{at}'.",
                                 "Use seconds (e.g. 2.500), mm:ss (e.g. 1:30.500) or hh:mm:ss (e.g. 0:01:30.500).");
+                        LocalInsights.Discard();
                         Environment.ExitCode = 1;
                         return;
                     }
@@ -165,11 +170,14 @@ namespace LivePhotoBox.Cli.Commands
             bool viewOnly,
             CancellationToken ct)
         {
+            if (viewOnly || dryRun)
+                LocalInsights.Discard();
             using var insights = LocalInsights.Begin("cover", !viewOnly && !dryRun);
             if (output != null && !CliInputValidator.ValidateOutputDirectory(output))
             {
                 if (json)
                     WriteJsonError("invalid_argument", $"Invalid output directory '{output.FullName}'.");
+                LocalInsights.Discard();
                 return 1;
             }
 
@@ -179,9 +187,13 @@ namespace LivePhotoBox.Cli.Commands
                     WriteJsonError("invalid_argument", namingError!);
                 else
                     CliConsole.WriteErrorLine($"Error: {namingError}");
+                LocalInsights.Discard();
                 return 1;
             }
 
+            Func<ProductOperationOutcome?>? getCaptured = null;
+            SourceProtocol? resolvedProtocol = null;
+            var sw = Stopwatch.StartNew();
             try
             {
                 var resolution = await CoverInputResolver.ResolveAsync(files, ct).ConfigureAwait(false);
@@ -192,16 +204,16 @@ namespace LivePhotoBox.Cli.Commands
                         WriteJsonError("invalid_input", msg);
                     else
                         CliConsole.WriteErrorLine($"Error: {msg}");
-                    LocalInsights.RecordItem(new("Cover", null, null, 0, 1, 0,
-                        new("Discovery", "InputUnresolved", "NoRecognizedLivePhoto", "unknown")));
+                    LocalInsights.Discard();
                     return 1;
                 }
 
                 var facts = await new SourceInspector()
                     .InspectAsync(resolution.ImagePath, resolution.VideoPath, ct)
                     .ConfigureAwait(false);
+                resolvedProtocol = facts.Protocol;
 
-                if (viewOnly && !dryRun)
+                if (viewOnly)
                 {
                     double durationSeconds = facts.MotionVideo?.DurationSeconds ?? 0;
                     double fps = facts.MotionVideo?.Fps ?? 0;
@@ -273,14 +285,24 @@ namespace LivePhotoBox.Cli.Commands
                 string plannedOutput = BuildPlannedOutputPath(
                     fullSourceImage, outputDir, facts.Protocol, namingRuleIndex, customPattern, frameNumber, overwrite);
 
-                if (string.Equals(Path.GetFullPath(plannedOutput), fullSourceImage, StringComparison.OrdinalIgnoreCase) ||
-                    (fullSourceVideo != null && string.Equals(Path.GetFullPath(plannedOutput), fullSourceVideo, StringComparison.OrdinalIgnoreCase)))
+                string? companionExt = facts.Protocol switch
+                {
+                    SourceProtocol.AppleLivePhoto => ".mov",
+                    SourceProtocol.VivoLegacyDualFile => ".mp4",
+                    _ => null
+                };
+                string? plannedCompanion = companionExt != null ? Path.ChangeExtension(plannedOutput, companionExt) : null;
+                if (SourceFileOverwriteGuard.IsSameFile(plannedOutput, fullSourceImage) ||
+                    (fullSourceVideo != null && SourceFileOverwriteGuard.IsSameFile(plannedOutput, fullSourceVideo)) ||
+                    (plannedCompanion != null && (SourceFileOverwriteGuard.IsSameFile(plannedCompanion, fullSourceImage) ||
+                        (fullSourceVideo != null && SourceFileOverwriteGuard.IsSameFile(plannedCompanion, fullSourceVideo)))))
                 {
                     string msg = $"Planned output path '{plannedOutput}' would overwrite the source file in-place. Use --naming suffix, --naming custom:..., or -o <dir>.";
                     if (json)
                         WriteJsonError("in_place_overwrite_forbidden", msg);
                     else
                         CliConsole.WriteErrorLine($"Error: {msg}");
+                    LocalInsights.Discard();
                     return 1;
                 }
 
@@ -321,33 +343,56 @@ namespace LivePhotoBox.Cli.Commands
                     CliConsole.WriteFieldRgb("Output", plannedOutput, width: 12, valueColor: CliConsole.PathGreen);
                     Console.Write("Proceed? [Y/n] ");
                     var key = Console.ReadLine();
+                    if (ct.IsCancellationRequested)
+                    {
+                        Console.WriteLine("Cancelled.");
+                        LocalInsights.Discard();
+                        return 130;
+                    }
                     if (key is null ||
                         string.Equals(key.Trim(), "n", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(key.Trim(), "no", StringComparison.OrdinalIgnoreCase))
                     {
                         Console.WriteLine("Cancelled.");
-                        LocalInsights.RecordItem(new("Cover", null, null, 0, 0, 1));
-                        return 1;
+                        LocalInsights.Discard();
+                        return 0;
                     }
                 }
 
                 if (verbose && !json)
                     LogService.Info($"[Cover] Extracting frame and rewriting '{fullSourceImage}' -> '{plannedOutput}'", LogSource.System);
 
-                var result = await CoverChangeService.ChangeCoverWithOutcomeAsync(new CoverChangeRequest
+                sw.Restart();
+                CoverChangeResult result;
+                using (LocalInsights.CaptureInnerOutcome(out getCaptured))
                 {
-                    ImagePath = fullSourceImage,
-                    VideoPath = fullSourceVideo,
-                    LivePhotoType = resolution.LivePhotoType,
-                    Protocol = resolution.Protocol,
-                    TimestampUs = timestampUs ?? 0,
-                    FrameIndex = frameNumber.HasValue ? frameNumber.Value - 1 : null,
-                    OutputImagePath = plannedOutput,
-                    OverwriteExisting = overwrite
-                }, ct).ConfigureAwait(false);
+                    result = await CoverChangeService.ChangeCoverWithOutcomeAsync(new CoverChangeRequest
+                    {
+                        ImagePath = fullSourceImage,
+                        VideoPath = fullSourceVideo,
+                        LivePhotoType = resolution.LivePhotoType,
+                        Protocol = resolution.Protocol,
+                        TimestampUs = timestampUs ?? 0,
+                        FrameIndex = frameNumber.HasValue ? frameNumber.Value - 1 : null,
+                        OutputImagePath = plannedOutput,
+                        OverwriteExisting = overwrite
+                    }, ct).ConfigureAwait(false);
+                }
+                sw.Stop();
                 var camera = await LocalInsights.ReadCameraAsync(fullSourceImage, ct).ConfigureAwait(false);
-                LocalInsights.RecordItem(new("Cover", null, null, 1, 0, 0, Source: facts.Protocol.ToString(), Camera: camera,
-                    ActualFormat: LocalInsights.ActualFormat(new[] { result.OutputImagePath, result.OutputVideoPath }.OfType<string>())));
+                LocalInsights.RecordItem(LocalInsights.BuildItemFromCapturedOutcome(
+                    operation: "Cover",
+                    inner: getCaptured?.Invoke() ?? result.Outcome,
+                    target: null,
+                    format: null,
+                    exported: 1,
+                    failed: 0,
+                    cancelled: 0,
+                    source: facts.Protocol.ToString(),
+                    camera: camera,
+                    actualFormat: LocalInsights.ActualFormat(new[] { result.OutputImagePath, result.OutputVideoPath }.OfType<string>()),
+                    cameraSource: camera != null ? fullSourceImage : null,
+                    durationMs: sw.ElapsedMilliseconds));
 
                 if (json)
                 {
@@ -381,14 +426,32 @@ namespace LivePhotoBox.Cli.Commands
             {
                 LocalInsights.RecordItem(new("Cover", null, null, 0, 0, 1));
                 if (json)
-                    WriteJsonError("cancelled", "Operation cancelled.");
+                {
+                    Console.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        status = "cancelled",
+                        errorCode = "cancelled",
+                        error = "Operation cancelled."
+                    }));
+                }
                 else
                     CliConsole.WriteErrorLine("Cancelled.");
                 return 130;
             }
             catch (Exception ex)
             {
-                LocalInsights.RecordItem(new("Cover", null, null, 0, 1, 0, LocalInsights.Describe(ex, "Cover")));
+                sw.Stop();
+                LocalInsights.RecordItem(LocalInsights.BuildItemFromCapturedOutcome(
+                    operation: "Cover",
+                    inner: getCaptured?.Invoke(),
+                    target: null,
+                    format: null,
+                    exported: 0,
+                    failed: 1,
+                    cancelled: 0,
+                    fallbackError: LocalInsights.Describe(ex, "Cover"),
+                    source: resolvedProtocol?.ToString(),
+                    durationMs: sw.ElapsedMilliseconds));
                 LogService.Error($"Cover command failed: {ex.Message}", ex, LogSource.System);
                 if (json)
                     WriteJsonError("cover_failed", ex.Message);
@@ -461,20 +524,21 @@ namespace LivePhotoBox.Cli.Commands
                 _ => $"{baseName}_cover"
             };
 
-            candidateBase = candidateBase.Trim('_', '-', ' ', '+');
-            foreach (char c in Path.GetInvalidFileNameChars())
-                candidateBase = candidateBase.Replace(c, '_');
-            if (string.IsNullOrWhiteSpace(candidateBase))
-                candidateBase = $"{baseName}_cover";
+            candidateBase = LivePhotoMergeService.SanitizeOutputStem(candidateBase, $"{baseName}_cover");
 
             string fileName = candidateBase + ext;
             string planned = Path.Combine(outputDir, fileName);
 
             if (!overwrite &&
-                File.Exists(planned) &&
                 !string.Equals(Path.GetFullPath(planned), fullSourceImage, StringComparison.OrdinalIgnoreCase))
             {
-                planned = PathHelper.GetUniqueFilePath(outputDir, fileName);
+                string? companionExtension = sourceProtocol switch
+                {
+                    SourceProtocol.AppleLivePhoto => ".mov",
+                    SourceProtocol.VivoLegacyDualFile => ".mp4",
+                    _ => null
+                };
+                planned = PathHelper.FindAvailableFilePath(outputDir, fileName, companionExtension: companionExtension);
             }
 
             return Path.GetFullPath(planned);

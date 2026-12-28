@@ -82,7 +82,7 @@ namespace LivePhotoBox.Cli.Infrastructure
         /// </summary>
         public static bool IsUnknownOption(string value, IEnumerable<string> recognizedExtensions)
             => value.StartsWith('-')
-               && !recognizedExtensions.Contains(Path.GetExtension(value))
+               && !recognizedExtensions.Contains(Path.GetExtension(value), StringComparer.OrdinalIgnoreCase)
                && !Directory.Exists(value);
 
         /// <summary>打印未知选项错误（含 Did you mean 建议 + 帮助提示）。</summary>
@@ -167,15 +167,20 @@ namespace LivePhotoBox.Cli.Infrastructure
                     total = total * 60 + v;
                 }
 
-                if (!double.TryParse(parts[^1], NumberStyles.Float, CultureInfo.InvariantCulture, out double last) || last < 0)
+                if (!double.TryParse(parts[^1], NumberStyles.Float, CultureInfo.InvariantCulture, out double last)
+                    || !double.IsFinite(last) || last < 0)
                     return false;
                 seconds = total * 60 + last;
             }
             else
             {
-                if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out seconds) || seconds < 0)
+                if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out seconds)
+                    || !double.IsFinite(seconds) || seconds < 0)
                     return false;
             }
+
+            if (!double.IsFinite(seconds) || seconds > 86400.0 * 365.0)
+                return false;
 
             microseconds = (long)Math.Round(seconds * 1_000_000.0);
             return true;

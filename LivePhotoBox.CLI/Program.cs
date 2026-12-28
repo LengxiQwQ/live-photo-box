@@ -23,25 +23,37 @@ namespace LivePhotoBox.Cli
         {
             if (args.Length == 1 && args[0] == "--internal-insights-flush")
             {
-                InsightsUpload.ConfigureContext("Cli", "Cli");
+                InsightsUpload.ConfigureContext("Cli", ResolveCliDistribution());
                 await InsightsUpload.FlushCliAsync(TimeSpan.FromSeconds(8)).ConfigureAwait(false);
                 return 0;
             }
             using var cancellation = new CancellationTokenSource();
+            int cancelPressCount = 0;
             ConsoleCancelEventHandler cancelHandler = (_, signal) =>
             {
-                signal.Cancel = true;
-                cancellation.Cancel();
+                if (Interlocked.Increment(ref cancelPressCount) == 1)
+                {
+                    signal.Cancel = true;
+                    cancellation.Cancel();
+                    CliConsole.WriteHintLine("Cancelling... press Ctrl+C again to force exit.");
+                }
+                else
+                {
+                    signal.Cancel = false;
+                }
             };
             Console.CancelKeyPress += cancelHandler;
-            // UTF-8 console output
-            Console.OutputEncoding = Encoding.UTF8;
+            // UTF-8 console output (best-effort on headless/non-console handles)
+            try { Console.OutputEncoding = Encoding.UTF8; }
+            catch (IOException) { }
+            CliConsole.EnableVirtualTerminalIfSupported();
 
             // Fast --version / -v: local-only info, no network or subprocesses.
             // `-v` is a root-level alias; subcommands keep their own `-v` (e.g. merge --verbose).
             if (args.Length == 1 && (args[0] == "--version" || args[0] == "-v"))
             {
-                VersionInfo.PrintVersion();
+                try { VersionInfo.PrintVersion(); }
+                finally { Console.CancelKeyPress -= cancelHandler; }
                 return 0;
             }
 
@@ -101,7 +113,15 @@ namespace LivePhotoBox.Cli
                     };
 
                     // Declare --info so `lpb --help` lists it (the fast path above handles actual invocation).
-                    root.Add(new Option<bool>("--info") { Description = "Show detailed environment info (build date, runtime, platform, channel, location, native engine)" });
+                    var infoOpt = new Option<bool>("--info") { Description = "Show detailed environment info (build date, runtime, platform, channel, location, native engine)" };
+                    root.Add(infoOpt);
+                    root.SetAction(async (parseResult, _) =>
+                    {
+                        if (parseResult.GetValue(infoOpt))
+                            return await InfoCommand.RunAsync();
+                        PrintParseError(parseResult, root);
+                        return 1;
+                    });
 
                     var parseResult = root.Parse(args);
                     if (parseResult.Errors.Count > 0)
@@ -122,10 +142,15 @@ namespace LivePhotoBox.Cli
                                 option.Name == "--all-variants" && parseResult.GetValue(option));
                             bool selected = options.Any(option => option.Name is "--protocol" or "--format" &&
                                 parseResult.GetResult(option) is { Implicit: false });
-                            bool help = args.Contains("--help", StringComparer.Ordinal) || args.Contains("-h", StringComparer.Ordinal);
+                            bool help = IsHelpArgs(args);
                             bool export = command is "merge" or "split" or "repair" or "convert" or "cover";
                             export &= !help;
-                            InsightsUpload.EnsureInitialized("Cli", "Cli");
+                            bool isUpdateCmd = command is "update" or "update-check" && !help;
+                            string distribution = ResolveCliDistribution();
+                            if ((export && !dryRun) || isUpdateCmd)
+                                InsightsUpload.EnsureInitialized("Cli", distribution);
+                            else
+                                InsightsUpload.ConfigureContext("Cli", distribution);
                             int invocationExitCode;
                             using (LocalInsights.Begin(command, export && !dryRun,
                                 variants ? "BatchVariants" : selected || command == "convert" ? "Explicit" :
@@ -134,18 +159,23 @@ namespace LivePhotoBox.Cli
                                 try
                                 {
                                     invocationExitCode = await parseResult.InvokeAsync(cancellationToken: cancellation.Token);
-                                    if (cancellation.IsCancellationRequested) LocalInsights.SetTaskStatus("CancelledBeforeWork");
-                                    else if (invocationExitCode != 0 || Environment.ExitCode != 0)
-                                        LocalInsights.SetTaskStatus("PreparationFailed");
+                                    if (!LocalInsights.HasRecordedItems)
+                                    {
+                                        if (cancellation.IsCancellationRequested) LocalInsights.SetTaskStatus("CancelledBeforeWork");
+                                        else if (invocationExitCode != 0 || Environment.ExitCode != 0)
+                                            LocalInsights.SetTaskStatus("PreparationFailed");
+                                    }
                                 }
                                 catch (Exception error)
                                 {
-                                    LocalInsights.SetTaskStatus(error is OperationCanceledException
-                                        ? "CancelledBeforeWork" : "PreparationFailed");
+                                    if (!LocalInsights.HasRecordedItems)
+                                        LocalInsights.SetTaskStatus(error is OperationCanceledException
+                                            ? "CancelledBeforeWork" : "PreparationFailed");
                                     throw;
                                 }
                             }
-                            shouldFlush = export && !dryRun && InsightsUpload.HasSendableRecords();
+                            shouldFlush = ((export && !dryRun && LocalInsights.LastBatchRecorded) || isUpdateCmd) &&
+                                InsightsUpload.HasSendableRecords();
                             // Command actions in System.CommandLine return 0 even when
                             // they set Environment.ExitCode themselves.
                             exitCode = invocationExitCode != 0
@@ -154,18 +184,18 @@ namespace LivePhotoBox.Cli
                         }
                         catch (Exception ex)
                         {
-                            if (parseResult.CommandResult.Command.Name is "merge" or "split" or "repair" or "convert" or "cover"
-                                && ex is not OperationCanceledException &&
-                                !parseResult.CommandResult.Command.Options.OfType<Option<bool>>().Any(option =>
-                                    option.Name == "--dry-run" && parseResult.GetValue(option)))
+                            string cmdName = parseResult.CommandResult.Command.Name;
+                            bool isDryRun = parseResult.CommandResult.Command.Options.OfType<Option<bool>>().Any(option =>
+                                option.Name == "--dry-run" && parseResult.GetValue(option));
+                            if (cmdName is "merge" or "split" or "repair" or "convert" or "cover"
+                                && ex is not OperationCanceledException && !isDryRun)
                                 InsightsUpload.QueueDiagnostic("CLI", LocalInsights.Describe(ex, "Command"));
                             OnUnhandledException(ex, args);
                             exitCode = 1;
-                            bool failedExport = parseResult.CommandResult.Command.Name is "merge" or "split" or "repair" or "convert" or "cover" &&
-                                !args.Contains("--help", StringComparer.Ordinal) && !args.Contains("-h", StringComparer.Ordinal) &&
-                                !parseResult.CommandResult.Command.Options.OfType<Option<bool>>().Any(option =>
-                                    option.Name == "--dry-run" && parseResult.GetValue(option));
-                            shouldFlush = failedExport && InsightsUpload.HasSendableRecords();
+                            bool failedExport = cmdName is "merge" or "split" or "repair" or "convert" or "cover" &&
+                                !IsHelpArgs(args) && !isDryRun;
+                            bool failedUpdate = cmdName is "update" or "update-check" && !IsHelpArgs(args);
+                            shouldFlush = (failedExport || failedUpdate) && InsightsUpload.HasSendableRecords();
                         }
                         if (shouldFlush) InsightsUpload.TryStartCliFlush();
                     }
@@ -183,31 +213,75 @@ namespace LivePhotoBox.Cli
 
         // 解析错误（未知选项/命令、缺参数、参数类型不对、位置参数过多等）→ 一行错误 + 可能的
         // "Did you mean" 建议 + 帮助提示。不再整篇打印帮助。
-        private static void PrintParseError(ParseResult parseResult, RootCommand root)
+        internal static void PrintParseError(ParseResult parseResult, RootCommand root)
         {
-            string commandName = parseResult.CommandResult?.Command?.Name ?? "";
-            if (commandName.Length == 0 || commandName == root.Name) commandName = "lpb";
-            var allOptionAliases = root.Options.SelectMany(o => o.Aliases)
-                .Concat(root.Subcommands.SelectMany(s => s.Options).SelectMany(o => o.Aliases))
+            Command activeCommand = parseResult.CommandResult?.Command ?? root;
+            bool isRoot = ReferenceEquals(activeCommand, root);
+
+            // Walk CommandResult parent chain so nested subcommands print e.g. "lpb insights status --help".
+            var pathParts = new List<string>();
+            for (var cur = parseResult.CommandResult; cur != null && !ReferenceEquals(cur.Command, root); cur = cur.Parent as CommandResult)
+            {
+                if (!string.IsNullOrEmpty(cur.Command.Name))
+                    pathParts.Add(cur.Command.Name);
+            }
+            pathParts.Reverse();
+            string commandPath = pathParts.Count == 0 ? "lpb" : "lpb " + string.Join(" ", pathParts);
+
+            static IEnumerable<string> CollectOptionNames(Command cmd) =>
+                cmd.Options.SelectMany(o => o.Aliases.Append(o.Name));
+
+            string[] helpOptions = ["-h", "-?", "/?", "--help"];
+            string[] rootBuiltInOptions = ["-h", "-?", "/?", "--help", "--version", "-v"];
+            var scopedOptionAliases = (isRoot
+                ? CollectOptionNames(root).Concat(rootBuiltInOptions)
+                : CollectOptionNames(activeCommand).Concat(helpOptions))
                 .Distinct(StringComparer.Ordinal)
                 .ToArray();
-            var aliasSet = new HashSet<string>(allOptionAliases, StringComparer.Ordinal);
-
-            // 解析器对"未知选项 + 值"的处理很混乱（会把后面的路径/值报成错误对象），
-            // 直接从原始 token 里识别拼错的选项，给出干净的 "Unknown option + Did you mean" 提示。
-            var unknownOptions = parseResult.Tokens
-                .Where(t => t.Value.StartsWith('-')
-                         && t.Value != "--"
-                         && !aliasSet.Contains(t.Value)
-                         && !double.TryParse(t.Value, out _))
-                .Select(t => t.Value)
+            var allOptionAliases = CollectOptionNames(root)
+                .Concat(root.Subcommands.SelectMany(CollectOptionNames))
+                .Concat(rootBuiltInOptions)
                 .Distinct(StringComparer.Ordinal)
-                .ToList();
+                .ToArray();
+            var scopedSet = new HashSet<string>(scopedOptionAliases, StringComparer.Ordinal);
+
+            // Collect tokens consumed as values of recognized options (e.g. `-o -out`, `--key-timestamp -1.5`)
+            // so option values starting with `-` are never misreported as unknown options, while unknown flags
+            // swallowed by positional arguments (e.g. `merge --key-timestamp -1.5 --bogus-flag`) ARE caught.
+            var boundOptionValueTokens = new HashSet<Token>();
+            if (parseResult.CommandResult != null)
+            {
+                foreach (var child in parseResult.CommandResult.Children)
+                {
+                    if (child is OptionResult optResult)
+                    {
+                        foreach (var tok in optResult.Tokens)
+                            boundOptionValueTokens.Add(tok);
+                    }
+                }
+            }
+
+            var candidateUnknowns = new List<string>();
+            foreach (var tok in parseResult.Tokens.TakeWhile(t => t.Value != "--"))
+            {
+                if (boundOptionValueTokens.Contains(tok))
+                    continue;
+                string rawToken = tok.Value;
+                if (rawToken.StartsWith('-')
+                    && rawToken.Length > 1
+                    && !scopedSet.Contains(rawToken)
+                    && !double.TryParse(rawToken, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _))
+                {
+                    candidateUnknowns.Add(rawToken);
+                }
+            }
+            var unknownOptions = candidateUnknowns.Distinct(StringComparer.Ordinal).ToList();
 
             if (unknownOptions.Count > 0)
             {
+                string[] suggestionPool = isRoot ? allOptionAliases : scopedOptionAliases;
                 foreach (var opt in unknownOptions)
-                    CliConsole.WriteErrorLine($"Error: Unknown option '{opt}'.{CliConsole.DidYouMean(opt, allOptionAliases)}");
+                    CliConsole.WriteErrorLine($"Error: Unknown option '{opt}'.{CliConsole.DidYouMean(opt, suggestionPool)}");
             }
             else
             {
@@ -216,25 +290,31 @@ namespace LivePhotoBox.Cli
                 if (messages.Any(m => m.Contains("Unrecognized command or argument", StringComparison.Ordinal)))
                     messages.RemoveAll(m => m == "Required command was not provided.");
 
+                string[] subcommandNames = activeCommand.Subcommands.Where(s => !s.Hidden).Select(s => s.Name).ToArray();
+                if (messages.Count == 0 && subcommandNames.Length > 0)
+                    messages.Add("Required command was not provided.");
+
                 foreach (var raw in messages)
                 {
                     string message = raw.Replace(" as expected type 'System.Int32'", " as a whole number");
                     if (message == "Required command was not provided.")
-                        message = "No command specified. Try: convert, merge, split, repair, protocols, update";
+                    {
+                        message = subcommandNames.Length > 0
+                            ? $"No command specified. Try: {string.Join(", ", subcommandNames)}"
+                            : "No command specified. Try: convert, merge, split, repair, protocols, update";
+                    }
                     string? token = ExtractQuotedToken(message);
                     string suggestion = "";
-                    if (token != null && !aliasSet.Contains(token))
+                    if (token != null && !scopedSet.Contains(token))
                     {
                         suggestion = token.StartsWith('-')
-                            ? CliConsole.DidYouMean(token, allOptionAliases)
-                            : CliConsole.DidYouMean(token, root.Subcommands.Where(s => !s.Hidden).Select(s => s.Name));
+                            ? CliConsole.DidYouMean(token, isRoot ? allOptionAliases : scopedOptionAliases)
+                            : CliConsole.DidYouMean(token, subcommandNames);
                     }
                     CliConsole.WriteErrorLine($"Error: {message}{suggestion}");
                 }
             }
-            CliConsole.WriteHintLine(commandName == "lpb"
-                ? "Run 'lpb --help' to see usage and options."
-                : $"Run 'lpb {commandName} --help' to see usage and options.");
+            CliConsole.WriteHintLine($"Run '{commandPath} --help' to see usage and options.");
         }
 
         private static string? ExtractQuotedToken(string message)
@@ -284,6 +364,32 @@ namespace LivePhotoBox.Cli
         private static string FormatCommandLine(string[] args)
         {
             return string.Join(" ", args.Select(a => a.Contains(' ') ? $"\"{a}\"" : a));
+        }
+
+        private static bool IsHelpArgs(string[] args) =>
+            args.Contains("--help", StringComparer.Ordinal)
+            || args.Contains("-h", StringComparer.Ordinal)
+            || args.Contains("-?", StringComparer.Ordinal)
+            || args.Contains("/?", StringComparer.Ordinal);
+
+        private static string ResolveCliDistribution()
+        {
+            try
+            {
+                return InstallChannelDetector.GetChannel() switch
+                {
+                    CliInstallChannel.MicrosoftStore => "Store",
+                    CliInstallChannel.WinGet => "Winget",
+                    CliInstallChannel.Scoop => "Scoop",
+                    CliInstallChannel.InnoSetup => "InnoSetup",
+                    CliInstallChannel.PortableBundle or CliInstallChannel.PortableCli => "Portable",
+                    _ => "Cli"
+                };
+            }
+            catch
+            {
+                return "Cli";
+            }
         }
 
         private static void InitializeResourceService()

@@ -12,25 +12,40 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using LivePhotoBox.Services;
+using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace LivePhotoBox.Cli.Infrastructure
 {
     internal static class UpdateCheckService
     {
-        // 默认 GitHub API；可用环境变量 LPB_GITHUB_RELEASES_API_URL 覆盖（本地假服务验证重试/下载用）
         private const string ReleasesApiUrl = "https://api.github.com/repos/lengxiqwq/live-photo-box/releases";
+        private const string CredentialTargetName = "LivePhotoBox:GitHubApiToken";
         public const string ReleasesPageUrl =
             "https://github.com/lengxiqwq/live-photo-box/releases";
 
-        private static readonly HttpClient _http = new()
+        private static readonly HttpClient _http = CreateHttpClient();
+
+        private static HttpClient CreateHttpClient()
         {
-            DefaultRequestHeaders = { { "User-Agent", "livephotobox-cli" } },
-            Timeout = TimeSpan.FromSeconds(10)
-        };
+            var client = new HttpClient(new SocketsHttpHandler
+            {
+                PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+                AllowAutoRedirect = false,
+                AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+            })
+            {
+                Timeout = TimeSpan.FromSeconds(10)
+            };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("livephotobox-cli");
+            client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+            return client;
+        }
 
         // 最近一次网络请求失败的原因（仅单进程 CLI 使用，无并发问题）
         private static string? _lastFetchError;
@@ -118,6 +133,7 @@ namespace LivePhotoBox.Cli.Infrastructure
             // Ok=false 表示网络失败，ErrorMessage 为原因
             public bool Ok { get; init; }
             public string? ErrorMessage { get; init; }
+            public CliInstallChannel Channel { get; init; } = CliInstallChannel.PortableCli;
             // true 表示当前副本由 WinGet 安装管理，内置更新应禁用
             public bool ManagedByWinget { get; init; }
             // 版本号能否解析（非常规版本号时回退为 Latest release 分支）
@@ -128,18 +144,19 @@ namespace LivePhotoBox.Cli.Infrastructure
             public int Comparison { get; init; }
         }
 
-        public static async Task<Result> CheckAsync(Action<int, int>? onRetry = null)
+        public static async Task<Result> CheckAsync(Action<int, int>? onRetry = null, CancellationToken ct = default)
         {
             var current = VersionInfo.GetDisplayVersion();
 
-            // WinGet 管理不短路：检查照常联网、版本照常对比，
-            // 仅标记渠道供上层在"有新版本"时改用 winget upgrade 指令（不自更新）
-            var managedByWinget = WingetInstallDetector.IsWingetManaged();
+            // WinGet / Scoop / Store 管理不短路：检查照常联网、版本照常对比，
+            // 仅标记渠道供上层在"有新版本"时给出对应包管理器指令（不自更新）
+            var channel = InstallChannelDetector.GetChannel();
+            var managedByWinget = channel == CliInstallChannel.WinGet;
 
-            var release = await FetchLatestReleaseAsync(onRetry: onRetry);
+            var release = await FetchLatestReleaseAsync(onRetry: onRetry, ct: ct);
             if (release is null)
             {
-                return new Result { CurrentVersion = current, ErrorMessage = _lastFetchError ?? "network error" };
+                return new Result { CurrentVersion = current, Channel = channel, ManagedByWinget = managedByWinget, ErrorMessage = _lastFetchError ?? "network error" };
             }
 
             var parsed = TryCompare(current, release.Version, out var comparison);
@@ -148,6 +165,7 @@ namespace LivePhotoBox.Cli.Infrastructure
             {
                 CurrentVersion = current,
                 Ok = true,
+                Channel = channel,
                 ManagedByWinget = managedByWinget,
                 VersionParsed = parsed,
                 LatestTag = release.TagName,
@@ -160,32 +178,69 @@ namespace LivePhotoBox.Cli.Infrastructure
         /// 获取 GitHub 最新 Release（含资产列表）。网络失败返回 null，原因见 <see cref="LastFetchError"/>。
         /// </summary>
         public static async Task<LatestRelease?> FetchLatestReleaseAsync(
-            int maxAttempts = 3, Action<int, int>? onRetry = null, bool includeBeta = true, string? requestedTag = null)
+            int maxAttempts = 3, Action<int, int>? onRetry = null, bool includeBeta = true, string? requestedTag = null, CancellationToken ct = default)
         {
-            string requestUrl = Environment.GetEnvironmentVariable("LPB_GITHUB_RELEASES_API_URL")
-                ?? ReleasesApiUrl + (includeBeta ? "?per_page=100" : "/latest");
+            string? debugOverride = null;
+#if DEBUG
+            debugOverride = Environment.GetEnvironmentVariable("LPB_GITHUB_RELEASES_API_URL");
+#endif
+            string requestUrl = !string.IsNullOrWhiteSpace(debugOverride)
+                ? debugOverride
+                : ReleasesApiUrl + (includeBeta ? "?per_page=100" : "/latest");
+            string? token = TryReadGitHubToken();
             string json;
             for (var attempt = 1; ; attempt++)
             {
+                ct.ThrowIfCancellationRequested();
                 try
                 {
-                    json = await _http.GetStringAsync(requestUrl);
-                    break;
+                    using var request = new HttpRequestMessage(HttpMethod.Get, requestUrl);
+                    if (!string.IsNullOrWhiteSpace(token) &&
+                        Uri.TryCreate(requestUrl, UriKind.Absolute, out var uri) &&
+                        uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+                        uri.Host.Equals("api.github.com", StringComparison.OrdinalIgnoreCase))
+                    {
+                        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                    }
+
+                    using var response = await _http.SendAsync(request, ct);
+                    int statusCode = (int)response.StatusCode;
+                    if (statusCode is 403 or 429)
+                    {
+                        _lastFetchError = $"rate limited (HTTP {statusCode})";
+                        return null;
+                    }
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        _lastFetchError = $"HTTP {statusCode}";
+                        if (statusCode < 500 || attempt >= maxAttempts)
+                            return null;
+                    }
+                    else
+                    {
+                        json = await response.Content.ReadAsStringAsync(ct);
+                        break;
+                    }
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
                 }
                 catch (HttpRequestException ex)
                 {
                     _lastFetchError = DescribeNetworkError(ex);
+                    if (attempt >= maxAttempts)
+                        return null;
                 }
                 catch (TaskCanceledException)
                 {
                     _lastFetchError = "timeout";
+                    if (attempt >= maxAttempts)
+                        return null;
                 }
 
-                if (attempt >= maxAttempts)
-                    return null;
-
                 onRetry?.Invoke(attempt + 1, maxAttempts);
-                await Task.Delay(attempt * 1000);
+                await Task.Delay(attempt * 1000, ct);
             }
 
             try
@@ -217,7 +272,7 @@ namespace LivePhotoBox.Cli.Infrastructure
                 {
                     foreach (var a in assetsEl.EnumerateArray())
                     {
-                        var name = a.GetProperty("name").GetString() ?? "";
+                        var name = a.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? "" : "";
                         if (name.Length == 0)
                             continue;
 
@@ -248,6 +303,18 @@ namespace LivePhotoBox.Cli.Infrastructure
                 _lastFetchError = "invalid response";
                 return null;
             }
+        }
+
+        private static string? TryReadGitHubToken()
+        {
+            try
+            {
+                if (WindowsCredentialStore.TryReadSecret(CredentialTargetName, out string? secret) &&
+                    !string.IsNullOrWhiteSpace(secret))
+                    return secret.Trim();
+            }
+            catch { }
+            return null;
         }
 
         /// <summary>

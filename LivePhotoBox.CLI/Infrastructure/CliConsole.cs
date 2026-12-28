@@ -10,11 +10,62 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 
 namespace LivePhotoBox.Cli.Infrastructure
 {
     internal static class CliConsole
     {
+        private const int StdOutputHandle = -11;
+        private const int StdErrorHandle = -12;
+        private const uint EnableVirtualTerminalProcessing = 0x0004;
+
+        internal static readonly object ConsoleLock = new();
+        private static bool _vtStdoutEnabled;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern nint GetStdHandle(int nStdHandle);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern bool GetConsoleMode(nint hConsoleHandle, out uint lpMode);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern bool SetConsoleMode(nint hConsoleHandle, uint dwMode);
+
+        public static void EnableVirtualTerminalIfSupported()
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                _vtStdoutEnabled = !Console.IsOutputRedirected;
+                return;
+            }
+
+            _vtStdoutEnabled = TryEnableVt(StdOutputHandle);
+            _ = TryEnableVt(StdErrorHandle);
+        }
+
+        private static bool TryEnableVt(int stdHandleId)
+        {
+            try
+            {
+                nint handle = GetStdHandle(stdHandleId);
+                if (handle == nint.Zero || handle == new nint(-1))
+                    return false;
+                if (!GetConsoleMode(handle, out uint mode))
+                    return false;
+                if ((mode & EnableVirtualTerminalProcessing) != 0)
+                    return true;
+                return SetConsoleMode(handle, mode | EnableVirtualTerminalProcessing);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         // 标签（冒号前的文字）
         public static readonly ConsoleColor Accent = ConsoleColor.Cyan;
         // 版本号 / 小节标题 / 工具版本
@@ -34,92 +85,142 @@ namespace LivePhotoBox.Cli.Infrastructure
         // Soft purple for command examples shown in help pages.
         public static readonly (int R, int G, int B) CommandPurple = (180, 140, 255);
 
-        public static bool UseColor =>
-            !Console.IsOutputRedirected &&
-            string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NO_COLOR"));
+        private static bool NoColorSet => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NO_COLOR"));
+
+        public static bool UseColor => !Console.IsOutputRedirected && !NoColorSet;
+        public static bool UseErrorColor => !Console.IsErrorRedirected && !NoColorSet;
+        public static bool UseTrueColor => UseColor && _vtStdoutEnabled;
 
         public static void Write(string text, ConsoleColor color)
         {
-            if (UseColor)
+            lock (ConsoleLock)
             {
-                var old = Console.ForegroundColor;
-                Console.ForegroundColor = color;
-                Console.Write(text);
-                Console.ForegroundColor = old;
-            }
-            else
-            {
-                Console.Write(text);
+                if (UseColor)
+                {
+                    var old = Console.ForegroundColor;
+                    try
+                    {
+                        Console.ForegroundColor = color;
+                        Console.Write(text);
+                    }
+                    finally
+                    {
+                        Console.ForegroundColor = old;
+                    }
+                }
+                else
+                {
+                    Console.Write(text);
+                }
             }
         }
 
-        public static void WriteLine(string text, ConsoleColor color) =>
-            Write(text + Environment.NewLine, color);
+        public static void WriteLine(string text, ConsoleColor color)
+        {
+            lock (ConsoleLock)
+            {
+                Write(text, color);
+                Console.WriteLine();
+            }
+        }
 
-        public static void WriteLine(string text, (int R, int G, int B) rgb) =>
-            Write(text + Environment.NewLine, rgb);
+        public static void WriteLine(string text, (int R, int G, int B) rgb)
+        {
+            lock (ConsoleLock)
+            {
+                Write(text, rgb);
+                Console.WriteLine();
+            }
+        }
 
         // 红色错误输出到 stderr（Error/WARN/FAIL 等）
         public static void WriteErrorLine(string text)
         {
-            if (!UseColor)
+            lock (ConsoleLock)
             {
-                Console.Error.WriteLine(text);
-                return;
-            }
-
-            var old = Console.ForegroundColor;
-            string trimmed = text.TrimStart();
-            int lead = text.Length - trimmed.Length;
-
-            // 只给 "Error:"/"WARN:"/"FAIL" 前缀上色，其余内容保持默认色，
-            // 避免报错多时一大片红（WARN 用黄色，Error/FAIL 用红色）。
-            bool hasPrefix =
-                trimmed.StartsWith("Error:", StringComparison.OrdinalIgnoreCase) ||
-                trimmed.StartsWith("WARN:", StringComparison.OrdinalIgnoreCase) ||
-                trimmed.StartsWith("FAIL", StringComparison.OrdinalIgnoreCase);
-
-            if (hasPrefix)
-            {
-                int len;
-                ConsoleColor prefixColor;
-                if (trimmed.StartsWith("WARN", StringComparison.OrdinalIgnoreCase))
+                if (!UseErrorColor)
                 {
-                    prefixColor = ConsoleColor.Yellow;
-                    len = trimmed.IndexOf(':') + 1;
-                }
-                else if (trimmed.StartsWith("FAIL", StringComparison.OrdinalIgnoreCase))
-                {
-                    prefixColor = Error;
-                    len = 4; // "FAIL"
-                    while (len < trimmed.Length && trimmed[len] == ' ') len++; // 连带标签后的空格
-                }
-                else
-                {
-                    prefixColor = Error;
-                    len = trimmed.IndexOf(':') + 1; // "Error:" / "ERROR:"
+                    Console.Error.WriteLine(text);
+                    return;
                 }
 
-                Console.ForegroundColor = prefixColor;
-                Console.Error.Write(text.Substring(0, lead + len));
-                Console.ForegroundColor = old;
-                Console.Error.WriteLine(text.Substring(lead + len));
-            }
-            else
-            {
-                Console.ForegroundColor = Error;
-                Console.Error.WriteLine(text);
-                Console.ForegroundColor = old;
+                var old = Console.ForegroundColor;
+                try
+                {
+                    string trimmed = text.TrimStart();
+                    int lead = text.Length - trimmed.Length;
+
+                    bool isFailToken = trimmed.StartsWith("FAIL", StringComparison.OrdinalIgnoreCase) &&
+                        (trimmed.Length == 4 || trimmed[4] is ' ' or ':');
+                    bool hasPrefix =
+                        trimmed.StartsWith("Error:", StringComparison.OrdinalIgnoreCase) ||
+                        trimmed.StartsWith("WARN:", StringComparison.OrdinalIgnoreCase) ||
+                        isFailToken;
+
+                    if (hasPrefix)
+                    {
+                        int len;
+                        ConsoleColor prefixColor;
+                        if (trimmed.StartsWith("WARN:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            prefixColor = ConsoleColor.Yellow;
+                            len = trimmed.IndexOf(':') + 1;
+                        }
+                        else if (isFailToken)
+                        {
+                            prefixColor = Error;
+                            len = trimmed.Length > 4 && trimmed[4] == ':' ? 5 : 4;
+                            while (len < trimmed.Length && trimmed[len] == ' ') len++;
+                        }
+                        else
+                        {
+                            prefixColor = Error;
+                            len = trimmed.IndexOf(':') + 1;
+                        }
+
+                        Console.ForegroundColor = prefixColor;
+                        Console.Error.Write(text.Substring(0, lead + len));
+                        Console.ForegroundColor = old;
+                        Console.Error.WriteLine(text.Substring(lead + len));
+                    }
+                    else
+                    {
+                        Console.ForegroundColor = Error;
+                        Console.Error.WriteLine(text);
+                    }
+                }
+                finally
+                {
+                    Console.ForegroundColor = old;
+                }
             }
         }
 
-        // 以 24 位真彩色写入（如浅红标题），不支持或重定向时自动退化为纯文本
+        // 以 24 位真彩色写入（如浅红标题）；未启用 VT 处理时降级为标准 16 色，重定向时退化为纯文本
         public static void Write(string text, (int R, int G, int B) rgb)
         {
-            if (UseColor)
-                Console.Write($"\x1b[38;2;{rgb.R};{rgb.G};{rgb.B}m{text}\x1b[0m");
+            if (UseTrueColor)
+            {
+                lock (ConsoleLock)
+                    Console.Write($"\x1b[38;2;{rgb.R};{rgb.G};{rgb.B}m{text}\x1b[0m");
+            }
+            else if (UseColor)
+            {
+                Write(text, ApproximateConsoleColor(rgb));
+            }
             else
-                Console.Write(text);
+            {
+                lock (ConsoleLock)
+                    Console.Write(text);
+            }
+        }
+
+        private static ConsoleColor ApproximateConsoleColor((int R, int G, int B) rgb)
+        {
+            if (rgb == TitleRed) return ConsoleColor.Red;
+            if (rgb == PathGreen) return ConsoleColor.Green;
+            if (rgb == CommandPurple) return ConsoleColor.Magenta;
+            return ConsoleColor.Cyan;
         }
 
         // 输出 "标签: 值"，标签上色，冒号与值保持默认色
@@ -127,17 +228,20 @@ namespace LivePhotoBox.Cli.Infrastructure
             string separator = ": ", ConsoleColor? valueColor = null)
         {
             var padded = width > 0 ? label.PadRight(width) : label;
-            if (UseColor)
+            lock (ConsoleLock)
             {
-                Write(padded, Accent);
-                Console.Write(separator);
-                if (valueColor is { } c) Write(value, c);
-                else Console.Write(value);
-                Console.WriteLine();
-            }
-            else
-            {
-                Console.WriteLine($"{padded}{separator}{value}");
+                if (UseColor)
+                {
+                    Write(padded, Accent);
+                    Console.Write(separator);
+                    if (valueColor is { } c) Write(value, c);
+                    else Console.Write(value);
+                    Console.WriteLine();
+                }
+                else
+                {
+                    Console.WriteLine($"{padded}{separator}{value}");
+                }
             }
         }
 
@@ -147,17 +251,20 @@ namespace LivePhotoBox.Cli.Infrastructure
             string separator = ": ", (int R, int G, int B)? valueColor = null)
         {
             var padded = width > 0 ? label.PadRight(width) : label;
-            if (UseColor)
+            lock (ConsoleLock)
             {
-                Write(padded, Accent);
-                Console.Write(separator);
-                if (valueColor is { } c) Write(value, c);
-                else Console.Write(value);
-                Console.WriteLine();
-            }
-            else
-            {
-                Console.WriteLine($"{padded}{separator}{value}");
+                if (UseColor)
+                {
+                    Write(padded, Accent);
+                    Console.Write(separator);
+                    if (valueColor is { } c) Write(value, c);
+                    else Console.Write(value);
+                    Console.WriteLine();
+                }
+                else
+                {
+                    Console.WriteLine($"{padded}{separator}{value}");
+                }
             }
         }
 
@@ -215,22 +322,34 @@ namespace LivePhotoBox.Cli.Infrastructure
         // 错误 + 可选纠正提示（提示行弱化为灰色，方便用户一眼区分"哪里错了 / 怎么改"）
         public static void WriteErrorWithHint(string message, string? hint = null)
         {
-            WriteErrorLine(message);
-            if (!string.IsNullOrEmpty(hint)) WriteHintLine(hint);
+            lock (ConsoleLock)
+            {
+                WriteErrorLine(message);
+                if (!string.IsNullOrEmpty(hint)) WriteHintLine(hint);
+            }
         }
 
         // 弱化提示行（stderr）：用于错误后告诉用户怎么纠正。
         public static void WriteHintLine(string hint)
         {
-            if (!UseColor)
+            lock (ConsoleLock)
             {
-                Console.Error.WriteLine($"Hint: {hint}");
-                return;
+                if (!UseErrorColor)
+                {
+                    Console.Error.WriteLine($"Hint: {hint}");
+                    return;
+                }
+                var old = Console.ForegroundColor;
+                try
+                {
+                    Console.ForegroundColor = Muted;
+                    Console.Error.WriteLine($"Hint: {hint}");
+                }
+                finally
+                {
+                    Console.ForegroundColor = old;
+                }
             }
-            var old = Console.ForegroundColor;
-            Console.ForegroundColor = Muted;
-            Console.Error.WriteLine($"Hint: {hint}");
-            Console.ForegroundColor = old;
         }
     }
 }

@@ -15,6 +15,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using LivePhotoBox.Models;
 using LivePhotoBox.Services;
@@ -23,19 +24,126 @@ namespace LivePhotoBox.Cli.Infrastructure
 {
     internal static class SelfUpdateService
     {
-        private static readonly HttpClient _download = new() { Timeout = TimeSpan.FromMinutes(15) };
+        private static readonly HttpClient _download = CreateDownloadClient();
+
+        private static HttpClient CreateDownloadClient()
+        {
+            var client = new HttpClient(new SocketsHttpHandler
+            {
+                PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+                AllowAutoRedirect = false
+            })
+            {
+                Timeout = TimeSpan.FromMinutes(15)
+            };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("livephotobox-cli");
+            return client;
+        }
+
+        private static async Task<HttpResponseMessage?> SendAllowedDownloadWithRedirectsAsync(
+            string initialUrl, long rangeStart, CancellationToken ct)
+        {
+            if (!Uri.TryCreate(initialUrl, UriKind.Absolute, out Uri? currentUri) || !IsAllowedDownloadUri(currentUri))
+                return null;
+
+            for (int hop = 0; hop <= 5; hop++)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
+                if (rangeStart > 0)
+                    request.Headers.Range = new RangeHeaderValue(rangeStart, null);
+
+                HttpResponseMessage response = await _download.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+                int status = (int)response.StatusCode;
+                if (status is 301 or 302 or 303 or 307 or 308 && response.Headers.Location != null)
+                {
+                    Uri nextUri = response.Headers.Location.IsAbsoluteUri
+                        ? response.Headers.Location
+                        : new Uri(currentUri, response.Headers.Location);
+                    response.Dispose();
+                    if (!IsAllowedDownloadUri(nextUri))
+                        return null;
+                    currentUri = nextUri;
+                    continue;
+                }
+
+                return response;
+            }
+
+            return null;
+        }
 
         private const string TempRootName = "LivePhotoBox_CliUpdate";
 
         // 主名 + 全部别名：替换前必须等这些进程全部退出
         private static readonly string[] AliasNames =
-            { "livephotobox-boot", "livephotobox", "livebox", "lpb", "livephoto", "LivePhotoBox.Avalonia", "Live Photo Box" };
+            { "livephotobox-boot", "livephotobox", "livebox", "lpb", "livephoto", "LivePhotoBox", "LivePhotoBox.Avalonia", "Live Photo Box" };
+
+        private static bool IsAllowedDownloadUri(Uri? uri)
+        {
+            if (uri is null || !uri.IsAbsoluteUri)
+                return false;
+#if DEBUG
+            if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LPB_GITHUB_RELEASES_API_URL")) &&
+                (uri.IsLoopback || uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)))
+                return uri.Scheme is "http" or "https";
+#endif
+            if (!uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            string host = uri.Host;
+            return host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
+                || host.Equals("objects.githubusercontent.com", StringComparison.OrdinalIgnoreCase)
+                || host.Equals("release-assets.githubusercontent.com", StringComparison.OrdinalIgnoreCase)
+                || host.Equals("codeload.github.com", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool TryExtractExpectedSha256(string? digest, out string expectedHash)
+        {
+            expectedHash = string.Empty;
+            if (string.IsNullOrWhiteSpace(digest) ||
+                !digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            string hex = digest.Substring(7).Trim();
+            if (hex.Length != 64)
+                return false;
+            for (int i = 0; i < hex.Length; i++)
+            {
+                char c = hex[i];
+                bool isHex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                if (!isHex) return false;
+            }
+            expectedHash = hex;
+            return true;
+        }
+
+        private static bool AllowMissingDigestForLocalDebug()
+        {
+#if DEBUG
+            return !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LPB_GITHUB_RELEASES_API_URL"));
+#else
+            return false;
+#endif
+        }
+
+        internal static string ClassifyCheckError(string? message)
+        {
+            if (string.IsNullOrWhiteSpace(message)) return "NetworkError";
+            if (message.Contains("timeout", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("timed out", StringComparison.OrdinalIgnoreCase))
+                return "Timeout";
+            if (message.Contains("invalid", StringComparison.OrdinalIgnoreCase))
+                return "InvalidResponse";
+            if (message.Contains("no compatible", StringComparison.OrdinalIgnoreCase))
+                return "NoRelease";
+            return "NetworkError";
+        }
 
         /// <summary>
         /// 执行手动更新流程，返回进程退出码。
         /// </summary>
         /// <param name="yes">true 时跳过确认提示。</param>
-        public static async Task<int> RunAsync(bool yes, string? requestedTag = null)
+        public static async Task<int> RunAsync(bool yes, string? requestedTag = null, CancellationToken ct = default)
         {
             var baseDir = AppContext.BaseDirectory;
 
@@ -45,16 +153,19 @@ namespace LivePhotoBox.Cli.Infrastructure
             UpdateCheckService.LatestRelease? release;
             for (; ; )
             {
+                ct.ThrowIfCancellationRequested();
                 UpdateCheckService.BeginCheck();
                 release = await UpdateCheckService.FetchLatestReleaseAsync(
                     onRetry: UpdateCheckService.WriteCheckRetry,
-                    requestedTag: requestedTag);
+                    requestedTag: requestedTag,
+                    ct: ct);
                 if (release is not null) break;
 
                 UpdateCheckService.WriteCheckStatus(
                     $"unreachable ({UpdateCheckService.LastFetchError ?? "network error"})",
                     CliConsole.Error);
                 UpdateCheckService.PrintManualDownload();
+                InsightsUpload.QueueUpdateEvent("check_failed", errorCode: ClassifyCheckError(UpdateCheckService.LastFetchError));
                 LogService.Error(
                     $"[Update] Update check failed: {UpdateCheckService.LastFetchError ?? "network error"}",
                     source: LogSource.System);
@@ -80,9 +191,9 @@ namespace LivePhotoBox.Cli.Infrastructure
                 return 0;
             }
 
-            // WinGet 管理的副本：版本对比照常提示，但更新由 winget upgrade 负责，
-            // 这里不自下载/自替换，只给出一条升级指令
-            if (WingetInstallDetector.IsWingetManaged(baseDir))
+            // 包管理器 / Microsoft Store 管理的副本：不自下载/自替换，给出对应渠道升级提示
+            var channel = InstallChannelDetector.GetChannel();
+            if (channel is CliInstallChannel.WinGet or CliInstallChannel.Scoop or CliInstallChannel.MicrosoftStore)
             {
                 CliConsole.Write("A newer version is available: ", CliConsole.Notice);
                 CliConsole.WriteLine($"v{current} → v{release.Version}", CliConsole.Highlight);
@@ -91,9 +202,21 @@ namespace LivePhotoBox.Cli.Infrastructure
                     UpdateCheckService.PrintManualDownload();
                     return 0;
                 }
-                Console.Write("Update with: ");
-                CliConsole.WriteLine("winget upgrade LengxiQwQ.LivePhotoBox", CliConsole.CommandPurple);
-                LogService.Info($"[Update] WinGet-managed install — instructing to use winget upgrade (v{current} → v{release.Version}).", LogSource.System);
+                if (channel == CliInstallChannel.WinGet)
+                {
+                    Console.Write("Update with: ");
+                    CliConsole.WriteLine("winget upgrade LengxiQwQ.LivePhotoBox", CliConsole.CommandPurple);
+                }
+                else if (channel == CliInstallChannel.Scoop)
+                {
+                    Console.Write("Update with: ");
+                    CliConsole.WriteLine("scoop update live-photo-box", CliConsole.CommandPurple);
+                }
+                else
+                {
+                    CliConsole.WriteLine("This copy is managed by Microsoft Store. Please update it via Microsoft Store.", CliConsole.Notice);
+                }
+                LogService.Info($"[Update] {channel}-managed install — skipping self-update (v{current} → v{release.Version}).", LogSource.System);
                 return 0;
             }
 
@@ -106,11 +229,34 @@ namespace LivePhotoBox.Cli.Infrastructure
                 return 1;
             }
 
+            if (!Uri.TryCreate(asset.BrowserDownloadUrl, UriKind.Absolute, out Uri? downloadUri) ||
+                !IsAllowedDownloadUri(downloadUri))
+            {
+                CliConsole.WriteErrorLine("Blocked untrusted download URL from release metadata.");
+                UpdateCheckService.PrintManualDownload();
+                return 1;
+            }
+
+            string safeAssetName = Path.GetFileName(asset.Name);
+            if (string.IsNullOrWhiteSpace(safeAssetName) || safeAssetName is "." or "..")
+            {
+                CliConsole.WriteErrorLine("Invalid package filename in release metadata.");
+                UpdateCheckService.PrintManualDownload();
+                return 1;
+            }
+
+            if (!TryExtractExpectedSha256(asset.Digest, out _) && !AllowMissingDigestForLocalDebug())
+            {
+                CliConsole.WriteErrorLine("Release asset is missing a valid SHA-256 digest; refusing unverified update.");
+                UpdateCheckService.PrintManualDownload();
+                return 1;
+            }
+
             CliConsole.Write("A newer version is available: ", CliConsole.Notice);
             CliConsole.WriteLine($"v{current} → v{release.Version}", CliConsole.Highlight);
             CliConsole.WriteField("Install type", DescribeInstallType(baseDir), width: 13);
-            CliConsole.WriteField("Package", $"{asset.Name} ({asset.Size / 1024.0 / 1024.0:F1} MB)", width: 13);
-            LogService.Info($"[Update] New version available: v{current} → v{release.Version} ({asset.Name}).", LogSource.System);
+            CliConsole.WriteField("Package", $"{safeAssetName} ({asset.Size / 1024.0 / 1024.0:F1} MB)", width: 13);
+            LogService.Info($"[Update] New version available: v{current} → v{release.Version} ({safeAssetName}).", LogSource.System);
 
             if (!yes)
             {
@@ -139,16 +285,19 @@ namespace LivePhotoBox.Cli.Infrastructure
             }
 
             var tempDir = Path.Combine(Path.GetTempPath(), TempRootName, release.Version, Guid.NewGuid().ToString("N"));
+            bool keepTempDir = false;
             try
             {
                 Directory.CreateDirectory(tempDir);
-                var downloadedPath = Path.Combine(tempDir, asset.Name);
+                var downloadedPath = Path.Combine(tempDir, safeAssetName);
 
-                LogService.Info($"[Update] Downloading {asset.Name} ({asset.Size / 1024.0 / 1024.0:F1} MB)...", LogSource.System);
+                LogService.Info($"[Update] Downloading {safeAssetName} ({asset.Size / 1024.0 / 1024.0:F1} MB)...", LogSource.System);
+                InsightsUpload.QueueUpdateEvent("download_started", targetVersion: release.Version);
 
                 // ── 下载阶段：3 次自动重试 + Range 续传；耗尽后（交互模式）再给 R 机会 ──
-                while (!await DownloadAsync(asset, downloadedPath))
+                while (!await DownloadAsync(asset, downloadedPath, ct: ct))
                 {
+                    InsightsUpload.QueueUpdateEvent("download_failed", targetVersion: release.Version, errorCode: "DownloadFailed");
                     CliConsole.WriteErrorLine("Download failed or failed integrity check.");
                     UpdateCheckService.PrintManualDownload();
                     LogService.Error("[Update] Download failed.", source: LogSource.System);
@@ -159,18 +308,37 @@ namespace LivePhotoBox.Cli.Infrastructure
                 LogService.Info($"[Update] Download complete: {downloadedPath}", LogSource.System);
 
                 // 安装版：静默重装 setup.exe；便携版：替换脚本（交互模式附着当前终端、-y 静默）
-                return File.Exists(Path.Combine(baseDir, "unins000.exe"))
+                int installCode = File.Exists(Path.Combine(baseDir, "unins000.exe"))
                     ? LaunchSetup(downloadedPath)
                     : PreparePortableReplace(downloadedPath, baseDir, tempDir, interactive: !yes,
                         currentVersion: current, newVersion: release.Version);
+                if (installCode == 0)
+                {
+                    keepTempDir = true;
+                    InsightsUpload.QueueUpdateEvent("install_launched", targetVersion: release.Version);
+                }
+                return installCode;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                ConsoleProgress.ClearBar();
+                CliConsole.WriteLine("Update cancelled.", CliConsole.Notice);
+                return 130;
             }
             catch (Exception ex)
             {
+                var fault = LocalInsights.Describe(ex, "Update");
+                InsightsUpload.QueueUpdateEvent("install_failed", targetVersion: release.Version, errorCode: fault.Code, nativeCode: fault.NativeCode);
                 LogService.Error($"[Update] Update failed: {ex.Message}", ex, LogSource.System);
                 CliConsole.WriteErrorWithHint(
                     $"Error: Update failed. {UpdateCheckService.DescribeError(ex)}",
                     "Try again later, or download the release manually from the GitHub releases page.");
                 return 1;
+            }
+            finally
+            {
+                if (!keepTempDir)
+                    TryDeleteTempDir(tempDir);
             }
         }
 
@@ -210,14 +378,22 @@ namespace LivePhotoBox.Cli.Infrastructure
         // 下载单个资产：3 次尝试 + HTTP Range 续传 + 整文件 SHA256 校验。
         // 中途断流保留部分文件供下次续传；大小/digest 不符删掉部分文件强制整下。
         private static async Task<bool> DownloadAsync(
-            UpdateCheckService.GitHubAsset asset, string destPath, int maxAttempts = 3)
+            UpdateCheckService.GitHubAsset asset, string destPath, int maxAttempts = 3, CancellationToken ct = default)
         {
             ConsoleProgress.Begin("Downloading");
 
             for (var attempt = 1; attempt <= maxAttempts; attempt++)
             {
+                ct.ThrowIfCancellationRequested();
                 // 上次尝试留下的部分文件（中途断流保留；损坏已删）
                 var existing = (attempt > 1 && File.Exists(destPath)) ? new FileInfo(destPath).Length : 0L;
+
+                // 残留大于预期大小 → 损坏，立即删除重下
+                if (existing > 0 && asset.Size > 0 && existing > asset.Size)
+                {
+                    TryDeletePartial(destPath);
+                    existing = 0;
+                }
 
                 // 部分文件已等于完整大小（最后一字节后崩溃）：本地验 digest 即可，不再发 HTTP
                 if (existing > 0 && asset.Size > 0 && existing == asset.Size)
@@ -233,15 +409,24 @@ namespace LivePhotoBox.Cli.Infrastructure
 
                 try
                 {
-                    using var request = new HttpRequestMessage(HttpMethod.Get, asset.BrowserDownloadUrl);
-                    if (existing > 0)
-                        request.Headers.Range = new RangeHeaderValue(existing, null);
+                    using var response = await SendAllowedDownloadWithRedirectsAsync(asset.BrowserDownloadUrl, existing, ct);
+                    if (response is null)
+                    {
+                        ConsoleProgress.ClearBar();
+                        LogService.Error("[Update] Blocked redirect to untrusted download host or too many redirects.", source: LogSource.System);
+                        return false;
+                    }
 
-                    using var response = await _download.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+                    if (existing > 0 && response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
+                    {
+                        TryDeletePartial(destPath);
+                        if (await EndAttempt(attempt, maxAttempts, ct)) return false;
+                        continue;
+                    }
 
                     if (!response.IsSuccessStatusCode)
                     {
-                        if (await EndAttempt(attempt, maxAttempts)) return false;
+                        if (await EndAttempt(attempt, maxAttempts, ct)) return false;
                         continue;
                     }
 
@@ -256,7 +441,7 @@ namespace LivePhotoBox.Cli.Infrastructure
                         if (asset.Size > 0 && total is long t && t != asset.Size)
                         {
                             TryDeletePartial(destPath);
-                            if (await EndAttempt(attempt, maxAttempts)) return false;
+                            if (await EndAttempt(attempt, maxAttempts, ct)) return false;
                             continue;
                         }
                     }
@@ -265,19 +450,24 @@ namespace LivePhotoBox.Cli.Infrastructure
                         ? asset.Size
                         : (response.Content.Headers.ContentLength ?? 0);
 
-                    if (await StreamToFileAsync(asset, response, destPath, existing, expected))
+                    if (await StreamToFileAsync(asset, response, destPath, existing, expected, ct))
                     {
                         ConsoleProgress.Finish("Downloaded");
                         return true;
                     }
-                    // StreamToFileAsync 内部已删损坏部分 / 保留断流部分
-                    if (await EndAttempt(attempt, maxAttempts)) return false;
+                    // StreamToFileAsync 内部已先释放句柄再删损坏部分
+                    if (await EndAttempt(attempt, maxAttempts, ct)) return false;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    ConsoleProgress.ClearBar();
+                    throw;
                 }
                 catch (Exception ex) when (ex is HttpRequestException or HttpIOException
                                             or IOException or TaskCanceledException)
                 {
                     // 中途断流：保留部分文件供下次续传
-                    if (await EndAttempt(attempt, maxAttempts)) return false;
+                    if (await EndAttempt(attempt, maxAttempts, ct)) return false;
                 }
             }
 
@@ -285,13 +475,13 @@ namespace LivePhotoBox.Cli.Infrastructure
         }
 
         // 流式写文件：续传时先流式哈希已下载部分，再续写 + 续哈希，整文件 digest 正确。
-        // 返回 false 时：大小/digest 不符已删部分文件（下次整下）；中途异常由上层 catch 保留部分文件。
+        // 返回 false 时：先释放文件句柄再删除损坏部分文件（Windows 下未释放句柄无法删除）。
         private static async Task<bool> StreamToFileAsync(
             UpdateCheckService.GitHubAsset asset, HttpResponseMessage response,
-            string destPath, long existingSize, long expected)
+            string destPath, long existingSize, long expected, CancellationToken ct)
         {
             var mode = existingSize > 0 ? FileMode.Append : FileMode.Create;
-            using var content = await response.Content.ReadAsStreamAsync();
+            using var content = await response.Content.ReadAsStreamAsync(ct);
             using var sha = SHA256.Create();
 
             if (existingSize > 0)
@@ -299,28 +489,30 @@ namespace LivePhotoBox.Cli.Infrastructure
                 using var partial = new FileStream(destPath, FileMode.Open, FileAccess.Read, FileShare.Read);
                 var seed = new byte[8192];
                 int n;
-                while ((n = await partial.ReadAsync(seed, 0, seed.Length)) > 0)
+                while ((n = await partial.ReadAsync(seed, 0, seed.Length, ct)) > 0)
                     sha.TransformBlock(seed, 0, n, null, 0);
             }
 
-            using var file = new FileStream(destPath, mode, FileAccess.Write, FileShare.None,
-                bufferSize: 8192, useAsync: true);
-            var buffer = new byte[8192];
             long readThisAttempt = 0;
             var sw = Stopwatch.StartNew();
-            int read;
-
-            while ((read = await content.ReadAsync(buffer, 0, buffer.Length)) > 0)
+            await using (var file = new FileStream(destPath, mode, FileAccess.Write, FileShare.None,
+                bufferSize: 81920, useAsync: true))
             {
-                await file.WriteAsync(buffer.AsMemory(0, read));
-                sha.TransformBlock(buffer, 0, read, null, 0);
-                readThisAttempt += read;
+                var buffer = new byte[81920];
+                int read;
+                while ((read = await content.ReadAsync(buffer, 0, buffer.Length, ct)) > 0)
+                {
+                    await file.WriteAsync(buffer.AsMemory(0, read), ct);
+                    sha.TransformBlock(buffer, 0, read, null, 0);
+                    readThisAttempt += read;
 
-                ConsoleProgress.Render(
-                    known: expected > 0,
-                    done: existingSize + readThisAttempt,
-                    total: expected,
-                    mibPerSec: readThisAttempt / Math.Max(sw.Elapsed.TotalSeconds, 0.001) / 1024.0 / 1024.0);
+                    ConsoleProgress.Render(
+                        known: expected > 0,
+                        done: existingSize + readThisAttempt,
+                        total: expected,
+                        mibPerSec: readThisAttempt / Math.Max(sw.Elapsed.TotalSeconds, 0.001) / 1024.0 / 1024.0);
+                }
+                await file.FlushAsync(ct);
             }
             sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
 
@@ -341,17 +533,20 @@ namespace LivePhotoBox.Cli.Infrastructure
                 return false;
             }
 
-            // GitHub 资产 digest 形如 "sha256:..."，存在则强校验
-            if (!string.IsNullOrEmpty(asset.Digest) &&
-                asset.Digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+            // Fail-closed SHA-256 强校验（仅本地 Debug mock 允许缺省 digest）
+            if (TryExtractExpectedSha256(asset.Digest, out var expectedHash))
             {
-                var expectedHash = asset.Digest.Substring(7).Trim();
                 var actualHash = Convert.ToHexString(sha.Hash ?? Array.Empty<byte>());
                 if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
                 {
                     TryDeletePartial(destPath);
                     return false;
                 }
+            }
+            else if (!AllowMissingDigestForLocalDebug())
+            {
+                TryDeletePartial(destPath);
+                return false;
             }
 
             return true;
@@ -360,14 +555,12 @@ namespace LivePhotoBox.Cli.Infrastructure
         // 本地整文件 SHA256 校验（供「部分文件已 == 完整大小」场景复用）
         private static bool VerifyWholeFile(UpdateCheckService.GitHubAsset asset, string path)
         {
-            if (string.IsNullOrEmpty(asset.Digest) ||
-                !asset.Digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
-                return true; // 无 digest 可验，视为通过
+            if (!TryExtractExpectedSha256(asset.Digest, out var expectedHash))
+                return AllowMissingDigestForLocalDebug();
 
-            var expectedHash = asset.Digest.Substring(7).Trim();
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             using var sha = SHA256.Create();
-            var buffer = new byte[8192];
+            var buffer = new byte[81920];
             int n;
             while ((n = stream.Read(buffer, 0, buffer.Length)) > 0)
                 sha.TransformBlock(buffer, 0, n, null, 0);
@@ -383,13 +576,19 @@ namespace LivePhotoBox.Cli.Infrastructure
             catch { /* best effort */ }
         }
 
+        private static void TryDeleteTempDir(string dir)
+        {
+            try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); }
+            catch { /* best effort */ }
+        }
+
         // 一次尝试失败后的收尾：还有机会则提示重试 + 退避；否则清条返回 true（表示已耗尽）
-        private static async Task<bool> EndAttempt(int attempt, int maxAttempts)
+        private static async Task<bool> EndAttempt(int attempt, int maxAttempts, CancellationToken ct)
         {
             if (attempt < maxAttempts)
             {
                 ConsoleProgress.ShowRetryMessage($"Download failed, retrying {attempt + 1}/{maxAttempts} ...");
-                await Task.Delay(attempt * 1000); // 1s 后 2s
+                await Task.Delay(attempt * 1000, ct); // 1s 后 2s
                 return false;
             }
             ConsoleProgress.ClearBar();
@@ -412,7 +611,7 @@ namespace LivePhotoBox.Cli.Infrastructure
         // 安装版：静默运行新版 setup.exe（与 GUI 更新同模式）
         private static int LaunchSetup(string setupPath)
         {
-            var psi = new ProcessStartInfo(setupPath, "/SILENT /SUPPRESSMSGBOXES /NORESTART")
+            var psi = new ProcessStartInfo(setupPath, "/SILENT /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS /NORESTART")
             { UseShellExecute = true };
             Process.Start(psi);
             CliConsole.WriteLine("Installer launched in silent mode.", CliConsole.Notice);
@@ -428,6 +627,10 @@ namespace LivePhotoBox.Cli.Infrastructure
             if (Directory.Exists(extractDir))
                 Directory.Delete(extractDir, true);
             ZipFile.ExtractToDirectory(zipPath, extractDir);
+            // The replacement process uses the extracted files, not the downloaded archive.
+            try { File.Delete(zipPath); }
+            catch (IOException ex) { LogService.Warn("[Update] Could not remove downloaded ZIP: " + ex.Message); }
+            catch (UnauthorizedAccessException ex) { LogService.Warn("[Update] Could not remove downloaded ZIP: " + ex.Message); }
 
             // AppContext.BaseDirectory 以 \ 结尾，去掉尾部分隔符保持路径规范
             appDir = Path.TrimEndingDirectorySeparator(appDir);
@@ -492,15 +695,42 @@ namespace LivePhotoBox.Cli.Infrastructure
             sb.AppendLine("$ok = $false");
             sb.AppendLine("$message = ''");
             sb.AppendLine("try {");
+            sb.AppendLine("  $deadline = (Get-Date).AddSeconds(120)");
             sb.AppendLine("  while ($true) {");
             sb.AppendLine("    $running = @(Get-Process -Name $names -ErrorAction SilentlyContinue | Where-Object {");
             sb.AppendLine("      $_.Path -and [IO.Path]::GetDirectoryName($_.Path) -eq $appDir");
             sb.AppendLine("    })");
             sb.AppendLine("    if ($running.Count -eq 0) { break }");
+            sb.AppendLine("    if ((Get-Date) -ge $deadline) { throw 'Timed out after 120s waiting for Live Photo Box processes to exit.' }");
             sb.AppendLine("    Start-Sleep -Seconds 2");
             sb.AppendLine("  }");
-            sb.AppendLine("  Get-ChildItem -LiteralPath $extractDir -Force | ForEach-Object {");
-            sb.AppendLine("    Copy-Item -LiteralPath $_.FullName -Destination $appDir -Recurse -Force");
+            sb.AppendLine("  $backupDir = Join-Path ([IO.Path]::GetDirectoryName($extractDir)) 'backup'");
+            sb.AppendLine("  New-Item -ItemType Directory -Path $backupDir -Force | Out-Null");
+            sb.AppendLine("  $stagedItems = @(Get-ChildItem -LiteralPath $extractDir -Force)");
+            sb.AppendLine("  $addedNames = New-Object System.Collections.Generic.List[string]");
+            sb.AppendLine("  foreach ($item in $stagedItems) {");
+            sb.AppendLine("    $existing = Join-Path $appDir $item.Name");
+            sb.AppendLine("    if (Test-Path -LiteralPath $existing) {");
+            sb.AppendLine("      Copy-Item -LiteralPath $existing -Destination $backupDir -Recurse -Force");
+            sb.AppendLine("    } else {");
+            sb.AppendLine("      [void]$addedNames.Add($item.Name)");
+            sb.AppendLine("    }");
+            sb.AppendLine("  }");
+            sb.AppendLine("  try {");
+            sb.AppendLine("    foreach ($item in $stagedItems) {");
+            sb.AppendLine("      $dest = Join-Path $appDir $item.Name");
+            sb.AppendLine("      Copy-Item -LiteralPath $item.FullName -Destination $dest -Recurse -Force");
+            sb.AppendLine("    }");
+            sb.AppendLine("  } catch {");
+            sb.AppendLine("    foreach ($added in $addedNames) {");
+            sb.AppendLine("      $addedPath = Join-Path $appDir $added");
+            sb.AppendLine("      if (Test-Path -LiteralPath $addedPath) { Remove-Item -LiteralPath $addedPath -Recurse -Force -ErrorAction SilentlyContinue }");
+            sb.AppendLine("    }");
+            sb.AppendLine("    Get-ChildItem -LiteralPath $backupDir -Force -ErrorAction SilentlyContinue | ForEach-Object {");
+            sb.AppendLine("      $restoreDest = Join-Path $appDir $_.Name");
+            sb.AppendLine("      Copy-Item -LiteralPath $_.FullName -Destination $restoreDest -Recurse -Force -ErrorAction SilentlyContinue");
+            sb.AppendLine("    }");
+            sb.AppendLine("    throw");
             sb.AppendLine("  }");
             // Only retire the Beta launcher after the new desktop bundle has been copied.
             sb.AppendLine("  if (Test-Path -LiteralPath (Join-Path $extractDir 'Live Photo Box.exe') -PathType Leaf) {");
@@ -509,25 +739,23 @@ namespace LivePhotoBox.Cli.Infrastructure
             sb.AppendLine("      if (Test-Path -LiteralPath $old -PathType Leaf) { Remove-Item -LiteralPath $old -Force }");
             sb.AppendLine("    }");
             sb.AppendLine("  }");
-            sb.AppendLine("  Add-Content -LiteralPath $logPath -Value 'replacement OK'");
+            sb.AppendLine("  if (-not [string]::IsNullOrWhiteSpace($logPath)) { Add-Content -LiteralPath $logPath -Value 'replacement OK' -ErrorAction SilentlyContinue }");
             sb.AppendLine("  $ok = $true");
-            sb.AppendLine($"  $message = 'Update complete! v{currentVersion} → v{newVersion}'");
+            sb.AppendLine($"  $message = {PS($"Update complete! v{currentVersion} → v{newVersion}")}");
             sb.AppendLine("}");
             sb.AppendLine("catch {");
             sb.AppendLine("  $message = 'Update FAILED: ' + $_.Exception.Message");
-            sb.AppendLine("  Add-Content -LiteralPath $logPath -Value ('replacement FAILED: ' + $_.Exception.Message)");
+            sb.AppendLine("  if (-not [string]::IsNullOrWhiteSpace($logPath)) { Add-Content -LiteralPath $logPath -Value ('replacement FAILED: ' + $_.Exception.Message) -ErrorAction SilentlyContinue }");
             sb.AppendLine("}");
             sb.AppendLine("finally {");
             sb.AppendLine("  Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue");
+            sb.AppendLine("  $backupDirClean = Join-Path ([IO.Path]::GetDirectoryName($extractDir)) 'backup'");
+            sb.AppendLine("  Remove-Item -LiteralPath $backupDirClean -Recurse -Force -ErrorAction SilentlyContinue");
+            sb.AppendLine("  try { [IO.Directory]::Delete([IO.Path]::GetDirectoryName($extractDir)) } catch [IO.IOException] {}");
             sb.AppendLine("}");
             if (interactive)
             {
-                // 成功：替换完成后直接给出验证命令并退出，不再停留等回车（多此一举）；
-                // 失败：停留让用户看清错误，避免一闪而过。
-                // 结果消息按 CLI 配色：成功绿（CliConsole.Success）、失败红（CliConsole.Error）；
-                // "lpb --version" 用与 CLI 一致的 CommandPurple (180,140,255) ANSI 上色，
-                // UseColor 为假（NO_COLOR / 重定向）时退化为纯文本。
-                var verifySuffix = CliConsole.UseColor
+                var verifySuffix = CliConsole.UseTrueColor
                     ? "\x1b[38;2;180;140;255mlpb --version\x1b[0m"
                     : "lpb --version";
                 sb.AppendLine("if ($ok) {");

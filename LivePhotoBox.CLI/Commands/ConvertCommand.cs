@@ -8,6 +8,7 @@ using LivePhotoBox.Media.Workspace;
 using LivePhotoBox.Services;
 using System;
 using System.CommandLine;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Threading;
@@ -65,6 +66,7 @@ internal static class ConvertCommand
             if (outputFile == null)
             {
                 CliConsole.WriteErrorLine("Error: Required option '--output' was not provided.");
+                LocalInsights.Discard();
                 Environment.ExitCode = 1;
                 return;
             }
@@ -94,30 +96,78 @@ internal static class ConvertCommand
         CancellationToken cancellationToken)
     {
         if (cancellationToken.IsCancellationRequested) return RecordFailure(new OperationCanceledException(), "Selection");
+        if (CliInputValidator.HasWildcard(sourceFile.FullName) || CliInputValidator.HasWildcard(outputFile.FullName))
+        {
+            CliInputValidator.WriteWildcardNotSupported();
+            LocalInsights.Discard();
+            return 1;
+        }
         string sourcePath = Path.GetFullPath(sourceFile.FullName);
         string outputPath = Path.GetFullPath(outputFile.FullName);
         if (!sourceFile.Exists)
         {
             CliConsole.WriteErrorLine($"Error: File not found: {sourcePath}");
-            using var probe = SourceReadAttempt.Open(sourcePath);
-            LocalInsights.RecordFailure(LocalInsights.DescribeWin32(probe.Error, "Discovery"));
+            LocalInsights.Discard();
             return 1;
         }
 
-        if (string.Equals(sourcePath, outputPath, StringComparison.OrdinalIgnoreCase))
+        if (Directory.Exists(outputPath))
+        {
+            CliConsole.WriteErrorLine($"Error: Output path is an existing directory: {outputPath}");
+            LocalInsights.Discard();
+            return 1;
+        }
+
+        if (SourceFileOverwriteGuard.IsSameFile(sourcePath, outputPath))
         {
             CliConsole.WriteErrorLine("Error: Source and output paths must be different.");
+            LocalInsights.Discard();
             return 1;
         }
 
         if (File.Exists(outputPath) && !overwrite)
         {
             CliConsole.WriteErrorLine($"Error: Output already exists: {outputPath}. Use --overwrite to replace it.");
+            LocalInsights.Discard();
             return 1;
         }
 
         string outputExtension = Path.GetExtension(outputPath);
         string sourceExtension = Path.GetExtension(sourcePath);
+        bool isImageOutput = TryGetImageContainer(outputExtension, out ImageContainer imageContainer);
+        VideoContainer videoContainer = VideoContainer.Unknown;
+        bool isVideoOutput = !isImageOutput && TryGetVideoContainer(outputExtension, out videoContainer);
+        if (!isImageOutput && !isVideoOutput)
+        {
+            CliConsole.WriteErrorLine("Error: Output extension must be .jpg, .jpeg, .heic, .heif, .mp4, or .mov.");
+            LocalInsights.Discard();
+            return 1;
+        }
+        if (isImageOutput && !TryGetImageContainer(sourceExtension, out _))
+        {
+            CliConsole.WriteErrorLine("Error: Image conversion requires an image source.");
+            LocalInsights.Discard();
+            return 1;
+        }
+        VideoCodec targetCodec = VideoCodec.Unknown;
+        if (isVideoOutput)
+        {
+            if (!TryGetVideoContainer(sourceExtension, out _))
+            {
+                CliConsole.WriteErrorLine("Error: Video conversion requires a video source.");
+                LocalInsights.Discard();
+                return 1;
+            }
+            targetCodec = codecValue.Trim().ToLowerInvariant() switch
+            { "copy" => VideoCodec.Copy, "h264" or "avc" => VideoCodec.H264, "hevc" or "h265" => VideoCodec.Hevc, _ => VideoCodec.Unknown };
+            if (targetCodec == VideoCodec.Unknown)
+            {
+                CliConsole.WriteErrorLine("Video codec must be copy, h264, or hevc.");
+                LocalInsights.Discard();
+                return 1;
+            }
+        }
+
         if (OutputDirectoryAttempt.Ensure(Path.GetDirectoryName(outputPath)!) is { } directoryFailure)
         { CliConsole.WriteErrorLine(directoryFailure.Message); return RecordFailure(directoryFailure, "Publication"); }
         using var sourceRead = SourceReadAttempt.Open(sourcePath);
@@ -129,14 +179,9 @@ internal static class ConvertCommand
             return 1;
         }
 
-        if (TryGetImageContainer(outputExtension, out ImageContainer imageContainer))
+        var sw = Stopwatch.StartNew();
+        if (isImageOutput)
         {
-            if (!TryGetImageContainer(sourceExtension, out _))
-            {
-                CliConsole.WriteErrorLine("Error: Image conversion requires an image source.");
-                return 1;
-            }
-
             var workspaceAttempt = MediaWorkspace.TryCreate(cancellationToken);
             if (workspaceAttempt.Failure is { } workspaceFailure)
             {
@@ -173,24 +218,25 @@ internal static class ConvertCommand
                 CliConsole.WriteErrorLine($"Error: {failure.Message}");
                 return RecordFailure(failure, "Publication");
             }
+            sw.Stop();
             var camera = await LocalInsights.ReadCameraAsync(sourcePath, cancellationToken).ConfigureAwait(false);
+            bool imageHdrDegraded = preparation.Execution?.Image?.Truth.HdrGainMap == ConversionComponentOutcome.Degraded;
             LocalInsights.RecordItem(new("Convert", null, imageContainer.ToString(), 0, 0, 0,
-                Images: 1, Camera: camera, ActualFormat: imageContainer.ToString()));
+                Images: 1, Camera: camera, ActualFormat: imageContainer.ToString(),
+                DurationMs: sw.ElapsedMilliseconds,
+                HdrDegraded: imageHdrDegraded));
             CliConsole.WriteLine($"Converted image: {outputPath}", CliConsole.Success);
             return 0;
         }
 
-        if (TryGetVideoContainer(outputExtension, out VideoContainer videoContainer))
         {
-            if (!TryGetVideoContainer(sourceExtension, out _))
+            var workspaceAttempt = MediaWorkspace.TryCreate(cancellationToken);
+            if (workspaceAttempt.Failure is { } workspaceFailure)
             {
-                CliConsole.WriteErrorLine("Error: Video conversion requires a video source.");
-                return 1;
+                CliConsole.WriteErrorLine($"Error: {workspaceFailure.Message}");
+                return RecordFailure(workspaceFailure, "Workspace");
             }
-
-            VideoCodec targetCodec = codecValue.Trim().ToLowerInvariant() switch
-            { "copy" => VideoCodec.Copy, "h264" or "avc" => VideoCodec.H264, "hevc" or "h265" => VideoCodec.Hevc, _ => VideoCodec.Unknown };
-            if (targetCodec == VideoCodec.Unknown) { CliConsole.WriteErrorLine("Video codec must be copy, h264, or hevc."); return 1; }
+            await using var workspace = workspaceAttempt.Workspace!;
 
             var converter = new VideoConverter();
             var probe = await NativeMediaService.TryProbeVideoAsync(sourcePath, cancellationToken).ConfigureAwait(false);
@@ -221,7 +267,7 @@ internal static class ConvertCommand
                 TargetCodec = targetCodec == VideoCodec.Copy &&
                     (facts.HasDisplayAperture || facts.RotationDegrees != 0 || facts.Reflection != 0)
                     ? facts.Codec : targetCodec,
-                TargetDirectory = Path.GetDirectoryName(outputPath)!,
+                TargetDirectory = workspace.RootDirectory,
                 Crf = 23,
                 PreferHardwareAcceleration = HardwareService.ShouldPreferHardwareAcceleration(),
                 TrustedSourceFacts = new VideoConversionSourceFacts
@@ -240,22 +286,37 @@ internal static class ConvertCommand
                 return RecordFailure(cancellationToken.IsCancellationRequested ? new OperationCanceledException() : null, "VideoConversion");
             }
 
-            var publicationFailure = await TryPublishConvertedArtifactAsync(outputPath, outputPath, overwrite,
-                result.OutputArtifact, null, cancellationToken).ConfigureAwait(false);
-            if (publicationFailure is { } failure) { CliConsole.WriteErrorLine(failure.Message); return RecordFailure(failure, "Publication"); }
+            var publication = await WindowsOutputArtifactPublisher.TryPublishCopyAsync(
+                result.OutputArtifact, outputPath, overwrite, cancellationToken).ConfigureAwait(false);
+            if (publication.Failure is { } failure) { CliConsole.WriteErrorLine(failure.Message); return RecordFailure(failure, "Publication"); }
+            sw.Stop();
+            var exec = result.ExecutionRecord;
+            bool remuxUsed = exec.RemuxUsed || exec.StreamCopied;
+            bool reencoded = !remuxUsed;
+            bool hdrDegraded = exec.Truth.HdrGainMap == ConversionComponentOutcome.Degraded;
+            bool hwFallback = exec.HardwareFallbackOccurred;
+            string? selectedEncoder = !string.IsNullOrWhiteSpace(exec.SelectedEncoder)
+                ? LocalInsights.NormalizeEncoder(exec.SelectedEncoder)
+                : null;
+            if (string.IsNullOrEmpty(selectedEncoder)) selectedEncoder = null;
+            string? fallbackReason = hwFallback
+                ? LocalInsights.NormalizeFallbackKey(exec.HardwareFallbackReason)
+                : null;
             LocalInsights.RecordItem(new("Convert", null, videoContainer.ToString(), 0, 0, 0,
-                result.ExecutionRecord.HardwareFallbackOccurred
-                    ? new("VideoConversion", "HardwareFallback", "HardwareFallbackOccurred", "confirmed") : null,
-                Videos: 1, ActualFormat: videoContainer.ToString()));
+                Videos: 1, ActualFormat: videoContainer.ToString(),
+                DurationMs: sw.ElapsedMilliseconds,
+                RemuxUsed: remuxUsed,
+                Reencoded: reencoded,
+                HdrDegraded: hdrDegraded,
+                HardwareFallback: hwFallback,
+                SelectedEncoder: selectedEncoder,
+                FallbackReason: fallbackReason));
             CliConsole.WriteLine(
                 $"Converted video: {outputPath} ({result.ExecutionRecord.InputCodec} -> {result.ExecutionRecord.OutputCodec}, " +
                 $"{result.ExecutionRecord.Truth.ActualOperationKind})",
                 CliConsole.Success);
             return 0;
         }
-
-        CliConsole.WriteErrorLine("Error: Output extension must be .jpg, .jpeg, .heic, .heif, .mp4, or .mov.");
-        return 1;
     }
 
     private static int RecordFailure(Exception? failure, string stage)

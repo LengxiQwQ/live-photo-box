@@ -16,13 +16,20 @@ internal static class InsightsCommand
             var settings = InsightsUpload.ReadPreferences();
             var days = LocalInsights.GetSummary(30).Days;
             Console.WriteLine($"Last 30 days on this computer: {days.Sum(day => day.Tasks)} tasks, " +
-                $"{days.Sum(day => day.Exported)} live photos, {days.Sum(day => day.Failed)} failed items.");
+                $"{days.Sum(day => day.Exported)} items, {days.Sum(day => day.Failed)} failed items.");
             Console.WriteLine($"Detailed usage & error reporting: {State(settings.DetailedEnabled)}.");
+            if (!InsightsUpload.CanUpload)
+                Console.WriteLine("Online reporting is disabled for this run.");
         });
         var sync = new Command("sync", "Try to send queued reports now.");
         sync.SetAction(async (_, token) =>
         {
-            InsightsUpload.ConfigureContext("Cli", "Cli");
+            if (!InsightsUpload.CanUpload)
+            {
+                Console.WriteLine("No reports sent: online reporting is disabled for this run.");
+                return 0;
+            }
+
             if (await InsightsUpload.SyncAsync(token)) return 0;
             Console.WriteLine("Some reports are still pending.");
             return 1;

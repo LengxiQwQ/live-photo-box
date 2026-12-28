@@ -105,7 +105,7 @@ namespace LivePhotoBox.Cli.Commands
             var dryRunOpt = new Option<bool>("--dry-run") { Description = "Preview: show what would be done, don't actually process files." };
 
             var verboseOpt = new Option<bool>("--verbose", "-v") { Description = "Show per-file status messages instead of summary only." };
-            var overwriteOpt = new Option<bool>("--overwrite", "-w") { Description = "Replace existing files. Without this, name conflicts get auto-renamed (photo.jpg -> photo (2).jpg)." };
+            var overwriteOpt = new Option<bool>("--overwrite", "-w") { Description = "Replace existing files. Outside --all-variants, name conflicts get auto-renamed without this option (photo.jpg -> photo (2).jpg)." };
             var recursiveOpt = new Option<bool>("--recursive", "-r") { Description = "Also scan subdirectories inside the input folder." };
             var preserveSubdirsOpt = new Option<bool>("--preserve-subdirs", "-s") { Description = "Keep source subdirectory structure in the output folder." };
             var afterOpt = new Option<string>("--after") { DefaultValueFactory = _ => "none", Description = "After successful split: none (keep source)|move:PATH (move to folder)|recycle (Windows recycle bin)." };
@@ -113,7 +113,7 @@ namespace LivePhotoBox.Cli.Commands
             var keepEdgesOpt = new Option<bool>("--keep-video-stabilization-edges") { Description = "Keep the complete recorded video frame when preparing compatible media; otherwise use the declared source display aperture." };
 
             var allVariantsOpt = new Option<bool>("--all-variants") { Description = "Export ALL split variants from a single live photo (single-file mode only). Exports the 4 protocol-free media variants (none_keep, none_jpg+mov, none_heic+mov, none_jpg+mp4).\n" +
-                "Output goes to {output}/split_{name}_All_Variants/. Files are named {protocol}_{format}.ext." };
+                "Output goes to {output}/split_{name}_All_Variants/. Files are named {protocol}_{format}.ext; repeat exports replace existing variant outputs." };
 
             var cmd = new Command("split",
                 "Export single-file or paired dual-file live photos as protocol-free image and video files.\n" +
@@ -171,6 +171,7 @@ namespace LivePhotoBox.Cli.Commands
                         CliConsole.WriteErrorWithHint(
                             $"Error: Invalid --key-timestamp '{keyTimestampText}'.",
                             "Use seconds (e.g. 2.500), mm:ss (e.g. 1:30.500) or hh:mm:ss (e.g. 0:01:30.500).");
+                        LocalInsights.Discard();
                         Environment.ExitCode = 1;
                         return;
                     }
@@ -183,6 +184,7 @@ namespace LivePhotoBox.Cli.Commands
                     if (CliInputValidator.HasWildcard(singlePath))
                     {
                         CliInputValidator.WriteWildcardNotSupported();
+                        LocalInsights.Discard();
                         Environment.ExitCode = 1;
                         return;
                     }
@@ -191,6 +193,7 @@ namespace LivePhotoBox.Cli.Commands
                     if (CliInputValidator.IsUnknownOption(singlePath, ImageExtensions))
                     {
                         CliInputValidator.WriteUnknownOptionError(singlePath, cmd);
+                        LocalInsights.Discard();
                         Environment.ExitCode = 1;
                         return;
                     }
@@ -201,6 +204,7 @@ namespace LivePhotoBox.Cli.Commands
                         singlePath, "supported files need .jpg/.jpeg/.heic/.heif", ref dir);
                     if (folderStatus == CliInputValidator.FolderInputStatus.NotFound)
                     {
+                        LocalInsights.Discard();
                         Environment.ExitCode = 1;
                         return;
                     }
@@ -214,11 +218,13 @@ namespace LivePhotoBox.Cli.Commands
                         if (!ImageExtensions.Contains(ext))
                         {
                             CliConsole.WriteErrorLine($"Error: Unsupported file type '{ext}'. Supported: .jpg, .jpeg, .heic, .heif");
+                            LocalInsights.Discard();
                             Environment.ExitCode = 1;
                             return;
                         }
                         if (!CliInputValidator.ValidateInputFile(new FileInfo(singlePath)))
                         {
+                            LocalInsights.Discard();
                             Environment.ExitCode = 1;
                             return;
                         }
@@ -235,6 +241,7 @@ namespace LivePhotoBox.Cli.Commands
                             new[] { LivePhotoScanSupport.Failure(dir.FullName,
                                 new IOException("The selected input directory is unavailable or cannot be accessed."),
                                 "DirectoryEnumerationFailed", stage: ScanDiagnosticStage.Enumeration) }, scanStatus: "failed");
+                    LocalInsights.Discard();
                     Environment.ExitCode = 1;
                     return;
                 }
@@ -265,7 +272,7 @@ namespace LivePhotoBox.Cli.Commands
             }
             catch (OperationCanceledException)
             {
-                if (json) PrintJson(new { operation = "split", status = "cancelled" });
+                if (json) PrintJson(new { command = "split", status = "cancelled" });
                 else CliConsole.WriteErrorLine("Cancelled.");
                 return 130;
             }
@@ -298,6 +305,7 @@ namespace LivePhotoBox.Cli.Commands
             if (companionPath is not null && !isSingle)
             {
                 CliConsole.WriteErrorLine("Error: --companion requires one source image.");
+                LocalInsights.Discard();
                 return 1;
             }
 
@@ -307,6 +315,7 @@ namespace LivePhotoBox.Cli.Commands
                 CliConsole.WriteErrorWithHint(
                     "Error: --all-variants requires a single live photo file.",
                     "Example: 'lpb split photo.jpg --all-variants'");
+                LocalInsights.Discard();
                 return 1;
             }
 
@@ -315,6 +324,7 @@ namespace LivePhotoBox.Cli.Commands
                 CliConsole.WriteErrorWithHint(
                     "Error: Specify a live photo file, or use --dir for batch mode.",
                     "Examples: 'lpb split photo.jpg' or 'lpb split ./MyPhotos -y'.");
+                LocalInsights.Discard();
                 return 1;
             }
 
@@ -323,6 +333,7 @@ namespace LivePhotoBox.Cli.Commands
                 CliConsole.WriteErrorWithHint(
                     "Error: Cannot use both single-file and --dir batch mode.",
                     "Pass either a single file or a folder, not both.");
+                LocalInsights.Discard();
                 return 1;
             }
 
@@ -332,6 +343,7 @@ namespace LivePhotoBox.Cli.Commands
                 CliConsole.WriteErrorWithHint(
                     "Error: --key-timestamp only works with a single live photo file (not --dir batch mode).",
                     "Example: 'lpb split photo.jpg -p apple --key-timestamp 2.500'");
+                LocalInsights.Discard();
                 return 1;
             }
 
@@ -341,11 +353,13 @@ namespace LivePhotoBox.Cli.Commands
                 if (dir != null)
                 {
                     CliConsole.WriteErrorLine("Error: --all-variants only works with a single live photo file (not --dir batch mode).");
+                    LocalInsights.Discard();
                     return 1;
                 }
                 if (singlePath == null)
                 {
                     CliConsole.WriteErrorLine("Error: --all-variants requires a single live photo file.");
+                    LocalInsights.Discard();
                     return 1;
                 }
                 if (keyTimestampUs.HasValue)
@@ -353,19 +367,20 @@ namespace LivePhotoBox.Cli.Commands
                     CliConsole.WriteErrorWithHint(
                         "Error: --key-timestamp is not supported with --all-variants.",
                         "Use it with a single Apple conversion, e.g. 'lpb split photo.jpg -p apple --key-timestamp 2.500'.");
+                    LocalInsights.Discard();
                     return 1;
                 }
 
                 // Default output to the source file's directory (not cwd)
-                string outputDir = output?.FullName ?? Path.GetDirectoryName(Path.GetFullPath(singlePath))!;
-                if (!CliOutputDirectory.TryEnsure(outputDir, json, "split")) return 1;
-                return await RunSplitAllVariantsAsync(singlePath, outputDir, parallel, dryRun, verbose, json, isRebuilt, ct, companionPath, keepVideoStabilizationEdges);
+                string variantsParent = output?.FullName ?? Path.GetDirectoryName(Path.GetFullPath(singlePath))!;
+                return await RunSplitAllVariantsAsync(singlePath, variantsParent, parallel, dryRun, verbose, json, isRebuilt, ct, companionPath, keepVideoStabilizationEdges);
             }
 
             // Resolve split protocol
             if (!SplitProtocolMap.TryGetValue(protocolName.Trim(), out int protocolIndex))
             {
                 CliConsole.WriteErrorLine($"Error: Unknown protocol '{protocolName}'. Valid: none, apple, vivo.{CliConsole.DidYouMean(protocolName, ["none", "apple", "vivo"])}");
+                LocalInsights.Discard();
                 return 1;
             }
 
@@ -375,6 +390,7 @@ namespace LivePhotoBox.Cli.Commands
                 CliConsole.WriteErrorWithHint(
                     "Error: --key-timestamp requires an Apple or vivo live target; protocol none has no live cover binding.",
                     "Example: 'lpb split photo.jpg -p apple --key-timestamp 2.500'");
+                LocalInsights.Discard();
                 return 1;
             }
 
@@ -392,6 +408,7 @@ namespace LivePhotoBox.Cli.Commands
                         matches.Count > 0
                             ? $"Error: Unknown format '{formatName}'. Did you mean: {string.Join(", ", matches)}?"
                             : $"Error: Unknown format '{formatName}'. Valid: {string.Join(", ", validFormats)}.");
+                    LocalInsights.Discard();
                     return 1;
                 }
 
@@ -401,6 +418,7 @@ namespace LivePhotoBox.Cli.Commands
                         .Where(f => SplitFormatMatrix[protocolIndex][f])
                         .Select(f => SplitFormatDisplayNames[f]));
                     CliConsole.WriteErrorLine($"Error: Format '{formatName}' is not available for protocol '{protocolName}'. Available: {available}");
+                    LocalInsights.Discard();
                     return 1;
                 }
             }
@@ -409,6 +427,7 @@ namespace LivePhotoBox.Cli.Commands
             if (!SplitPairingMap.TryGetValue(pairingName.Trim(), out LivePhotoProtocolType? pairingProtocol))
             {
                 CliConsole.WriteErrorLine($"Error: Unknown pairing '{pairingName}'. Valid: all, apple, v1, v2, oppo, vivo, samsung, huawei.{CliConsole.DidYouMean(pairingName, ["all", "apple", "v1", "v2", "oppo", "vivo", "samsung", "huawei"])}");
+                LocalInsights.Discard();
                 return 1;
             }
 
@@ -434,12 +453,14 @@ namespace LivePhotoBox.Cli.Commands
                     CliConsole.WriteErrorWithHint(
                         "Error: custom: naming template cannot be empty.",
                         "Example: -n \"custom:{name}_split_{date:yyyy-MM-dd}\"");
+                    LocalInsights.Discard();
                     return 1;
                 }
             }
             else
             {
                 CliConsole.WriteErrorLine($"Error: Unknown naming rule '{naming}'. Valid: keep, suffix, custom:<pattern>.{CliConsole.DidYouMean(naming, ["keep", "suffix", "custom:TEMPLATE"])}");
+                LocalInsights.Discard();
                 return 1;
             }
 
@@ -454,6 +475,7 @@ namespace LivePhotoBox.Cli.Commands
                     CliConsole.WriteErrorWithHint(
                         "Error: --after move: requires a non-empty folder path.",
                         "Example: --after \"move:./Archived\"");
+                    LocalInsights.Discard();
                     return 1;
                 }
             }
@@ -462,122 +484,101 @@ namespace LivePhotoBox.Cli.Commands
             else if (!after.Equals("none", StringComparison.OrdinalIgnoreCase))
             {
                 CliConsole.WriteErrorLine($"Error: Unknown after-completion action '{after}'. Valid: none, move:<dir>, recycle.{CliConsole.DidYouMean(after, ["none", "move:PATH", "recycle"])}");
+                LocalInsights.Discard();
                 return 1;
             }
 
-            // Save/restore scan settings so the CLI behaves deterministically regardless of the GUI's persisted values.
-            bool? originalRecursive = null;
-            bool? originalPreserve = null;
-            try
-            {
-                originalRecursive = AppSettingsService.GetValue("IsRecursiveScanEnabled", false);
-                AppSettingsService.SetValue("IsRecursiveScanEnabled", recursive);
-                originalPreserve = AppSettingsService.GetValue("IsOutputPreserveSubfolderStructure", false);
-                AppSettingsService.SetValue("IsOutputPreserveSubfolderStructure", preserveSubdirs);
-            }
-            catch { /* non-packaged CLI: best effort */ }
+            // Resolve output directory:
+            //   单文件模式默认输出到源文件所在目录；批量模式默认在输入目录下新建 {目录名}_split 子文件夹。
+            string outputDir = output?.FullName ?? (isSingle
+                ? Path.GetDirectoryName(Path.GetFullPath(singlePath!))!
+                : DefaultBatchOutputDirectory(dir!.FullName));
 
-            try
-            {
-                // Resolve output directory:
-                //   单文件模式默认输出到源文件所在目录；批量模式默认在输入目录下新建 {目录名}_split 子文件夹。
-                string outputDir = output?.FullName ?? (isSingle
-                    ? Path.GetDirectoryName(Path.GetFullPath(singlePath!))!
-                    : DefaultBatchOutputDirectory(dir!.FullName));
-
+            LogService.Split(
+                $"Command config: mode={(isSingle ? "single" : "batch")} " +
+                $"protocol={SplitProtocolDisplayNames[protocolIndex]}({protocolIndex}) " +
+                $"format={SplitFormatDisplayNames[formatIndex]}({formatIndex}) " +
+                $"pairing={pairingName} naming={naming} output={outputDir} overwrite={overwrite} dryRun={dryRun}");
+            if (isBatch)
                 LogService.Split(
-                    $"Command config: mode={(isSingle ? "single" : "batch")} " +
-                    $"protocol={SplitProtocolDisplayNames[protocolIndex]}({protocolIndex}) " +
-                    $"format={SplitFormatDisplayNames[formatIndex]}({formatIndex}) " +
-                    $"pairing={pairingName} naming={naming} output={outputDir} overwrite={overwrite} dryRun={dryRun}");
-                if (isBatch)
-                    LogService.Split(
-                        $"Batch: dir={dir!.FullName} parallel={parallel} recursive={recursive} " +
-                        $"preserveSubdirs={preserveSubdirs} after={after}");
+                    $"Batch: dir={dir!.FullName} parallel={parallel} recursive={recursive} " +
+                    $"preserveSubdirs={preserveSubdirs} after={after}");
 
-                if (!json)
-                {
-                    // 单文件模式：把文件名放到最顶部，确认界面不再重复打印 Source 全路径
-                    if (isSingle)
-                        CliConsole.WriteFieldRgb("Filename", Path.GetFileName(singlePath!), width: 10, valueColor: CliConsole.PathGreen);
-                    CliConsole.WriteField("Protocol", SplitProtocolDisplayNames[protocolIndex], width: 10, valueColor: CliConsole.Highlight);
-                    CliConsole.WriteField("Format", SplitFormatDisplayNames[formatIndex], width: 10, valueColor: CliConsole.Highlight);
-                    if (pairingProtocol != null)
-                        CliConsole.WriteField("Pairing", pairingName, width: 10, valueColor: CliConsole.Highlight);
-                    CliConsole.WriteFieldRgb("Output", outputDir, width: 10, valueColor: CliConsole.PathGreen);
-                }
-
-                if (isSingle)
-                {
-                    // 配对协议过滤（单文件模式，等价 GUI 的 PassesProtocolFilter）
-                    var filterInspection = pairingProtocol is null ? null : await new SourceInspector()
-                        .InspectForDiscoveryAsync(singlePath!, companionPath, ct);
-                    if (filterInspection?.Failure is { } refusal)
-                    {
-                        LocalInsights.RecordFailure(new("Inspection", "SourceInspectionFailed", "DiscoveryRefused", "unknown"));
-                        if (json) PrintSingleJson(singlePath!, "", "", "failed", reason: refusal.Reason);
-                        else CliConsole.WriteErrorLine(refusal.Reason);
-                        return 1;
-                    }
-                    if (pairingProtocol is not null && MapNativeProtocol(filterInspection!.Facts!.Protocol) != pairingProtocol.Value)
-                    {
-                        if (json) PrintSingleJson(singlePath!, "", "", "skipped", reason: $"not a {pairingName} live photo");
-                        else CliConsole.WriteErrorLine($"Skipped: '{Path.GetFileName(singlePath)}' is not a {pairingName} live photo.");
-                        return 0;
-                    }
-
-                    if (dryRun)
-                    {
-                        LogService.Split("DRY RUN: would split 1 file.");
-                        if (json) PrintSingleJson(singlePath!, "", "", "would-split");
-                        else
-                        {
-                            Console.Write("[DRY RUN] Would split ");
-                            CliConsole.Write("1", CliConsole.Highlight);
-                            Console.WriteLine(" file.");
-                        }
-                        return 0;
-                    }
-
-                    if (!yes && !json)
-                    {
-                        Console.Write("Proceed? [Y/n] ");
-                        var key = Console.ReadLine();
-                        if (key is null ||
-                            string.Equals(key, "n", StringComparison.OrdinalIgnoreCase) ||
-                            string.Equals(key, "no", StringComparison.OrdinalIgnoreCase))
-                        {
-                            CliConsole.WriteLine("Cancelled.", CliConsole.Muted);
-                            return 0;
-                        }
-                    }
-
-                    if (!CliOutputDirectory.TryEnsure(outputDir, json, "split")) return 1;
-                    return await SplitSingleAsync(
-                        singlePath!, outputDir, protocolIndex, formatIndex, customPattern,
-                        overwrite, verbose, json, afterMoveDir, afterRecycle, keyTimestampUs, ct, companionPath, keepVideoStabilizationEdges);
-                }
-                else
-                {
-                    return await SplitBatchAsync(
-                        dir!.FullName, outputDir, pairingProtocol, protocolIndex, formatIndex, customPattern,
-                        parallel, yes, json, dryRun, verbose,
-                        overwrite, preserveSubdirs, afterMoveDir, afterRecycle, ct, keepVideoStabilizationEdges);
-                }
-            }
-            finally
+            if (!json)
             {
-                // Restore original scan settings
-                if (originalRecursive.HasValue)
+                // 单文件模式：把文件名放到最顶部，确认界面不再重复打印 Source 全路径
+                if (isSingle)
+                    CliConsole.WriteFieldRgb("Filename", Path.GetFileName(singlePath!), width: 10, valueColor: CliConsole.PathGreen);
+                CliConsole.WriteField("Protocol", SplitProtocolDisplayNames[protocolIndex], width: 10, valueColor: CliConsole.Highlight);
+                CliConsole.WriteField("Format", SplitFormatDisplayNames[formatIndex], width: 10, valueColor: CliConsole.Highlight);
+                if (pairingProtocol != null)
+                    CliConsole.WriteField("Pairing", pairingName, width: 10, valueColor: CliConsole.Highlight);
+                CliConsole.WriteFieldRgb("Output", outputDir, width: 10, valueColor: CliConsole.PathGreen);
+            }
+
+            if (isSingle)
+            {
+                // 配对协议过滤（单文件模式，等价 GUI 的 PassesProtocolFilter）
+                var filterInspection = pairingProtocol is null ? null : await new SourceInspector()
+                    .InspectForDiscoveryAsync(singlePath!, companionPath, ct);
+                if (filterInspection?.Failure is { } refusal)
                 {
-                    try { AppSettingsService.SetValue("IsRecursiveScanEnabled", originalRecursive.Value); }
-                    catch { /* best effort */ }
+                    LocalInsights.RecordFailure(new("Inspection", "SourceInspectionFailed", "DiscoveryRefused", "unknown"));
+                    if (json) PrintSingleJson(singlePath!, "", "", "failed", reason: refusal.Reason);
+                    else CliConsole.WriteErrorLine(refusal.Reason);
+                    return 1;
                 }
-                if (originalPreserve.HasValue)
+                if (pairingProtocol is not null && MapNativeProtocol(filterInspection!.Facts!.Protocol) != pairingProtocol.Value)
                 {
-                    try { AppSettingsService.SetValue("IsOutputPreserveSubfolderStructure", originalPreserve.Value); }
-                    catch { /* best effort */ }
+                    if (json) PrintSingleJson(singlePath!, "", "", "skipped", reason: $"not a {pairingName} live photo");
+                    else CliConsole.WriteErrorLine($"Skipped: '{Path.GetFileName(singlePath)}' is not a {pairingName} live photo.");
+                    return 0;
                 }
+
+                if (dryRun)
+                {
+                    LogService.Split("DRY RUN: would split 1 file.");
+                    if (json) PrintSingleJson(singlePath!, "", "", "would-split");
+                    else
+                    {
+                        Console.Write("[DRY RUN] Would split ");
+                        CliConsole.Write("1", CliConsole.Highlight);
+                        Console.WriteLine(" file.");
+                    }
+                    return 0;
+                }
+
+                if (!yes && !json)
+                {
+                    Console.Write("Proceed? [Y/n] ");
+                    var key = Console.ReadLine();
+                    if (ct.IsCancellationRequested)
+                    {
+                        CliConsole.WriteLine("Cancelled.", CliConsole.Muted);
+                        LocalInsights.Discard();
+                        return 130;
+                    }
+                    if (key is null ||
+                        string.Equals(key, "n", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(key, "no", StringComparison.OrdinalIgnoreCase))
+                    {
+                        CliConsole.WriteLine("Cancelled.", CliConsole.Muted);
+                        LocalInsights.Discard();
+                        return 0;
+                    }
+                }
+
+                if (!CliOutputDirectory.TryEnsure(outputDir, json, "split")) return 1;
+                return await SplitSingleAsync(
+                    singlePath!, outputDir, protocolIndex, formatIndex, customPattern,
+                    overwrite, verbose, json, afterMoveDir, afterRecycle, keyTimestampUs, ct, companionPath, keepVideoStabilizationEdges);
+            }
+            else
+            {
+                return await SplitBatchAsync(
+                    dir!.FullName, outputDir, pairingProtocol, protocolIndex, formatIndex, customPattern,
+                    parallel, yes, json, dryRun, verbose,
+                    overwrite, recursive, preserveSubdirs, afterMoveDir, afterRecycle, ct, keepVideoStabilizationEdges);
             }
         }
 
@@ -600,9 +601,7 @@ namespace LivePhotoBox.Cli.Commands
 
             string rendered = LivePhotoMergeService.RenderNamingTemplate(
                 customPattern, baseName, protocolIndex, taskIndex, sourcePath);
-            var invalid = Path.GetInvalidFileNameChars();
-            var cleaned = new string(rendered.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
-            return cleaned.Trim('_', '-', ' ', '+');
+            return LivePhotoMergeService.SanitizeOutputStem(rendered, baseName);
         }
 
         private static LivePhotoProtocolType MapNativeProtocol(SourceProtocol protocol) => protocol switch
@@ -633,7 +632,8 @@ namespace LivePhotoBox.Cli.Commands
                 if (!json) Console.WriteLine($"Preparation capability: {capability.Diagnostic}");
                 var outcome = await LivePhotoSplitService.SplitWithOutcomeAsync(
                     sourcePath, outputDir, ProductSelectionAdapter.Split(protocolIndex, formatIndex), ct,
-                    inputDirectory: null, outputBaseName: outputBaseName, overwriteExisting: overwrite, secondaryPath: companionPath, keyTimestampUs: keyTimestampUs, keepVideoStabilizationEdges: keepVideoStabilizationEdges);
+                    inputDirectory: null, outputBaseName: outputBaseName, overwriteExisting: overwrite, secondaryPath: companionPath, keyTimestampUs: keyTimestampUs, keepVideoStabilizationEdges: keepVideoStabilizationEdges,
+                    captureSourceAction: afterMoveDir is not null || afterRecycle);
                 var afterAction = outcome.IsSuccess && (afterMoveDir is not null || afterRecycle)
                     ? MergeCommand.ApplySourceAction(sourcePath, companionPath ?? "", outcome, afterMoveDir, ct) : null;
                 if (json) PrintJson(ProjectSingleOutcome(sourcePath, outcome, capability, afterAction));
@@ -654,6 +654,7 @@ namespace LivePhotoBox.Cli.Commands
             }
             catch (Exception ex)
             {
+                LocalInsights.RecordFailure(LocalInsights.Describe(ex, "Split"));
                 LogService.Error($"Split failed for {baseName}: {ex.Message}", ex, LogSource.Split);
                 if (json) PrintSingleJson(sourcePath, "", "", "failed", reason: $"{ex.GetType().Name}: {ex.Message}");
                 else
@@ -675,7 +676,6 @@ namespace LivePhotoBox.Cli.Commands
         {
             string originalBaseName = Path.GetFileNameWithoutExtension(sourcePath);
             string variantsDir = Path.Combine(outputDir, $"split_{originalBaseName}_All_Variants");
-            if (!CliOutputDirectory.TryEnsure(variantsDir, json, "split")) return 1;
             var variants = new (int Proto, int Fmt, string BaseName, string Label)[]
             {
                 (0, 0, "none_keep", "No protocol (keep original)"),
@@ -691,6 +691,7 @@ namespace LivePhotoBox.Cli.Commands
                 else { Console.WriteLine($"[DRY RUN] Would generate {variants.Length} variants in {variantsDir}:"); foreach (var v in variants) Console.WriteLine(v.BaseName); }
                 return 0;
             }
+            if (!CliOutputDirectory.TryEnsure(variantsDir, json, "split")) return 1;
             int ok = 0, fail = 0, completed = 0;
             using var semaphore = new SemaphoreSlim(Math.Max(1, parallel));
             var cacheAttempt = NeutralPreparationSessionCache.TryCreate(ct);
@@ -698,7 +699,7 @@ namespace LivePhotoBox.Cli.Commands
             int cancelledOutcome = 0;
             var tasks = variants.Select(async (v, index) =>
             {
-                await semaphore.WaitAsync().ConfigureAwait(false);
+                await semaphore.WaitAsync(ct).ConfigureAwait(false);
                 try
                 {
                     if (ct.IsCancellationRequested) { Interlocked.Exchange(ref cancelledOutcome, 1); entries[index].Status = "unprocessed"; return; }
@@ -720,6 +721,7 @@ namespace LivePhotoBox.Cli.Commands
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex)
                 {
+                    LocalInsights.RecordFailure(LocalInsights.Describe(ex, "Split"));
                     entries[index].Status = "failed"; entries[index].Reason = ex.Message;
                     Interlocked.Increment(ref fail); Interlocked.Increment(ref completed);
                     if (!json) CliConsole.WriteErrorLine($"ERROR  {v.Label}  ({ex.Message})");
@@ -730,7 +732,7 @@ namespace LivePhotoBox.Cli.Commands
             try { await Task.WhenAll(tasks); } catch (OperationCanceledException) { cancelled = true; }
             cancelled |= cancelledOutcome != 0;
             if (json) PrintJson(new { command = "split", mode = "all-variants", output = variantsDir,
-                status = cancelled ? "cancelled" : "completed", scanned = variants.Length, split = ok, failed = fail, files = entries });
+                status = cancelled ? "cancelled" : fail > 0 ? "failed" : "completed", scanned = variants.Length, split = ok, failed = fail, files = entries });
             else Console.WriteLine($"{(cancelled ? "Cancelled" : "Done")}: {ok} SUCCESS, {fail} FAIL, {variants.Length} total");
             return cancelled ? 130 : fail > 0 ? 1 : 0;
         }
@@ -739,7 +741,7 @@ namespace LivePhotoBox.Cli.Commands
             string inputDir, string outputDir,
             LivePhotoProtocolType? pairingProtocol, int protocolIndex, int formatIndex, string? customPattern,
             int parallel, bool yes, bool json, bool dryRun, bool verbose,
-            bool overwrite, bool preserveSubdirs,
+            bool overwrite, bool recursive, bool preserveSubdirs,
             string? afterMoveDir, bool afterRecycle, CancellationToken ct, bool keepVideoStabilizationEdges)
         {
             // 1. Scan — single-file live photos only (mirrors the GUI SplitViewModel scan).
@@ -757,7 +759,15 @@ namespace LivePhotoBox.Cli.Commands
                     Console.Write($"{"Scanning".PadRight(10)}: {inputDir} ... ");
                 }
             }
-            var discovery = await LivePhotoDiscoveryService.ScanAsync(inputDir, DiscoveryScanMode.SplitOnly, ct);
+            // SplitOnly is the fast embedded-photo scan. Folder mode also promises
+            // confirmed Apple/vivo pairs, including renamed videos; do not guess by name.
+            var scanMode = DiscoveryScanMode.SplitOnly;
+            if (pairingProtocol is null or LivePhotoProtocolType.Apple) scanMode |= DiscoveryScanMode.CidMatch;
+            if (pairingProtocol is null or LivePhotoProtocolType.Vivo) scanMode |= DiscoveryScanMode.VivoMatch;
+            var discovery = await LivePhotoDiscoveryService.ScanFilesAsync(
+                new MergeScanOptions { InputDirectory = inputDir, Recursive = recursive,
+                    ExcludedDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(outputDir)) },
+                scanMode, ct);
             var scanDiagnostics = discovery.Diagnostics.ToList();
             var liveItems = discovery.Items
                 .Where(i => i.LivePhotoType is LivePhotoType.SingleFileJpeg or LivePhotoType.SingleFileHeic || i.LivePhotoType == LivePhotoType.DualFile && i.IsImage)
@@ -815,7 +825,7 @@ namespace LivePhotoBox.Cli.Commands
             {
                 if (json)
                     PrintBatchJson(inputDir, outputDir, 0, 0, 0, 0, new List<SplitJsonFileEntry>(),
-                        scanDiagnostics, scanSummary, scanStatus);
+                        scanDiagnostics, scanSummary, scanStatus, isPartial: discovery.IsPartial);
                 else
                 {
                     if (scanDiagnostics.Count > 0)
@@ -834,7 +844,7 @@ namespace LivePhotoBox.Cli.Commands
                             Console.WriteLine($"{Path.GetFileName(diag.PrimaryPath)}: {diag.Summary}");
                         }
                     }
-                    CliConsole.WriteErrorLine("No single-file live photos found. Nothing to do.");
+                    CliConsole.WriteErrorLine("No matching live photos found. Nothing to do.");
                 }
                 return hasScanErrors ? 1 : 0;
             }
@@ -870,7 +880,7 @@ namespace LivePhotoBox.Cli.Commands
                 LogService.Split($"DRY RUN: would split {tasks.Count} files.");
                 if (json)
                     PrintBatchJson(inputDir, outputDir, tasks.Count, 0, 0, 0, jsonFiles,
-                        scanDiagnostics, scanSummary, scanStatus);
+                        scanDiagnostics, scanSummary, scanStatus, isPartial: discovery.IsPartial);
                 else
                 {
                     Console.WriteLine();
@@ -922,11 +932,18 @@ namespace LivePhotoBox.Cli.Commands
                 CliConsole.Write(tasks.Count.ToString(), CliConsole.Highlight);
                 Console.Write(" files? [Y/n] ");
                 var key = Console.ReadLine();
+                if (ct.IsCancellationRequested)
+                {
+                    CliConsole.WriteLine("Cancelled.", CliConsole.Muted);
+                    LocalInsights.Discard();
+                    return 130;
+                }
                 if (key is null ||
                     string.Equals(key, "n", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(key, "no", StringComparison.OrdinalIgnoreCase))
                 {
                     CliConsole.WriteLine("Cancelled.", CliConsole.Muted);
+                    LocalInsights.Discard();
                     return 0;
                 }
             }
@@ -950,13 +967,21 @@ namespace LivePhotoBox.Cli.Commands
             using var originals = new SourceInputProtection(tasks.SelectMany(t => new[] { t.SourcePath, t.SecondaryPath }));
             if (!originals.IsComplete)
             {
-                CliConsole.WriteErrorLine(originals.Diagnostic ?? "Source protection failed; no outputs created.");
+                string diagMessage = originals.Diagnostic ?? "Source protection failed; no outputs created.";
+                LocalInsights.RecordFailure(new("Inspection", "SourceProtectionFailed", "SourceProtection", "confirmed"));
+                LocalInsights.SetTaskStatus("PreparationFailed");
+                scanDiagnostics.Add(LivePhotoScanSupport.Failure(inputDir, new IOException(diagMessage), "BatchSafetyFailed", stage: ScanDiagnosticStage.Read));
+                if (json)
+                    PrintBatchJson(inputDir, outputDir, tasks.Count, 0, 0, tasks.Count, jsonFiles,
+                        scanDiagnostics, scanSummary, "failed", isPartial: true);
+                else
+                    CliConsole.WriteErrorLine(diagMessage);
                 return 1;
             }
             using var semaphore = new SemaphoreSlim(Math.Max(1, parallel));
             var running = tasks.Select(async task =>
             {
-                await semaphore.WaitAsync().ConfigureAwait(false);
+                await semaphore.WaitAsync(ct).ConfigureAwait(false);
                 try
                 {
                     if (ct.IsCancellationRequested) return;
@@ -972,7 +997,8 @@ namespace LivePhotoBox.Cli.Commands
                             task.SourcePath, outputDir, ProductSelectionAdapter.Split(protocolIndex, formatIndex), ct,
                             inputDirectory: preserveSubdirs ? inputDir : null,
                             outputBaseName: outputBaseName,
-                            overwriteExisting: overwrite, secondaryPath: task.SecondaryPath, keepVideoStabilizationEdges: keepVideoStabilizationEdges);
+                            overwriteExisting: overwrite, secondaryPath: task.SecondaryPath, keepVideoStabilizationEdges: keepVideoStabilizationEdges,
+                    captureSourceAction: afterMoveDir is not null || afterRecycle);
 
                         task.Outcome = outcome;
                         if (task.Json != null) { task.Json.Outcome = outcome; task.Json.Status = OutcomeStatus(outcome);
@@ -1018,6 +1044,7 @@ namespace LivePhotoBox.Cli.Commands
                     }
                     catch (Exception ex)
                     {
+                        LocalInsights.RecordFailure(LocalInsights.Describe(ex, "Split"));
                         task.Status = ProcessStatus.Failed;
                         task.Details = ex.Message;
                         if (task.Json != null) { task.Json.Status = "failed"; task.Json.Reason = ex.Message; }
@@ -1088,7 +1115,7 @@ namespace LivePhotoBox.Cli.Commands
             // 7. Summary
             if (json)
                 PrintBatchJson(inputDir, outputDir, tasks.Count, ok, fail, 0, jsonFiles,
-                    scanDiagnostics, scanSummary, scanStatus);
+                    scanDiagnostics, scanSummary, scanStatus, isPartial: discovery.IsPartial);
             else
             {
                 Console.WriteLine();
@@ -1120,13 +1147,14 @@ namespace LivePhotoBox.Cli.Commands
         private static void PrintBatchJson(string input, string output, int scanned, int split, int failed, int skipped, List<SplitJsonFileEntry> files,
             IReadOnlyList<ScanDiagnostic>? scanDiagnostics = null,
             object? scanSummary = null,
-            string scanStatus = "completed")
+            string scanStatus = "completed",
+            bool isPartial = false)
             => PrintJson(new {
                 command = "split",
                 mode = "batch",
                 input,
                 output,
-                status = scanStatus == "cancelled" ? "cancelled" : (scanStatus == "failed" || failed > 0 || files.Any(f => f.AfterAction?.Status == "failed") || (scanDiagnostics != null && scanDiagnostics.Any(d => d.Severity == ScanDiagnosticSeverity.Error))) ? "failed" : "completed",
+                status = scanStatus == "cancelled" ? "cancelled" : (scanStatus == "failed" || isPartial || failed > 0 || files.Any(f => f.AfterAction?.Status == "failed") || (scanDiagnostics != null && scanDiagnostics.Any(d => d.Severity == ScanDiagnosticSeverity.Error))) ? "failed" : "completed",
                 afterFailed = files.Count(f => f.AfterAction?.Status == "failed"),
                 scanned,
                 split,

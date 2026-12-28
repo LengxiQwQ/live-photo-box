@@ -21,18 +21,26 @@ namespace LivePhotoBox.Cli.Commands
         public static Command Create()
         {
             var cmd = new Command("update-check", "Check if a newer version is available on GitHub");
-            cmd.SetAction(async parseResult =>
+            cmd.SetAction(async (parseResult, ct) =>
             {
                 try
                 {
                     // 状态行先打印，联网期间终端有反馈；重试反馈由服务内 \r 覆盖
                     UpdateCheckService.BeginCheck();
                     var result = await UpdateCheckService.CheckAsync(
-                        onRetry: UpdateCheckService.WriteCheckRetry);
+                        onRetry: UpdateCheckService.WriteCheckRetry,
+                        ct: ct);
                     Environment.ExitCode = PrintResult(result);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    CliConsole.WriteLine("Update check cancelled.", CliConsole.Notice);
+                    Environment.ExitCode = 130;
                 }
                 catch (Exception ex)
                 {
+                    var fault = LocalInsights.Describe(ex, "UpdateCheck");
+                    InsightsUpload.QueueUpdateEvent("check_failed", errorCode: fault.Code, nativeCode: fault.NativeCode);
                     LogService.Error($"[Update] Update check failed: {ex}", ex, LogSource.System);
                     CliConsole.WriteErrorWithHint(
                         $"Error: Update check failed. {UpdateCheckService.DescribeError(ex)}",
@@ -53,12 +61,17 @@ namespace LivePhotoBox.Cli.Commands
             cmd.Add(releaseOption);
             cmd.Add(yesOption);
 
-            cmd.SetAction(async parseResult =>
+            cmd.SetAction(async (parseResult, ct) =>
             {
                 var yes = parseResult.GetValue(yesOption);
                 try
                 {
-                    Environment.ExitCode = await SelfUpdateService.RunAsync(yes, parseResult.GetValue(releaseOption));
+                    Environment.ExitCode = await SelfUpdateService.RunAsync(yes, parseResult.GetValue(releaseOption), ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    CliConsole.WriteLine("Update cancelled.", CliConsole.Notice);
+                    Environment.ExitCode = 130;
                 }
                 catch (Exception ex)
                 {
@@ -78,6 +91,7 @@ namespace LivePhotoBox.Cli.Commands
             // "Checking GitHub ... " 已在调用前打印，这里用 WriteCheckStatus 补状态与结论（\r 覆盖一致）
             if (!result.Ok)
             {
+                InsightsUpload.QueueUpdateEvent("check_failed", errorCode: SelfUpdateService.ClassifyCheckError(result.ErrorMessage));
                 LogService.Error($"[Update] Check failed: {result.ErrorMessage}", source: LogSource.System);
                 UpdateCheckService.WriteCheckStatus($"unreachable ({result.ErrorMessage})", CliConsole.Error);
                 UpdateCheckService.PrintManualDownload();
@@ -96,15 +110,25 @@ namespace LivePhotoBox.Cli.Commands
                 {
                     CliConsole.Write("A newer version is available: ", CliConsole.Notice);
                     CliConsole.WriteLine($"v{result.CurrentVersion} → v{result.LatestVersion}", CliConsole.Highlight);
-                    if (result.ManagedByWinget && result.LatestTag!.Contains("-beta.", StringComparison.Ordinal))
+                    if (result.Channel is CliInstallChannel.WinGet or CliInstallChannel.Scoop or CliInstallChannel.MicrosoftStore
+                        && result.LatestTag!.Contains("-beta.", StringComparison.Ordinal))
                     {
                         UpdateCheckService.PrintManualDownload();
                     }
-                    else if (result.ManagedByWinget)
+                    else if (result.Channel == CliInstallChannel.WinGet || result.ManagedByWinget)
                     {
                         // WinGet 管理的副本不自更新，直接给 winget upgrade 指令
                         Console.Write("Update with: ");
                         CliConsole.WriteLine("winget upgrade LengxiQwQ.LivePhotoBox", CliConsole.CommandPurple);
+                    }
+                    else if (result.Channel == CliInstallChannel.Scoop)
+                    {
+                        Console.Write("Update with: ");
+                        CliConsole.WriteLine("scoop update live-photo-box", CliConsole.CommandPurple);
+                    }
+                    else if (result.Channel == CliInstallChannel.MicrosoftStore)
+                    {
+                        CliConsole.WriteLine("Update via Microsoft Store.", CliConsole.Notice);
                     }
                     else
                     {

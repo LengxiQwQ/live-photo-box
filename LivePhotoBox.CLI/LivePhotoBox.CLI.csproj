@@ -10,6 +10,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <PlatformTarget>x64</PlatformTarget>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Product>Live Photo Box CLI</Product>
+    <Company>LengxiQwQ</Company>
+    <Description>Command-line tool for creating, splitting, repairing, and editing Live Photos.</Description>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <!-- 编译期注入构建日期（UTC），供版本与 info 显示 -->
     <BuildDate>$([System.DateTime]::UtcNow.ToString('yyyy-MM-dd'))</BuildDate>
