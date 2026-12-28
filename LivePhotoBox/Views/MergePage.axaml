@@ -18,8 +18,8 @@
 
     <!-- ═══════════ Row 0: Top Command Bar ═══════════ -->
     <Border Grid.Row="0" Classes="lpb-card lpb-command-bar">
-      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-        <Grid Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="12" VerticalAlignment="Center">
+      <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+        <Grid Classes="lpb-batch-heading" Grid.Row="0" Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="12" VerticalAlignment="Center">
           <Border Grid.Column="0"
                   Classes="lpb-command-icon">
             <ic:SymbolIcon Symbol="{x:Static controls:LpbIcons.Merge}"
@@ -38,7 +38,7 @@
           </StackPanel>
         </Grid>
 
-        <StackPanel Grid.Column="1"
+        <StackPanel Classes="lpb-batch-actions"
                     Orientation="Horizontal"
                     Spacing="8"
                     VerticalAlignment="Center">
@@ -95,8 +95,8 @@
     <!-- ═══════════ Row 1: Main Split Workbench ═══════════ -->
     <Grid x:Name="ContentGrid" Grid.Row="1">
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="295" MinWidth="220" MaxWidth="520" />
-        <ColumnDefinition Width="6" />
+        <ColumnDefinition Width="295" MinWidth="250" />
+        <ColumnDefinition Width="8" />
         <ColumnDefinition Width="*" MinWidth="400" />
       </Grid.ColumnDefinitions>
 
@@ -145,7 +145,7 @@
                             Click="OnBrowseInputClicked"
                             Content="{loc:Loc MergePage_BrowseBtn1.Content}" />
                   </Grid>
-                  <TextBox Text="{Binding InputDirectory, Mode=TwoWay}"
+                  <TextBox Text="{Binding InputDirectory, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
                            IsEnabled="{Binding CanChangeInputDirectory}"
                            PlaceholderText="{loc:Loc MergePage_InputBox.PlaceholderText}" VerticalContentAlignment="Center" />
                 </StackPanel>
@@ -598,7 +598,7 @@
                                   ToolTip.Tip="{Binding ImagePath}">
                             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5">
                               <ic:SymbolIcon Grid.Column="0" Symbol="Image" FontSize="13" Foreground="#F97316" VerticalAlignment="Center" />
-                              <TextBlock Classes="lpb-text-primary" Grid.Column="1" controls:AdaptiveFileName.FileName="{Binding DisplayImageName}" VerticalAlignment="Center" />
+                              <TextBlock Classes="lpb-text-primary" Grid.Column="1" controls:AdaptiveFileName.FileName="{Binding ImageFileName}" VerticalAlignment="Center" />
                             </Grid>
                           </Button>
                           <Button Classes="lpb-cell-btn"
@@ -609,7 +609,7 @@
                                   ToolTip.Tip="{Binding VideoPath}">
                             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5">
                               <ic:SymbolIcon Grid.Column="0" Symbol="VideoClip" FontSize="13" Foreground="#A855F7" VerticalAlignment="Center" />
-                              <TextBlock Classes="lpb-text-secondary" Grid.Column="1" controls:AdaptiveFileName.FileName="{Binding DisplayVideoName}" VerticalAlignment="Center" />
+                              <TextBlock Classes="lpb-text-secondary" Grid.Column="1" controls:AdaptiveFileName.FileName="{Binding VideoFileName}" VerticalAlignment="Center" />
                             </Grid>
                           </Button>
                         </StackPanel>
@@ -747,7 +747,7 @@
 
               <!-- Empty Queue Hint -->
               <StackPanel Grid.Row="0" Grid.RowSpan="2"
-                          IsVisible="{Binding IsQueueEmpty}"
+                          IsVisible="{Binding ShowEmptyQueuePlaceholder}"
                           IsHitTestVisible="False"
                           HorizontalAlignment="Center" VerticalAlignment="Center"
                           Spacing="14" Margin="24">

@@ -14,6 +14,9 @@ public partial class EditTimelineControl
     private bool _syncHold;
     private long[] _holdTimes = [];
     private long[] _originalTimes = [];
+    private bool? _lastHoldUnitsZh;
+    private static readonly string[] ZhHoldUnits = ["每帧 (ms)", "帧率 (FPS)", "原时长倍数", "合计 (ms)"];
+    private static readonly string[] EnHoldUnits = ["Each (ms)", "Rate (FPS)", "Hold factor", "Total (ms)"];
     private bool HoldZh => LocalizationService.Instance.IsChineseUi;
     private string HoldMode => HoldUnit.SelectedIndex switch { 1 => "fps", 2 => "factor", 3 => "total", _ => "ms" };
 
@@ -31,9 +34,11 @@ public partial class EditTimelineControl
         HoldOriginal.Text = HoldZh
             ? $"当前合计 {_holdTimes.Sum()/1000d:0.###} ms · 倍数按原时长计算"
             : $"Total {_holdTimes.Sum()/1000d:0.###} ms · Multipliers use original timing";
-        HoldUnit.ItemsSource = HoldZh
-            ? new[] { "每帧 (ms)", "帧率 (FPS)", "原时长倍数", "合计 (ms)" }
-            : new[] { "Each (ms)", "Rate (FPS)", "Hold factor", "Total (ms)" };
+        if (_lastHoldUnitsZh != HoldZh)
+        {
+            _lastHoldUnitsZh = HoldZh;
+            HoldUnit.ItemsSource = HoldZh ? ZhHoldUnits : EnHoldUnits;
+        }
         HoldUnit.SelectedIndex = _holdTimes.Max() - _holdTimes.Min() > 1 ? 3 : 0;
         _syncHold = false;
         InitHoldValue();
@@ -78,7 +83,12 @@ public partial class EditTimelineControl
         if (HoldValue.Value is not decimal raw || raw <= 0) return;
         double value = (double)raw;
         _syncHold = true;
-        if (HoldMode == "ms") HoldSlider.Value = value;
+        if (HoldMode == "ms")
+        {
+            if (value > HoldSlider.Maximum)
+                HoldSlider.Maximum = Math.Clamp(value, 250, 10000);
+            HoldSlider.Value = Math.Clamp(value, HoldSlider.Minimum, HoldSlider.Maximum);
+        }
         _syncHold = false;
         double total = HoldMode switch
         {
@@ -95,8 +105,15 @@ public partial class EditTimelineControl
     private async void ApplyHold(string mode, double value)
     {
         if (_vm == null) return;
-        FrameDurationButton.Flyout?.Hide();
-        await _vm.ApplyPictureTimingAsync(mode, value);
+        try
+        {
+            FrameDurationButton.Flyout?.Hide();
+            await _vm.ApplyPictureTimingAsync(mode, value);
+        }
+        catch (Exception ex)
+        {
+            LivePhotoBox.Services.LogService.Warn($"ApplyHold failed: {ex.Message}", source: LivePhotoBox.Models.LogSource.UI);
+        }
     }
 
     private void OnHoldApply(object? sender, RoutedEventArgs e)

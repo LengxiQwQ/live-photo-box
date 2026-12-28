@@ -16,6 +16,22 @@ public sealed partial class AboutViewModel : ObservableObject
     private static readonly string AvatarUrl = $"https://weavatar.com/avatar/20ac1fc492bcd37c6f1e6435250a00a490403efd468f632c11fcbe87c1c3287b?s={AvatarSize}";
     private static string AvatarCacheKey => $"{AppInfo.DisplayVersion}|{AvatarUrl}";
 
+    private static readonly HttpClient AvatarHttpClient = CreateAvatarClient();
+
+    private static HttpClient CreateAvatarClient()
+    {
+        var client = new HttpClient(new SocketsHttpHandler
+        {
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate
+        })
+        {
+            Timeout = TimeSpan.FromSeconds(12)
+        };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("LivePhotoBox");
+        return client;
+    }
+
     public string AppVersion => AppInfo.DisplayVersion == "0.0.0"
         ? ResourceService.GetString("AboutPage_VersionUnknown")
         : AppInfo.AboutVersion;
@@ -80,11 +96,15 @@ public sealed partial class AboutViewModel : ObservableObject
     private void OpenInstallFolder() =>
         FilePickerService.Instance.OpenFolderInExplorer(AppContext.BaseDirectory);
 
+    private int _copiedFeedbackGeneration;
+
     public async Task NotifyCopiedAsync()
     {
+        int gen = ++_copiedFeedbackGeneration;
         ShowCopiedFeedback = true;
         await Task.Delay(2000);
-        ShowCopiedFeedback = false;
+        if (gen == _copiedFeedbackGeneration)
+            ShowCopiedFeedback = false;
     }
 
     private async Task LoadAvatarAsync()
@@ -110,19 +130,27 @@ public sealed partial class AboutViewModel : ObservableObject
 
             if (AvatarBitmap == null && File.Exists(avatarPath))
             {
-                await UiDispatcher.Instance.InvokeAsync(() =>
+                Bitmap? decoded = null;
+                try
                 {
-                    try
+                    using FileStream fs = File.OpenRead(avatarPath);
+                    decoded = Bitmap.DecodeToWidth(fs, AvatarSize);
+                }
+                catch
+                {
+                    TryDelete(avatarPath);
+                    TryDelete(versionPath);
+                }
+
+                if (decoded != null)
+                {
+                    await UiDispatcher.Instance.InvokeAsync(() =>
                     {
-                        using FileStream fs = File.OpenRead(avatarPath);
-                        AvatarBitmap = Bitmap.DecodeToWidth(fs, AvatarSize);
-                    }
-                    catch
-                    {
-                        TryDelete(avatarPath);
-                        TryDelete(versionPath);
-                    }
-                });
+                        var previous = AvatarBitmap;
+                        AvatarBitmap = decoded;
+                        previous?.Dispose();
+                    });
+                }
             }
         }
         catch (Exception ex)
@@ -136,13 +164,16 @@ public sealed partial class AboutViewModel : ObservableObject
         string tempPath = avatarPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("LivePhotoBox");
-            byte[] bytes = await http.GetByteArrayAsync(AvatarUrl).ConfigureAwait(false);
+            byte[] bytes = await AvatarHttpClient.GetByteArrayAsync(AvatarUrl).ConfigureAwait(false);
+            Bitmap decoded;
+            using (var stream = new MemoryStream(bytes))
+                decoded = Bitmap.DecodeToWidth(stream, AvatarSize);
+
             await UiDispatcher.Instance.InvokeAsync(() =>
             {
-                using var stream = new MemoryStream(bytes);
-                AvatarBitmap = Bitmap.DecodeToWidth(stream, AvatarSize);
+                var previous = AvatarBitmap;
+                AvatarBitmap = decoded;
+                previous?.Dispose();
             });
             await File.WriteAllBytesAsync(tempPath, bytes).ConfigureAwait(false);
             File.Move(tempPath, avatarPath, overwrite: true);

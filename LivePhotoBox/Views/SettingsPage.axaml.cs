@@ -14,4 +14,10 @@ public partial class SettingsPage : UserControl
         InitializeComponent();
         ViewModel.SettingsRestored += (_, _) => PageScrollViewer.Offset = new Vector(0, 0);
     }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        ViewModel.OnSettingsPageOpened();
+    }
 }

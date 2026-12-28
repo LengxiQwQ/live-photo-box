@@ -21,6 +21,7 @@ public static class PocSampleResolver
 {
     public static string? FindRepoRoot()
     {
+#if LPB_DEV_HARNESS
         string? dir = AppContext.BaseDirectory;
         for (int i = 0; i < 10 && !string.IsNullOrEmpty(dir); i++)
         {
@@ -35,12 +36,15 @@ public static class PocSampleResolver
         string cwd = Directory.GetCurrentDirectory();
         if (Directory.Exists(Path.Combine(cwd, "designs", "各个机型测试")))
             return cwd;
-
+#endif
         return null;
     }
 
     public static IReadOnlyList<PocSampleItem> DiscoverSamples()
     {
+#if !LPB_DEV_HARNESS
+        return [];
+#else
         string? root = FindRepoRoot();
         if (root == null) return [];
 
@@ -66,6 +70,7 @@ public static class PocSampleResolver
         AddIfExists("vivo JPG (内嵌)", "vivo.jpg", embedded: true);
 
         return list;
+#endif
     }
 
     public static async Task<(string? VideoPath, string? TempDirToClean)> ResolvePlayableVideoPathAsync(

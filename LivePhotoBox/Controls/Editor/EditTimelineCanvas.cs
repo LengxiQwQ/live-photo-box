@@ -130,12 +130,19 @@ public sealed class EditTimelineCanvas : Control
 
     private static Cursor? _trimStartBracketCursor;
     private static Cursor? _trimEndBracketCursor;
+    private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
+    private static readonly Cursor SizeAllCursor = new(StandardCursorType.SizeAll);
+    private const int MaxExternalImageThumbs = 48;
 
-    private readonly Dictionary<(string Text, bool IsDark), FormattedText> _rulerTextCache = new();
-    private readonly Dictionary<(string Text, bool IsDark), FormattedText> _badgeTextCache = new();
+    private readonly Dictionary<(string Text, bool IsDark, Color BrushColor), FormattedText> _rulerTextCache = new();
+    private readonly Dictionary<(string Text, bool IsDark, Color BrushColor), FormattedText> _badgeTextCache = new();
     private readonly Dictionary<string, Bitmap?> _externalImageThumbCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> _externalImageLastUsedEpoch = new(StringComparer.OrdinalIgnoreCase);
+    private readonly LinkedList<string> _externalImageThumbLru = new();
+    private int _renderPassEpoch;
     private readonly Dictionary<(string Path, int Bucket), WriteableBitmap?> _externalVideoThumbCache = new();
     private readonly HashSet<(string Path, int Bucket)> _externalVideoThumbPending = new();
+    private int _externalCacheGeneration;
 
     public double ZoomFactor => _zoomFactor;
     public TimelineDisplayMode DisplayMode => _displayMode;
@@ -209,14 +216,27 @@ public sealed class EditTimelineCanvas : Control
         IBrush PlayheadFill,
         IPen PlayheadLinePen,
         IPen PlayheadHaloPen,
-        IPen PlayheadCapStrokePen);
+        IPen PlayheadCapStrokePen,
+        IBrush ReplacedBadgeBg,
+        IPen DropInsertPen,
+        IBrush FrameDropTintBrush,
+        IBrush FrameSelectedTintBrush);
 
-    private static readonly Palette LightPalette = CreatePalette(isDark: false);
-    private static readonly Palette DarkPalette = CreatePalette(isDark: true);
+    private static Palette LightPalette = CreatePalette(isDark: false);
+    private static Palette DarkPalette = CreatePalette(isDark: true);
     private static readonly Typeface UiTypeface = new(LpbTypography.UiFontFamily);
     private static readonly Typeface UiSemiBoldTypeface = new(LpbTypography.UiFontFamily, FontStyle.Normal, FontWeight.SemiBold);
     private static readonly StreamGeometry UnitPlayheadCapGeometry = CreateUnitPlayheadCapGeometry();
     private static readonly StreamGeometry UnitFivePointStarGeometry = CreateUnitFivePointStarGeometry();
+
+    static EditTimelineCanvas()
+    {
+        LpbSystemAccent.AccentChanged += (_, _) =>
+        {
+            LightPalette = CreatePalette(isDark: false);
+            DarkPalette = CreatePalette(isDark: true);
+        };
+    }
 
     public EditTimelineCanvas()
     {
@@ -224,7 +244,7 @@ public sealed class EditTimelineCanvas : Control
         ClipToBounds = true;
         TextOptions.SetTextRenderingMode(this, TextRenderingMode.Antialias);
         TextOptions.SetBaselinePixelAlignment(this, BaselinePixelAlignment.Aligned);
-        RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.HighQuality);
+        RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.MediumQuality);
 
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragEnterEvent, OnCanvasDragOver);
@@ -291,8 +311,24 @@ public sealed class EditTimelineCanvas : Control
         return true;
     }
 
+    private void OnSystemAccentChanged(object? sender, EventArgs e)
+    {
+        _rulerTextCache.Clear();
+        _badgeTextCache.Clear();
+        InvalidateVisual();
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        LpbSystemAccent.AccentChanged -= OnSystemAccentChanged;
+        LpbSystemAccent.AccentChanged += OnSystemAccentChanged;
+    }
+
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        LpbSystemAccent.AccentChanged -= OnSystemAccentChanged;
+        CancelActiveDrag();
         StopAutoScrollTimer();
         ClearExternalImageCache();
         base.OnDetachedFromVisualTree(e);
@@ -537,6 +573,7 @@ public sealed class EditTimelineCanvas : Control
     public override void Render(DrawingContext context)
     {
         base.Render(context);
+        _renderPassEpoch++;
         double canvasW = Bounds.Width;
         if (canvasW <= 1.0) return;
 
@@ -608,12 +645,10 @@ public sealed class EditTimelineCanvas : Control
         }
 
         var covMap = vm.GetEffectiveCoverMapping();
-        var accentBrush = isDark
-            ? new SolidColorBrush(Color.FromRgb(96, 205, 255))
-            : new SolidColorBrush(Color.FromRgb(0, 95, 184));
-        var dropTintBrush = new SolidColorBrush(Color.FromArgb(64, 2, 132, 199));
-        var replacedBadgeBg = new SolidColorBrush(Color.FromArgb(215, 0, 95, 184));
-        var dropPen = new Pen(accentBrush, 2.5);
+        var accentBrush = p.PlayheadSpanBarBrush;
+        var dropTintBrush = p.FrameDropTintBrush;
+        var replacedBadgeBg = p.ReplacedBadgeBg;
+        var dropPen = p.DropInsertPen;
 
         int firstVisible = Math.Max(0, (int)Math.Floor((_viewportLeft - TrackHorizontalPadding) / FrameGridPitch) - 1);
         int lastVisible = Math.Min(slices.Count - 1, (int)Math.Ceiling((_viewportLeft + _viewportWidth - TrackHorizontalPadding) / FrameGridPitch) + 1);
@@ -709,7 +744,7 @@ public sealed class EditTimelineCanvas : Control
                 }
                 else if (isSelected && !isPlayhead)
                 {
-                    ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(30, 2, 132, 199)), cardRect);
+                    ctx.FillRectangle(p.FrameSelectedTintBrush, cardRect);
                 }
             }
 
@@ -845,7 +880,8 @@ public sealed class EditTimelineCanvas : Control
         double visLeft = Math.Max(0.0, _viewportLeft - 60.0);
         double visRight = _viewportLeft + _viewportWidth + 60.0;
 
-        for (long stepIdx = 0; ; stepIdx++)
+        long startStepIdx = Math.Max(0L, (long)Math.Floor((visLeft - TrackHorizontalPadding) / (ppu * minorStepUs)));
+        for (long stepIdx = startStepIdx; ; stepIdx++)
         {
             long t = stepIdx * minorStepUs;
             if (t > rulerMaxUs) break;
@@ -1980,7 +2016,7 @@ public sealed class EditTimelineCanvas : Control
             _dragStartViewportX = GetViewportX(e);
             _dragStartScrollOffsetX = _viewportLeft;
             CapturePointerSafe(e.Pointer);
-            Cursor = new Cursor(StandardCursorType.SizeAll);
+            Cursor = SizeAllCursor;
             e.Handled = true;
             return;
         }
@@ -2368,7 +2404,7 @@ public sealed class EditTimelineCanvas : Control
         if (GetAppendFrameButtonRect(slices.Count).Contains(pos))
         {
             _hoveredFrameSliceIndex = -1;
-            Cursor = new Cursor(StandardCursorType.Hand);
+            Cursor = HandCursor;
             HoverLoupeChanged?.Invoke(null);
             HoverReadoutChanged?.Invoke(LocalizationService.Instance.IsChineseUi ? "追加图片帧" : "Append image frames");
             return;
@@ -2384,7 +2420,7 @@ public sealed class EditTimelineCanvas : Control
         }
 
         _hoveredFrameSliceIndex = sliceIdx;
-        Cursor = new Cursor(StandardCursorType.Hand);
+        Cursor = HandCursor;
         var sl = slices[sliceIdx];
         bool isZh = LocalizationService.Instance.IsChineseUi;
         string timeStr = EditViewModel.FormatTabularSeconds(sl.TimelineStartUs / 1_000_000.0);
@@ -2549,7 +2585,7 @@ public sealed class EditTimelineCanvas : Control
         var pin = HitTestCoverPin(vm, proj, pos);
         if (pin != CoverPin.None)
         {
-            Cursor = new Cursor(StandardCursorType.Hand);
+            Cursor = HandCursor;
             string label = pin == CoverPin.Original
                 ? (isZh ? "原始封面" : "Original cover")
                 : vm.CoverFollowsFrame
@@ -2579,7 +2615,7 @@ public sealed class EditTimelineCanvas : Control
             if (hitV.HasValue)
             {
                 _hoveredVideoClipId = hitV.Value.Clip.ClipId;
-                Cursor = new Cursor(StandardCursorType.Hand);
+                Cursor = HandCursor;
 
                 string timeStr = EditViewModel.FormatTabularSeconds(hoverUs / 1_000_000.0);
                 string caption = proj.VideoClips.Count > 1
@@ -2611,7 +2647,8 @@ public sealed class EditTimelineCanvas : Control
                   HitTestAudioClip(proj, pos.X) is { } hoverBridgeA &&
                   IsAudioAlignedWithLinkedVideo(proj, hoverBridgeA)))
         {
-            if (HitTestAudioClipEdge(proj, pos.X, out ProjectedAudioClip edgeA, out bool isStartA))
+            if (HitTestAudioClipEdge(proj, pos.X, out ProjectedAudioClip edgeA, out bool isStartA) &&
+                !edgeA.Clip.LinkedVideoClipId.HasValue)
             {
                 _hoveredAudioClipId = edgeA.Clip.ClipId;
                 _hoveredEdgeClipId = edgeA.Clip.ClipId;
@@ -2628,7 +2665,7 @@ public sealed class EditTimelineCanvas : Control
             if (hitA.HasValue)
             {
                 _hoveredAudioClipId = hitA.Value.Clip.ClipId;
-                Cursor = new Cursor(StandardCursorType.Hand);
+                Cursor = HandCursor;
                 double vidEndX = GetVisualVideoTrackEndX(proj, vm);
                 if (pos.X > vidEndX + 1.0)
                 {
@@ -2645,7 +2682,7 @@ public sealed class EditTimelineCanvas : Control
             }
         }
 
-        Cursor = pos.Y < FilmstripTop ? new Cursor(StandardCursorType.Hand) : Cursor.Default;
+        Cursor = pos.Y < FilmstripTop ? HandCursor : Cursor.Default;
         HoverReadoutChanged?.Invoke(EditViewModel.FormatTabularSeconds(hoverUs / 1_000_000.0));
         HoverLoupeChanged?.Invoke(null);
     }
@@ -2701,7 +2738,7 @@ public sealed class EditTimelineCanvas : Control
             if (!_reorderDraggingActive && Math.Abs(canvasX - _dragStartCanvasX) >= ReorderDragThresholdPx)
             {
                 _reorderDraggingActive = true;
-                Cursor = new Cursor(StandardCursorType.Hand);
+                Cursor = HandCursor;
             }
 
             if (_reorderDraggingActive)
@@ -3202,35 +3239,17 @@ public sealed class EditTimelineCanvas : Control
     private Bitmap? TryGetExternalImageBitmap(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return null;
-        string cacheKey = path;
-        try
-        {
-            if (!File.Exists(path)) return null;
-            cacheKey = $"{path}|{File.GetLastWriteTimeUtc(path).Ticks}";
-        }
-        catch { return null; }
-
+        string cacheKey = path.ToLowerInvariant();
         if (_externalImageThumbCache.TryGetValue(cacheKey, out var cached))
-            return cached;
-
-        string ext = Path.GetExtension(path);
-        bool preferDecoder = string.Equals(ext, ".heic", StringComparison.OrdinalIgnoreCase) ||
-                             string.Equals(ext, ".heif", StringComparison.OrdinalIgnoreCase);
-
-        if (!preferDecoder)
         {
-            try
-            {
-                using var fs = File.OpenRead(path);
-                var bmp = Bitmap.DecodeToHeight(fs, 160);
-                _externalImageThumbCache[cacheKey] = bmp;
-                return bmp;
-            }
-            catch { }
+            _externalImageLastUsedEpoch[cacheKey] = _renderPassEpoch;
+            return cached;
         }
 
-        // 异步回退至 MediaImageDecoder（支持 HEIC/HEIF 及 EXIF 旋转校正）
+        // Zero synchronous disk I/O or decoding inside Render(); schedule bounded async decode off-thread.
         _externalImageThumbCache[cacheKey] = null;
+        _externalImageLastUsedEpoch[cacheKey] = _renderPassEpoch;
+        int expectedGen = _externalCacheGeneration;
         string capturedPath = path;
         string capturedKey = cacheKey;
         _ = System.Threading.Tasks.Task.Run(async () =>
@@ -3242,7 +3261,36 @@ public sealed class EditTimelineCanvas : Control
                 {
                     Dispatcher.UIThread.Post(() =>
                     {
+                        if (expectedGen != _externalCacheGeneration || VisualRoot == null)
+                        {
+                            decoded.Bitmap.Dispose();
+                            return;
+                        }
+                        if (_externalImageThumbCache.TryGetValue(capturedKey, out var existing))
+                            existing?.Dispose();
                         _externalImageThumbCache[capturedKey] = decoded.Bitmap;
+                        _externalImageThumbLru.Remove(capturedKey);
+                        _externalImageThumbLru.AddFirst(capturedKey);
+
+                        // Evict only entries NOT drawn in the latest render pass so >48 visible frames never thrash.
+                        if (_externalImageThumbLru.Count > MaxExternalImageThumbs)
+                        {
+                            var node = _externalImageThumbLru.Last;
+                            while (node != null && _externalImageThumbLru.Count > MaxExternalImageThumbs)
+                            {
+                                var prev = node.Previous;
+                                string oldKey = node.Value;
+                                bool usedInLatestPass = _externalImageLastUsedEpoch.TryGetValue(oldKey, out int ep) && ep == _renderPassEpoch;
+                                if (!usedInLatestPass && !string.Equals(oldKey, capturedKey, StringComparison.Ordinal))
+                                {
+                                    _externalImageThumbLru.Remove(node);
+                                    _externalImageLastUsedEpoch.Remove(oldKey);
+                                    if (_externalImageThumbCache.Remove(oldKey, out var oldBmp))
+                                        oldBmp?.Dispose();
+                                }
+                                node = prev;
+                            }
+                        }
                         InvalidateVisual();
                     });
                 }
@@ -3254,7 +3302,7 @@ public sealed class EditTimelineCanvas : Control
 
     private Bitmap? TryGetOrRequestExternalVideoThumb(string? assetPath, long srcUs, long sourceDurationUs)
     {
-        if (string.IsNullOrWhiteSpace(assetPath) || !File.Exists(assetPath))
+        if (string.IsNullOrWhiteSpace(assetPath))
             return null;
 
         const int bucketCount = 4;
@@ -3268,6 +3316,7 @@ public sealed class EditTimelineCanvas : Control
 
         if (_externalVideoThumbPending.Add(key))
         {
+            int expectedGen = _externalCacheGeneration;
             long sampleUs = (long)Math.Round((bucket + 0.5) / bucketCount * total);
             string capturedPath = assetPath;
             _ = System.Threading.Tasks.Task.Run(() =>
@@ -3275,14 +3324,22 @@ public sealed class EditTimelineCanvas : Control
                 ExtractedBgraFrame? frame = null;
                 try
                 {
-                    frame = NativeVideoFrameExtractor.TryExtractFrameBgra32(
-                        capturedPath, sampleUs, -1, maxDimension: 240, exactSeek: false);
+                    if (File.Exists(capturedPath))
+                    {
+                        frame = NativeVideoFrameExtractor.TryExtractFrameBgra32(
+                            capturedPath, sampleUs, -1, maxDimension: 240, exactSeek: false);
+                    }
                 }
                 catch { }
 
                 Dispatcher.UIThread.Post(() =>
                 {
                     _externalVideoThumbPending.Remove(key);
+                    if (expectedGen != _externalCacheGeneration || VisualRoot == null)
+                    {
+                        frame?.Bitmap.Dispose();
+                        return;
+                    }
                     if (_externalVideoThumbCache.TryGetValue(key, out var old))
                         old?.Dispose();
                     _externalVideoThumbCache[key] = frame?.Bitmap;
@@ -3302,9 +3359,12 @@ public sealed class EditTimelineCanvas : Control
 
     private void ClearExternalImageCache()
     {
+        _externalCacheGeneration++;
         foreach (var kv in _externalImageThumbCache)
             kv.Value?.Dispose();
         _externalImageThumbCache.Clear();
+        _externalImageLastUsedEpoch.Clear();
+        _externalImageThumbLru.Clear();
 
         foreach (var kv in _externalVideoThumbCache)
             kv.Value?.Dispose();
@@ -3356,9 +3416,12 @@ public sealed class EditTimelineCanvas : Control
         return new Rect(0, (sh - cropH) * 0.5, sw, cropH);
     }
 
+    private static Color BrushColorKey(IBrush brush) =>
+        brush is ISolidColorBrush sb ? sb.Color : default;
+
     private FormattedText GetOrCreateRulerText(string text, bool isDark, IBrush brush)
     {
-        var key = (text, isDark);
+        var key = (text, isDark, BrushColorKey(brush));
         if (!_rulerTextCache.TryGetValue(key, out var ft))
         {
             ft = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, UiTypeface, LpbTypography.Micro, brush);
@@ -3370,7 +3433,7 @@ public sealed class EditTimelineCanvas : Control
 
     private FormattedText GetOrCreateBadgeText(string text, bool isDark, IBrush brush)
     {
-        var key = (text, isDark);
+        var key = (text, isDark, BrushColorKey(brush));
         if (!_badgeTextCache.TryGetValue(key, out var ft))
         {
             ft = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, UiSemiBoldTypeface, LpbTypography.Micro, brush);
@@ -3412,9 +3475,15 @@ public sealed class EditTimelineCanvas : Control
 
     private static Palette CreatePalette(bool isDark)
     {
+        Color sysAccent = LpbSystemAccent.ResolveAccentColor(isDarkOverride: isDark);
+        var accent = new SolidColorBrush(sysAccent);
+        var replacedBadgeBg = new SolidColorBrush(Color.FromArgb(215, sysAccent.R, sysAccent.G, sysAccent.B));
+        var dropInsertPen = new Pen(accent, 2.5);
+        var frameDropTint = new SolidColorBrush(Color.FromArgb(64, sysAccent.R, sysAccent.G, sysAccent.B));
+        var frameSelectedTint = new SolidColorBrush(Color.FromArgb(30, sysAccent.R, sysAccent.G, sysAccent.B));
+
         if (isDark)
         {
-            var accent = new SolidColorBrush(Color.FromRgb(56, 189, 248));
             return new Palette(
                 TrackBg: new SolidColorBrush(Color.FromRgb(22, 24, 29)),
                 RulerBg: new SolidColorBrush(Color.FromRgb(28, 31, 38)),
@@ -3427,13 +3496,13 @@ public sealed class EditTimelineCanvas : Control
                 ClipIdleBorderPen: new Pen(new SolidColorBrush(Color.FromArgb(55, 255, 255, 255)), 1.0),
                 ClipHoverBorderPen: new Pen(new SolidColorBrush(Color.FromArgb(145, 255, 255, 255)), 1.25),
                 ClipSelectedBorderPen: new Pen(accent, 2.0),
-                LinkedAudioBorderPen: new Pen(new SolidColorBrush(Color.FromArgb(150, 56, 189, 248)), 1.25),
+                LinkedAudioBorderPen: new Pen(new SolidColorBrush(Color.FromArgb(150, sysAccent.R, sysAccent.G, sysAccent.B)), 1.25),
                 ClipHandleBrush: new SolidColorBrush(Color.FromRgb(248, 250, 252)),
                 ClipHandleGripPen: new Pen(new SolidColorBrush(Color.FromRgb(30, 41, 59)), 1.0),
                 StaticClipBadgeBg: new SolidColorBrush(Color.FromArgb(195, 15, 23, 42)),
                 StaticClipBadgeFg: Brushes.White,
-                ReorderGhostFill: new SolidColorBrush(Color.FromArgb(90, 56, 189, 248)),
-                ReorderInsertPen: new Pen(accent, 2.5),
+                ReorderGhostFill: new SolidColorBrush(Color.FromArgb(90, sysAccent.R, sysAccent.G, sysAccent.B)),
+                ReorderInsertPen: dropInsertPen,
                 CurrentPinFill: new SolidColorBrush(Color.FromRgb(245, 158, 11)),
                 PinStrokePen: new Pen(new SolidColorBrush(Color.FromRgb(24, 24, 27)), 1.2),
                 StarFill: Brushes.White,
@@ -3448,15 +3517,18 @@ public sealed class EditTimelineCanvas : Control
                 WaveformBaselinePen: new Pen(new SolidColorBrush(Color.FromArgb(55, 148, 163, 184)), 1.0),
                 HoverGhostPen: new Pen(new SolidColorBrush(Color.FromArgb(80, 255, 255, 255)), 1.0),
                 SnapGuidePen: new Pen(new SolidColorBrush(Color.FromArgb(220, 250, 204, 21)), 1.25),
-                PlayheadSpanTint: new SolidColorBrush(Color.FromArgb(46, 56, 189, 248)),
-                PlayheadSpanBarBrush: new SolidColorBrush(Color.FromRgb(56, 189, 248)),
+                PlayheadSpanTint: new SolidColorBrush(Color.FromArgb(46, sysAccent.R, sysAccent.G, sysAccent.B)),
+                PlayheadSpanBarBrush: accent,
                 PlayheadFill: new SolidColorBrush(Color.FromRgb(248, 250, 252)),
                 PlayheadLinePen: new Pen(new SolidColorBrush(Color.FromRgb(248, 250, 252)), 1.5),
                 PlayheadHaloPen: new Pen(new SolidColorBrush(Color.FromArgb(150, 0, 0, 0)), 3.5),
-                PlayheadCapStrokePen: new Pen(new SolidColorBrush(Color.FromRgb(15, 23, 42)), 1.0));
+                PlayheadCapStrokePen: new Pen(new SolidColorBrush(Color.FromRgb(15, 23, 42)), 1.0),
+                ReplacedBadgeBg: replacedBadgeBg,
+                DropInsertPen: dropInsertPen,
+                FrameDropTintBrush: frameDropTint,
+                FrameSelectedTintBrush: frameSelectedTint);
         }
 
-        var lightAccent = new SolidColorBrush(Color.FromRgb(2, 132, 199));
         return new Palette(
             TrackBg: new SolidColorBrush(Color.FromRgb(243, 245, 248)),
             RulerBg: new SolidColorBrush(Color.FromRgb(249, 250, 252)),
@@ -3468,14 +3540,14 @@ public sealed class EditTimelineCanvas : Control
             PlaceholderOdd: new SolidColorBrush(Color.FromRgb(217, 224, 233)),
             ClipIdleBorderPen: new Pen(new SolidColorBrush(Color.FromArgb(48, 15, 23, 42)), 1.0),
             ClipHoverBorderPen: new Pen(new SolidColorBrush(Color.FromArgb(130, 15, 23, 42)), 1.25),
-            ClipSelectedBorderPen: new Pen(lightAccent, 2.0),
-            LinkedAudioBorderPen: new Pen(new SolidColorBrush(Color.FromArgb(145, 2, 132, 199)), 1.25),
+            ClipSelectedBorderPen: new Pen(accent, 2.0),
+            LinkedAudioBorderPen: new Pen(new SolidColorBrush(Color.FromArgb(145, sysAccent.R, sysAccent.G, sysAccent.B)), 1.25),
             ClipHandleBrush: Brushes.White,
             ClipHandleGripPen: new Pen(new SolidColorBrush(Color.FromRgb(51, 65, 85)), 1.0),
             StaticClipBadgeBg: new SolidColorBrush(Color.FromArgb(195, 15, 23, 42)),
             StaticClipBadgeFg: Brushes.White,
-            ReorderGhostFill: new SolidColorBrush(Color.FromArgb(75, 2, 132, 199)),
-            ReorderInsertPen: new Pen(lightAccent, 2.5),
+            ReorderGhostFill: new SolidColorBrush(Color.FromArgb(75, sysAccent.R, sysAccent.G, sysAccent.B)),
+            ReorderInsertPen: dropInsertPen,
             CurrentPinFill: new SolidColorBrush(Color.FromRgb(217, 119, 6)),
             PinStrokePen: new Pen(Brushes.White, 1.2),
             StarFill: Brushes.White,
@@ -3490,11 +3562,15 @@ public sealed class EditTimelineCanvas : Control
             WaveformBaselinePen: new Pen(new SolidColorBrush(Color.FromArgb(55, 100, 116, 139)), 1.0),
             HoverGhostPen: new Pen(new SolidColorBrush(Color.FromArgb(70, 15, 23, 42)), 1.0),
             SnapGuidePen: new Pen(new SolidColorBrush(Color.FromRgb(217, 119, 6)), 1.25),
-            PlayheadSpanTint: new SolidColorBrush(Color.FromArgb(42, 2, 132, 199)),
-            PlayheadSpanBarBrush: new SolidColorBrush(Color.FromRgb(2, 132, 199)),
+            PlayheadSpanTint: new SolidColorBrush(Color.FromArgb(42, sysAccent.R, sysAccent.G, sysAccent.B)),
+            PlayheadSpanBarBrush: accent,
             PlayheadFill: new SolidColorBrush(Color.FromRgb(15, 23, 42)),
             PlayheadLinePen: new Pen(new SolidColorBrush(Color.FromRgb(15, 23, 42)), 1.5),
             PlayheadHaloPen: new Pen(new SolidColorBrush(Color.FromArgb(170, 255, 255, 255)), 3.5),
-            PlayheadCapStrokePen: new Pen(Brushes.White, 1.0));
+            PlayheadCapStrokePen: new Pen(Brushes.White, 1.0),
+            ReplacedBadgeBg: replacedBadgeBg,
+            DropInsertPen: dropInsertPen,
+            FrameDropTintBrush: frameDropTint,
+            FrameSelectedTintBrush: frameSelectedTint);
     }
 }

@@ -17,18 +17,26 @@
           DoubleTapped="OnViewportDoubleTapped"
           SizeChanged="OnViewportSizeChanged">
 
-      <!-- Double-buffered Image Layers to eliminate white flash on image switch -->
-      <Image x:Name="ImageLayerA"
-             Stretch="Uniform"
-             RenderTransformOrigin="0,0"
-             Opacity="1"
-             IsHitTestVisible="False" />
+      <!-- Double-buffered full-viewport layer hosts so RenderTransformOrigin="0,0" matches ViewportGrid space exactly -->
+      <Grid x:Name="LayerHostA"
+            RenderTransformOrigin="0,0"
+            Opacity="1"
+            IsHitTestVisible="False">
+        <Image x:Name="ImageLayerA"
+               Stretch="Uniform"
+               RenderOptions.BitmapInterpolationMode="HighQuality"
+               IsHitTestVisible="False" />
+      </Grid>
 
-      <Image x:Name="ImageLayerB"
-             Stretch="Uniform"
-             RenderTransformOrigin="0,0"
-             Opacity="0"
-             IsHitTestVisible="False" />
+      <Grid x:Name="LayerHostB"
+            RenderTransformOrigin="0,0"
+            Opacity="0"
+            IsHitTestVisible="False">
+        <Image x:Name="ImageLayerB"
+               Stretch="Uniform"
+               RenderOptions.BitmapInterpolationMode="HighQuality"
+               IsHitTestVisible="False" />
+      </Grid>
     </Grid>
 
     <!-- Loading Spinner Overlay -->

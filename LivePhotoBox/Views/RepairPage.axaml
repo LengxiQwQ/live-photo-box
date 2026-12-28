@@ -115,7 +115,7 @@
                    VerticalAlignment="Center" />
 
         <TextBox Classes="lpb-compact" Grid.Row="0" Grid.Column="1"
-                 Text="{Binding InputDirectory, Mode=TwoWay}"
+                 Text="{Binding InputDirectory, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
                  IsEnabled="{Binding CanChangeInputDirectory}"
                  PlaceholderText="{loc:Loc RepairPage_InputBox.PlaceholderText}" VerticalContentAlignment="Center" />
 
@@ -469,9 +469,9 @@
             <ic:SymbolIcon Symbol="ArrowUp" FontSize="14" Foreground="{DynamicResource LpbTextBrush}" />
           </Button>
 
-          <!-- Empty Queue Hint -->
+          <!-- Empty Queue Hint (hidden while actively scanning so progress never collides with "Queue is empty") -->
           <StackPanel Grid.Row="2"
-                      IsVisible="{Binding IsQueueEmpty}"
+                      IsVisible="{Binding ShowEmptyQueuePlaceholder}"
                       IsHitTestVisible="False"
                       HorizontalAlignment="Center" VerticalAlignment="Center"
                       Spacing="12" Margin="24">

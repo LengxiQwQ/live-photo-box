@@ -432,6 +432,7 @@ public sealed partial class EditViewModel
 
     private void OnDraftStateChanged()
     {
+        if (_disposed) return;
         SyncSelectorsFromDraft();
         SyncPhotoMotionFrames();
         OnPropertyChanged(nameof(IsImageSequenceDocument));
@@ -1344,7 +1345,7 @@ public sealed partial class EditViewModel
         string? folder = await FilePickerService.Instance.PickFolderAsync();
         if (string.IsNullOrWhiteSpace(folder)) return;
 
-        using var insights = LocalInsights.Begin("QuickRepair");
+        using var insights = LocalInsights.Begin("QuickRepair", selection: "Default");
         IsQuickDiagnosticRepairRunning = true;
         try
         {
@@ -1389,6 +1390,7 @@ public sealed partial class EditViewModel
         _diagnosticCts?.Cancel();
         _diagnosticCts?.Dispose();
         _diagnosticCts = null;
+        if (_disposed) return;
         _latestDiagnosticAnalysis = null;
         IsDiagnosticInfoBarVisible = false;
         CanQuickDiagnosticRepair = false;
@@ -1414,7 +1416,7 @@ public sealed partial class EditViewModel
 
             RunOnUi(() =>
             {
-                if (!string.Equals(CurrentDocument?.PrimaryPath, primaryPath, StringComparison.OrdinalIgnoreCase))
+                if (_disposed || !string.Equals(CurrentDocument?.PrimaryPath, primaryPath, StringComparison.OrdinalIgnoreCase))
                     return;
 
                 _latestDiagnosticAnalysis = analysis;
@@ -1852,8 +1854,11 @@ public sealed partial class EditViewModel
         }
     }
 
+    private string? _loadingTimelineVideoPath;
+
     private void ScheduleTimelineSyncForDraftVideo()
     {
+        if (_disposed) return;
         var doc = CurrentDocument;
         if (doc == null) return;
 
@@ -1862,12 +1867,17 @@ public sealed partial class EditViewModel
             : null;
         if (desired == null && IsSelectedPairIncomplete) return;
         if (string.Equals(_loadedTimelineVideoPath, desired, StringComparison.OrdinalIgnoreCase)) return;
+        if (_videoTimelineReloadCts != null &&
+            string.Equals(_loadingTimelineVideoPath, desired, StringComparison.OrdinalIgnoreCase))
+            return;
 
         _videoTimelineReloadCts?.Cancel();
         _videoTimelineReloadCts?.Dispose();
+        _videoTimelineReloadCts = null;
         _timelineCts?.Cancel();
         _defaultVideoClipsCache = ImmutableList<TimelineVideoClip>.Empty;
         _videoTimelineReloadCts = new CancellationTokenSource();
+        _loadingTimelineVideoPath = desired;
         _replacementVideoMetadata = null;
         OnPropertyChanged(nameof(MotionAudioTrackDetail));
         OnPropertyChanged(nameof(VideoAudioFormatDetail));
@@ -1876,7 +1886,6 @@ public sealed partial class EditViewModel
 
     private async Task ReloadTimelineForDraftVideoAsync(EditDocument expectedDoc, string? overrideVideoPath, CancellationToken ct)
     {
-        _loadedTimelineVideoPath = overrideVideoPath;
         try
         {
             if (overrideVideoPath != null)
@@ -1886,39 +1895,61 @@ public sealed partial class EditViewModel
                     var facts = await NativeMediaService.ProbeVideoAsync(overrideVideoPath, ct).ConfigureAwait(false);
                     var metadata = await NativeMediaService.ReadEditorVideoAsync(overrideVideoPath, 0, 0, ct).ConfigureAwait(false);
                     ct.ThrowIfCancellationRequested();
+                    long? probedDurationUs = facts.DurationSeconds > 0
+                        ? (long)Math.Round(facts.DurationSeconds * 1_000_000.0)
+                        : null;
                     RunOnUi(() =>
                     {
-                        if (ct.IsCancellationRequested || !ReferenceEquals(CurrentDocument, expectedDoc)) return;
+                        if (_disposed || ct.IsCancellationRequested || !ReferenceEquals(CurrentDocument, expectedDoc)) return;
                         _replacementVideoMetadata = metadata;
+                        _replacedVideoFacts = facts;
+                        _replacedVideoDurationUs = probedDurationUs;
                         OnPropertyChanged(nameof(MotionAudioTrackDetail));
                         OnPropertyChanged(nameof(VideoAudioFormatDetail));
                     });
-                    _replacedVideoFacts = facts;
-                    _replacedVideoDurationUs = facts.DurationSeconds > 0
-                        ? (long)Math.Round(facts.DurationSeconds * 1_000_000.0)
-                        : null;
                 }
                 catch
                 {
                     if (ct.IsCancellationRequested) return;
-                    _replacedVideoFacts = null;
-                    _replacedVideoDurationUs = null;
+                    RunOnUi(() =>
+                    {
+                        if (_disposed || ct.IsCancellationRequested || !ReferenceEquals(CurrentDocument, expectedDoc)) return;
+                        _replacedVideoFacts = null;
+                        _replacedVideoDurationUs = null;
+                    });
                 }
                 if (ct.IsCancellationRequested) return;
                 await LoadTimelineForDocumentAsync(expectedDoc, overrideVideoPath, ct).ConfigureAwait(false);
+                RunOnUi(() =>
+                {
+                    if (!_disposed && !ct.IsCancellationRequested && ReferenceEquals(CurrentDocument, expectedDoc))
+                    {
+                        _loadedTimelineVideoPath = overrideVideoPath;
+                        _loadingTimelineVideoPath = null;
+                    }
+                });
             }
             else
             {
-                _replacedVideoFacts = null;
-                _replacedVideoDurationUs = null;
+                RunOnUi(() =>
+                {
+                    if (_disposed || ct.IsCancellationRequested || !ReferenceEquals(CurrentDocument, expectedDoc)) return;
+                    _replacedVideoFacts = null;
+                    _replacedVideoDurationUs = null;
+                    _loadedTimelineVideoPath = null;
+                });
                 if (expectedDoc.MediaKind == EditMediaKind.ImageSequence)
-                    RunOnUi(() => LoadTimelineForImageSequence(expectedDoc));
+                    RunOnUi(() =>
+                    {
+                        if (_disposed || ct.IsCancellationRequested || !ReferenceEquals(CurrentDocument, expectedDoc)) return;
+                        LoadTimelineForImageSequence(expectedDoc);
+                    });
                 else if ((expectedDoc.IsLivePhoto && expectedDoc.IsPairComplete) || expectedDoc.MediaKind == EditMediaKind.Video)
                     await LoadTimelineForDocumentAsync(expectedDoc, null, ct).ConfigureAwait(false);
                 else
                     RunOnUi(() =>
                     {
-                        if (ct.IsCancellationRequested || !ReferenceEquals(CurrentDocument, expectedDoc)) return;
+                        if (_disposed || ct.IsCancellationRequested || !ReferenceEquals(CurrentDocument, expectedDoc)) return;
                         ResetTimelineCollections();
                         SyncPhotoMotionFrames();
                         SyncTimelineCoverMarkersFromDraft();
@@ -2070,6 +2101,12 @@ public sealed partial class EditViewModel
         EditDraftChangeKind.TimelineClips => LocalizationService.Instance.IsChineseUi
             ? $"片段剪辑 ({CurrentDraft.VideoClips.Count}段)"
             : $"Timeline Clips ({CurrentDraft.VideoClips.Count})",
+        EditDraftChangeKind.CanvasFitMode => LocalizationService.Instance.IsChineseUi
+            ? "画布适配"
+            : "Canvas Fit",
+        EditDraftChangeKind.AutoFixDiagnostics => LocalizationService.Instance.IsChineseUi
+            ? "自动修复诊断项"
+            : "Auto-Fix Diagnostics",
         _ => kind.ToString()
     };
 

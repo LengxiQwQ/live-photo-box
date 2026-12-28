@@ -18,11 +18,16 @@ namespace LivePhotoBox.Media;
 /// </summary>
 public static class LiveMediaSourceResolver
 {
+    private const int MaxProbeCacheEntries = 1024;
+    private const int MaxExtractedVideoEntries = 24;
+
     private static readonly string SessionTempRoot = Path.Combine(PreviewTempFiles.CurrentSession, "live-preview");
 
     private static readonly ConcurrentDictionary<string, string> ExtractedVideoCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentQueue<string> ExtractedVideoOrder = new();
     private static readonly ConcurrentDictionary<string, Lazy<Task<string?>>> InFlightExtractions = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, LiveProbeInfo> ProbeCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, Lazy<Task<LiveProbeInfo>>> InFlightProbes = new(StringComparer.OrdinalIgnoreCase);
 
     public sealed record LiveProbeInfo(bool IsLivePhoto, long AppendedVideoLength, string? PairedVideoPath);
 
@@ -31,44 +36,64 @@ public static class LiveMediaSourceResolver
         if (string.IsNullOrWhiteSpace(mediaPath) || !File.Exists(mediaPath) || MediaFileClassifier.IsVideoFile(mediaPath))
             return new LiveProbeInfo(false, 0, null);
 
-        string cacheKey = BuildFileStampKey(mediaPath);
+        // A photo's sidecars can arrive or be replaced independently of the photo.
+        string cacheKey = string.Join("|", BuildFileStampKey(mediaPath),
+            BuildFileStampKey(Path.ChangeExtension(mediaPath, ".mov")),
+            BuildFileStampKey(Path.ChangeExtension(mediaPath, ".mp4")));
         if (ProbeCache.TryGetValue(cacheKey, out LiveProbeInfo? cached))
             return cached;
 
         ct.ThrowIfCancellationRequested();
 
-        // 1. Check same-directory paired video candidate (.mov / .mp4) confirmed by SourceInspector
-        string? pairedVideo = await FindConfirmedPairedVideoAsync(mediaPath, ct).ConfigureAwait(false);
-        if (!string.IsNullOrEmpty(pairedVideo))
-        {
-            var info = new LiveProbeInfo(true, 0, pairedVideo);
-            ProbeCache[cacheKey] = info;
-            return info;
-        }
+        Task<LiveProbeInfo> probeTask = InFlightProbes.GetOrAdd(cacheKey,
+            _ => new Lazy<Task<LiveProbeInfo>>(() => ProbeCoreAsync(mediaPath, cacheKey))).Value;
+        return await probeTask.WaitAsync(ct).ConfigureAwait(false);
+    }
 
-        // 2. Inspect single-file embedded motion video via Native SourceInspector
+    private static async Task<LiveProbeInfo> ProbeCoreAsync(string mediaPath, string cacheKey)
+    {
         try
         {
-            var facts = await new SourceInspector().InspectAsync(mediaPath, null, ct).ConfigureAwait(false);
-            if (facts.MotionVideo is { IsPresent: true, SourceIndex: 0 } video && video.ByteLength > 0)
+            // 1. Check same-directory paired video candidate (.mov / .mp4) confirmed by SourceInspector
+            string? pairedVideo = await FindConfirmedPairedVideoAsync(mediaPath, CancellationToken.None).ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(pairedVideo))
             {
-                var info = new LiveProbeInfo(true, video.ByteLength, null);
-                ProbeCache[cacheKey] = info;
+                var info = new LiveProbeInfo(true, 0, pairedVideo);
+                StoreProbeCache(cacheKey, info);
                 return info;
             }
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
-        {
-            // Inspection failure does not fabricate a live video.
-        }
 
-        var notLive = new LiveProbeInfo(false, 0, null);
-        ProbeCache[cacheKey] = notLive;
-        return notLive;
+            // 2. Inspect single-file embedded motion video via Native SourceInspector
+            try
+            {
+                var facts = await new SourceInspector().InspectAsync(mediaPath, null, CancellationToken.None).ConfigureAwait(false);
+                if (facts.MotionVideo is { IsPresent: true, SourceIndex: 0 } video && video.ByteLength > 0)
+                {
+                    var info = new LiveProbeInfo(true, video.ByteLength, null);
+                    StoreProbeCache(cacheKey, info);
+                    return info;
+                }
+            }
+            catch
+            {
+                // Inspection failure does not fabricate a live video.
+            }
+
+            var notLive = new LiveProbeInfo(false, 0, null);
+            StoreProbeCache(cacheKey, notLive);
+            return notLive;
+        }
+        finally
+        {
+            InFlightProbes.TryRemove(cacheKey, out _);
+        }
+    }
+
+    private static void StoreProbeCache(string cacheKey, LiveProbeInfo info)
+    {
+        if (ProbeCache.Count >= MaxProbeCacheEntries)
+            ProbeCache.Clear();
+        ProbeCache[cacheKey] = info;
     }
 
     public static async Task<string?> ResolvePlayableVideoPathAsync(LightboxItem item, CancellationToken ct = default)
@@ -82,8 +107,9 @@ public static class LiveMediaSourceResolver
         if (!string.IsNullOrWhiteSpace(item.VideoPath) && File.Exists(item.VideoPath))
             return item.VideoPath;
 
-        // Ensure we know whether it is an embedded single-file Live Photo
-        if (item.AppendedVideoLength <= 0 && !item.IsLivePhoto)
+        // Ensure we check ProbeCache for paired dual-file videos (where AppendedVideoLength == 0)
+        // as well as embedded single-file Live Photos.
+        if (item.AppendedVideoLength <= 0)
         {
             LiveProbeInfo probed = await ProbeAsync(item.ImagePath, ct).ConfigureAwait(false);
             if (!probed.IsLivePhoto)
@@ -196,6 +222,7 @@ public static class LiveMediaSourceResolver
     public static void CleanupSessionTempFiles()
     {
         ExtractedVideoCache.Clear();
+        while (ExtractedVideoOrder.TryDequeue(out _)) { }
         ProbeCache.Clear();
         try
         {
@@ -228,6 +255,15 @@ public static class LiveMediaSourceResolver
             if (!string.IsNullOrEmpty(extracted) && File.Exists(extracted))
             {
                 ExtractedVideoCache[stampKey] = extracted;
+                ExtractedVideoOrder.Enqueue(stampKey);
+                while (ExtractedVideoCache.Count > MaxExtractedVideoEntries && ExtractedVideoOrder.TryDequeue(out string? oldKey))
+                {
+                    if (!string.Equals(oldKey, stampKey, StringComparison.OrdinalIgnoreCase) &&
+                        ExtractedVideoCache.TryRemove(oldKey, out string? oldPath))
+                    {
+                        TryDeleteDir(Path.GetDirectoryName(oldPath) ?? string.Empty);
+                    }
+                }
                 return extracted;
             }
 
@@ -282,6 +318,7 @@ public static class LiveMediaSourceResolver
         try
         {
             var fi = new FileInfo(normalized);
+            if (!fi.Exists) return normalized;
             return $"{normalized}|{fi.LastWriteTimeUtc.Ticks}|{fi.Length}";
         }
         catch

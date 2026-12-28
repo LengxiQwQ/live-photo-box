@@ -90,6 +90,7 @@ public sealed class ThumbnailCacheService : IDisposable
     private readonly ConcurrentDictionary<ThumbnailCacheKey, int> _failedAtGeneration = new();
 
     private volatile SemaphoreSlim _staticLimiter;
+    private readonly SemaphoreSlim _heifLimiter = new(1, 1);
     private readonly SemaphoreSlim _videoLimiter;
     private volatile int _staticConcurrency;
     private readonly int _videoConcurrency;
@@ -269,6 +270,7 @@ public sealed class ThumbnailCacheService : IDisposable
 
         List<Bitmap>? toDispose = null;
         BitmapLease? lease = null;
+        bool cancelOrphanedDecode = false;
 
         lock (_lock)
         {
@@ -276,6 +278,14 @@ public sealed class ThumbnailCacheService : IDisposable
             {
                 // Caller cancelled before decode completed; unregister so decode won't reserve a ref for us.
                 inflight.ActiveWaiters = Math.Max(0, inflight.ActiveWaiters - 1);
+                if (inflight.ActiveWaiters == 0)
+                {
+                    cancelOrphanedDecode = true;
+                    // Immediately remove from _inflight so a fresh caller arriving before native decode unwinds
+                    // starts a clean request instead of coalescing onto an about-to-cancel one.
+                    if (_inflight.TryGetValue(key, out var current) && ReferenceEquals(current, inflight))
+                        _inflight.Remove(key);
+                }
             }
             else if (inflight.CompletedEntry is { } completedEntry)
             {
@@ -295,6 +305,12 @@ public sealed class ThumbnailCacheService : IDisposable
                     toDispose = ReleaseEntryLocked(completedEntry);
                 }
             }
+        }
+
+        if (cancelOrphanedDecode)
+        {
+            try { inflight.DecodeCts.Cancel(); }
+            catch (ObjectDisposedException) { }
         }
 
         if (toDispose != null)
@@ -324,6 +340,8 @@ public sealed class ThumbnailCacheService : IDisposable
     /// </summary>
     public void Clear()
     {
+        AdvanceGeneration();
+
         List<Bitmap> toDispose = [];
         lock (_lock)
         {
@@ -466,6 +484,10 @@ public sealed class ThumbnailCacheService : IDisposable
                     largerBucket);
                 if (_entries.TryGetValue(candidateKey, out CacheEntry? existing) && !existing.IsBitmapDisposed)
                 {
+                    // Avoid cross-thread WriteableBitmap.Lock() race when the larger bitmap is actively displayed on UI/RenderThread.
+                    if (existing.Bitmap is WriteableBitmap && existing.RefCount > 0)
+                        continue;
+
                     PinEntryLocked(existing);
                     _singleFlightCoalescedCount++;
                     return existing;
@@ -515,8 +537,10 @@ public sealed class ThumbnailCacheService : IDisposable
     {
         CancellationTokenSource decodeCts = inflight.DecodeCts;
         bool isVideo = MediaFileClassifier.IsVideoFile(key.NormalizedPath);
+        bool isHeif = !isVideo && MediaFileClassifier.IsHeifLikeFile(key.NormalizedPath);
         SemaphoreSlim limiter = isVideo ? _videoLimiter : _staticLimiter;
         bool acquired = false;
+        bool acquiredHeif = false;
         DecodedBitmapResult? decoded = null;
         List<Bitmap>? toDispose = null;
 
@@ -573,6 +597,13 @@ public sealed class ThumbnailCacheService : IDisposable
 
             if (decoded == null)
             {
+                // Serialize Libheif asynchronously BEFORE acquiring _staticLimiter so HEIC decodes never starve JPG/PNG slots.
+                if (isHeif)
+                {
+                    await _heifLimiter.WaitAsync(decodeCts.Token).ConfigureAwait(false);
+                    acquiredHeif = true;
+                }
+
                 await limiter.WaitAsync(decodeCts.Token).ConfigureAwait(false);
                 acquired = true;
                 decodeCts.Token.ThrowIfCancellationRequested();
@@ -658,6 +689,8 @@ public sealed class ThumbnailCacheService : IDisposable
         {
             if (acquired)
                 limiter.Release();
+            if (acquiredHeif)
+                _heifLimiter.Release();
 
             lock (_lock)
             {
@@ -671,7 +704,7 @@ public sealed class ThumbnailCacheService : IDisposable
             if (toDispose != null)
                 DisposeBitmaps(toDispose);
 
-            decodeCts.Dispose();
+            try { decodeCts.Dispose(); } catch { }
         }
     }
 
@@ -752,7 +785,6 @@ public sealed class ThumbnailCacheService : IDisposable
         try { ctsToDispose.Cancel(); } catch { }
         ctsToDispose.Dispose();
         Clear();
-        _staticLimiter.Dispose();
-        _videoLimiter.Dispose();
+        // Do not dispose SemaphoreSlims while in-flight decodes may still execute Release() in finally.
     }
 }

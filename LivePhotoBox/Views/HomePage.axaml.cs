@@ -16,6 +16,6 @@ public partial class HomePage : UserControl
     protected override void OnAttachedToVisualTree(global::Avalonia.VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        ViewModel.Refresh();
+        ViewModel.RefreshOnAttached();
     }
 }

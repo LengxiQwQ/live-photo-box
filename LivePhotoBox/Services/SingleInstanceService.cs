@@ -23,7 +23,7 @@ public sealed class SingleInstanceService : IDisposable
     private Mutex? _mutex;
     private CancellationTokenSource? _cts;
     private Task? _listenTask;
-    private bool _disposed;
+    private int _disposedInt;
 
     public bool IsPrimaryInstance { get; private set; }
 
@@ -74,6 +74,9 @@ public sealed class SingleInstanceService : IDisposable
         return false;
     }
 
+    private const int MaxPayloadBytes = 64 * 1024;
+    private const int PerConnectionReadTimeoutMs = 2000;
+
     private void StartPipeListener()
     {
         _cts = new CancellationTokenSource();
@@ -89,43 +92,77 @@ public sealed class SingleInstanceService : IDisposable
                         PipeDirection.In,
                         maxNumberOfServerInstances: 1,
                         PipeTransmissionMode.Byte,
-                        PipeOptions.Asynchronous);
+                        PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
                     await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
-                    using var reader = new StreamReader(server, Encoding.UTF8);
-                    string payload = await reader.ReadToEndAsync(ct).ConfigureAwait(false);
-                    string[] receivedArgs = [];
-                    if (!string.IsNullOrWhiteSpace(payload))
+                    using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    readCts.CancelAfter(PerConnectionReadTimeoutMs);
+
+                    string? payload = await ReadBoundedUtf8Async(server, MaxPayloadBytes, readCts.Token).ConfigureAwait(false);
+                    if (payload == null)
+                        continue;
+
+                    string[]? receivedArgs = null;
+                    if (string.IsNullOrWhiteSpace(payload))
+                    {
+                        receivedArgs = [];
+                    }
+                    else
                     {
                         try
                         {
-                            receivedArgs = JsonSerializer.Deserialize<string[]>(payload) ?? [];
+                            receivedArgs = JsonSerializer.Deserialize<string[]>(payload);
                         }
                         catch
                         {
-                            receivedArgs = [];
+                            // Reject malformed IPC payloads instead of synthesizing an activation.
+                            continue;
                         }
                     }
 
-                    DispatchActivation(receivedArgs);
+                    if (receivedArgs != null)
+                        DispatchActivation(receivedArgs);
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     break;
                 }
+                catch (OperationCanceledException)
+                {
+                    // Per-connection read timeout — drop stalled client and resume listening.
+                }
                 catch
                 {
-                    await Task.Delay(200, ct).ConfigureAwait(false);
+                    try { await Task.Delay(200, ct).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { break; }
                 }
             }
         }, ct);
+    }
+
+    private static async Task<string?> ReadBoundedUtf8Async(Stream stream, int maxBytes, CancellationToken ct)
+    {
+        using var ms = new MemoryStream(capacity: 1024);
+        byte[] buffer = new byte[4096];
+        int total = 0;
+        while (total <= maxBytes)
+        {
+            int toRead = Math.Min(buffer.Length, (maxBytes + 1) - total);
+            int read = await stream.ReadAsync(buffer.AsMemory(0, toRead), ct).ConfigureAwait(false);
+            if (read <= 0) break;
+            total += read;
+            if (total > maxBytes)
+                return null; // Reject oversized payload instead of truncating and dispatching []
+            ms.Write(buffer, 0, read);
+        }
+        return total == 0 ? string.Empty : Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
     }
 
     private static void NotifyPrimaryInstance(string[] args)
     {
         try
         {
-            using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
+            using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
             client.Connect(timeout: 1500);
             string json = JsonSerializer.Serialize(args ?? []);
             using var writer = new StreamWriter(client, new UTF8Encoding(false));
@@ -140,10 +177,17 @@ public sealed class SingleInstanceService : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        try { _cts?.Cancel(); } catch { }
-        try { _cts?.Dispose(); } catch { }
+        if (Interlocked.Exchange(ref _disposedInt, 1) != 0) return;
+        var cts = _cts;
+        var listenTask = _listenTask;
+        _cts = null;
+        _listenTask = null;
+        try { cts?.Cancel(); } catch { }
+        if (listenTask != null)
+        {
+            try { listenTask.Wait(TimeSpan.FromMilliseconds(250)); } catch { }
+        }
+        try { cts?.Dispose(); } catch { }
         if (IsPrimaryInstance && _mutex != null)
         {
             try { _mutex.ReleaseMutex(); } catch { }

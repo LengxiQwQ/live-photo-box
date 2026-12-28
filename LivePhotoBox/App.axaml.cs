@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Threading.Tasks;
 using Avalonia;
@@ -22,6 +23,7 @@ public partial class App : Application
         Resources["LpbUiFontFamily"] = LpbTypography.UiFontFamily;
         Resources["LpbMonospaceFontFamily"] = LpbTypography.MonospaceFontFamily;
         Resources["ContentControlThemeFontFamily"] = LpbTypography.UiFontFamily;
+        LpbSystemAccent.Attach(this);
         LogService.Initialize();
         CrashHandler.Initialize();
         LogService.Info($"Live Photo Box build: {AppInfo.DisplayVersionWithRevision}", LogSource.System);
@@ -60,28 +62,32 @@ public partial class App : Application
             2 => ThemeVariant.Dark,
             _ => ThemeVariant.Default
         };
+        LpbSystemAccent.Sync(Current);
     }
 
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            try
-            {
-                foreach (string issue in WindowsSplitOutputPublisher.RecoverPublications())
-                    LogService.Warn(issue, source: LogSource.System);
-                foreach (string issue in WindowsSplitOutputPublisher.ReconcileSourceActions())
-                    LogService.Warn(issue, source: LogSource.System);
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                LogService.Warn($"Startup publication recovery unavailable: {error.Message}", source: LogSource.System);
-            }
-
             var mainWindow = new MainWindow();
             desktop.MainWindow = mainWindow;
             mainWindow.Opened += (_, _) =>
             {
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        foreach (string issue in WindowsSplitOutputPublisher.RecoverPublications())
+                            LogService.Warn(issue, source: LogSource.System);
+                        foreach (string issue in WindowsSplitOutputPublisher.ReconcileSourceActions())
+                            LogService.Warn(issue, source: LogSource.System);
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    {
+                        LogService.Warn($"Startup publication recovery unavailable: {error.Message}", source: LogSource.System);
+                    }
+                });
+
                 if (LogService.CurrentLogPath == null)
                     NotificationService.Instance.ShowInAppBanner(
                         ResourceService.GetString("SettingsPage_StartupStorageWarning"),
@@ -96,7 +102,10 @@ public partial class App : Application
                         ResourceService.GetString("SettingsPage_StartupStorageWarning"),
                         ResourceService.GetString("SettingsPage_LastShutdownTimedOut"), InAppBannerSeverity.Warning);
 
-                InsightsUpload.QueueStartupHeartbeat();
+                int startupMs = (int)Math.Clamp(
+                    Stopwatch.GetElapsedTime(Program.StartupTimestamp).TotalMilliseconds, 0, int.MaxValue);
+                InsightsUpload.QueueStartupHeartbeat(startupMs, LogService.LastSessionCrashed);
+                _ = Task.Run(() => InsightsUpload.ReportPendingNativeCrashArtifacts(LogService.LogDirectory, LogService.LastSessionCrashed));
                 _ = UpdateDialogService.CheckAtStartupAsync();
             };
 

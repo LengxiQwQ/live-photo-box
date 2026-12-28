@@ -135,7 +135,7 @@ public sealed class TimelineFrameCacheService : IDisposable
     /// <summary>
     /// 一步完成常驻 D3D11VA 硬解胶片会话打开、帧时间戳/关键帧索引探测与分级缓存初始化（单次 avformat_open_input）。
     /// </summary>
-    public VideoFrameIndexProbeResult? OpenAndBeginVideoSession(string videoPath, bool loadWaveform = true)
+    public VideoFrameIndexProbeResult? OpenAndBeginVideoSession(string videoPath, bool loadWaveform = true, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(videoPath) || !File.Exists(videoPath))
             return null;
@@ -148,8 +148,9 @@ public sealed class TimelineFrameCacheService : IDisposable
         }
 
         VideoFrameIndexProbeResult probe = filmSession.Probe;
-        BeginVideoSessionInternal(videoPath, probe.FramePtsUs, probe.KeyframeFlags, filmSession, loadWaveform && probe.HasAudio);
-        return probe;
+        var gen = BeginVideoSessionInternal(videoPath, probe.FramePtsUs, probe.KeyframeFlags, filmSession,
+            loadWaveform && probe.HasAudio, cancellationToken);
+        return gen.HasValue ? probe : null;
     }
 
     /// <summary>
@@ -161,15 +162,16 @@ public sealed class TimelineFrameCacheService : IDisposable
             ? NativeVideoFrameSession.TryOpen(videoPath)
             : null;
         bool[]? keyFlags = filmSession?.Probe.KeyframeFlags;
-        return BeginVideoSessionInternal(videoPath, framePtsUs, keyFlags, filmSession, loadWaveform);
+        return BeginVideoSessionInternal(videoPath, framePtsUs, keyFlags, filmSession, loadWaveform) ?? CurrentGeneration;
     }
 
-    private int BeginVideoSessionInternal(
+    private int? BeginVideoSessionInternal(
         string videoPath,
         IReadOnlyList<long> framePtsUs,
         bool[]? keyframeFlags,
         NativeVideoFrameSession? preOpenedFilmstripSession,
-        bool loadWaveform)
+        bool loadWaveform,
+        CancellationToken cancellationToken = default)
     {
         CancellationTokenSource? oldCts;
         NativeVideoFrameSession? oldFilmSession;
@@ -183,10 +185,10 @@ public sealed class TimelineFrameCacheService : IDisposable
 
         lock (_lock)
         {
-            if (_disposed)
+            if (_disposed || cancellationToken.IsCancellationRequested)
             {
                 preOpenedFilmstripSession?.Dispose();
-                return _generation;
+                return null;
             }
 
             gen = ++_generation;
@@ -230,33 +232,21 @@ public sealed class TimelineFrameCacheService : IDisposable
         int gen,
         CancellationToken ct)
     {
-        Task skeletonTask = EnqueueFilmstripIndicesCoreAsync(skeletonIndices);
-        Task waveformTask = Task.CompletedTask;
-        if (loadWaveform)
-        {
-            waveformTask = Task.Run(async () =>
-            {
-                try
-                {
-                    await Task.Delay(20, ct).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
-                if (!ct.IsCancellationRequested && gen == CurrentGeneration)
-                {
-                    await LoadWaveformAsync(videoPath, gen, ct).ConfigureAwait(false);
-                }
-            }, CancellationToken.None);
-        }
-
         try
         {
-            await Task.WhenAll(skeletonTask, waveformTask).ConfigureAwait(false);
+            // Complete first-screen skeleton thumbnails strictly BEFORE starting waveform decode to avoid CPU/disk contention.
+            await EnqueueFilmstripIndicesCoreAsync(skeletonIndices).ConfigureAwait(false);
+            if (loadWaveform && !ct.IsCancellationRequested && gen == CurrentGeneration)
+            {
+                await LoadWaveformAsync(videoPath, gen, ct).ConfigureAwait(false);
+            }
         }
-        catch
+        catch (OperationCanceledException)
         {
+        }
+        catch (Exception ex)
+        {
+            LivePhotoBox.Services.LogService.Debug($"Timeline warmup skipped: {ex.Message}", LivePhotoBox.Models.LogSource.UI);
         }
     }
 
@@ -744,8 +734,8 @@ public sealed class TimelineFrameCacheService : IDisposable
         }
 
         CancelAndDisposeCts(oldCts);
-        try { oldFilm?.Dispose(); } catch { }
+        DisposeSessionInBackground(oldFilm);
         ReleaseEntries(toRelease);
-        _filmstripSemaphore.Dispose();
+        // Do not dispose _filmstripSemaphore while in-flight fetches may still Release() in finally.
     }
 }

@@ -96,9 +96,18 @@ public partial class LiveMediaPreview : UserControl
     public bool IsLivePlaying { get; private set; }
     public event EventHandler<bool>? LivePlaybackChanged;
 
+    private static readonly IBrush BadgeIdleBg = new SolidColorBrush(Color.Parse("#B8161616"));
+    private static readonly IBrush BadgeBorderBrush = new SolidColorBrush(Color.Parse("#44FFFFFF"));
+    private static readonly IBrush LoadingPillBg = new SolidColorBrush(Color.Parse("#AA000000"));
+
     private BitmapLease? _lease;
     private CancellationTokenSource? _thumbCts;
     private CancellationTokenSource? _hoverCts;
+    private Border? _videoHost;
+    private Border? _liveBadge;
+    private FluentIcons.Avalonia.Fluent.SymbolIcon? _liveBadgeIcon;
+    private TextBlock? _liveBadgeText;
+    private Border? _liveLoadingPill;
     private D3D11VideoControl? _videoControl;
     private NativeD3D11VideoPlayer? _videoPlayer;
     private bool _isAttached;
@@ -109,11 +118,19 @@ public partial class LiveMediaPreview : UserControl
         VideoPathProperty.Changed.AddClassHandler<LiveMediaPreview>((c, _) => c.UpdateBadge());
         IsLivePhotoProperty.Changed.AddClassHandler<LiveMediaPreview>((c, _) => c.UpdateBadge());
         ShowLiveBadgeProperty.Changed.AddClassHandler<LiveMediaPreview>((c, _) => c.UpdateBadge());
+        IsVisibleProperty.Changed.AddClassHandler<LiveMediaPreview>((c, e) =>
+        {
+            if (e.GetNewValue<bool>() && c._isAttached && c._lease == null && !string.IsNullOrWhiteSpace(c.MediaPath))
+                _ = c.LoadThumbnailAsync(c.MediaPath!, c.BucketPx);
+        });
         BucketPxProperty.Changed.AddClassHandler<LiveMediaPreview>((c, _) => c.OnSourceChanged());
         ImageStretchProperty.Changed.AddClassHandler<LiveMediaPreview>((c, e) =>
         {
+            Stretch stretch = e.GetNewValue<Stretch>();
             if (c.PreviewImage != null)
-                c.PreviewImage.Stretch = e.GetNewValue<Stretch>();
+                c.PreviewImage.Stretch = stretch;
+            if (c._videoControl != null)
+                c._videoControl.Stretch = stretch;
         });
         IsMutedProperty.Changed.AddClassHandler<LiveMediaPreview>((c, e) =>
         {
@@ -128,12 +145,97 @@ public partial class LiveMediaPreview : UserControl
         PreviewImage.Stretch = ImageStretch;
     }
 
+    private Border EnsureVideoHost()
+    {
+        if (_videoHost != null) return _videoHost;
+        _videoHost = new Border
+        {
+            ZIndex = 1,
+            IsVisible = false,
+            Opacity = 0,
+            Background = Brushes.Transparent,
+            IsHitTestVisible = false,
+            Transitions = new Avalonia.Animation.Transitions
+            {
+                new Avalonia.Animation.DoubleTransition
+                {
+                    Property = OpacityProperty,
+                    Duration = TimeSpan.FromMilliseconds(120)
+                }
+            }
+        };
+        RootGrid.Children.Add(_videoHost);
+        return _videoHost;
+    }
+
+    private Border EnsureLiveBadge()
+    {
+        if (_liveBadge != null) return _liveBadge;
+        _liveBadgeIcon = new FluentIcons.Avalonia.Fluent.SymbolIcon
+        {
+            Symbol = Symbol.Live,
+            FontSize = 11,
+            Foreground = Brushes.White
+        };
+        _liveBadgeText = new TextBlock
+        {
+            Text = "LIVE",
+            Foreground = Brushes.White,
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+            Classes = { "lpb-micro" }
+        };
+        var sp = new StackPanel
+        {
+            Orientation = Avalonia.Layout.Orientation.Horizontal,
+            Spacing = 4,
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+            Children = { _liveBadgeIcon, _liveBadgeText }
+        };
+        _liveBadge = new Border
+        {
+            ZIndex = 2,
+            IsVisible = false,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top,
+            Margin = new Thickness(6),
+            Padding = new Thickness(6, 2),
+            CornerRadius = new CornerRadius(10),
+            Background = BadgeIdleBg,
+            BorderBrush = BadgeBorderBrush,
+            BorderThickness = new Thickness(1),
+            Child = sp
+        };
+        _liveBadge.PointerPressed += OnLiveBadgePointerPressed;
+        RootGrid.Children.Add(_liveBadge);
+        return _liveBadge;
+    }
+
+    private Border EnsureLiveLoadingPill()
+    {
+        if (_liveLoadingPill != null) return _liveLoadingPill;
+        _liveLoadingPill = new Border
+        {
+            ZIndex = 3,
+            IsVisible = false,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top,
+            Margin = new Thickness(6),
+            Padding = new Thickness(5, 2),
+            CornerRadius = new CornerRadius(8),
+            Background = LoadingPillBg,
+            IsHitTestVisible = false,
+            Child = new ProgressBar { IsIndeterminate = true, Width = 22, Height = 2 }
+        };
+        RootGrid.Children.Add(_liveLoadingPill);
+        return _liveLoadingPill;
+    }
+
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
         _isAttached = true;
         UpdateBadge();
-        if (_lease == null && !string.IsNullOrWhiteSpace(MediaPath))
+        if (_lease == null && IsVisible && !string.IsNullOrWhiteSpace(MediaPath))
         {
             _ = LoadThumbnailAsync(MediaPath!, BucketPx);
         }
@@ -150,39 +252,54 @@ public partial class LiveMediaPreview : UserControl
     private void OnSourceChanged()
     {
         StopLivePlayback();
-        ReleaseThumbnail();
         UpdateBadge();
 
-        if (_isAttached && !string.IsNullOrWhiteSpace(MediaPath))
+        string? path = MediaPath;
+        if (_isAttached && IsVisible && !string.IsNullOrWhiteSpace(path))
         {
-            _ = LoadThumbnailAsync(MediaPath!, BucketPx);
+            // Check hot cache before clearing PreviewImage to avoid visibility/layout churn during scroll recycling.
+            BitmapLease? hot = ThumbnailCacheService.Instance.TryAcquireCached(path, BucketPx);
+            if (hot != null)
+            {
+                CancelThumbLoad();
+                ApplyLease(hot);
+                return;
+            }
+            ReleaseThumbnail();
+            _ = LoadThumbnailAsync(path, BucketPx);
+            return;
         }
+
+        ReleaseThumbnail();
     }
 
     private void UpdateBadge()
     {
-        if (LiveBadge == null) return;
-
         bool isPureVideo = MediaFileClassifier.IsVideoFile(MediaPath);
         bool show = ShowLiveBadge && (isPureVideo || IsLivePhoto || !string.IsNullOrWhiteSpace(VideoPath));
-        LiveBadge.IsVisible = show;
+        if (!show)
+        {
+            if (_liveBadge != null) _liveBadge.IsVisible = false;
+            return;
+        }
 
-        if (!show) return;
+        Border badge = EnsureLiveBadge();
+        badge.IsVisible = true;
 
         if (isPureVideo)
         {
-            LiveBadgeIcon.Symbol = Symbol.VideoClip;
-            LiveBadgeText.Text = IsLivePlaying ? "PLAY" : "VIDEO";
+            _liveBadgeIcon!.Symbol = Symbol.VideoClip;
+            _liveBadgeText!.Text = IsLivePlaying ? "PLAY" : "VIDEO";
         }
         else
         {
-            LiveBadgeIcon.Symbol = Symbol.Live;
-            LiveBadgeText.Text = "LIVE";
+            _liveBadgeIcon!.Symbol = Symbol.Live;
+            _liveBadgeText!.Text = "LIVE";
         }
 
-        LiveBadge.Background = IsLivePlaying
-            ? new SolidColorBrush(Color.Parse("#CC005FB8"))
-            : new SolidColorBrush(Color.Parse("#B8161616"));
+        badge.Background = IsLivePlaying
+            ? LpbSystemAccent.ResolveAccentBrush(this)
+            : BadgeIdleBg;
     }
 
     private async Task LoadThumbnailAsync(string path, int bucketPx)
@@ -192,42 +309,42 @@ public partial class LiveMediaPreview : UserControl
         _thumbCts = cts;
         CancellationToken token = cts.Token;
 
-        // Synchronous hot-cache hit avoids layout churn during rapid virtualized scrolling
-        BitmapLease? cached = ThumbnailCacheService.Instance.TryAcquireCached(path, bucketPx);
-        if (cached != null)
-        {
-            ApplyLease(cached);
-            return;
-        }
-
         try
         {
-            BitmapLease? lease = await ThumbnailCacheService.Instance
-                .AcquireAsync(path, bucketPx, token)
-                .ConfigureAwait(false);
+            // Synchronous hot-cache hit avoids layout churn during rapid virtualized scrolling
+            BitmapLease? cached = ThumbnailCacheService.Instance.TryAcquireCached(path, bucketPx);
+            if (cached != null)
+            {
+                ApplyLease(cached);
+                return;
+            }
 
-            if (token.IsCancellationRequested || !_isAttached)
+            BitmapLease? lease = await ThumbnailCacheService.Instance
+                .AcquireAsync(path, bucketPx, token);
+
+            if (token.IsCancellationRequested || !_isAttached ||
+                !string.Equals(MediaPath, path, StringComparison.OrdinalIgnoreCase))
             {
                 lease?.Dispose();
                 return;
             }
 
-            await Dispatcher.UIThread.InvokeAsync(() =>
-            {
-                if (token.IsCancellationRequested || !_isAttached ||
-                    !string.Equals(MediaPath, path, StringComparison.OrdinalIgnoreCase))
-                {
-                    lease?.Dispose();
-                    return;
-                }
-
-                if (lease != null)
-                    ApplyLease(lease);
-            });
+            if (lease != null)
+                ApplyLease(lease);
         }
         catch (OperationCanceledException)
         {
             // Expected during rapid scroll recycling.
+        }
+        catch
+        {
+            // Keep placeholder icon on decode failure.
+        }
+        finally
+        {
+            if (ReferenceEquals(_thumbCts, cts))
+                _thumbCts = null;
+            cts.Dispose();
         }
     }
 
@@ -323,13 +440,15 @@ public partial class LiveMediaPreview : UserControl
 
         StopLivePlayback(keepHoverCts: ct != CancellationToken.None);
 
+        CancellationTokenSource? oldHover = _hoverCts;
         var localCts = ct == CancellationToken.None
             ? new CancellationTokenSource()
             : CancellationTokenSource.CreateLinkedTokenSource(ct);
         _hoverCts = localCts;
         CancellationToken token = localCts.Token;
 
-        LiveLoadingPill.IsVisible = true;
+        Border loadingPill = EnsureLiveLoadingPill();
+        loadingPill.IsVisible = true;
         try
         {
             var item = new LightboxItem
@@ -340,50 +459,62 @@ public partial class LiveMediaPreview : UserControl
             };
 
             string? playableVideo = await LiveMediaSourceResolver
-                .ResolvePlayableVideoPathAsync(item, token)
-                .ConfigureAwait(false);
+                .ResolvePlayableVideoPathAsync(item, token);
 
-            if (string.IsNullOrEmpty(playableVideo) || token.IsCancellationRequested || !_isAttached)
+            if (string.IsNullOrEmpty(playableVideo) || token.IsCancellationRequested || !_isAttached || !ReferenceEquals(_hoverCts, localCts))
                 return;
 
-            await Dispatcher.UIThread.InvokeAsync(async () =>
+            Border videoHost = EnsureVideoHost();
+            var control = new D3D11VideoControl
             {
-                if (token.IsCancellationRequested || !_isAttached) return;
+                ZoomEnabled = false,
+                Stretch = ImageStretch
+            };
+            // Keep PreviewImage visible underneath transparent VideoHost until FirstFramePresented eliminates black flash.
+            videoHost.Opacity = 0;
+            videoHost.Child = control;
+            videoHost.IsVisible = true;
+            _videoControl = control;
 
-                var control = new D3D11VideoControl();
-                VideoHost.Child = control;
-                VideoHost.IsVisible = true;
-                _videoControl = control;
-
-                var caps = await control.SurfaceReadyTask;
-                if (token.IsCancellationRequested || !_isAttached || !ReferenceEquals(_videoControl, control))
-                    return;
-
-                var player = new NativeD3D11VideoPlayer(
-                    adapterLuid: caps.IsSupported ? caps.AdapterLuid : 0,
-                    headless: !caps.IsSupported,
-                    preferNtHandle: caps.PreferNtHandle,
-                    preferKeyedMutex: caps.PreferKeyedMutex)
+            control.FirstFramePresented += (_, _) =>
+            {
+                if (ReferenceEquals(_videoControl, control) && _videoHost != null)
                 {
-                    IsLooping = true,
-                    IsMuted = IsMuted,
-                    Volume = 1.0
-                };
-
-                _videoPlayer = player;
-                control.Player = player;
-
-                bool opened = await player.OpenAsync(playableVideo, token);
-                if (!opened || token.IsCancellationRequested || !_isAttached || !ReferenceEquals(_videoPlayer, player))
-                {
-                    StopLivePlayback();
-                    return;
+                    _videoHost.Opacity = 1;
                 }
+            };
 
-                IsLivePlaying = true;
-                UpdateBadge();
-                LivePlaybackChanged?.Invoke(this, true);
-            });
+            var caps = await control.SurfaceReadyTask.WaitAsync(token);
+            if (token.IsCancellationRequested || !_isAttached || !ReferenceEquals(_videoControl, control))
+                return;
+
+            var player = new NativeD3D11VideoPlayer(
+                adapterLuid: caps.IsSupported ? caps.AdapterLuid : 0,
+                headless: !caps.IsSupported,
+                preferNtHandle: caps.PreferNtHandle,
+                preferKeyedMutex: caps.PreferKeyedMutex)
+            {
+                IsLooping = true,
+                IsMuted = IsMuted,
+                Volume = 1.0
+            };
+
+            _videoPlayer = player;
+            control.Player = player;
+
+            bool opened = await player.OpenAsync(playableVideo, token);
+            if (!opened || token.IsCancellationRequested || !_isAttached || !ReferenceEquals(_videoPlayer, player))
+            {
+                if (ReferenceEquals(_videoPlayer, player))
+                    StopLivePlayback();
+                else
+                    player.Dispose();
+                return;
+            }
+
+            IsLivePlaying = true;
+            UpdateBadge();
+            LivePlaybackChanged?.Invoke(this, true);
         }
         catch (OperationCanceledException)
         {
@@ -391,15 +522,17 @@ public partial class LiveMediaPreview : UserControl
         }
         catch
         {
-            StopLivePlayback();
+            if (ReferenceEquals(_hoverCts, localCts))
+                StopLivePlayback();
         }
         finally
         {
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            if (ReferenceEquals(_hoverCts, localCts) && _liveLoadingPill != null)
+                _liveLoadingPill.IsVisible = false;
+            if (oldHover != null && !ReferenceEquals(oldHover, localCts))
             {
-                if (LiveLoadingPill != null)
-                    LiveLoadingPill.IsVisible = false;
-            });
+                try { oldHover.Dispose(); } catch { }
+            }
         }
     }
 
@@ -408,8 +541,8 @@ public partial class LiveMediaPreview : UserControl
         if (!keepHoverCts)
             CancelHoverTimer();
 
-        if (LiveLoadingPill != null)
-            LiveLoadingPill.IsVisible = false;
+        if (_liveLoadingPill != null)
+            _liveLoadingPill.IsVisible = false;
 
         if (_videoControl != null)
         {
@@ -417,21 +550,23 @@ public partial class LiveMediaPreview : UserControl
             _videoControl = null;
         }
 
-        if (VideoHost != null)
+        if (_videoHost != null)
         {
-            VideoHost.Child = null;
-            VideoHost.IsVisible = false;
+            _videoHost.Opacity = 0;
+            _videoHost.Child = null;
+            _videoHost.IsVisible = false;
         }
 
         if (_videoPlayer != null)
         {
+            var p = _videoPlayer;
+            _videoPlayer = null;
             try
             {
-                _videoPlayer.Stop();
-                _videoPlayer.Dispose();
+                p.Stop();
+                p.Dispose();
             }
             catch { }
-            _videoPlayer = null;
         }
 
         if (IsLivePlaying)

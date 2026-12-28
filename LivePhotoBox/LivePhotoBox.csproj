@@ -27,6 +27,15 @@
   </PropertyGroup>
 
   <!-- Development builds can also use the Release configuration. -->
+  <PropertyGroup>
+    <LivePhotoBoxEnableDevHarness Condition="'$(LivePhotoBoxEnableDevHarness)' == '' And '$(Configuration)' == 'Debug' And '$(LivePhotoBoxReleaseBuild)' != 'true'">true</LivePhotoBoxEnableDevHarness>
+    <DefineConstants Condition="'$(LivePhotoBoxEnableDevHarness)' == 'true'">$(DefineConstants);LPB_DEV_HARNESS</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(LivePhotoBoxEnableDevHarness)' != 'true'">
+    <Compile Remove="Diagnostics\**\*.cs" />
+  </ItemGroup>
+
   <ItemGroup Condition="'$(LivePhotoBoxReleaseBuild)' == 'true' Or '$(LPB_RELEASE_TAG)' != ''">
     <AssemblyMetadata Include="ReleaseBuild" Value="true" />
   </ItemGroup>
@@ -71,9 +80,9 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
-    <AvaloniaResource Include="Assets\Icons\*;Assets\Icons\Social\*.png" />
+    <AvaloniaResource Include="Assets\Icons\AppIcon-2D-Translucence.png;Assets\Icons\AppIcon-Store-300.png;Assets\Icons\AppIcon.ico;Assets\Icons\Social\*.png" />
     <AvaloniaResource Include="Assets\Banners\*.jpg" />
-    <AvaloniaResource Include="Assets\Credits\*.png" />
+    <AvaloniaResource Include="Assets\Credits\*.png" Exclude="Assets\Credits\exiftool.png" />
     <AvaloniaResource Include="Assets\Sponsor\*.jpg" />
   </ItemGroup>
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />

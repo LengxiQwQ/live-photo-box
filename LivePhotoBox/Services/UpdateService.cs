@@ -55,7 +55,7 @@ public static class UpdateService
     private static string? _gitHubToken;
 
     public static bool IsPackagedMode => AppInfo.IsPackaged;
-    public static bool IsUpdateEnabled => !IsPackagedMode;
+    public static bool IsUpdateEnabled => !IsPackagedMode && InstallChannelDetector.GetChannel() != GuiInstallChannel.Scoop;
 
     public static bool HasApiToken
     {
@@ -83,14 +83,67 @@ public static class UpdateService
 
     static UpdateService()
     {
-        ApiClient = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        ApiClient = new HttpClient(new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+        }) { Timeout = TimeSpan.FromSeconds(20) };
         ApiClient.DefaultRequestHeaders.UserAgent.ParseAdd("LivePhotoBox/1.0");
         ApiClient.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github.v3+json");
 
-        DownloadClient = new HttpClient { Timeout = TimeSpan.FromMinutes(15) };
+        DownloadClient = new HttpClient(new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+        }) { Timeout = TimeSpan.FromMinutes(15) };
         DownloadClient.DefaultRequestHeaders.UserAgent.ParseAdd("LivePhotoBox/1.0");
 
         LoadAndMigrateToken();
+    }
+
+    internal static bool IsAllowedDownloadUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
+            return false;
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            return false;
+        return string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(uri.Host, "objects.githubusercontent.com", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(uri.Host, "release-assets.githubusercontent.com", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(uri.Host, "codeload.github.com", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static async Task<HttpResponseMessage> SendAllowedDownloadWithRedirectsAsync(string initialUrl, CancellationToken ct)
+    {
+        Uri currentUri = new(initialUrl, UriKind.Absolute);
+        for (int hop = 0; hop <= 5; hop++)
+        {
+            if (!IsAllowedDownloadUrl(currentUri.AbsoluteUri))
+                throw new InvalidOperationException("Update download redirected to a disallowed host.");
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
+            HttpResponseMessage response = await DownloadClient.SendAsync(
+                request,
+                HttpCompletionOption.ResponseHeadersRead,
+                ct).ConfigureAwait(false);
+
+            int code = (int)response.StatusCode;
+            if (code is 301 or 302 or 303 or 307 or 308 && response.Headers.Location != null)
+            {
+                Uri nextUri = response.Headers.Location.IsAbsoluteUri
+                    ? response.Headers.Location
+                    : new Uri(currentUri, response.Headers.Location);
+                response.Dispose();
+                if (!IsAllowedDownloadUrl(nextUri.AbsoluteUri))
+                    throw new InvalidOperationException("Update download redirected to a disallowed host.");
+                currentUri = nextUri;
+                continue;
+            }
+
+            return response;
+        }
+
+        throw new InvalidOperationException("Update download exceeded maximum redirect hops.");
     }
 
     private static void LoadAndMigrateToken()
@@ -192,13 +245,13 @@ public static class UpdateService
         string last = AppSettingsService.GetValue(LastCheckKey, string.Empty);
         if (string.IsNullOrEmpty(last)) return true;
 
-        if (DateTime.TryParse(last, null, System.Globalization.DateTimeStyles.RoundtripKind, out DateTime dt))
-            return (DateTime.Now - dt).TotalDays >= CheckIntervalDays;
+        if (DateTimeOffset.TryParse(last, null, System.Globalization.DateTimeStyles.RoundtripKind, out DateTimeOffset dt))
+            return (DateTimeOffset.UtcNow - dt.ToUniversalTime()).TotalDays >= CheckIntervalDays;
 
         return true;
     }
 
-    public static void RecordCheckTime() => AppSettingsService.SetValue(LastCheckKey, DateTime.Now.ToString("o"));
+    public static void RecordCheckTime() => AppSettingsService.SetValue(LastCheckKey, DateTimeOffset.UtcNow.ToString("O"));
 
     public static bool IsVersionSkipped(string tagName) =>
         string.Equals(AppSettingsService.GetValue(SkippedVersionKey, string.Empty), tagName, StringComparison.OrdinalIgnoreCase);
@@ -230,9 +283,18 @@ public static class UpdateService
             if (!response.IsSuccessStatusCode)
             {
                 int code = (int)response.StatusCode;
+                bool isRateLimited = (code is 403 or 429) &&
+                    response.Headers.TryGetValues("X-RateLimit-Remaining", out var remainingValues) &&
+                    string.Equals(System.Linq.Enumerable.FirstOrDefault(remainingValues), "0", StringComparison.Ordinal);
                 if (customInvoker == null && requestUrl == null)
-                    InsightsUpload.QueueDiagnostic("Update", new("FetchRelease", "HttpStatus", $"Http-{code}", "confirmed"));
-                LogService.Warn($"UpdateService: GitHub API returned HTTP {code}", source: LogSource.System);
+                {
+                    string errorCode = isRateLimited ? "RateLimited" : $"Http-{code}";
+                    InsightsUpload.QueueDiagnostic("Update", new("FetchRelease", "HttpStatus", errorCode, "confirmed", NativeCode: $"Http-{code}"));
+                    InsightsUpload.QueueUpdateEvent("check_failed", errorCode: errorCode, nativeCode: $"Http-{code}");
+                }
+                LogService.Warn(isRateLimited
+                    ? $"UpdateService: GitHub API rate limit exceeded (HTTP {code}); configure a GitHub token in Settings to raise the limit."
+                    : $"UpdateService: GitHub API returned HTTP {code}", source: LogSource.System);
                 return new ReleaseFetchResult(null, IsNetworkError: false, HttpStatusCode: code);
             }
 
@@ -247,13 +309,19 @@ public static class UpdateService
         }
         catch (HttpRequestException ex)
         {
+            if (customInvoker == null && requestUrl == null)
+                InsightsUpload.QueueUpdateEvent("check_failed", errorCode: "NetworkError",
+                    nativeCode: ex.StatusCode is { } sc ? $"Http-{(int)sc}" : null);
             LogService.Warn($"UpdateService: network error fetching latest release: {ex.Message}", source: LogSource.System);
             return new ReleaseFetchResult(null, IsNetworkError: true, HttpStatusCode: null);
         }
         catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
         {
             if (customInvoker == null && requestUrl == null)
+            {
                 InsightsUpload.QueueDiagnostic("Update", new("FetchRelease", "Timeout", "RequestTimedOut", "confirmed"));
+                InsightsUpload.QueueUpdateEvent("check_failed", errorCode: "Timeout");
+            }
             LogService.Warn($"UpdateService: timed out fetching latest release: {ex.Message}", source: LogSource.System);
             return new ReleaseFetchResult(null, IsNetworkError: true, HttpStatusCode: null);
         }
@@ -305,15 +373,24 @@ public static class UpdateService
     public static async Task<string?> DownloadAssetAsync(
         GitHubReleaseResponse release,
         IProgress<UpdateDownloadProgress> progress,
-        CancellationToken ct)
+        CancellationToken ct,
+        CancellationToken userCancellationToken = default)
     {
         GitHubAsset? asset = SelectAsset(release);
-        if (asset == null || string.IsNullOrWhiteSpace(asset.BrowserDownloadUrl))
+        if (asset == null || !IsAllowedDownloadUrl(asset.BrowserDownloadUrl))
             throw new InvalidOperationException(ResourceService.GetString("Update_NoAssetAvailable"));
 
         string fileName = Path.GetFileName(asset.Name);
-        if (string.IsNullOrWhiteSpace(fileName))
+        if (string.IsNullOrWhiteSpace(fileName) || fileName is "." or ".." ||
+            fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             throw new InvalidOperationException(ResourceService.GetString("Update_NoAssetAvailable"));
+
+        if (string.IsNullOrWhiteSpace(asset.Digest) ||
+            !asset.Digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) ||
+            asset.Digest["sha256:".Length..].Trim().Length != 64)
+        {
+            throw new IOException("Release metadata is missing a valid SHA-256 package digest.");
+        }
 
         ApplicationShutdown.ClearPendingExitHook();
         string tempDir = Path.Combine(Path.GetTempPath(), "LivePhotoBox_Update", $"{Environment.ProcessId}-{Guid.NewGuid():N}");
@@ -324,9 +401,8 @@ public static class UpdateService
         {
             LogService.Info($"UpdateService: Downloading {fileName} ({asset.Size / 1024.0 / 1024.0:F1} MB)...", LogSource.System);
 
-            using HttpResponseMessage response = await DownloadClient.GetAsync(
+            using HttpResponseMessage response = await SendAllowedDownloadWithRedirectsAsync(
                 asset.BrowserDownloadUrl,
-                HttpCompletionOption.ResponseHeadersRead,
                 ct).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
 
@@ -362,6 +438,7 @@ public static class UpdateService
             {
                 byte[] buffer = new byte[81920];
                 long totalRead = 0;
+                long lastReportTicks = 0;
                 int bytesRead;
                 while ((bytesRead = await contentStream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
                 {
@@ -369,10 +446,16 @@ public static class UpdateService
                     sha256.TransformBlock(buffer, 0, bytesRead, null, 0);
                     totalRead += bytesRead;
 
-                    double percent = totalBytes > 0
-                        ? Math.Clamp((double)totalRead / totalBytes * 100.0, 0.0, 100.0)
-                        : 0.0;
-                    progress.Report(new UpdateDownloadProgress(percent, totalRead, totalBytes));
+                    long nowTicks = Stopwatch.GetTimestamp();
+                    bool isComplete = totalBytes > 0 && totalRead >= totalBytes;
+                    if (isComplete || lastReportTicks == 0 || Stopwatch.GetElapsedTime(lastReportTicks, nowTicks).TotalMilliseconds >= 50)
+                    {
+                        lastReportTicks = nowTicks;
+                        double percent = totalBytes > 0
+                            ? Math.Clamp((double)totalRead / totalBytes * 100.0, 0.0, 100.0)
+                            : 0.0;
+                        progress.Report(new UpdateDownloadProgress(percent, totalRead, totalBytes));
+                    }
                 }
 
                 await fileStream.FlushAsync(ct).ConfigureAwait(false);
@@ -384,26 +467,35 @@ public static class UpdateService
             if (totalBytes > 0 && actualSize != totalBytes)
                 throw new IOException($"Downloaded file size mismatch ({actualSize} / {totalBytes} bytes).");
 
-            if (!string.IsNullOrWhiteSpace(asset.Digest) &&
-                asset.Digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
-            {
-                string expectedHash = asset.Digest["sha256:".Length..].Trim();
-                string actualHash = Convert.ToHexString(sha256.Hash ?? []);
-                if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
-                    throw new IOException("Downloaded package checksum verification failed.");
-            }
+            string expectedHash = asset.Digest["sha256:".Length..].Trim();
+            string actualHash = Convert.ToHexString(sha256.Hash ?? []);
+            if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Downloaded package checksum verification failed.");
 
             LogService.Info($"UpdateService: Download complete ({actualSize / 1024.0 / 1024.0:F1} MB).", LogSource.System);
             return destPath;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (userCancellationToken.IsCancellationRequested || (!userCancellationToken.CanBeCanceled && ct.IsCancellationRequested))
         {
+            InsightsUpload.QueueUpdateEvent("download_cancelled", targetVersion: release.TagName);
             LogService.Info("UpdateService: Download cancelled.", LogSource.System);
+            CleanupUpdateTempFiles(tempDir);
+            throw;
+        }
+        catch (OperationCanceledException ex)
+        {
+            var timeoutEx = new TimeoutException("Update download timed out.", ex);
+            InsightsUpload.QueueException("Update", "Download", timeoutEx);
+            InsightsUpload.QueueUpdateEvent("download_failed", targetVersion: release.TagName, errorCode: "Timeout", nativeCode: "DownloadTimeout");
+            LogService.Error("UpdateService: Download timed out.", ex, LogSource.System);
             CleanupUpdateTempFiles(tempDir);
             throw;
         }
         catch (Exception ex)
         {
+            var fault = LocalInsights.Describe(ex, "Download");
+            InsightsUpload.QueueException("Update", "Download", ex);
+            InsightsUpload.QueueUpdateEvent("download_failed", targetVersion: release.TagName, errorCode: fault.Code, nativeCode: fault.NativeCode);
             LogService.Error($"UpdateService: Download failed: {ex.Message}", ex, LogSource.System);
             CleanupUpdateTempFiles(tempDir);
             throw;
@@ -437,28 +529,19 @@ public static class UpdateService
 
     private static void LaunchSetupInstaller(string setupPath, bool restartAfterUpdate)
     {
-        string appExe = Path.Combine(AppContext.BaseDirectory, "Live Photo Box.exe");
         LogService.Info($"UpdateService: Launching Inno Setup installer ({setupPath}, restart={restartAfterUpdate})...", LogSource.System);
 
-        if (!restartAfterUpdate || !File.Exists(appExe))
-        {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = setupPath,
-                Arguments = "/SILENT /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS /NORESTART",
-                UseShellExecute = true
-            });
-            return;
-        }
+        // Invoke Inno Setup directly via ShellExecute (never cmd.exe /c) so UAC elevation works reliably
+        // and Inno Setup's [Run] entry with runasoriginaluser relaunches the app at normal user privilege.
+        string args = restartAfterUpdate
+            ? "/SILENT /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS /NORESTART /LPB_LAUNCH=1"
+            : "/SILENT /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS /NORESTART";
 
-        string command = $"\"{setupPath}\" /SILENT /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS /NORESTART && start \"\" \"{appExe}\"";
         Process.Start(new ProcessStartInfo
         {
-            FileName = "cmd.exe",
-            Arguments = $"/c \"{command}\"",
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            WindowStyle = ProcessWindowStyle.Hidden
+            FileName = setupPath,
+            Arguments = args,
+            UseShellExecute = true
         });
     }
 
@@ -480,12 +563,14 @@ public static class UpdateService
             ["Live Photo Box", "LivePhotoBox", "LivePhotoBox.Avalonia", "livephotobox-boot", "livephotobox", "livebox", "lpb", "livephoto"];
         string namesLiteral = "@(" + string.Join(",", Array.ConvertAll(processNames, PsQuote)) + ")";
 
+        string logPath = LogService.CurrentLogPath ?? string.Empty;
         var sb = new StringBuilder();
         sb.AppendLine("param([switch]$RestartAfterUpdate)");
         sb.AppendLine("$ErrorActionPreference = 'Stop'");
         sb.AppendLine($"$appDir = {PsQuote(appDir)}");
         sb.AppendLine($"$extractDir = {PsQuote(extractDir)}");
         sb.AppendLine($"$tempDir = {PsQuote(tempDir)}");
+        sb.AppendLine($"$logPath = {PsQuote(logPath)}");
         sb.AppendLine($"$names = {namesLiteral}");
         sb.AppendLine("try {");
         sb.AppendLine("  for ($i = 0; $i -lt 120; $i++) {");
@@ -496,9 +581,36 @@ public static class UpdateService
         sb.AppendLine("    Start-Sleep -Seconds 1");
         sb.AppendLine("  }");
         sb.AppendLine("  if ($running.Count -ne 0) { throw 'Live Photo Box is still running; no update files were applied.' }");
-        sb.AppendLine("  Get-ChildItem -LiteralPath $extractDir -Force | ForEach-Object {");
-        sb.AppendLine("    Copy-Item -LiteralPath $_.FullName -Destination $appDir -Recurse -Force");
+        sb.AppendLine("  $backupDir = Join-Path $tempDir 'backup'");
+        sb.AppendLine("  New-Item -ItemType Directory -Path $backupDir -Force | Out-Null");
+        sb.AppendLine("  $stagedItems = @(Get-ChildItem -LiteralPath $extractDir -Force)");
+        sb.AppendLine("  $addedNames = New-Object System.Collections.Generic.List[string]");
+        sb.AppendLine("  foreach ($item in $stagedItems) {");
+        sb.AppendLine("    $existing = Join-Path $appDir $item.Name");
+        sb.AppendLine("    if (Test-Path -LiteralPath $existing) {");
+        sb.AppendLine("      Copy-Item -LiteralPath $existing -Destination $backupDir -Recurse -Force");
+        sb.AppendLine("    } else {");
+        sb.AppendLine("      [void]$addedNames.Add($item.Name)");
+        sb.AppendLine("    }");
         sb.AppendLine("  }");
+        sb.AppendLine("  try {");
+        sb.AppendLine("    foreach ($item in $stagedItems) {");
+        sb.AppendLine("      $dest = Join-Path $appDir $item.Name");
+        sb.AppendLine("      Copy-Item -LiteralPath $item.FullName -Destination $dest -Recurse -Force");
+        sb.AppendLine("    }");
+        sb.AppendLine("  } catch {");
+        sb.AppendLine("    foreach ($added in $addedNames) {");
+        sb.AppendLine("      $addedPath = Join-Path $appDir $added");
+        sb.AppendLine("      if (Test-Path -LiteralPath $addedPath) { Remove-Item -LiteralPath $addedPath -Recurse -Force -ErrorAction SilentlyContinue }");
+        sb.AppendLine("    }");
+        sb.AppendLine("    Get-ChildItem -LiteralPath $backupDir -Force -ErrorAction SilentlyContinue | ForEach-Object {");
+        sb.AppendLine("      $restoreDest = Join-Path $appDir $_.Name");
+        sb.AppendLine("      Copy-Item -LiteralPath $_.FullName -Destination $restoreDest -Recurse -Force -ErrorAction SilentlyContinue");
+        sb.AppendLine("    }");
+        sb.AppendLine("    if (-not [string]::IsNullOrWhiteSpace($logPath)) { Add-Content -LiteralPath $logPath -Value ('[Update] Portable replacement FAILED and rolled back: ' + $_.Exception.Message) -ErrorAction SilentlyContinue }");
+        sb.AppendLine("    throw");
+        sb.AppendLine("  }");
+        sb.AppendLine("  if (-not [string]::IsNullOrWhiteSpace($logPath)) { Add-Content -LiteralPath $logPath -Value '[Update] Portable replacement OK' -ErrorAction SilentlyContinue }");
         sb.AppendLine("  if (Test-Path -LiteralPath (Join-Path $extractDir 'Live Photo Box.exe') -PathType Leaf) {");
         sb.AppendLine("    foreach ($suffix in 'exe','dll','deps.json','runtimeconfig.json','pdb') {");
         sb.AppendLine("      $old = Join-Path $appDir ('LivePhotoBox.Avalonia.' + $suffix)");

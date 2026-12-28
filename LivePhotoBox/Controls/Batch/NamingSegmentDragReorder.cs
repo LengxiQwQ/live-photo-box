@@ -22,15 +22,13 @@ public static class NamingSegmentDragReorder
         Point pressStart = default;
         Border? draggedCard = null;
         Border? highlightedCard = null;
-        IBrush? highlightedOrigBorder = null;
-        Thickness highlightedOrigThickness = default;
 
         void ClearHighlight()
         {
             if (highlightedCard != null)
             {
-                highlightedCard.BorderBrush = highlightedOrigBorder;
-                highlightedCard.BorderThickness = highlightedOrigThickness;
+                highlightedCard.ClearValue(Border.BorderBrushProperty);
+                highlightedCard.ClearValue(Border.BorderThicknessProperty);
                 highlightedCard = null;
             }
         }
@@ -113,44 +111,75 @@ public static class NamingSegmentDragReorder
             Border? targetCard = null;
             bool insertAfter = false;
 
-            foreach (var (idx, card) in cards)
+            if (cards.Count > 0)
             {
-                Point? topLeft = card.TranslatePoint(new Point(0, 0), itemsControl);
-                if (topLeft is not { } tl)
-                    continue;
-                double top = tl.Y;
-                double bottom = top + card.Bounds.Height;
-                if (pos.Y >= top - 4 && pos.Y <= bottom + 4)
+                bool matched = false;
+                double firstTop = double.MaxValue;
+                double lastBottom = double.MinValue;
+                foreach (var (idx, card) in cards)
                 {
-                    targetIdx = idx;
-                    targetCard = card;
-                    insertAfter = pos.Y > top + card.Bounds.Height * 0.5;
-                    break;
+                    Point? topLeft = card.TranslatePoint(new Point(0, 0), itemsControl);
+                    if (topLeft is not { } tl)
+                        continue;
+                    double top = tl.Y;
+                    double bottom = top + card.Bounds.Height;
+                    if (top < firstTop) firstTop = top;
+                    if (bottom > lastBottom) lastBottom = bottom;
+                    if (pos.Y >= top - 4 && pos.Y <= bottom + 4)
+                    {
+                        targetIdx = idx;
+                        targetCard = card;
+                        insertAfter = pos.Y > top + card.Bounds.Height * 0.5;
+                        matched = true;
+                        break;
+                    }
+                }
+
+                // Clamp drags above the first card or below the last card instead of cancelling.
+                if (!matched)
+                {
+                    if (pos.Y < firstTop)
+                    {
+                        targetIdx = cards[0].Index;
+                        targetCard = cards[0].Card;
+                        insertAfter = false;
+                    }
+                    else if (pos.Y > lastBottom)
+                    {
+                        targetIdx = cards[^1].Index;
+                        targetCard = cards[^1].Card;
+                        insertAfter = true;
+                    }
                 }
             }
 
-            currentHoverIndex = targetIdx;
+            // Compute exact destination index matching the top/bottom insertion indicator.
+            int computedDst = dragSourceIndex;
+            if (targetCard != null)
+            {
+                if (targetIdx == dragSourceIndex)
+                    computedDst = dragSourceIndex;
+                else if (insertAfter)
+                    computedDst = dragSourceIndex < targetIdx ? targetIdx : targetIdx + 1;
+                else
+                    computedDst = dragSourceIndex < targetIdx ? targetIdx - 1 : targetIdx;
+                computedDst = Math.Clamp(computedDst, 0, Math.Max(0, itemsControl.ItemCount - 1));
+            }
+            currentHoverIndex = computedDst;
 
             if (!ReferenceEquals(targetCard, highlightedCard))
                 ClearHighlight();
 
-            if (targetCard != null && !ReferenceEquals(targetCard, draggedCard))
+            if (targetCard != null && !ReferenceEquals(targetCard, draggedCard) && computedDst != dragSourceIndex)
             {
-                if (highlightedCard == null)
-                {
-                    highlightedOrigBorder = targetCard.BorderBrush;
-                    highlightedOrigThickness = targetCard.BorderThickness;
-                    highlightedCard = targetCard;
-                }
-                IBrush? accent = Application.Current?.TryGetResource("LpbAccentBrush", null, out object? res) == true
-                    ? res as IBrush
-                    : Brushes.DodgerBlue;
+                highlightedCard = targetCard;
+                IBrush accent = LpbSystemAccent.ResolveAccentBrush(targetCard);
                 targetCard.BorderBrush = accent;
                 targetCard.BorderThickness = insertAfter
-                    ? new Thickness(1, 1, 1, 2.5)
-                    : new Thickness(1, 2.5, 1, 1);
+                    ? new Thickness(0, 0, 0, 2)
+                    : new Thickness(0, 2, 0, 0);
             }
-            else if (highlightedCard != null && ReferenceEquals(targetCard, draggedCard))
+            else if (highlightedCard != null)
             {
                 ClearHighlight();
             }

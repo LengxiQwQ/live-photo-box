@@ -18,9 +18,9 @@
 
     <!-- ═══════════ Row 0: Top Command Bar ═══════════ -->
     <Border Grid.Row="0" Classes="lpb-card lpb-command-bar">
-      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+      <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" ColumnSpacing="12">
         <!-- Left Title & Subtitle -->
-        <Grid Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="12" VerticalAlignment="Center">
+        <Grid Classes="lpb-batch-heading" Grid.Row="0" Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="12" VerticalAlignment="Center">
           <Border Grid.Column="0"
                   Classes="lpb-command-icon">
             <ic:SymbolIcon Symbol="{x:Static controls:LpbIcons.Split}"
@@ -40,7 +40,7 @@
         </Grid>
 
         <!-- Right Actions -->
-        <StackPanel Grid.Column="1"
+        <StackPanel Classes="lpb-batch-actions"
                     Orientation="Horizontal"
                     Spacing="8"
                     VerticalAlignment="Center">
@@ -92,8 +92,8 @@
     <!-- ═══════════ Row 1: Main Split Workbench (Left Config + Splitter + Right Queue) ═══════════ -->
     <Grid x:Name="ContentGrid" Grid.Row="1">
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="295" MinWidth="220" MaxWidth="520" />
-        <ColumnDefinition Width="6" />
+        <ColumnDefinition Width="295" MinWidth="250" />
+        <ColumnDefinition Width="8" />
         <ColumnDefinition Width="*" MinWidth="400" />
       </Grid.ColumnDefinitions>
 
@@ -144,7 +144,7 @@
                             Content="{loc:Loc SplitPage_BrowseBtn1.Content}" />
                   </Grid>
                   <TextBox x:Name="InputDirBox"
-                           Text="{Binding InputDirectory, Mode=TwoWay}"
+                           Text="{Binding InputDirectory, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
                            IsEnabled="{Binding CanChangeInputDirectory}"
                            PlaceholderText="{loc:Loc SplitPage_InputBox.PlaceholderText}"
                            VerticalContentAlignment="Center" />
@@ -631,7 +631,7 @@
                                            Foreground="#F97316"
                                            VerticalAlignment="Center" />
                             <TextBlock Classes="lpb-text-primary" Grid.Column="1"
-                                       controls:AdaptiveFileName.FileName="{Binding DisplaySourceFileName}"
+                                       controls:AdaptiveFileName.FileName="{Binding SourceFileName}"
                                        VerticalAlignment="Center" />
                           </Grid>
                         </Button>
@@ -858,7 +858,7 @@
 
               <!-- Empty State Hint -->
               <StackPanel Grid.Row="0" Grid.RowSpan="2"
-                          IsVisible="{Binding IsQueueEmpty}"
+                          IsVisible="{Binding ShowEmptyQueuePlaceholder}"
                           IsHitTestVisible="False"
                           HorizontalAlignment="Center"
                           VerticalAlignment="Center"

@@ -71,7 +71,10 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     private readonly EditOpenPipeline _openPipeline;
     private readonly EditExportService _exportService = new();
     private readonly TimelineFrameCacheService _frameCache = new();
+    private readonly object _playableTempLock = new();
     private string? _playableTempVideoPath;
+    private string? _playableTempVideoOwnerPath;
+    private int _playableTempVideoGeneration;
     private string? _activePlayableVideoPath;
     private CancellationTokenSource? _timelineCts;
     private BitmapLease? _coverThumbLease;
@@ -81,7 +84,11 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     private string? _lastCoverThumbPath;
     private string? _lastVideoThumbPath;
     private bool _suppressTimelineCollectionNotifications;
-    private bool _disposed;
+    private volatile bool _disposed;
+    private readonly Action<EditDocument?> _onOpenDocumentChanged;
+    private readonly Action<EditSessionState> _onOpenSessionStateChanged;
+    private readonly Action _onFilmstripUpdated;
+    private readonly Action<IReadOnlyList<float>> _onWaveformUpdated;
 
     public TimelineFrameCacheService FrameCache => _frameCache;
     public ObservableCollection<PocSampleItem> QuickSamples { get; } = new();
@@ -103,31 +110,45 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             QuickSamples.Add(sample);
 
         _openPipeline = new EditOpenPipeline();
-        _openPipeline.DocumentChanged += doc =>
+        _onOpenDocumentChanged = doc =>
         {
+            int capturedGen = _openPipeline.CurrentGeneration;
             var stateSnapshot = _openPipeline.SessionState;
             RunOnUi(() =>
             {
+                if (_disposed || capturedGen != _openPipeline.CurrentGeneration)
+                    return;
                 SessionState = stateSnapshot;
                 CurrentDocument = doc;
             });
         };
-        _openPipeline.SessionStateChanged += state =>
-            RunOnUi(() => SessionState = state);
-
-        _frameCache.FilmstripUpdated += () =>
+        _onOpenSessionStateChanged = state =>
+        {
+            int capturedGen = _openPipeline.CurrentGeneration;
+            RunOnUi(() =>
+            {
+                if (_disposed || capturedGen != _openPipeline.CurrentGeneration)
+                    return;
+                SessionState = state;
+            });
+        };
+        _onFilmstripUpdated = () =>
             RunOnUi(() =>
             {
                 RefreshFilmstripThumbnail();
                 RefreshCoverFrameThumbnail();
                 NotifyTimelineVisualChanged();
             });
-        _frameCache.WaveformUpdated += _ =>
+        _onWaveformUpdated = _ =>
             RunOnUi(() =>
             {
                 AudioWaveformUpdated?.Invoke();
                 NotifyTimelineVisualChanged();
             });
+        _openPipeline.DocumentChanged += _onOpenDocumentChanged;
+        _openPipeline.SessionStateChanged += _onOpenSessionStateChanged;
+        _frameCache.FilmstripUpdated += _onFilmstripUpdated;
+        _frameCache.WaveformUpdated += _onWaveformUpdated;
 
         TimelineFrames.CollectionChanged += (_, _) =>
         {
@@ -186,10 +207,18 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 
     private void RunOnUi(Action action)
     {
+        if (_disposed) return;
         if (_dispatcher.CheckAccess())
-            action();
+        {
+            if (!_disposed) action();
+        }
         else
-            _dispatcher.Post(action);
+        {
+            _dispatcher.Post(() =>
+            {
+                if (!_disposed) action();
+            });
+        }
     }
 
     // ══════════════════════════════════════════════════════════════
@@ -290,6 +319,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 
     partial void OnCurrentDocumentChanged(EditDocument? value)
     {
+        if (_disposed) return;
         if (IsExporting && !IsExportInProgress)
         {
             IsExporting = false;
@@ -352,6 +382,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 
     partial void OnSessionStateChanged(EditSessionState value)
     {
+        if (_disposed) return;
         NotifyAllDocumentPropertiesChanged();
         RefreshAllDraftBindings();
         if (value == EditSessionState.Ready && CurrentDocument != null)
@@ -452,8 +483,8 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     public bool IsPhotoRowVisible => HasEffectiveCoverPhoto;
     public bool IsVideoRowVisible => HasEffectiveMotionVideo;
     public bool CanPlayLivePhoto => HasEffectiveMotionVideo;
-    public bool CanExportCurrentFrame => HasDocument && (HasEffectiveLivePhoto || HasTimelineFrames || HasEffectiveCoverPhoto);
-    public bool CanExportMultiFrame => HasEffectiveMotionVideo && HasTimelineFrames;
+    public bool CanExportCurrentFrame => !IsExportInProgress && HasDocument && (HasEffectiveLivePhoto || HasTimelineFrames || HasEffectiveCoverPhoto);
+    public bool CanExportMultiFrame => !IsExportInProgress && HasEffectiveMotionVideo && HasTimelineFrames;
 
     public string PhotoFileName
     {
@@ -1500,7 +1531,12 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     /// </summary>
     private async Task LoadTimelineForDocumentAsync(EditDocument doc, string? overrideVideoPath, CancellationToken token)
     {
-        RunOnUi(() =>
+        void Publish(Action update) => RunOnUi(() =>
+        {
+            if (!token.IsCancellationRequested && ReferenceEquals(CurrentDocument, doc)) update();
+        });
+
+        Publish(() =>
         {
             TimelineState = TimelineState.Loading;
             IsTimelineLoading = true;
@@ -1525,7 +1561,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 
             if (token.IsCancellationRequested || string.IsNullOrWhiteSpace(videoPath) || !File.Exists(videoPath))
             {
-                RunOnUi(() =>
+                Publish(() =>
                 {
                     TimelineState = TimelineState.NotLoaded;
                     IsTimelineLoading = false;
@@ -1534,7 +1570,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             }
 
             VideoFrameIndexProbeResult? probe = await Task.Run(
-                () => _frameCache.OpenAndBeginVideoSession(videoPath, loadWaveform: true),
+                () => _frameCache.OpenAndBeginVideoSession(videoPath, loadWaveform: true, cancellationToken: token),
                 token).ConfigureAwait(false);
 
             if (token.IsCancellationRequested)
@@ -1542,7 +1578,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 
             if (probe == null || probe.FramePtsUs.Length == 0)
             {
-                RunOnUi(() =>
+                Publish(() =>
                 {
                     TimelineState = TimelineState.Failed;
                     IsTimelineLoading = false;
@@ -1583,33 +1619,21 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             }
 
             long[] ptsCopy = probe.FramePtsUs.ToArray();
-            _activePlayableVideoPath = videoPath;
-            _probedDurationUs = probe.DurationUs;
-            _probedFps = probe.Fps;
-            _probedHasAudio = probe.HasAudio;
-            _probedVideoRotation = probe.RotationDegrees;
-            _probedVideoWidth = probe.DisplayWidth > 0 ? (uint)probe.DisplayWidth : 0u;
-            _probedVideoHeight = probe.DisplayHeight > 0 ? (uint)probe.DisplayHeight : 0u;
+            var (coverWidth, coverHeight) = doc.MediaKind != EditMediaKind.Video &&
+                (doc.Width == 0 || doc.Height == 0) && File.Exists(doc.PrimaryPath)
+                ? MediaImageDecoder.TryProbeImageDimensions(doc.PrimaryPath) : (doc.Width, doc.Height);
 
-            if (doc.MediaKind != EditMediaKind.Video && (doc.Width == 0 || doc.Height == 0) && File.Exists(doc.PrimaryPath))
+            Publish(() =>
             {
-                var (cw, ch) = MediaImageDecoder.TryProbeImageDimensions(doc.PrimaryPath);
-                _probedCoverWidth = cw;
-                _probedCoverHeight = ch;
-            }
-            else
-            {
-                _probedCoverWidth = doc.Width;
-                _probedCoverHeight = doc.Height;
-            }
-
-            RunOnUi(() =>
-            {
-                if (token.IsCancellationRequested ||
-                    !string.Equals(CurrentDocument?.PrimaryPath, doc.PrimaryPath, StringComparison.OrdinalIgnoreCase))
-                {
-                    return;
-                }
+                _activePlayableVideoPath = videoPath;
+                _probedDurationUs = probe.DurationUs;
+                _probedFps = probe.Fps;
+                _probedHasAudio = probe.HasAudio;
+                _probedVideoRotation = probe.RotationDegrees;
+                _probedVideoWidth = probe.DisplayWidth > 0 ? (uint)probe.DisplayWidth : 0u;
+                _probedVideoHeight = probe.DisplayHeight > 0 ? (uint)probe.DisplayHeight : 0u;
+                _probedCoverWidth = coverWidth;
+                _probedCoverHeight = coverHeight;
 
                 _suppressTimelineCollectionNotifications = true;
                 try
@@ -1671,7 +1695,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         }
         catch (OperationCanceledException)
         {
-            RunOnUi(() =>
+            Publish(() =>
             {
                 TimelineState = TimelineState.NotLoaded;
                 IsTimelineLoading = false;
@@ -1681,7 +1705,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         {
             LogService.FileOp($"LoadTimelineForDocumentAsync failed: {ex.Message}", LogLevel.Warning);
             InsightsUpload.QueueException("Editor", "TimelineLoad", ex);
-            RunOnUi(() =>
+            Publish(() =>
             {
                 TimelineState = TimelineState.Failed;
                 IsTimelineLoading = false;
@@ -1886,8 +1910,17 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         if (doc.LivePhotoType == LivePhotoType.DualFile)
             return !string.IsNullOrEmpty(doc.PairedVideoPath) && File.Exists(doc.PairedVideoPath) ? doc.PairedVideoPath : null;
 
-        if (!string.IsNullOrEmpty(_playableTempVideoPath) && File.Exists(_playableTempVideoPath))
-            return _playableTempVideoPath;
+        int capturedGen;
+        lock (_playableTempLock)
+        {
+            if (!string.IsNullOrEmpty(_playableTempVideoPath) &&
+                string.Equals(_playableTempVideoOwnerPath, doc.PrimaryPath, StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(_playableTempVideoPath))
+            {
+                return _playableTempVideoPath;
+            }
+            capturedGen = _playableTempVideoGeneration;
+        }
 
         if (doc.HasEmbeddedMotionVideo || doc.LivePhotoType is LivePhotoType.SingleFileJpeg or LivePhotoType.SingleFileHeic)
         {
@@ -1906,7 +1939,28 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
                         ct).ConfigureAwait(false);
                 if (!string.IsNullOrEmpty(tempPath) && File.Exists(tempPath))
                 {
-                    _playableTempVideoPath = tempPath;
+                    bool accepted = false;
+                    string? displacedPath = null;
+                    lock (_playableTempLock)
+                    {
+                        if (!_disposed && !ct.IsCancellationRequested &&
+                            capturedGen == _playableTempVideoGeneration &&
+                            ReferenceEquals(doc, CurrentDocument))
+                        {
+                            displacedPath = _playableTempVideoPath;
+                            _playableTempVideoPath = tempPath;
+                            _playableTempVideoOwnerPath = doc.PrimaryPath;
+                            accepted = true;
+                        }
+                    }
+
+                    if (!accepted)
+                    {
+                        _ = Task.Run(() => { try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { } });
+                        return null;
+                    }
+                    if (!string.IsNullOrEmpty(displacedPath) && !string.Equals(displacedPath, tempPath, StringComparison.OrdinalIgnoreCase))
+                        _ = Task.Run(() => { try { if (File.Exists(displacedPath)) File.Delete(displacedPath); } catch { } });
                     return tempPath;
                 }
             }
@@ -1922,8 +1976,14 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
 
     private void CleanupPlayableTempVideo()
     {
-        string? path = _playableTempVideoPath;
-        _playableTempVideoPath = null;
+        string? path;
+        lock (_playableTempLock)
+        {
+            _playableTempVideoGeneration++;
+            path = _playableTempVideoPath;
+            _playableTempVideoPath = null;
+            _playableTempVideoOwnerPath = null;
+        }
         if (!string.IsNullOrEmpty(path))
         {
             _ = Task.Run(() =>
@@ -2134,7 +2194,10 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
             : null;
         ct = stopping?.Token ?? work.Token;
 
-        using var insights = LocalInsights.Begin("EditSave");
+        string saveSelection = (CurrentDraft.TargetProtocol.HasValue || CurrentDraft.TargetMediaFormat.HasValue)
+            ? "Explicit"
+            : "Default";
+        using var insights = LocalInsights.Begin("EditSave", selection: saveSelection);
         var saveStopwatch = System.Diagnostics.Stopwatch.StartNew();
         string? camera = null;
         if (!CurrentDraft.StripCameraModel && InsightsUpload.IsDetailedEnabled)
@@ -2147,23 +2210,71 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         }
         string? outputDir = Path.GetDirectoryName(outputPath);
         var saving = CurrentDraft;
+        var draftEval = saving.Evaluate(doc);
+        int editFeaturesMask = 0;
+        if (draftEval.HasCoverChange) editFeaturesMask |= 1;
+        if (draftEval.HasTrimChange) editFeaturesMask |= 2;
+        if (draftEval.HasTransformChange) editFeaturesMask |= 4;
+        if (draftEval.HasAudioChange) editFeaturesMask |= 8;
+        if (draftEval.HasFrameEdits) editFeaturesMask |= 16;
+        if (draftEval.HasMetadataChange) editFeaturesMask |= 32;
+        if (doc.MediaKind == EditMediaKind.ImageSequence) editFeaturesMask |= 64;
+        if (IsComposingLivePhoto) editFeaturesMask |= 128;
+        LocalInsights.SetEditFeaturesMask(editFeaturesMask);
         BeginExportProgress(ResourceService.GetString("EditPage_SaveCopyInProgress"));
+        Func<ProductOperationOutcome?>? getCaptured = null;
         try
         {
-            EditSaveResult result = await EditSavePipeline.SaveCopyAsync(new EditSaveRequest
+            EditSaveResult result;
+            using (LocalInsights.CaptureInnerOutcome(out getCaptured))
             {
-                Document = doc,
-                Draft = CurrentDraft,
-                OutputImagePath = outputPath,
-                OverwriteExisting = overwriteExisting,
-                KeepVideoStabilizationEdges = AppSettingsService.GetValue("KeepVideoStabilizationEdges", false)
-            }, ct).ConfigureAwait(false);
+                result = await EditSavePipeline.SaveCopyAsync(new EditSaveRequest
+                {
+                    Document = doc,
+                    Draft = CurrentDraft,
+                    OutputImagePath = outputPath,
+                    OverwriteExisting = overwriteExisting,
+                    KeepVideoStabilizationEdges = AppSettingsService.GetValue("KeepVideoStabilizationEdges", false)
+                }, ct).ConfigureAwait(false);
+            }
 
             saveStopwatch.Stop();
-            LocalInsights.RecordItem(new("EditSave", result.AppliedProfile.TargetProtocol.ToString(),
-                result.AppliedProfile.Format.ToString(), 1, 0, 0, Source: doc.SourceProtocol.ToString(), Camera: camera,
-                ActualFormat: LocalInsights.ActualFormat(new[] { result.OutputImagePath, result.OutputVideoPath }.OfType<string>()),
-                DurationMs: saveStopwatch.ElapsedMilliseconds));
+            var saveItem = LocalInsights.BuildItemFromCapturedOutcome(
+                operation: "EditSave",
+                inner: getCaptured?.Invoke() ?? result.Outcome,
+                target: result.AppliedProfile.TargetProtocol.ToString(),
+                format: result.AppliedProfile.Format.ToString(),
+                exported: 1,
+                failed: 0,
+                cancelled: 0,
+                source: doc.SourceProtocol.ToString(),
+                camera: camera,
+                actualFormat: LocalInsights.ActualFormat(new[] { result.OutputImagePath, result.OutputVideoPath }.OfType<string>()),
+                durationMs: saveStopwatch.ElapsedMilliseconds);
+            if (result.VideoReencoded)
+            {
+                saveItem = saveItem with
+                {
+                    Reencoded = true,
+                    RemuxUsed = false,
+                    SelectedEncoder = !string.IsNullOrWhiteSpace(result.PreTranscodeEncoder)
+                        ? result.PreTranscodeEncoder
+                        : saveItem.SelectedEncoder,
+                    HardwareFallback = saveItem.HardwareFallback || result.PreTranscodeHardwareFallback,
+                    FallbackReason = saveItem.FallbackReason ?? result.PreTranscodeFallbackReason,
+                    HdrDegraded = saveItem.HdrDegraded || result.PreTranscodeHdrDegraded
+                };
+            }
+            else if (result.PreTranscodeHardwareFallback || result.PreTranscodeHdrDegraded)
+            {
+                saveItem = saveItem with
+                {
+                    HardwareFallback = saveItem.HardwareFallback || result.PreTranscodeHardwareFallback,
+                    FallbackReason = saveItem.FallbackReason ?? result.PreTranscodeFallbackReason,
+                    HdrDegraded = saveItem.HdrDegraded || result.PreTranscodeHdrDegraded
+                };
+            }
+            LocalInsights.RecordItem(saveItem);
             RunOnUi(() =>
             {
                 if (ReferenceEquals(doc, CurrentDocument))
@@ -2206,9 +2317,19 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
                 ["hasReplacedCover"] = !string.IsNullOrWhiteSpace(CurrentDraft.ReplacedCoverPath),
                 ["hasReplacedVideo"] = !string.IsNullOrWhiteSpace(CurrentDraft.ReplacedVideoPath)
             };
-            LocalInsights.RecordItem(new("EditSave", targetProto, targetFmt, 0, cancelled ? 0 : 1, cancelled ? 1 : 0,
-                cancelled ? null : LocalInsights.Describe(ex, "EditSave"), doc.SourceProtocol.ToString(),
-                Camera: camera, DurationMs: saveStopwatch.ElapsedMilliseconds, MediaProfile: mediaProfile));
+            LocalInsights.RecordItem(LocalInsights.BuildItemFromCapturedOutcome(
+                operation: "EditSave",
+                inner: getCaptured?.Invoke(),
+                target: targetProto,
+                format: targetFmt,
+                exported: 0,
+                failed: cancelled ? 0 : 1,
+                cancelled: cancelled ? 1 : 0,
+                fallbackError: cancelled ? null : LocalInsights.Describe(ex, "EditSave"),
+                source: doc.SourceProtocol.ToString(),
+                camera: camera,
+                durationMs: saveStopwatch.ElapsedMilliseconds,
+                extraMediaProfile: mediaProfile));
             LogService.FileOp($"SaveCopy failed: {ex.Message}", LogLevel.Error, ex);
             RunOnUi(() => FailExportProgress(ResourceService.GetString("EditPage_SaveCopyFailed"), ex.Message, outputDir));
             return null;
@@ -2575,9 +2696,14 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         _disposed = true;
         LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
         SettingsViewModel.Instance.PropertyChanged -= OnGlobalSettingsPropertyChanged;
+        _openPipeline.DocumentChanged -= _onOpenDocumentChanged;
+        _openPipeline.SessionStateChanged -= _onOpenSessionStateChanged;
+        _frameCache.FilmstripUpdated -= _onFilmstripUpdated;
+        _frameCache.WaveformUpdated -= _onWaveformUpdated;
         CancelPhotoAddress();
         _infoCoverCancellation?.Cancel();
         _infoCoverCancellation?.Dispose();
+        _infoCoverCancellation = null;
         _openPipeline.Close();
         _previewProxyService.Dispose();
         _timelineCts?.Cancel();
@@ -2585,8 +2711,10 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         _timelineCts = null;
         _diagnosticCts?.Cancel();
         _diagnosticCts?.Dispose();
+        _diagnosticCts = null;
         _videoTimelineReloadCts?.Cancel();
         _videoTimelineReloadCts?.Dispose();
+        _videoTimelineReloadCts = null;
         ClearCoverSnapshots();
         _exportService.Dispose();
         _frameCache.Dispose();

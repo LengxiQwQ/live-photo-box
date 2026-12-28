@@ -17,12 +17,14 @@ namespace LivePhotoBox;
 
 internal static class Program
 {
+    internal static readonly long StartupTimestamp = Stopwatch.GetTimestamp();
     internal static SingleInstanceService? SingleInstance { get; private set; }
     internal static string[] StartupArgs { get; private set; } = [];
 
     [DllImport("kernel32.dll")]
     private static extern uint SetErrorMode(uint uMode);
 
+#if LPB_DEV_HARNESS
     [DllImport("user32.dll")]
     private static extern uint GetGuiResources(nint hProcess, uint uiFlags);
 
@@ -37,6 +39,7 @@ internal static class Program
 
     private const uint GR_GDIOBJECTS = 0;
     private const uint GR_USEROBJECTS = 1;
+#endif
     private const uint SEM_FAILCRITICALERRORS = 0x0001;
     private const uint SEM_NOGPFAULTERRORBOX = 0x0002;
 
@@ -44,6 +47,7 @@ internal static class Program
     public static int Main(string[] args)
     {
         ApplicationShutdown.WaitForRestartParent();
+#if LPB_DEV_HARNESS
         if (args.Contains("--poc-headless", StringComparer.OrdinalIgnoreCase))
         {
             return RunHeadlessPocAsync().GetAwaiter().GetResult();
@@ -84,6 +88,7 @@ internal static class Program
         {
             return Diagnostics.Phase6ReleaseBench.RunAsync().GetAwaiter().GetResult();
         }
+#endif
 
         SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
 
@@ -115,6 +120,7 @@ internal static class Program
         }
     }
 
+#if LPB_DEV_HARNESS
     private static int RunUiStartupSmoke()
     {
         try
@@ -227,19 +233,19 @@ internal static class Program
                     return 1;
                 }
 
-                // Verify ScanButton primary accent styling across Split / Merge / Repair
-                foreach (string batchTag in new[] { "Split", "Merge", "Repair" })
+                // Verify primary action button accent styling across Split / Merge / Repair
+                foreach (var (batchTag, primaryBtnName) in new[] { ("Split", "StartSplitButton"), ("Merge", "StartMergeButton"), ("Repair", "StartRepairButton") })
                 {
                     win.NavigateToTag(batchTag);
                     global::Avalonia.Threading.Dispatcher.UIThread.RunJobs();
                     win.UpdateLayout();
                     var pageCtrl = global::Avalonia.Controls.ControlExtensions.FindControl<global::Avalonia.Controls.ContentControl>(win, "PageHost")?.Content as global::Avalonia.Controls.Control;
-                    var scanBtn = pageCtrl != null
-                        ? global::Avalonia.Controls.ControlExtensions.FindControl<global::Avalonia.Controls.Button>(pageCtrl, "ScanButton")
+                    var primaryBtn = pageCtrl != null
+                        ? global::Avalonia.Controls.ControlExtensions.FindControl<global::Avalonia.Controls.Button>(pageCtrl, primaryBtnName)
                         : null;
-                    if (scanBtn == null || !scanBtn.Classes.Contains("lpb-btn-accent"))
+                    if (primaryBtn == null || !primaryBtn.Classes.Contains("lpb-btn-accent"))
                     {
-                        Console.Error.WriteLine($"[UI Smoke] FAIL: {batchTag} ScanButton missing lpb-btn-accent class.");
+                        Console.Error.WriteLine($"[UI Smoke] FAIL: {batchTag} {primaryBtnName} missing lpb-btn-accent class.");
                         return 1;
                     }
                 }
@@ -383,13 +389,21 @@ internal static class Program
         }
     }
 
+#endif
+
     public static AppBuilder BuildAvaloniaApp()
-        => AppBuilder.Configure<App>()
+    {
+        var builder = AppBuilder.Configure<App>()
             .UsePlatformDetect()
             .WithInterFont()
-            .With(LpbTypography.CreateFontOptions())
-            .LogToTrace();
+            .With(LpbTypography.CreateFontOptions());
+#if DEBUG
+        builder = builder.LogToTrace();
+#endif
+        return builder;
+    }
 
+#if LPB_DEV_HARNESS
     private static async Task<int> RunHeadlessPocAsync()
     {
         var totalWatch = Stopwatch.StartNew();
@@ -909,4 +923,5 @@ internal static class Program
 
         return passed ? 0 : 5;
     }
+#endif
 }

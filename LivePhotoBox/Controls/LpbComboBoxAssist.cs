@@ -37,9 +37,11 @@ public static class LpbComboBoxAssist
     {
         public Control? Border;
         public EventHandler? LayoutHandler;
+        public bool AutoWidthPending;
     }
 
     private static readonly ConditionalWeakTable<ComboBox, PopupSessionState> PopupStates = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, PropertyInfo?> TextPropertyCache = new();
 
     public static readonly AttachedProperty<bool> WinUiCarouselPlacementProperty =
         AvaloniaProperty.RegisterAttached<ComboBox, bool>("WinUiCarouselPlacement", typeof(LpbComboBoxAssist));
@@ -75,6 +77,7 @@ public static class LpbComboBoxAssist
         comboBox.DropDownOpened += OnComboBoxDropDownOpened;
         comboBox.DropDownClosed += OnComboBoxDropDownClosed;
         comboBox.AttachedToVisualTree += OnComboBoxAttachedToVisualTree;
+        comboBox.DetachedFromVisualTree += OnComboBoxDetachedFromVisualTree;
         comboBox.PropertyChanged += OnComboBoxPropertyChanged;
 
         if (comboBox.Items is INotifyCollectionChanged itemsChanged)
@@ -86,6 +89,12 @@ public static class LpbComboBoxAssist
         {
             ScheduleUpdateAutoWidth(comboBox);
         }
+    }
+
+    private static void OnComboBoxDetachedFromVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
+    {
+        if (sender is ComboBox comboBox)
+            DetachPendingLayoutHandler(comboBox);
     }
 
     private static void OnComboBoxAttachedToVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
@@ -110,7 +119,15 @@ public static class LpbComboBoxAssist
 
     private static void ScheduleUpdateAutoWidth(ComboBox comboBox)
     {
-        Dispatcher.UIThread.Post(() => UpdateAutoWidthToLongestItem(comboBox), DispatcherPriority.Loaded);
+        var state = PopupStates.GetOrCreateValue(comboBox);
+        if (state.AutoWidthPending)
+            return;
+        state.AutoWidthPending = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            state.AutoWidthPending = false;
+            UpdateAutoWidthToLongestItem(comboBox);
+        }, DispatcherPriority.Loaded);
     }
 
     private static void UpdateAutoWidthToLongestItem(ComboBox comboBox)
@@ -183,12 +200,16 @@ public static class LpbComboBoxAssist
         }
 
         Type type = item.GetType();
-        PropertyInfo? prop =
-            type.GetProperty("DisplayName", BindingFlags.Public | BindingFlags.Instance) ??
-            type.GetProperty("Name", BindingFlags.Public | BindingFlags.Instance) ??
-            type.GetProperty("Text", BindingFlags.Public | BindingFlags.Instance);
+        PropertyInfo? prop = TextPropertyCache.GetOrAdd(type, static t =>
+        {
+            PropertyInfo? p =
+                t.GetProperty("DisplayName", BindingFlags.Public | BindingFlags.Instance) ??
+                t.GetProperty("Name", BindingFlags.Public | BindingFlags.Instance) ??
+                t.GetProperty("Text", BindingFlags.Public | BindingFlags.Instance);
+            return p != null && p.PropertyType == typeof(string) ? p : null;
+        });
 
-        if (prop != null && prop.PropertyType == typeof(string))
+        if (prop != null)
         {
             return prop.GetValue(item) as string;
         }
@@ -249,8 +270,17 @@ public static class LpbComboBoxAssist
 
         SyncPopupWidth(comboBox, popup, popupBorder);
 
+        // Pre-estimate vertical offset before layout settles to minimize post-open popup jump.
+        if (comboBox.SelectedIndex > 0)
+        {
+            double estItemHeight = comboBox.Classes.Contains("lpb-compact") ? 28.0 : 34.0;
+            popup.VerticalOffset = -Math.Round(comboBox.SelectedIndex * estItemHeight + 4.0);
+        }
+
         int correctionPasses = 0;
+        int totalCallbacks = 0;
         const int maxCorrectionPasses = 2;
+        const int maxTotalCallbacks = 6;
 
         if (TryAlignPopupInScreenSpace(comboBox, popup, popupBorder))
             correctionPasses++;
@@ -261,17 +291,18 @@ public static class LpbComboBoxAssist
         EventHandler? onLayoutUpdated = null;
         onLayoutUpdated = (_, _) =>
         {
-            if (!comboBox.IsDropDownOpen)
+            if (!comboBox.IsDropDownOpen || !comboBox.IsAttachedToVisualTree())
             {
                 DetachPendingLayoutHandler(comboBox);
                 return;
             }
 
+            totalCallbacks++;
             SyncPopupWidth(comboBox, popup, popupBorder);
             if (TryAlignPopupInScreenSpace(comboBox, popup, popupBorder))
                 correctionPasses++;
 
-            if (correctionPasses >= maxCorrectionPasses)
+            if (correctionPasses >= maxCorrectionPasses || totalCallbacks >= maxTotalCallbacks)
             {
                 DetachPendingLayoutHandler(comboBox);
             }
@@ -357,7 +388,25 @@ public static class LpbComboBoxAssist
         PixelPoint comboCenterPx = comboBox.PointToScreen(new Point(0, comboBox.Bounds.Height * 0.5));
         PixelPoint itemCenterPx = container.PointToScreen(new Point(0, container.Bounds.Height * 0.5));
 
-        double deltaYCenterDip = (comboCenterPx.Y - itemCenterPx.Y) / scale;
+        double desiredDeltaYPx = comboCenterPx.Y - itemCenterPx.Y;
+
+        // Clamp vertical placement inside active monitor WorkingArea so we don't fight SlideY at screen edges.
+        if (comboTopLevel is Window win && win.Screens.ScreenFromWindow(win) is { } screen)
+        {
+            PixelRect wa = screen.WorkingArea;
+            double padPx = WindowEdgePadding * scale;
+            double borderTopPx = borderTopLeftPx.Y + desiredDeltaYPx;
+            double borderHeightPx = popupBorder.Bounds.Height * scale;
+            double minTopPx = wa.Y + padPx;
+            double maxTopPx = wa.Bottom - padPx - borderHeightPx;
+            if (maxTopPx >= minTopPx)
+            {
+                double clampedTopPx = Math.Clamp(borderTopPx, minTopPx, maxTopPx);
+                desiredDeltaYPx = clampedTopPx - borderTopLeftPx.Y;
+            }
+        }
+
+        double deltaYCenterDip = desiredDeltaYPx / scale;
         if (Math.Abs(deltaYCenterDip) >= 0.75)
         {
             popup.VerticalOffset = Math.Round(popup.VerticalOffset + deltaYCenterDip);

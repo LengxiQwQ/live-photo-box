@@ -38,4 +38,20 @@ public sealed class UiDispatcher : IUiDispatcher
 
         return Dispatcher.UIThread.InvokeAsync(func).GetTask();
     }
+
+    public Task InvokeAsync(Func<Task> func)
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+            return func();
+
+        return Dispatcher.UIThread.InvokeAsync(func);
+    }
+
+    public Task<T> InvokeAsync<T>(Func<Task<T>> func)
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+            return func();
+
+        return Dispatcher.UIThread.InvokeAsync(func);
+    }
 }

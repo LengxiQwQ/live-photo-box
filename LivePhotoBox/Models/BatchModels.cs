@@ -13,17 +13,54 @@ using LivePhotoBox.Services;
 namespace LivePhotoBox.Models;
 
 /// <summary>
-/// Semantic brush helpers for batch processing statuses and progress bars (zero WinUI dependencies).
+/// Theme-aware, WCAG-AA compliant semantic brush helpers for batch processing statuses and progress bars.
+/// Mutable SolidColorBrush instances are kept synchronized in-place by LpbSystemAccent on theme/accent changes.
 /// </summary>
 public static class BatchVisualSemantics
 {
-    public static readonly IBrush PendingBrush = new SolidColorBrush(Color.Parse("#D97706"));
-    public static readonly IBrush ProcessingBrush = new SolidColorBrush(Color.Parse("#0078D4"));
-    public static readonly IBrush SuccessBrush = new SolidColorBrush(Color.Parse("#10B981"));
-    public static readonly IBrush FailedBrush = new SolidColorBrush(Color.Parse("#EF4444"));
-    public static readonly IBrush WarningBrush = new SolidColorBrush(Color.Parse("#F59E0B"));
-    public static readonly IBrush CancelledBrush = new SolidColorBrush(Color.Parse("#6B7280"));
-    public static readonly IBrush IdleBrush = new SolidColorBrush(Color.Parse("#005FB8"));
+    private static readonly SolidColorBrush _pendingBrush = new(Color.Parse("#7A4B00"));
+    private static readonly SolidColorBrush _processingBrush = new(Color.Parse("#005FB8"));
+    private static readonly SolidColorBrush _successBrush = new(Color.Parse("#067647"));
+    private static readonly SolidColorBrush _failedBrush = new(Color.Parse("#B42318"));
+    private static readonly SolidColorBrush _warningBrush = new(Color.Parse("#7A4B00"));
+    private static readonly SolidColorBrush _cancelledBrush = new(Color.Parse("#5C5C5C"));
+    private static readonly SolidColorBrush _idleBrush = new(Color.Parse("#005FB8"));
+    private static readonly SolidColorBrush _progressAccentBrush = new(Color.Parse("#005FB8"));
+
+    public static IBrush PendingBrush => _pendingBrush;
+    public static IBrush ProcessingBrush => _processingBrush;
+    public static IBrush SuccessBrush => _successBrush;
+    public static IBrush FailedBrush => _failedBrush;
+    public static IBrush WarningBrush => _warningBrush;
+    public static IBrush CancelledBrush => _cancelledBrush;
+    public static IBrush IdleBrush => _idleBrush;
+
+    internal static void SyncThemeBrushes(Avalonia.Application? app)
+    {
+        if (app == null) return;
+        var variant = app.ActualThemeVariant;
+        bool isDark = variant == Avalonia.Styling.ThemeVariant.Dark;
+
+        _pendingBrush.Color = ResolveColor(app, "LpbWarnTextColor", variant, isDark ? Color.Parse("#FCE19C") : Color.Parse("#7A4B00"));
+        _warningBrush.Color = _pendingBrush.Color;
+        _processingBrush.Color = ResolveColor(app, "LpbAccentTextColor", variant, isDark ? Color.Parse("#68D0FF") : Color.Parse("#0056A6"));
+        _successBrush.Color = ResolveColor(app, "LpbOkTextColor", variant, isDark ? Color.Parse("#8CE9B5") : Color.Parse("#067647"));
+        _failedBrush.Color = ResolveColor(app, "LpbErrTextColor", variant, isDark ? Color.Parse("#FCA5A5") : Color.Parse("#B42318"));
+        _cancelledBrush.Color = ResolveColor(app, "LpbText3Color", variant, isDark ? Color.Parse("#A6A6A6") : Color.Parse("#5C5C5C"));
+        Color accent = ResolveColor(app, "LpbAccentColor", variant, isDark ? Color.Parse("#60CDFF") : Color.Parse("#005FB8"));
+        _progressAccentBrush.Color = accent;
+        _idleBrush.Color = accent;
+    }
+
+    private static Color ResolveColor(Avalonia.Application app, string key, Avalonia.Styling.ThemeVariant variant, Color fallback)
+    {
+        if (app.TryGetResource(key, variant, out object? res))
+        {
+            if (res is Color c) return c;
+            if (res is ISolidColorBrush sb) return sb.Color;
+        }
+        return fallback;
+    }
 
     public static IBrush StatusBrush(ProcessStatus status) => status switch
     {
@@ -38,8 +75,8 @@ public static class BatchVisualSemantics
 
     public static IBrush ProgressBrush(ProgressBarState state) => state switch
     {
-        ProgressBarState.Scanning => ProcessingBrush,
-        ProgressBarState.Processing => ProcessingBrush,
+        ProgressBarState.Scanning => _progressAccentBrush,
+        ProgressBarState.Processing => _progressAccentBrush,
         ProgressBarState.Pausing => WarningBrush,
         ProgressBarState.Paused => WarningBrush,
         ProgressBarState.Cancelled => FailedBrush,

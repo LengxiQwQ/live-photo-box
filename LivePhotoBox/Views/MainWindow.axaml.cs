@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
@@ -16,6 +17,7 @@ using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using FluentAvalonia.UI.Controls;
 using FluentAvalonia.UI.Windowing;
 using FluentIcons.Common;
@@ -74,11 +76,20 @@ public partial class MainWindow : FAAppWindow
         public RECT NormalPosition;
     }
 
-    [DllImport("user32.dll")]
-    private static extern int GetWindowLong(nint hWnd, int nIndex);
+    private const uint RDW_INVALIDATE = 0x0001;
+    private const uint RDW_ERASE = 0x0004;
+    private const uint RDW_ALLCHILDREN = 0x0080;
+    private const uint RDW_FRAME = 0x0400;
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+    private static extern nint GetWindowLongPtr(nint hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+    private static extern nint SetWindowLongPtr(nint hWnd, int nIndex, nint dwNewLong);
 
     [DllImport("user32.dll")]
-    private static extern int SetWindowLong(nint hWnd, int nIndex, int dwNewLong);
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RedrawWindow(nint hWnd, nint lprcUpdate, nint hrgnUpdate, uint flags);
 
     [DllImport("user32.dll")]
     private static extern bool SetLayeredWindowAttributes(nint hwnd, uint crKey, byte bAlpha, uint dwFlags);
@@ -126,17 +137,20 @@ public partial class MainWindow : FAAppWindow
 
     private Size _lastNormalSize = new(DefaultWindowWidth, DefaultWindowHeight);
     private bool _userPreferredPaneOpen = true;
+    private bool _wasAboveNavCompactThreshold = true;
     private bool _isUpdatingPaneProgrammatically;
     private bool _isWindowOpened;
     private global::Avalonia.Animation.IPageTransition? _configuredPageTransition;
     internal bool CanInstallUpdate => _editPage?.ViewModel.IsDraftDirty != true &&
-        _editPage?.ViewModel.IsExporting != true && !BatchWorkCoordinator.Instance.IsAnyWorkbenchBusy;
+        _editPage?.ViewModel.IsExportInProgress != true && !BatchWorkCoordinator.Instance.IsAnyWorkbenchBusy;
     private bool _skipLayoutSaveOnClose;
     private bool _isOffscreenAuditMode;
     private bool _isCloseConfirmationOpen;
     private bool _pendingRestartOnClose;
     private bool _uiResourcesCleaned;
-    private CancellationTokenSource? _bannerDismissCts;
+    private readonly Queue<InAppBannerMessage> _bannerQueue = new();
+    private DispatcherTimer? _bannerDismissTimer;
+    private int _bannerGeneration;
     private CancellationTokenSource? _dropScanCts;
 
     public MainWindow() : this(isOffscreenAuditMode: false)
@@ -196,6 +210,19 @@ public partial class MainWindow : FAAppWindow
         NotificationService.Instance.SystemNotificationActivated += OnSystemNotificationActivated;
         LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
         ActualThemeVariantChanged += (_, _) => ApplyBackdrop();
+        Activated += (_, _) =>
+        {
+            LpbSystemMotion.InvalidateCache();
+            AppTitleBar.Opacity = 1.0;
+        };
+        Deactivated += (_, _) => AppTitleBar.Opacity = 0.56;
+        InAppNotificationBar.Closed += OnInAppBannerClosed;
+        InAppNotificationBar.PointerEntered += (_, _) => _bannerDismissTimer?.Stop();
+        InAppNotificationBar.PointerExited += (_, _) =>
+        {
+            if (InAppNotificationBar.IsOpen)
+                _bannerDismissTimer?.Start();
+        };
 
         Resized += OnWindowResized;
         Opened += OnWindowOpened;
@@ -323,8 +350,14 @@ public partial class MainWindow : FAAppWindow
         if (ApplicationShutdown.IsShuttingDown || _isCloseConfirmationOpen)
             return;
 
+        if (e.CloseReason == WindowCloseReason.OSShutdown)
+        {
+            BeginWindowShutdown();
+            return;
+        }
+
         bool hasDirtyDraft = _editPage?.ViewModel.IsDraftDirty == true;
-        bool isEditExporting = _editPage?.ViewModel.IsExporting == true;
+        bool isEditExporting = _editPage?.ViewModel.IsExportInProgress == true;
         bool isBatchBusy = BatchWorkCoordinator.Instance.IsAnyWorkbenchBusy;
 
         if (hasDirtyDraft || isEditExporting || isBatchBusy)
@@ -411,9 +444,9 @@ public partial class MainWindow : FAAppWindow
             return;
         _uiResourcesCleaned = true;
 
-        _bannerDismissCts?.Cancel();
-        _bannerDismissCts?.Dispose();
-        _bannerDismissCts = null;
+        _bannerDismissTimer?.Stop();
+        _bannerDismissTimer = null;
+        _bannerQueue.Clear();
 
         _dropScanCts?.Cancel();
         _dropScanCts?.Dispose();
@@ -469,6 +502,8 @@ public partial class MainWindow : FAAppWindow
     private void OnNavPaneOpened(FANavigationView sender, EventArgs args)
     {
         if (!_isWindowOpened || _isUpdatingPaneProgrammatically || _isOffscreenAuditMode) return;
+        double effectiveWidth = ClientSize.Width > 0 ? ClientSize.Width : Width;
+        if (effectiveWidth < NavCompactThresholdWidth) return;
         _userPreferredPaneOpen = true;
         if (_settings.IsRememberWindowLayout)
             AppSettingsService.SetValue(NavPaneKey, true);
@@ -477,6 +512,8 @@ public partial class MainWindow : FAAppWindow
     private void OnNavPaneClosed(FANavigationView sender, EventArgs args)
     {
         if (!_isWindowOpened || _isUpdatingPaneProgrammatically || _isOffscreenAuditMode) return;
+        double effectiveWidth = ClientSize.Width > 0 ? ClientSize.Width : Width;
+        if (effectiveWidth < NavCompactThresholdWidth) return;
         _userPreferredPaneOpen = false;
         if (_settings.IsRememberWindowLayout)
             AppSettingsService.SetValue(NavPaneKey, false);
@@ -484,7 +521,15 @@ public partial class MainWindow : FAAppWindow
 
     internal void ApplyResponsiveNavPane(double windowWidth)
     {
-        bool shouldOpen = windowWidth >= NavCompactThresholdWidth && _userPreferredPaneOpen;
+        bool isWide = windowWidth >= NavCompactThresholdWidth;
+        if (_isWindowOpened && !isWide && !_wasAboveNavCompactThreshold && NavView.IsPaneOpen)
+        {
+            // User manually opened the pane in narrow mode; don't slam it shut on minor narrow resizes.
+            return;
+        }
+        _wasAboveNavCompactThreshold = isWide;
+
+        bool shouldOpen = isWide && _userPreferredPaneOpen;
         if (NavView.IsPaneOpen == shouldOpen)
             return;
 
@@ -499,8 +544,11 @@ public partial class MainWindow : FAAppWindow
         }
     }
 
+    private bool _isUpdatingNavSelectionProgrammatically;
+
     private void OnNavSelectionChanged(object? sender, FANavigationViewSelectionChangedEventArgs e)
     {
+        if (_isUpdatingNavSelectionProgrammatically) return;
         if (e.IsSettingsSelected)
         {
             ShowPageForTag("Settings");
@@ -516,7 +564,11 @@ public partial class MainWindow : FAAppWindow
         if (string.Equals(tag, "Settings", StringComparison.OrdinalIgnoreCase))
         {
             if (NavView.SettingsItem != null)
-                NavView.SelectedItem = NavView.SettingsItem;
+            {
+                _isUpdatingNavSelectionProgrammatically = true;
+                try { NavView.SelectedItem = NavView.SettingsItem; }
+                finally { _isUpdatingNavSelectionProgrammatically = false; }
+            }
             ShowPageForTag("Settings");
             return;
         }
@@ -527,7 +579,11 @@ public partial class MainWindow : FAAppWindow
             .FirstOrDefault(item => string.Equals(item.Tag as string, tag, StringComparison.OrdinalIgnoreCase));
 
         if (match != null)
-            NavView.SelectedItem = match;
+        {
+            _isUpdatingNavSelectionProgrammatically = true;
+            try { NavView.SelectedItem = match.IsVisible ? match : null; }
+            finally { _isUpdatingNavSelectionProgrammatically = false; }
+        }
 
         ShowPageForTag(tag);
     }
@@ -544,7 +600,7 @@ public partial class MainWindow : FAAppWindow
         _activeTag = tag;
         LogService.Info($"Navigate: {tag}", LogSource.UI);
 
-        PageHost.Content = tag switch
+        Control nextPage = tag switch
         {
             "Home" => GetOrCreateHomePage(),
             "Edit" => GetOrCreateEditPage(),
@@ -557,10 +613,23 @@ public partial class MainWindow : FAAppWindow
             _ => GetOrCreateHomePage()
         };
 
+        if (!ReferenceEquals(PageHost.Content, nextPage))
+        {
+            // Detach a cached page if TransitioningContentControl still holds it as an outgoing
+            // presenter child during rapid A->B->A switching, preventing InvalidOperationException.
+            if (nextPage.Parent is ContentPresenter oldPresenter)
+                oldPresenter.Content = null;
+            else if (nextPage.Parent is ContentControl oldHost)
+                oldHost.Content = null;
+            if (nextPage.GetVisualParent() is ContentPresenter visualPresenter)
+                visualPresenter.Content = null;
+            else if (nextPage.GetVisualParent() is ContentControl visualHost)
+                visualHost.Content = null;
+            PageHost.Content = nextPage;
+        }
+
         if (string.Equals(tag, "History", StringComparison.OrdinalIgnoreCase))
             _historyPage?.ViewModel.RefreshProductHistory();
-        else if (string.Equals(tag, "Settings", StringComparison.OrdinalIgnoreCase))
-            _settings.RefreshCrashLogs();
 
         UpdateTitleBarDocumentState();
         UpdateNavPaneVisibilityForEditMaximize();
@@ -702,11 +771,12 @@ public partial class MainWindow : FAAppWindow
         {
             case nameof(SettingsViewModel.ElementTheme):
                 App.ApplyThemeIndex(_settings.ElementTheme);
-                ApplyBackdrop();
                 break;
             case nameof(SettingsViewModel.BackdropIndex):
-            case nameof(SettingsViewModel.AcrylicTintOpacity):
                 ApplyBackdrop();
+                break;
+            case nameof(SettingsViewModel.AcrylicTintOpacity):
+                ApplyAcrylicTintFastPath(_settings.AcrylicTintOpacity);
                 break;
             case nameof(SettingsViewModel.WindowOpacity):
                 ApplyWindowOpacity();
@@ -714,6 +784,22 @@ public partial class MainWindow : FAAppWindow
             case nameof(SettingsViewModel.IsHistoryPageVisible):
                 NavHistoryItem.IsVisible = _settings.IsHistoryPageVisible;
                 break;
+        }
+    }
+
+    private void ApplyAcrylicTintFastPath(double acrylicTintOpacity)
+    {
+        if (_isOffscreenAuditMode || _settings.BackdropIndex != 1 || !AcrylicBackdropLayer.IsVisible)
+        {
+            ApplyBackdrop();
+            return;
+        }
+
+        if (AcrylicBackdropLayer.Material is { } mat)
+        {
+            mat.TintOpacity = Math.Clamp(acrylicTintOpacity, 0.0, 1.0);
+            AcrylicBackdropLayer.Opacity = AcrylicBackdropLayer.Opacity >= 1.0 ? 0.9999 : 1.0;
+            AcrylicBackdropLayer.InvalidateVisual();
         }
     }
 
@@ -748,7 +834,7 @@ public partial class MainWindow : FAAppWindow
                     mat.BackgroundSource = AcrylicBackgroundSource.Digger;
                     mat.TintColor = isDark ? Color.FromRgb(0x00, 0x00, 0x00) : Color.FromRgb(0xFF, 0xFF, 0xFF);
                     mat.TintOpacity = Math.Clamp(acrylicTintOpacity, 0.0, 1.0);
-                    mat.FallbackColor = isDark ? Color.FromRgb(0x20, 0x20, 0x20) : Color.FromRgb(0xF3, 0xF5, 0xF8);
+                    mat.FallbackColor = isDark ? Color.FromRgb(0x1C, 0x1D, 0x20) : Color.FromRgb(0xF2, 0xF4, 0xF8);
                 }
                 AcrylicBackdropLayer.IsVisible = true;
                 // Avalonia 12's ServerCompositionExperimentalAcrylicVisual.set_Material does not always dirty its full bounds;
@@ -779,21 +865,22 @@ public partial class MainWindow : FAAppWindow
         nint? hwnd = TryGetPlatformHandle()?.Handle;
         if (hwnd is not { } handle || handle == nint.Zero) return;
 
-        double opacity = Math.Clamp(_settings.WindowOpacity, 0.1, 1.0);
-        int exStyle = GetWindowLong(handle, GWL_EXSTYLE);
+        double opacity = Math.Clamp(_settings.WindowOpacity, 0.35, 1.0);
+        nint exStyle = GetWindowLongPtr(handle, GWL_EXSTYLE);
         if (opacity >= 0.999)
         {
             if ((exStyle & WS_EX_LAYERED) != 0)
             {
                 SetLayeredWindowAttributes(handle, 0, 255, LWA_ALPHA);
-                SetWindowLong(handle, GWL_EXSTYLE, exStyle & ~WS_EX_LAYERED);
+                SetWindowLongPtr(handle, GWL_EXSTYLE, exStyle & ~((nint)WS_EX_LAYERED));
+                RedrawWindow(handle, nint.Zero, nint.Zero, RDW_ERASE | RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
             }
         }
         else
         {
             if ((exStyle & WS_EX_LAYERED) == 0)
-                SetWindowLong(handle, GWL_EXSTYLE, exStyle | WS_EX_LAYERED);
-            byte alpha = (byte)Math.Clamp((int)Math.Round(opacity * 255), 25, 255);
+                SetWindowLongPtr(handle, GWL_EXSTYLE, exStyle | WS_EX_LAYERED);
+            byte alpha = (byte)Math.Clamp((int)Math.Round(opacity * 255), 89, 255);
             SetLayeredWindowAttributes(handle, 0, alpha, LWA_ALPHA);
         }
     }
@@ -1050,10 +1137,31 @@ public partial class MainWindow : FAAppWindow
 
     private void ShowInAppBanner(InAppBannerMessage msg)
     {
-        _bannerDismissCts?.Cancel();
-        _bannerDismissCts?.Dispose();
-        _bannerDismissCts = new CancellationTokenSource();
-        CancellationToken ct = _bannerDismissCts.Token;
+        if (InAppNotificationBar.IsOpen)
+        {
+            if (_bannerQueue.Count >= 4)
+                _bannerQueue.Dequeue();
+            _bannerQueue.Enqueue(msg);
+            return;
+        }
+
+        DisplayInAppBannerNow(msg);
+    }
+
+    private void OnInAppBannerClosed(FAInfoBar sender, FAInfoBarClosedEventArgs args)
+    {
+        _bannerDismissTimer?.Stop();
+        if (_bannerQueue.Count > 0)
+        {
+            InAppBannerMessage next = _bannerQueue.Dequeue();
+            Dispatcher.UIThread.Post(() => DisplayInAppBannerNow(next), DispatcherPriority.Normal);
+        }
+    }
+
+    private void DisplayInAppBannerNow(InAppBannerMessage msg)
+    {
+        int generation = ++_bannerGeneration;
+        _bannerDismissTimer?.Stop();
 
         InAppNotificationBar.Title = msg.Title;
         InAppNotificationBar.Message = msg.Message;
@@ -1086,15 +1194,25 @@ public partial class MainWindow : FAAppWindow
 
         InAppNotificationBar.IsOpen = true;
 
-        _ = Task.Run(async () =>
+        bool highPriority = msg.Severity is InAppBannerSeverity.Warning or InAppBannerSeverity.Error
+                            || !string.IsNullOrWhiteSpace(msg.ActionText);
+        TimeSpan duration = highPriority ? TimeSpan.FromSeconds(8) : TimeSpan.FromSeconds(5);
+
+        _bannerDismissTimer ??= new DispatcherTimer();
+        _bannerDismissTimer.Interval = duration;
+        _bannerDismissTimer.Tick -= OnBannerDismissTimerTick;
+        _bannerDismissTimer.Tick += OnBannerDismissTimerTick;
+        _bannerDismissTimer.Tag = generation;
+        _bannerDismissTimer.Start();
+    }
+
+    private void OnBannerDismissTimerTick(object? sender, EventArgs e)
+    {
+        _bannerDismissTimer?.Stop();
+        if (_bannerDismissTimer?.Tag is int gen && gen == _bannerGeneration && !InAppNotificationBar.IsPointerOver)
         {
-            try
-            {
-                await Task.Delay(5000, ct).ConfigureAwait(false);
-                UiDispatcher.Instance.Post(() => InAppNotificationBar.IsOpen = false);
-            }
-            catch (OperationCanceledException) { }
-        }, ct);
+            InAppNotificationBar.IsOpen = false;
+        }
     }
 
     // ── Window Layout Persistence (Always Center on Launch + Remember Size/Max/Pane) ──
@@ -1189,9 +1307,13 @@ public partial class MainWindow : FAAppWindow
         int physW = (int)Math.Round(_lastNormalSize.Width * scale);
         int physH = (int)Math.Round(_lastNormalSize.Height * scale);
 
-        // WINDOWPLACEMENT.NormalPosition uses workspace coordinates (offset by taskbar origin).
-        int workspaceX = screen.Bounds.X + Math.Max(0, (wa.Width - physW) / 2);
-        int workspaceY = screen.Bounds.Y + Math.Max(0, (wa.Height - physH) / 2);
+        // WINDOWPLACEMENT.NormalPosition uses workspace coordinates relative to the primary monitor's work-area origin.
+        PixelRect primaryWa = Screens.Primary?.WorkingArea ?? wa;
+        PixelRect primaryBounds = Screens.Primary?.Bounds ?? screen.Bounds;
+        int offsetX = primaryWa.X - primaryBounds.X;
+        int offsetY = primaryWa.Y - primaryBounds.Y;
+        int workspaceX = wa.X - offsetX + Math.Max(0, (wa.Width - physW) / 2);
+        int workspaceY = wa.Y - offsetY + Math.Max(0, (wa.Height - physH) / 2);
 
         RECT cur = placement.NormalPosition;
         int curW = cur.Right - cur.Left;
@@ -1259,10 +1381,14 @@ public partial class MainWindow : FAAppWindow
         }
     }
 
-    internal bool TryRestartForUpdate(Action launchInstaller)
+    internal bool TryRestartForUpdate(Action launchInstaller, string? updateVersion = null)
     {
         if (!CanInstallUpdate || _isCloseConfirmationOpen || ApplicationShutdown.IsShuttingDown)
             return false;
+
+        // Queue before BeginShutdown stops background scheduling so FinishAsync flushes it cleanly.
+        if (!string.IsNullOrWhiteSpace(updateVersion))
+            InsightsUpload.QueueUpdateEvent("install_launched", targetVersion: updateVersion);
 
         // The update dialog has already asked to restart. Do not start its process until the
         // window accepts shutdown and its active work has finished.
@@ -1270,7 +1396,7 @@ public partial class MainWindow : FAAppWindow
         {
             launchInstaller();
             return Task.CompletedTask;
-        });
+        }, updateVersion);
         ApplicationShutdown.BeginShutdown(this, skipLayoutSave: false, restartAfterDrain: false,
             saveLayoutAction: SaveWindowLayout, cleanupUiResourcesAction: CleanupWindowResources);
         return true;

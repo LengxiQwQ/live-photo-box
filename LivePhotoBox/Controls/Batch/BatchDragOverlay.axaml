@@ -10,18 +10,18 @@
     <Border x:Name="DashedBorder"
             Margin="6"
             CornerRadius="6"
-            BorderBrush="{DynamicResource AccentFillColorDefaultBrush}"
+            BorderBrush="{DynamicResource LpbAccentBrush}"
             BorderThickness="2" />
     <Border Classes="lpb-card"
             HorizontalAlignment="Center"
             VerticalAlignment="Center"
             Padding="22,16"
-            BoxShadow="0 8 24 0 #26000000">
+            BoxShadow="{DynamicResource LpbPopoverShadow}">
       <StackPanel HorizontalAlignment="Center" Spacing="8">
         <ic:SymbolIcon x:Name="OverlayIcon"
                        Symbol="FolderOpen"
                        FontSize="30"
-                       Foreground="{DynamicResource AccentFillColorDefaultBrush}"
+                       Foreground="{DynamicResource LpbAccentBrush}"
                        HorizontalAlignment="Center" />
         <TextBlock Classes="lpb-body-compact" x:Name="OverlayText"
                    Foreground="{DynamicResource TextFillColorPrimaryBrush}"

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Media;
@@ -12,24 +13,29 @@ namespace LivePhotoBox.Controls;
 
 /// <summary>
 /// Attached property for TextBlock that applies width-adaptive middle ellipsis ("prefix…tail.ext"),
-/// preserving file extensions and trailing stem characters while using a bounded measurement cache.
+/// preserving file extensions, trailing stem characters, UTF-16 surrogate pairs, and screen-reader names,
+/// backed by a 4-DIP quantized bounded LRU measurement cache.
 /// </summary>
 public static class AdaptiveFileName
 {
     private const int KeepTailChars = 4;
     private const int FallbackTailChars = 9;
-    private const double WidthChangeThreshold = 1.0;
+    private const double WidthChangeThreshold = 3.5;
+    private const int WidthQuantizeStep = 4;
     private const int MaxCacheEntries = 2048;
 
-    private static readonly Dictionary<FitKey, string> FitCache = new(MaxCacheEntries);
-    private static readonly object CacheLock = new();
+    private static readonly Dictionary<FitKey, LinkedListNode<(FitKey Key, string Value)>> FitCache = new(MaxCacheEntries);
+    private static readonly LinkedList<(FitKey Key, string Value)> LruOrder = new();
 
     private readonly record struct FitKey(
         string Full,
         int QuantizedWidth,
         string FontFamily,
         double FontSize,
-        int FontWeight);
+        int FontWeight,
+        int FontStyle,
+        int FontStretch,
+        string Culture);
 
     private sealed class TrimState
     {
@@ -93,6 +99,9 @@ public static class AdaptiveFileName
 
     private static void SyncWidthSource(TextBlock tb, TrimState state)
     {
+        if (!tb.IsLoaded)
+            return;
+
         // Prefer an enclosing stretched Button or parent container whose width comes from Grid column allocation,
         // avoiding any shrink-wrap feedback loop from TextBlock's own desired width.
         Control target = tb.FindAncestorOfType<Button>() as Control
@@ -138,6 +147,7 @@ public static class AdaptiveFileName
         SyncWidthSource(tb, state);
 
         string full = GetFileName(tb) ?? string.Empty;
+        AutomationProperties.SetName(tb, full);
         double available = GetAvailableWidth(tb, state);
         if (full.Length == 0)
         {
@@ -153,29 +163,58 @@ public static class AdaptiveFileName
             return;
         }
 
-        int quantized = Math.Max(1, (int)Math.Floor(available));
+        int quantized = Math.Max(WidthQuantizeStep, ((int)Math.Floor(available) / WidthQuantizeStep) * WidthQuantizeStep);
         var key = new FitKey(
             full,
             quantized,
             tb.FontFamily.Name ?? string.Empty,
             tb.FontSize,
-            (int)tb.FontWeight);
+            (int)tb.FontWeight,
+            (int)tb.FontStyle,
+            (int)tb.FontStretch,
+            CultureInfo.CurrentUICulture.Name);
 
         string fitted;
-        lock (CacheLock)
+        if (FitCache.TryGetValue(key, out var existingNode))
         {
-            if (!FitCache.TryGetValue(key, out fitted!))
+            LruOrder.Remove(existingNode);
+            LruOrder.AddFirst(existingNode);
+            fitted = existingNode.Value.Value;
+        }
+        else
+        {
+            fitted = ComputeMiddleEllipsis(full, quantized, tb);
+            var node = LruOrder.AddFirst((key, fitted));
+            FitCache[key] = node;
+            if (FitCache.Count > MaxCacheEntries && LruOrder.Last is { } oldest)
             {
-                fitted = ComputeMiddleEllipsis(full, available, tb);
-                if (FitCache.Count >= MaxCacheEntries)
-                    FitCache.Clear();
-                FitCache[key] = fitted;
+                LruOrder.RemoveLast();
+                FitCache.Remove(oldest.Value.Key);
             }
         }
 
         if (!string.Equals(tb.Text, fitted, StringComparison.Ordinal))
             tb.Text = fitted;
         state.LastWidth = available;
+    }
+
+    private static int SafePrefixLength(string text, int len)
+    {
+        if (len <= 0) return 0;
+        if (len >= text.Length) return text.Length;
+        // Never split a UTF-16 surrogate pair (e.g., emoji or CJK Ext-B) in half.
+        if (char.IsHighSurrogate(text[len - 1]) && char.IsLowSurrogate(text[len]))
+            return len - 1;
+        return len;
+    }
+
+    private static int SafeSuffixStart(string text, int start)
+    {
+        if (start <= 0) return 0;
+        if (start >= text.Length) return text.Length;
+        if (char.IsLowSurrogate(text[start]) && char.IsHighSurrogate(text[start - 1]))
+            return start + 1;
+        return start;
     }
 
     private static string ComputeMiddleEllipsis(string full, double available, TextBlock tb)
@@ -195,10 +234,11 @@ public static class AdaptiveFileName
             while (loTail <= hiTail)
             {
                 int mid = (loTail + hiTail) >> 1;
-                string cand = "…" + tail[^mid..];
+                int start = SafeSuffixStart(tail, tail.Length - mid);
+                string cand = "…" + tail[start..];
                 if (MeasureWidth(cand, typeface, fontSize) <= available)
                 {
-                    bestTail = mid;
+                    bestTail = tail.Length - start;
                     loTail = mid + 1;
                 }
                 else
@@ -214,10 +254,16 @@ public static class AdaptiveFileName
         while (lo <= hi)
         {
             int mid = (lo + hi) >> 1;
-            string cand = string.Concat(full.AsSpan(0, mid), "…", tail);
+            int safeLen = SafePrefixLength(full, mid);
+            if (safeLen <= 0)
+            {
+                lo = mid + 1;
+                continue;
+            }
+            string cand = string.Concat(full.AsSpan(0, safeLen), "…", tail);
             if (MeasureWidth(cand, typeface, fontSize) <= available)
             {
-                best = mid;
+                best = safeLen;
                 lo = mid + 1;
             }
             else
@@ -236,11 +282,13 @@ public static class AdaptiveFileName
         {
             int stemLen = full.Length - ext.Length;
             int keepStem = Math.Min(KeepTailChars, stemLen);
-            return full.Substring(stemLen - keepStem, keepStem + ext.Length);
+            int start = SafeSuffixStart(full, stemLen - keepStem);
+            return full[start..];
         }
 
         int fallbackKeep = Math.Min(FallbackTailChars, Math.Max(1, full.Length - 2));
-        return full[^fallbackKeep..];
+        int fallbackStart = SafeSuffixStart(full, full.Length - fallbackKeep);
+        return full[fallbackStart..];
     }
 
     private static double MeasureWidth(string text, Typeface typeface, double fontSize)

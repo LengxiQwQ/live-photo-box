@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
@@ -20,8 +21,13 @@ public sealed partial class SettingsViewModel : ObservableObject
     public static SettingsViewModel Instance { get; } = new();
 
     private bool _isInitializing;
-    private readonly List<Bitmap?> _preloadedBanners = new();
-    private string? _latestDumpPath;
+    private readonly Bitmap?[] _bannerCache;
+    private readonly bool[] _bannerLoaded;
+    private string? _cachedLatestCrashArtifactPath;
+    private bool _cachedHasCurrentLog;
+    private int _crashRefreshGeneration;
+    private bool _hasRefreshedGitHubToken;
+    private CancellationTokenSource? _heicConcurrencyDebounceCts;
 
     public event EventHandler? SettingsRestored;
     public event EventHandler? RequestNavigateToHistory;
@@ -86,8 +92,15 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     partial void OnWindowOpacityChanged(double value)
     {
+        double clamped = Math.Clamp(value, 0.35, 1.0);
+        if (Math.Abs(clamped - value) > 0.0001)
+        {
+            _windowOpacity = clamped;
+            OnPropertyChanged(nameof(WindowOpacity));
+            OnPropertyChanged(nameof(WindowOpacityText));
+        }
         if (_isInitializing) return;
-        AppSettingsService.SetValue(nameof(WindowOpacity), value);
+        AppSettingsService.SetValue(nameof(WindowOpacity), clamped);
     }
 
     [ObservableProperty]
@@ -153,24 +166,15 @@ public sealed partial class SettingsViewModel : ObservableObject
     public string CurrentBannerIndexText =>
         BannerPresets.Count > 0 ? $"{BannerPresetIndex + 1} / {BannerPresets.Count}" : "0 / 0";
 
-    public Bitmap? CurrentBannerBitmap
-    {
-        get
-        {
-            EnsureBannersLoaded();
-            if (BannerPresetIndex >= 0 && BannerPresetIndex < _preloadedBanners.Count)
-                return _preloadedBanners[BannerPresetIndex];
-            return _preloadedBanners.FirstOrDefault();
-        }
-    }
+    public Bitmap? CurrentBannerBitmap => GetOrLoadBanner(BannerPresetIndex);
 
     public Bitmap? GetHomeBannerBitmap()
     {
-        EnsureBannersLoaded();
+        if (BannerPresets.Count == 0) return null;
         int idx = IsBannerRandomEnabled
             ? Random.Shared.Next(BannerPresets.Count)
-            : Math.Clamp(BannerPresetIndex, 0, Math.Max(0, _preloadedBanners.Count - 1));
-        return idx < _preloadedBanners.Count ? _preloadedBanners[idx] : null;
+            : Math.Clamp(BannerPresetIndex, 0, BannerPresets.Count - 1);
+        return GetOrLoadBanner(idx);
     }
 
     [RelayCommand]
@@ -362,9 +366,14 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     partial void OnIsTestToolsVisibleChanged(bool value)
     {
-        if (!_isInitializing)
-            AppSettingsService.SetValue(nameof(IsTestToolsVisible), value);
-        if (value) RefreshCrashLogs();
+        if (_isInitializing) return;
+        AppSettingsService.SetValue(nameof(IsTestToolsVisible), value);
+        if (value)
+        {
+            RefreshCrashLogs();
+            if (IsGitHubTokenSectionVisible)
+                _ = RefreshGitHubTokenStatusAsync();
+        }
     }
 
     public string TestToolsToggleButtonText => ResourceService.GetString(IsTestToolsVisible
@@ -413,8 +422,22 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnHeicConcurrencyChanged(int value)
     {
         if (_isInitializing) return;
-        AppSettingsService.SetValue("HeicConcurrency", value);
-        ThumbnailCacheService.Instance.SetStaticConcurrency(value);
+        int clamped = Math.Clamp(value, 1, MaxHeicConcurrency);
+        AppSettingsService.SetValue("HeicConcurrency", clamped);
+
+        _heicConcurrencyDebounceCts?.Cancel();
+        _heicConcurrencyDebounceCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _heicConcurrencyDebounceCts = cts;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(250, cts.Token).ConfigureAwait(false);
+                ThumbnailCacheService.Instance.SetStaticConcurrency(clamped);
+            }
+            catch (OperationCanceledException) { }
+        });
     }
 
     [ObservableProperty]
@@ -436,22 +459,22 @@ public sealed partial class SettingsViewModel : ObservableObject
         AppSettingsService.SetValue(AppSettingsService.KeyEnableExperimentalMergeDualFile, value);
     }
 
-    public bool HasCurrentLog => !string.IsNullOrEmpty(LogService.CurrentLogPath) && File.Exists(LogService.CurrentLogPath);
-    public bool HasCrashArtifacts => GetLatestCrashArtifactPath() != null;
+    public bool HasCurrentLog => _cachedHasCurrentLog && !string.IsNullOrEmpty(LogService.CurrentLogPath);
+    public bool HasCrashArtifacts => !string.IsNullOrEmpty(_cachedLatestCrashArtifactPath);
 
     public string CurrentLogFileNameText =>
         HasCurrentLog ? Path.GetFileName(LogService.CurrentLogPath!) : ResourceService.GetString("SettingsPage_CrashNoCrashValue");
 
     public string PreviousLogFileNameText =>
-        GetLatestCrashArtifactPath() is { } latest ? Path.GetFileName(latest) : ResourceService.GetString("SettingsPage_CrashNoCrashValue");
+        _cachedLatestCrashArtifactPath is { Length: > 0 } latest ? Path.GetFileName(latest) : ResourceService.GetString("SettingsPage_CrashNoCrashValue");
 
     // ── Constructor ───────────────────────────────────────────────
 
     private SettingsViewModel()
     {
+        _bannerCache = new Bitmap?[BannerPresets.Count];
+        _bannerLoaded = new bool[BannerPresets.Count];
         LoadSettings();
-        RefreshCrashLogs();
-        RefreshGitHubTokenStatus();
 
         LocalizationService.Instance.LanguageChanged += (_, _) =>
         {
@@ -460,7 +483,8 @@ public sealed partial class SettingsViewModel : ObservableObject
             OnPropertyChanged(nameof(CrashNoticeText));
             OnPropertyChanged(nameof(CurrentLogFileNameText));
             OnPropertyChanged(nameof(PreviousLogFileNameText));
-            RefreshGitHubTokenStatus();
+            if (_hasRefreshedGitHubToken)
+                RefreshGitHubTokenStatus();
             if (AvailableHardware.Count > 0)
                 ApplyHardwareChoices(AvailableHardware.Where(h => h.Type == HardwareService.HardwareType.Cpu || h.AdapterLuid != 0).ToArray());
         };
@@ -468,21 +492,31 @@ public sealed partial class SettingsViewModel : ObservableObject
         _ = LoadHardwareInfoAsync();
     }
 
-    private void EnsureBannersLoaded()
+    public void OnSettingsPageOpened()
     {
-        if (_preloadedBanners.Count > 0) return;
-        foreach (var preset in BannerPresets)
+        RefreshCrashLogs();
+        if (IsGitHubTokenSectionVisible)
+            _ = RefreshGitHubTokenStatusAsync();
+    }
+
+    private Bitmap? GetOrLoadBanner(int index)
+    {
+        if (BannerPresets.Count == 0) return null;
+        int clamped = Math.Clamp(index, 0, BannerPresets.Count - 1);
+        if (_bannerLoaded[clamped])
+            return _bannerCache[clamped];
+
+        _bannerLoaded[clamped] = true;
+        try
         {
-            try
-            {
-                using Stream stream = AssetLoader.Open(new Uri(preset.AssetUri));
-                _preloadedBanners.Add(Bitmap.DecodeToWidth(stream, 960));
-            }
-            catch
-            {
-                _preloadedBanners.Add(null);
-            }
+            using Stream stream = AssetLoader.Open(new Uri(BannerPresets[clamped].AssetUri));
+            _bannerCache[clamped] = Bitmap.DecodeToWidth(stream, 960);
         }
+        catch
+        {
+            _bannerCache[clamped] = null;
+        }
+        return _bannerCache[clamped];
     }
 
     private void LoadSettings()
@@ -509,7 +543,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             {
                 BackdropIndex = Math.Clamp(rawBackdrop, 0, 2);
             }
-            WindowOpacity = Math.Clamp(AppSettingsService.GetValue(nameof(WindowOpacity), 1.0), 0.1, 1.0);
+            WindowOpacity = Math.Clamp(AppSettingsService.GetValue(nameof(WindowOpacity), 1.0), 0.35, 1.0);
             AcrylicTintOpacity = Math.Clamp(AppSettingsService.GetValue(nameof(AcrylicTintOpacity), 0.2), 0.0, 1.0);
             BannerPresetIndex = AppSettingsService.GetValue(nameof(BannerPresetIndex), 0);
             IsBannerRandomEnabled = AppSettingsService.GetValue(nameof(IsBannerRandomEnabled), false);
@@ -784,30 +818,81 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private void RefreshGitHubTokenStatus()
     {
-        HasGitHubToken = UpdateService.HasApiToken;
-        GitHubTokenStatusText = UpdateService.HasApiToken
+        _hasRefreshedGitHubToken = true;
+        bool hasToken = UpdateService.HasApiToken;
+        HasGitHubToken = hasToken;
+        GitHubTokenStatusText = hasToken
             ? ResourceService.Format("SettingsPage_Debug_GitHubTokenSet", UpdateService.TokenDisplayText)
             : ResourceService.GetString("SettingsPage_Debug_GitHubTokenNotSet");
     }
 
-    public void RefreshCrashLogs()
+    private async Task RefreshGitHubTokenStatusAsync()
     {
-        _latestDumpPath = LogService.CurrentLogPath == null ? null : LogService.GetLatestDumpPath();
-        if (!string.IsNullOrWhiteSpace(_latestDumpPath) && !File.Exists(_latestDumpPath)) _latestDumpPath = null;
+        try
+        {
+            var (hasToken, display) = await Task.Run(() =>
+            {
+                bool has = UpdateService.HasApiToken;
+                return (has, has ? UpdateService.TokenDisplayText : string.Empty);
+            }).ConfigureAwait(false);
 
-        OnPropertyChanged(nameof(HasCurrentLog));
-        OnPropertyChanged(nameof(HasCrashArtifacts));
-        OnPropertyChanged(nameof(CurrentLogFileNameText));
-        OnPropertyChanged(nameof(PreviousLogFileNameText));
-        OpenCurrentLogCommand.NotifyCanExecuteChanged();
-        OpenPreviousLogCommand.NotifyCanExecuteChanged();
-        ExportCurrentLogCommand.NotifyCanExecuteChanged();
-        ExportPreviousLogCommand.NotifyCanExecuteChanged();
-        ClearCrashLogsCommand.NotifyCanExecuteChanged();
+            UiDispatcher.Instance.Post(() =>
+            {
+                _hasRefreshedGitHubToken = true;
+                HasGitHubToken = hasToken;
+                GitHubTokenStatusText = hasToken
+                    ? ResourceService.Format("SettingsPage_Debug_GitHubTokenSet", display)
+                    : ResourceService.GetString("SettingsPage_Debug_GitHubTokenNotSet");
+            });
+        }
+        catch (Exception ex)
+        {
+            LogService.Debug($"GitHub token status refresh skipped: {ex.Message}", LogSource.Settings);
+        }
+    }
+
+    public void RefreshCrashLogs() => _ = RefreshCrashLogsAsync();
+
+    private async Task RefreshCrashLogsAsync()
+    {
+        int gen = Interlocked.Increment(ref _crashRefreshGeneration);
+        var (hasCurrent, latestArtifact) = await Task.Run(() =>
+        {
+            string? current = LogService.CurrentLogPath;
+            bool currentExists = !string.IsNullOrEmpty(current) && File.Exists(current);
+            string? artifact = ResolveLatestCrashArtifactPathOnBackgroundThread();
+            return (currentExists, artifact);
+        }).ConfigureAwait(false);
+
+        if (gen != Volatile.Read(ref _crashRefreshGeneration))
+            return;
+
+        await UiDispatcher.Instance.InvokeAsync(() =>
+        {
+            if (gen != Volatile.Read(ref _crashRefreshGeneration))
+                return;
+
+            _cachedHasCurrentLog = hasCurrent;
+            _cachedLatestCrashArtifactPath = latestArtifact;
+            OnPropertyChanged(nameof(HasCurrentLog));
+            OnPropertyChanged(nameof(HasCrashArtifacts));
+            OnPropertyChanged(nameof(CurrentLogFileNameText));
+            OnPropertyChanged(nameof(PreviousLogFileNameText));
+            OpenCurrentLogCommand.NotifyCanExecuteChanged();
+            OpenPreviousLogCommand.NotifyCanExecuteChanged();
+            ExportCurrentLogCommand.NotifyCanExecuteChanged();
+            ExportPreviousLogCommand.NotifyCanExecuteChanged();
+            ClearCrashLogsCommand.NotifyCanExecuteChanged();
+        });
     }
 
     [RelayCommand]
-    private void OpenCrashLogFolder() => FilePickerService.Instance.OpenFolderInExplorer(LogService.LogDirectory);
+    private void OpenCrashLogFolder()
+    {
+        try { Directory.CreateDirectory(LogService.LogDirectory); }
+        catch { /* Best effort for own log directory */ }
+        FilePickerService.Instance.OpenFolderInExplorer(LogService.LogDirectory);
+    }
 
     [RelayCommand(CanExecute = nameof(HasCurrentLog))]
     private async Task OpenCurrentLogAsync()
@@ -819,7 +904,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(HasCrashArtifacts))]
     private async Task OpenPreviousLogAsync()
     {
-        if (GetLatestCrashArtifactPath() is { } p && File.Exists(p))
+        if (_cachedLatestCrashArtifactPath is { } p && File.Exists(p))
             await FilePickerService.Instance.OpenFileAsync(p);
     }
 
@@ -827,7 +912,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private Task ExportCurrentLogAsync() => ExportLogAsync(LogService.CurrentLogPath);
 
     [RelayCommand(CanExecute = nameof(HasCrashArtifacts))]
-    private Task ExportPreviousLogAsync() => ExportLogAsync(GetLatestCrashArtifactPath());
+    private Task ExportPreviousLogAsync() => ExportLogAsync(_cachedLatestCrashArtifactPath);
 
     private async Task ExportLogAsync(string? path)
     {
@@ -852,8 +937,8 @@ public sealed partial class SettingsViewModel : ObservableObject
             ResourceService.GetString("SettingsPage_CrashClear_Confirm")))
             return;
 
-        LogService.DeleteAllLogFiles();
-        RefreshCrashLogs();
+        await Task.Run(LogService.DeleteAllLogFiles);
+        await RefreshCrashLogsAsync();
         ShowSettingsFeedback(HasCrashArtifacts ? "SettingsPage_CrashClear_Partial" : "SettingsPage_CrashClear_Completed",
             HasCrashArtifacts ? InAppBannerSeverity.Warning : InAppBannerSeverity.Informational);
     }
@@ -862,7 +947,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void OpenIssueFeedback() =>
         _ = FilePickerService.Instance.OpenUriAsync("https://github.com/LengxiQwQ/live-photo-box/issues");
 
-    private string? GetLatestCrashArtifactPath()
+    private static string? ResolveLatestCrashArtifactPathOnBackgroundThread()
     {
         if (!string.IsNullOrWhiteSpace(LogService.PreviousLogPath) && File.Exists(LogService.PreviousLogPath))
             return LogService.PreviousLogPath;
@@ -870,15 +955,20 @@ public sealed partial class SettingsViewModel : ObservableObject
         string? current = LogService.CurrentLogPath;
         if (current != null && Directory.Exists(LogService.LogDirectory))
         {
-            string? newest = Directory.GetFiles(LogService.LogDirectory, "app-*.log")
-                .Where(f => !string.Equals(f, current, StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(File.GetLastWriteTimeUtc)
-                .FirstOrDefault();
-            if (newest != null) return newest;
+            try
+            {
+                string? newest = Directory.GetFiles(LogService.LogDirectory, "app-*.log")
+                    .Where(f => !string.Equals(f, current, StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(File.GetLastWriteTimeUtc)
+                    .FirstOrDefault();
+                if (newest != null) return newest;
+            }
+            catch { }
         }
 
-        return !string.IsNullOrWhiteSpace(_latestDumpPath) && File.Exists(_latestDumpPath)
-            ? _latestDumpPath
+        string? latestDump = current == null ? null : LogService.GetLatestDumpPath();
+        return !string.IsNullOrWhiteSpace(latestDump) && File.Exists(latestDump)
+            ? latestDump
             : null;
     }
 }

@@ -140,13 +140,13 @@
           </Border>
           <Border x:Name="MetaInfoPill"
                   Grid.Column="2"
-                  Background="#1E60CDFF"
+                  Background="{DynamicResource LpbAccentSoftBrush}"
                   CornerRadius="4"
                   Padding="6,2"
                   IsVisible="False"
                   VerticalAlignment="Center">
             <TextBlock Classes="lpb-caption" x:Name="MetaInfoText"
-                       Foreground="#8AD8FF" />
+                       Foreground="{DynamicResource LpbAccentTextBrush}" />
           </Border>
         </Grid>
 
@@ -358,7 +358,7 @@
               <Setter Property="Opacity" Value="1.0" />
             </Style>
             <Style Selector="^:selected /template/ Border#PART_FilmFrame">
-              <Setter Property="BorderBrush" Value="#60CDFF" />
+              <Setter Property="BorderBrush" Value="{DynamicResource LpbAccentBrush}" />
             </Style>
           </ControlTheme>
         </ListBox.Resources>

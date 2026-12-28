@@ -48,8 +48,25 @@ public partial class RepairPage : UserControl
         DirPanelToggle.IsCheckedChanged += (_, _) => UpdateDirPanelToggleVisual();
         UpdateDirPanelToggleVisual();
 
+        AttachedToVisualTree += OnPageAttached;
+        DetachedFromVisualTree += OnPageDetached;
+
         QueueScrollToTopHelper.Attach(RepairListBox, ScrollToTopButton);
     }
+
+    private void OnPageAttached(object? sender, VisualTreeAttachmentEventArgs e)
+    {
+        LocalizationService.Instance.LanguageChanged += OnPageLanguageChanged;
+        UpdateDirPanelToggleVisual();
+    }
+
+    private void OnPageDetached(object? sender, VisualTreeAttachmentEventArgs e)
+    {
+        LocalizationService.Instance.LanguageChanged -= OnPageLanguageChanged;
+    }
+
+    private void OnPageLanguageChanged(object? sender, string _) =>
+        UiDispatcher.Instance.Post(UpdateDirPanelToggleVisual);
 
     public void ImportDroppedFolder(string folderPath)
     {
@@ -73,16 +90,23 @@ public partial class RepairPage : UserControl
 
     private async void OnHelpClicked(object? sender, RoutedEventArgs e)
     {
-        string body =
-            ResourceService.GetString("RepairPage_EmptyQueueDesc.Text") + Environment.NewLine + Environment.NewLine +
-            ResourceService.GetString("RepairPage_HelpBullet1") + Environment.NewLine +
-            ResourceService.GetString("RepairPage_HelpBullet2") + Environment.NewLine +
-            ResourceService.GetString("RepairPage_HelpBullet3");
+        try
+        {
+            string body =
+                ResourceService.GetString("RepairPage_EmptyQueueDesc.Text") + Environment.NewLine + Environment.NewLine +
+                ResourceService.GetString("RepairPage_HelpBullet1") + Environment.NewLine +
+                ResourceService.GetString("RepairPage_HelpBullet2") + Environment.NewLine +
+                ResourceService.GetString("RepairPage_HelpBullet3");
 
-        await DialogService.Instance.ShowInfoAsync(
-            ResourceService.GetString("RepairPage_ConfigHeader.Text"),
-            body,
-            ResourceService.GetString("Msg_GotIt"));
+            await DialogService.Instance.ShowInfoAsync(
+                ResourceService.GetString("RepairPage_ConfigHeader.Text"),
+                body,
+                ResourceService.GetString("Msg_GotIt"));
+        }
+        catch (Exception ex)
+        {
+            LogService.Warn($"Repair Help dialog failed: {ex.Message}", source: LogSource.UI);
+        }
     }
 
     // ── Repair Options Confirmation Dialog ────────────────────────
@@ -266,7 +290,10 @@ public partial class RepairPage : UserControl
         if (entry.AnalysisResult != null && !string.IsNullOrWhiteSpace(entry.AnalysisResult.IssueDescription))
             lines.Add(entry.AnalysisResult.IssueDescription);
         if (entry.PublishedOutputs.Length > 0)
-            lines.AddRange(entry.PublishedOutputs.Select(o => $"输出 ({o.Kind}): {o.Path}"));
+        {
+            string outputPrefix = LocalizationService.Instance.IsChineseUi ? "输出" : "Output";
+            lines.AddRange(entry.PublishedOutputs.Select(o => $"{outputPrefix} ({o.Kind}): {o.Path}"));
+        }
 
         string summary = string.Join(Environment.NewLine, lines.Where(l => !string.IsNullOrWhiteSpace(l)).Distinct());
         string related = entry.PublishedOutputs.FirstOrDefault()?.Path is { } p && File.Exists(p) ? p : entry.FilePath;
@@ -341,8 +368,9 @@ public partial class RepairPage : UserControl
 
     private void OnQueueDragOver(object? sender, DragEventArgs e)
     {
-        string? folder = ExtractFirstFolder(e);
-        if (!string.IsNullOrWhiteSpace(folder) && ViewModel.CanChangeInputDirectory)
+        IStorageItem[]? items = e.DataTransfer.TryGetFiles();
+        bool hasFolder = items is { Length: > 0 } && items.Any(i => i is IStorageFolder);
+        if (hasFolder && ViewModel.CanChangeInputDirectory)
         {
             e.DragEffects = DragDropEffects.Copy;
             RepairDragOverlay.Text = ResourceService.GetString("RepairPage_EmptyQueueDragHint.Text");

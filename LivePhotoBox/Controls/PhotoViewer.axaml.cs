@@ -59,12 +59,17 @@ public partial class PhotoViewer : UserControl
         set => SetValue(ConsumeWheelAtFitProperty, value);
     }
 
+    private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
+    private static readonly Cursor SizeAllCursor = new(StandardCursorType.SizeAll);
+
     private enum ActiveLayer { A, B }
 
     private ActiveLayer _activeLayer = ActiveLayer.A;
     private BitmapLease? _leaseA;
     private BitmapLease? _leaseB;
     private CancellationTokenSource? _loadCts;
+    private DispatcherTimer? _loadingSpinnerTimer;
+    private int _loadingSpinnerGen;
 
     private double _currentScale = 1.0;
     private double _pixelScale = 1.0;
@@ -82,6 +87,8 @@ public partial class PhotoViewer : UserControl
     private readonly ScaleTransform _scaleB = new(1, 1);
     private readonly TranslateTransform _translateB = new(0, 0);
 
+    private Grid ActiveHost => _activeLayer == ActiveLayer.A ? LayerHostA : LayerHostB;
+    private Grid InactiveHost => _activeLayer == ActiveLayer.A ? LayerHostB : LayerHostA;
     private Image ActiveImage => _activeLayer == ActiveLayer.A ? ImageLayerA : ImageLayerB;
     private Image InactiveImage => _activeLayer == ActiveLayer.A ? ImageLayerB : ImageLayerA;
     private ScaleTransform ActiveScale => _activeLayer == ActiveLayer.A ? _scaleA : _scaleB;
@@ -113,16 +120,41 @@ public partial class PhotoViewer : UserControl
     public PhotoViewer()
     {
         InitializeComponent();
-        ImageLayerA.RenderTransform = new TransformGroup { Children = { _scaleA, _translateA } };
-        ImageLayerB.RenderTransform = new TransformGroup { Children = { _scaleB, _translateB } };
+        LayerHostA.RenderTransform = new TransformGroup { Children = { _scaleA, _translateA } };
+        LayerHostB.RenderTransform = new TransformGroup { Children = { _scaleB, _translateB } };
+    }
+
+    private void ScheduleLoadingSpinner()
+    {
+        int gen = ++_loadingSpinnerGen;
+        _loadingSpinnerTimer?.Stop();
+        _loadingSpinnerTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
+        _loadingSpinnerTimer.Tick -= OnLoadingSpinnerTimerTick;
+        _loadingSpinnerTimer.Tick += OnLoadingSpinnerTimerTick;
+        _loadingSpinnerTimer.Tag = gen;
+        _loadingSpinnerTimer.Start();
+    }
+
+    private void OnLoadingSpinnerTimerTick(object? sender, EventArgs e)
+    {
+        _loadingSpinnerTimer?.Stop();
+        if (_loadingSpinnerTimer?.Tag is int gen && gen == _loadingSpinnerGen && _loadCts != null)
+            IsLoading = true;
+    }
+
+    private void CancelLoadingSpinner()
+    {
+        _loadingSpinnerGen++;
+        _loadingSpinnerTimer?.Stop();
+        IsLoading = false;
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         CancelPendingLoad();
+        CancelLoadingSpinner();
         EndDrag();
         ClearImage();
-        IsLoading = false;
         if (LoadingOverlay != null)
             LoadingOverlay.IsVisible = false;
         if (LoadingRing != null)
@@ -148,17 +180,18 @@ public partial class PhotoViewer : UserControl
         BitmapLease? cached = ThumbnailCacheService.Instance.TryAcquireCached(filePath, bucketPx);
         if (cached != null)
         {
-            IsLoading = false;
+            _loadCts = null;
+            cts.Dispose();
+            CancelLoadingSpinner();
             SetBitmapLease(cached, resetTransform);
             return true;
         }
 
-        IsLoading = true;
+        ScheduleLoadingSpinner();
         try
         {
             BitmapLease? lease = await ThumbnailCacheService.Instance
-                .AcquireAsync(filePath, bucketPx, token)
-                .ConfigureAwait(false);
+                .AcquireAsync(filePath, bucketPx, token);
 
             if (token.IsCancellationRequested)
             {
@@ -166,20 +199,11 @@ public partial class PhotoViewer : UserControl
                 return false;
             }
 
-            await Dispatcher.UIThread.InvokeAsync(() =>
-            {
-                if (token.IsCancellationRequested)
-                {
-                    lease?.Dispose();
-                    return;
-                }
-
-                IsLoading = false;
-                if (lease != null)
-                    SetBitmapLease(lease, resetTransform);
-                else
-                    ClearImage();
-            });
+            CancelLoadingSpinner();
+            if (lease != null)
+                SetBitmapLease(lease, resetTransform);
+            else
+                ClearImage();
 
             return lease != null;
         }
@@ -192,7 +216,7 @@ public partial class PhotoViewer : UserControl
             if (ReferenceEquals(_loadCts, cts))
             {
                 _loadCts = null;
-                await Dispatcher.UIThread.InvokeAsync(() => IsLoading = false);
+                CancelLoadingSpinner();
             }
             cts.Dispose();
         }
@@ -213,6 +237,8 @@ public partial class PhotoViewer : UserControl
         Bitmap bitmap = lease.Bitmap;
         Image nextImage = InactiveImage;
         Image prevImage = ActiveImage;
+        Grid nextHost = InactiveHost;
+        Grid prevHost = ActiveHost;
 
         // Assign bitmap to inactive buffer first
         nextImage.Source = bitmap;
@@ -222,8 +248,8 @@ public partial class PhotoViewer : UserControl
         InactiveTranslate.Y = ActiveTranslate.Y;
 
         // Swap visibility atomically on UI thread
-        nextImage.Opacity = 1;
-        prevImage.Opacity = 0;
+        nextHost.Opacity = 1;
+        prevHost.Opacity = 0;
 
         // Detach previous image source BEFORE disposing previous lease (strict use-after-free barrier)
         prevImage.Source = null;
@@ -276,6 +302,8 @@ public partial class PhotoViewer : UserControl
 
         Image nextImage = InactiveImage;
         Image prevImage = ActiveImage;
+        Grid nextHost = InactiveHost;
+        Grid prevHost = ActiveHost;
 
         nextImage.Source = bitmap;
         InactiveScale.ScaleX = ActiveScale.ScaleX;
@@ -283,8 +311,8 @@ public partial class PhotoViewer : UserControl
         InactiveTranslate.X = ActiveTranslate.X;
         InactiveTranslate.Y = ActiveTranslate.Y;
 
-        nextImage.Opacity = 1;
-        prevImage.Opacity = 0;
+        nextHost.Opacity = 1;
+        prevHost.Opacity = 0;
         prevImage.Source = null;
 
         if (_activeLayer == ActiveLayer.A)
@@ -324,8 +352,8 @@ public partial class PhotoViewer : UserControl
         CancelPendingLoad();
         ImageLayerA.Source = null;
         ImageLayerB.Source = null;
-        ImageLayerA.Opacity = 1;
-        ImageLayerB.Opacity = 0;
+        LayerHostA.Opacity = 1;
+        LayerHostB.Opacity = 0;
         _activeLayer = ActiveLayer.A;
 
         _leaseA?.Dispose();
@@ -573,9 +601,11 @@ public partial class PhotoViewer : UserControl
         ActiveTranslate.X = tx;
         ActiveTranslate.Y = ty;
 
-        ViewportGrid.Cursor = scale > 1.01
-            ? (_isDragging ? new Cursor(StandardCursorType.Hand) : new Cursor(StandardCursorType.SizeAll))
+        Cursor targetCursor = scale > 1.01
+            ? (_isDragging ? HandCursor : SizeAllCursor)
             : Cursor.Default;
+        if (!ReferenceEquals(ViewportGrid.Cursor, targetCursor))
+            ViewportGrid.Cursor = targetCursor;
 
         if (changed)
             ScaleChanged?.Invoke(_currentScale);
@@ -594,7 +624,8 @@ public partial class PhotoViewer : UserControl
         double delta = e.Delta.Y;
         if (Math.Abs(delta) < 0.001) return;
 
-        double factor = delta > 0 ? 1.18 : 1.0 / 1.18;
+        // Proportional zoom prevents Precision Touchpad fractional scroll explosions.
+        double factor = Math.Pow(1.18, Math.Clamp(delta, -3.0, 3.0));
         Point pos = e.GetPosition(ViewportGrid);
         PerformZoom(_currentScale * factor, pos);
         e.Handled = true;
@@ -614,7 +645,7 @@ public partial class PhotoViewer : UserControl
         _dragStartTy = ActiveTranslate.Y;
         _capturedPointer = e.Pointer;
         e.Pointer.Capture(ViewportGrid);
-        ViewportGrid.Cursor = new Cursor(StandardCursorType.Hand);
+        ViewportGrid.Cursor = HandCursor;
         e.Handled = true;
     }
 
@@ -650,7 +681,7 @@ public partial class PhotoViewer : UserControl
             try { _capturedPointer.Capture(null); } catch { }
             _capturedPointer = null;
         }
-        ViewportGrid.Cursor = _currentScale > 1.01 ? new Cursor(StandardCursorType.SizeAll) : Cursor.Default;
+        ViewportGrid.Cursor = _currentScale > 1.01 ? SizeAllCursor : Cursor.Default;
     }
 
     private void OnViewportDoubleTapped(object? sender, TappedEventArgs e)

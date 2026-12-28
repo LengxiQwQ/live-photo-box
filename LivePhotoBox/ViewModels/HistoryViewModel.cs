@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
@@ -55,11 +56,14 @@ public sealed partial class HistoryViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
+    [NotifyPropertyChangedFor(nameof(ShowEmptyStatusDetail))]
     private bool _hasResults;
 
     public bool ShowEmptyState => !HasResults && !IsScanning;
+    public bool ShowEmptyStatusDetail => ShowEmptyState && !string.IsNullOrWhiteSpace(StatusText);
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowEmptyStatusDetail))]
     private string _statusText = string.Empty;
 
     [ObservableProperty]
@@ -105,7 +109,9 @@ public sealed partial class HistoryViewModel : ObservableObject
     partial void OnIsScanningChanged(bool value)
     {
         OnPropertyChanged(nameof(ShowEmptyState));
+        OnPropertyChanged(nameof(ShowEmptyStatusDetail));
         ScanFolderCommand.NotifyCanExecuteChanged();
+        CancelScanCommand.NotifyCanExecuteChanged();
     }
 
     [RelayCommand]
@@ -146,14 +152,15 @@ public sealed partial class HistoryViewModel : ObservableObject
         });
     }
 
+    [RelayCommand(CanExecute = nameof(IsScanning))]
     public void CancelScan()
     {
-        CancellationTokenSource? old = Interlocked.Exchange(ref _scanCts, null);
+        CancellationTokenSource? old = Volatile.Read(ref _scanCts);
         if (old != null)
         {
             try { old.Cancel(); } catch { }
-            old.Dispose();
         }
+        StatusText = string.Empty;
         IsScanning = false;
     }
 
@@ -266,33 +273,37 @@ public sealed partial class HistoryViewModel : ObservableObject
         {
             // Cancelled cleanly on re-entry or page detach.
         }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            LogService.History($"Folder enumeration failed for '{SelectedFolder}': {ex.Message}", LogLevel.Warning);
+            StatusText = ex.Message;
+        }
         finally
         {
-            if (ReferenceEquals(_scanCts, cts))
-            {
-                _scanCts = null;
-                cts.Dispose();
+            if (Interlocked.CompareExchange(ref _scanCts, null, cts) == cts)
                 IsScanning = false;
-            }
+            cts.Dispose();
         }
     }
 
-    private static async Task<FileHistoryInfo?> AnalyzeFileAsync(string filePath, CancellationToken ct)
+    private static Task<FileHistoryInfo?> AnalyzeFileAsync(string filePath, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        string xmpXml = await Task.Run(() => ExtractXmpXml(filePath), ct).ConfigureAwait(false);
-        return string.IsNullOrWhiteSpace(xmpXml) ? null : ParseXmp(xmpXml, filePath);
+        string xmpXml = ExtractXmpXml(filePath);
+        return Task.FromResult(string.IsNullOrWhiteSpace(xmpXml) ? null : ParseXmp(xmpXml, filePath));
     }
 
     private static string ExtractXmpXml(string filePath)
     {
+        byte[]? rented = null;
         try
         {
             using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             int probeLength = (int)Math.Min(fs.Length, 256 * 1024);
-            byte[] buffer = new byte[probeLength];
-            int bytesRead = fs.Read(buffer, 0, probeLength);
-            string text = Encoding.UTF8.GetString(buffer, 0, bytesRead);
+            if (probeLength <= 0) return string.Empty;
+            rented = ArrayPool<byte>.Shared.Rent(probeLength);
+            int bytesRead = fs.Read(rented, 0, probeLength);
+            string text = Encoding.UTF8.GetString(rented, 0, bytesRead);
 
             int start = text.IndexOf("<x:xmpmeta", StringComparison.OrdinalIgnoreCase);
             if (start >= 0)
@@ -311,6 +322,11 @@ public sealed partial class HistoryViewModel : ObservableObject
             }
         }
         catch { }
+        finally
+        {
+            if (rented != null)
+                ArrayPool<byte>.Shared.Return(rented);
+        }
 
         return string.Empty;
     }

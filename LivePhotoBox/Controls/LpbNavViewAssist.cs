@@ -59,8 +59,10 @@ public static class LpbNavViewAssist
     {
         private FANavigationView? _nav;
         private Grid? _paneContentGrid;
+        private ScrollViewer? _paneScrollViewer;
         private Canvas? _overlayCanvas;
         private Border? _indicatorPill;
+        private IDisposable? _indicatorBgBinding;
         private Control? _lastSelectedContainer;
         private Control? _settingsItemWired;
         private double _currentX;
@@ -79,6 +81,7 @@ public static class LpbNavViewAssist
             _nav = nav;
             nav.TemplateApplied += OnTemplateApplied;
             nav.AttachedToVisualTree += OnAttached;
+            nav.DetachedFromVisualTree += OnDetached;
             nav.SelectionChanged += OnSelectionChanged;
             nav.SizeChanged += OnNavSizeChanged;
             nav.PaneOpened += OnNavPaneStateChanged;
@@ -95,6 +98,7 @@ public static class LpbNavViewAssist
 
             _nav.TemplateApplied -= OnTemplateApplied;
             _nav.AttachedToVisualTree -= OnAttached;
+            _nav.DetachedFromVisualTree -= OnDetached;
             _nav.SelectionChanged -= OnSelectionChanged;
             _nav.SizeChanged -= OnNavSizeChanged;
             _nav.PaneOpened -= OnNavPaneStateChanged;
@@ -108,6 +112,15 @@ public static class LpbNavViewAssist
                 _settingsItemWired.RemoveHandler(InputElement.PointerCaptureLostEvent, OnSettingsPointerCaptureLost);
                 _settingsItemWired = null;
             }
+
+            if (_paneScrollViewer != null)
+            {
+                _paneScrollViewer.ScrollChanged -= OnPaneScrollChanged;
+                _paneScrollViewer = null;
+            }
+
+            _indicatorBgBinding?.Dispose();
+            _indicatorBgBinding = null;
 
             if (_paneContentGrid != null)
             {
@@ -128,7 +141,7 @@ public static class LpbNavViewAssist
 
         private void OnTemplateApplied(object? sender, Avalonia.Controls.Primitives.TemplateAppliedEventArgs e)
         {
-            TryInitializeOverlay();
+            TryInitializeOverlay(e.NameScope.Find<Grid>("PaneContentGrid"));
             TryWireSettingsItem();
             Dispatcher.UIThread.Post(() => SyncIndicator(animate: false), DispatcherPriority.Loaded);
         }
@@ -139,6 +152,19 @@ public static class LpbNavViewAssist
             TryWireSettingsItem();
             Dispatcher.UIThread.Post(() => SyncIndicator(animate: false), DispatcherPriority.Loaded);
         }
+
+        private void OnDetached(object? sender, VisualTreeAttachmentEventArgs e)
+        {
+            if (_paneScrollViewer != null)
+            {
+                _paneScrollViewer.ScrollChanged -= OnPaneScrollChanged;
+                _paneScrollViewer = null;
+            }
+            _indicatorBgBinding?.Dispose();
+            _indicatorBgBinding = null;
+        }
+
+        private void OnPaneScrollChanged(object? sender, ScrollChangedEventArgs e) => ScheduleSilentSync();
 
         private void OnSelectionChanged(object? sender, FANavigationViewSelectionChangedEventArgs e)
         {
@@ -183,19 +209,40 @@ public static class LpbNavViewAssist
                 if (!ReferenceEquals(currentSelected, _lastSelectedContainer))
                     return;
 
-                if (Environment.TickCount64 < _indicatorAnimEndTickMs)
+                long remainingMs = _indicatorAnimEndTickMs - Environment.TickCount64;
+                if (remainingMs > 0)
+                {
+                    DispatcherTimer.RunOnce(() =>
+                    {
+                        if (_indicatorPill != null && ReferenceEquals(ResolveSelectedContainer(), _lastSelectedContainer))
+                            SyncIndicator(animate: false);
+                    }, TimeSpan.FromMilliseconds(Math.Min(remainingMs + 16, 250)));
                     return;
+                }
 
                 SyncIndicator(animate: false);
             }, DispatcherPriority.Render);
         }
 
-        private void TryInitializeOverlay()
+        private void TryInitializeOverlay(Grid? templatePaneGrid = null)
         {
-            if (_nav == null || _overlayCanvas != null)
+            if (_nav == null)
                 return;
 
-            var paneGrid = _nav.GetVisualDescendants()
+            if (_overlayCanvas != null)
+            {
+                if (_indicatorPill != null && _indicatorBgBinding == null)
+                    _indicatorBgBinding = _indicatorPill.Bind(Border.BackgroundProperty, _indicatorPill.GetResourceObservable("LpbAccentBrush"));
+                if (_paneContentGrid != null && _paneScrollViewer == null)
+                {
+                    _paneScrollViewer = _paneContentGrid.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
+                    if (_paneScrollViewer != null)
+                        _paneScrollViewer.ScrollChanged += OnPaneScrollChanged;
+                }
+                return;
+            }
+
+            var paneGrid = templatePaneGrid ?? _nav.GetVisualDescendants()
                 .OfType<Grid>()
                 .FirstOrDefault(g => g.Name == "PaneContentGrid");
             if (paneGrid == null)
@@ -203,6 +250,10 @@ public static class LpbNavViewAssist
 
             _paneContentGrid = paneGrid;
             _paneContentGrid.SizeChanged += OnNavSizeChanged;
+            _paneScrollViewer = paneGrid.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
+            if (_paneScrollViewer != null)
+                _paneScrollViewer.ScrollChanged += OnPaneScrollChanged;
+
             _indicatorPill = new Border
             {
                 Width = 3,
@@ -211,7 +262,8 @@ public static class LpbNavViewAssist
                 IsHitTestVisible = false,
                 Opacity = 0
             };
-            _indicatorPill.Bind(Border.BackgroundProperty, _indicatorPill.GetResourceObservable("AccentFillColorDefaultBrush"));
+            _indicatorBgBinding?.Dispose();
+            _indicatorBgBinding = _indicatorPill.Bind(Border.BackgroundProperty, _indicatorPill.GetResourceObservable("LpbAccentBrush"));
 
             _overlayCanvas = new Canvas
             {
@@ -328,7 +380,7 @@ public static class LpbNavViewAssist
             Canvas.SetLeft(_indicatorPill, targetX);
             Canvas.SetTop(_indicatorPill, targetY);
 
-            if (!animate || !_hasPositionedOnce || (!selectionChanged && Math.Abs(prevY - targetY) < 0.5 && Math.Abs(prevX - targetX) < 0.5))
+            if (!animate || !LpbSystemMotion.IsAnimationEnabled || !_hasPositionedOnce || (!selectionChanged && Math.Abs(prevY - targetY) < 0.5 && Math.Abs(prevX - targetX) < 0.5))
             {
                 _hasPositionedOnce = true;
                 return;
@@ -386,6 +438,9 @@ public static class LpbNavViewAssist
 
         private void TriggerSettingsGearSpin()
         {
+            if (!LpbSystemMotion.IsAnimationEnabled)
+                return;
+
             long now = Environment.TickCount64;
             if (now - _lastSpinTickMs < 180)
                 return;

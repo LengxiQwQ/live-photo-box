@@ -43,6 +43,8 @@ public partial class EditPage : UserControl
     private bool _isSkippingDeletedSegment;
     private TimelineHoverLoupeInfo? _activeHoverLoupe;
     private TimelineFrameCacheService.FilmstripBitmapLease? _hoverLoupeLease;
+    private global::Avalonia.Media.Imaging.Bitmap? _ownedFallbackBitmap;
+    private int _loupeExternalGen;
     private readonly global::Avalonia.Media.TranslateTransform _hoverLoupeTranslate = new(12.0, 0.0);
     private readonly DualModeSplitterPersistence _splitterPersistence;
     private readonly TextBox[] _captureTimeSegments;
@@ -251,11 +253,34 @@ public partial class EditPage : UserControl
     private void OnEditPageDetached(object? sender, VisualTreeAttachmentEventArgs e)
     {
         PauseIfPlaying();
+        _previewCts?.Cancel();
+        _previewCts?.Dispose();
+        _previewCts = null;
         CancelWarmup();
         TeardownPlayerAndSurface();
+        DisposeOwnedFallbackBitmap();
         _activeHoverLoupe = null;
         ClearHoverLoupeImage();
+        DisposeLoupeExternalCache();
         _lastDisplayedStaticPreviewPath = null;
+    }
+
+    private void DisposeOwnedFallbackBitmap()
+    {
+        if (_ownedFallbackBitmap != null)
+        {
+            StagePhotoViewer.SetExternalBitmap(null);
+            _ownedFallbackBitmap.Dispose();
+            _ownedFallbackBitmap = null;
+        }
+    }
+
+    private void DisposeLoupeExternalCache()
+    {
+        _loupeExternalGen++;
+        foreach (var kv in _loupeExternalCache)
+            kv.Value?.Dispose();
+        _loupeExternalCache.Clear();
     }
 
     private DispatcherTimer? _staticClipPlaybackTimer;
@@ -295,9 +320,11 @@ public partial class EditPage : UserControl
 
     public void CleanupResources()
     {
+        PauseIfPlaying();
         ViewModel.FrameCache.FilmstripUpdated -= OnFilmstripUpdatedForLoupe;
         _activeHoverLoupe = null;
         ClearHoverLoupeImage();
+        DisposeLoupeExternalCache();
         _previewCts?.Cancel();
         _previewCts?.Dispose();
         _previewCts = null;
@@ -306,6 +333,7 @@ public partial class EditPage : UserControl
         _playStartCts = null;
         CancelWarmup();
         TeardownPlayerAndSurface();
+        DisposeOwnedFallbackBitmap();
         StagePhotoViewer.ClearImage();
         _lastDisplayedStaticPreviewPath = null;
         ViewModel.Cleanup();
@@ -355,6 +383,16 @@ public partial class EditPage : UserControl
     {
         if (sender is not TextBox { IsFocused: true } box || !CaptureTimeEditor.IsVisible)
             return;
+
+        if (!string.IsNullOrEmpty(box.Text) && box.Text.Any(c => !char.IsAsciiDigit(c)))
+        {
+            string digitsOnly = new string(box.Text.Where(char.IsAsciiDigit).ToArray());
+            if (digitsOnly.Length > box.MaxLength)
+                digitsOnly = digitsOnly[..box.MaxLength];
+            box.Text = digitsOnly;
+            box.CaretIndex = digitsOnly.Length;
+            return;
+        }
 
         CaptureTimeError.IsVisible = false;
         int index = Array.IndexOf(_captureTimeSegments, box);
@@ -633,12 +671,12 @@ public partial class EditPage : UserControl
             {
                 case Key.Left:
                     PauseIfPlaying();
-                    ViewModel.StepPlayheadOnly(-1);
+                    ViewModel.StepEffectiveFrame(-1);
                     e.Handled = true;
                     return;
                 case Key.Right:
                     PauseIfPlaying();
-                    ViewModel.StepPlayheadOnly(1);
+                    ViewModel.StepEffectiveFrame(1);
                     e.Handled = true;
                     return;
             }
@@ -1175,8 +1213,11 @@ public partial class EditPage : UserControl
                 return;
             }
 
+            var previousFallback = _ownedFallbackBitmap;
+            _ownedFallbackBitmap = fallback.Bitmap;
             StagePhotoViewer.SetBitmapLease(null, resetTransform: false);
             StagePhotoViewer.SetExternalBitmap(fallback.Bitmap, resetTransform);
+            previousFallback?.Dispose();
             StagePhotoViewer.IsVisible = true;
             VideoHostContainer.IsVisible = false;
         }
@@ -1261,28 +1302,24 @@ public partial class EditPage : UserControl
 
     private async Task<bool> EnsurePlayerOpenedForVideoAsync(string videoPath, CancellationToken ct)
     {
-        await EnsureVideoSurfaceAsync();
-        if (ct.IsCancellationRequested || _player == null || !_videoSurfaceSupported)
-            return false;
-
-        if (string.Equals(_loadedPlayerVideoPath, videoPath, StringComparison.OrdinalIgnoreCase))
-            return true;
-
         await _playerOpenGate.WaitAsync(ct);
         try
         {
-            if (ct.IsCancellationRequested || _player == null)
+            await EnsureVideoSurfaceAsync(ct);
+            if (ct.IsCancellationRequested || _player == null || !_videoSurfaceSupported)
                 return false;
             if (string.Equals(_loadedPlayerVideoPath, videoPath, StringComparison.OrdinalIgnoreCase))
                 return true;
 
-            bool opened = await _player.OpenAsync(videoPath, autoPlay: false, CancellationToken.None);
-            if (opened)
+            var player = _player;
+            bool opened = await player.OpenAsync(videoPath, autoPlay: false, ct);
+            if (opened && ReferenceEquals(_player, player))
             {
                 _loadedPlayerVideoPath = videoPath;
                 SyncPlayerLoopAndAudio();
+                return true;
             }
-            return opened;
+            return false;
         }
         finally
         {
@@ -1292,6 +1329,7 @@ public partial class EditPage : UserControl
 
     private async void OnCompositeProxyReady(string proxyPath)
     {
+        ViewModel.InvalidateCachedCompositeProxyLookup();
         if (ViewModel.IsTimelinePlaying || string.IsNullOrWhiteSpace(proxyPath) || !File.Exists(proxyPath))
             return;
         if (string.Equals(_loadedPlayerVideoPath, proxyPath, StringComparison.OrdinalIgnoreCase))
@@ -1301,13 +1339,18 @@ public partial class EditPage : UserControl
             // 后台代理刚生成完毕且当前空闲时，静默预热播放器，保证用户点空格/播放按钮 0ms 秒响应
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             bool opened = await EnsurePlayerOpenedForVideoAsync(proxyPath, cts.Token);
-            if (opened && _player != null && !ViewModel.IsTimelinePlaying)
+            if (opened && _player != null && !ViewModel.IsTimelinePlaying &&
+                ViewModel.TryGetCachedCompositeProxyPath(out string? currentProxy) &&
+                string.Equals(currentProxy, proxyPath, StringComparison.OrdinalIgnoreCase))
             {
                 long effUs = Math.Max(0L, ViewModel.PlayheadEffectiveUs);
                 _player.ScrubTo(TimeSpan.FromTicks(effUs * 10L), preferFastKeyframe: false);
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogService.Debug($"Composite proxy pre-warm skipped: {ex.Message}", LogSource.UI);
+        }
     }
 
     private async void OnTimelinePlayPauseRequested()
@@ -1623,7 +1666,7 @@ public partial class EditPage : UserControl
     private void UpdateRealtimeMutedAudioSpanState(long positionUs) =>
         UpdateRealtimeAudioForEffectiveUs(positionUs);
 
-    private async Task EnsureVideoSurfaceAsync()
+    private async Task EnsureVideoSurfaceAsync(CancellationToken ct = default)
     {
         if (_videoSurfaceChecked && (_player != null || !_videoSurfaceSupported))
             return;
@@ -1647,8 +1690,8 @@ public partial class EditPage : UserControl
         _videoSurface = surface;
         VideoHostContainer.Child = surface;
 
-        D3D11SurfaceCapabilities caps = await surface.SurfaceReadyTask;
-        if (!ReferenceEquals(_videoSurface, surface))
+        D3D11SurfaceCapabilities caps = await surface.SurfaceReadyTask.WaitAsync(ct);
+        if (!ReferenceEquals(_videoSurface, surface) || ct.IsCancellationRequested)
             return;
 
         _videoSurfaceChecked = true;
@@ -1812,26 +1855,53 @@ public partial class EditPage : UserControl
         }
 
         global::Avalonia.Media.Imaging.Bitmap? overrideBmp = null;
-        if (!string.IsNullOrWhiteSpace(info.OverrideImagePath) && File.Exists(info.OverrideImagePath))
+        if (!string.IsNullOrWhiteSpace(info.OverrideImagePath))
         {
-            string key = $"{info.OverrideImagePath}|{File.GetLastWriteTimeUtc(info.OverrideImagePath).Ticks}";
+            string key = info.OverrideImagePath;
             if (!_loupeExternalCache.TryGetValue(key, out overrideBmp))
             {
-                try
+                _loupeExternalCache[key] = null;
+                int expectedGen = _loupeExternalGen;
+                string capturedPath = key;
+                _ = Task.Run(async () =>
                 {
-                    using var fs = File.OpenRead(info.OverrideImagePath);
-                    overrideBmp = global::Avalonia.Media.Imaging.Bitmap.DecodeToHeight(fs, 180);
-                    if (_loupeExternalCache.Count > 32)
+                    try
                     {
-                        foreach (var kv in _loupeExternalCache) kv.Value?.Dispose();
-                        _loupeExternalCache.Clear();
+                        var decoded = await MediaImageDecoder.DecodeAsync(capturedPath, 180, default).ConfigureAwait(false);
+                        if (decoded != null)
+                        {
+                            UiDispatcher.Instance.Post(() =>
+                            {
+                                if (expectedGen != _loupeExternalGen)
+                                {
+                                    decoded.Bitmap.Dispose();
+                                    return;
+                                }
+                                if (_loupeExternalCache.Count > 32)
+                                {
+                                    // Detach live Image.Source BEFORE disposing cached bitmaps to prevent RenderThread UAF.
+                                    if (HoverLoupeImage.Source is global::Avalonia.Media.Imaging.Bitmap currentSrc &&
+                                        _loupeExternalCache.Values.Any(v => ReferenceEquals(v, currentSrc)))
+                                    {
+                                        HoverLoupeImage.Source = null;
+                                    }
+                                    foreach (var kv in _loupeExternalCache) kv.Value?.Dispose();
+                                    _loupeExternalCache.Clear();
+                                }
+                                if (_loupeExternalCache.TryGetValue(capturedPath, out var prev))
+                                {
+                                    if (ReferenceEquals(HoverLoupeImage.Source, prev))
+                                        HoverLoupeImage.Source = null;
+                                    prev?.Dispose();
+                                }
+                                _loupeExternalCache[capturedPath] = decoded.Bitmap;
+                                if (_activeHoverLoupe.HasValue)
+                                    RefreshHoverLoupeVisual();
+                            });
+                        }
                     }
-                    _loupeExternalCache[key] = overrideBmp;
-                }
-                catch
-                {
-                    _loupeExternalCache[key] = null;
-                }
+                    catch { }
+                });
             }
         }
 
@@ -1937,17 +2007,31 @@ public partial class EditPage : UserControl
 
     private async void OnQuickSampleSelected(object? sender, SelectionChangedEventArgs e)
     {
-        if (QuickSamplesList.SelectedItem is not PocSampleItem sample)
-            return;
-        QuickSamplesButton.Flyout?.Hide();
-        QuickSamplesList.SelectedItem = null;
-        await ViewModel.OpenFilesAsync([sample.SourcePath]);
+        try
+        {
+            if (QuickSamplesList.SelectedItem is not PocSampleItem sample)
+                return;
+            QuickSamplesButton.Flyout?.Hide();
+            QuickSamplesList.SelectedItem = null;
+            await ViewModel.OpenFilesAsync([sample.SourcePath]);
+        }
+        catch (Exception ex)
+        {
+            LogService.Warn($"Open quick sample failed: {ex.Message}", source: LogSource.UI);
+        }
     }
 
     private async void OnLoadFirstSampleClicked(object? sender, RoutedEventArgs e)
     {
-        if (ViewModel.QuickSamples.Count > 0)
-            await ViewModel.OpenFilesAsync([ViewModel.QuickSamples[0].SourcePath]);
+        try
+        {
+            if (ViewModel.QuickSamples.Count > 0)
+                await ViewModel.OpenFilesAsync([ViewModel.QuickSamples[0].SourcePath]);
+        }
+        catch (Exception ex)
+        {
+            LogService.Warn($"Load first sample failed: {ex.Message}", source: LogSource.UI);
+        }
     }
 
     private void OnDiagnosticDismissClicked(object? sender, RoutedEventArgs e) =>
@@ -1988,9 +2072,7 @@ public partial class EditPage : UserControl
     {
         if (highlighted)
         {
-            slotBorder.BorderBrush = this.TryFindResource("LpbAccentBrush", ActualThemeVariant, out var b) && b is IBrush accent
-                ? accent
-                : Brushes.DodgerBlue;
+            slotBorder.BorderBrush = LpbSystemAccent.ResolveAccentBrush(this);
             slotBorder.Background = this.TryFindResource("LpbAccentSoftBrush", ActualThemeVariant, out var bg) && bg is IBrush soft
                 ? soft
                 : Brushes.Transparent;

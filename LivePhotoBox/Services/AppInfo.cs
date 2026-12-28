@@ -10,32 +10,24 @@ namespace LivePhotoBox.Services;
 /// </summary>
 public static class AppInfo
 {
-    private static bool? _isPackaged;
+    private static readonly Lazy<bool> CachedIsPackaged = new(() =>
+    {
+        try
+        {
+            uint length = 0;
+            int status = GetCurrentPackageFullName(ref length, IntPtr.Zero);
+            return status is 0 or 122; // APPMODEL_ERROR_NO_PACKAGE = 15700
+        }
+        catch
+        {
+            return false;
+        }
+    });
 
     [DllImport("kernel32.dll", ExactSpelling = true)]
     private static extern int GetCurrentPackageFullName(ref uint packageFullNameLength, IntPtr packageFullName);
 
-    public static bool IsPackaged
-    {
-        get
-        {
-            if (_isPackaged.HasValue)
-                return _isPackaged.Value;
-
-            try
-            {
-                uint length = 0;
-                int status = GetCurrentPackageFullName(ref length, IntPtr.Zero);
-                _isPackaged = status is 0 or 122; // APPMODEL_ERROR_NO_PACKAGE = 15700
-            }
-            catch
-            {
-                _isPackaged = false;
-            }
-
-            return _isPackaged.Value;
-        }
-    }
+    public static bool IsPackaged => CachedIsPackaged.Value;
 
     public static string AppVersion
     {

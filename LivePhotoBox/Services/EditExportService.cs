@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -44,11 +45,22 @@ public sealed partial class EditExportService : IDisposable
     private CancellationTokenSource? _activeCts;
     private bool _disposed;
 
-    private static void RecordExportFailure(string operation, Exception error)
+    private static string? ResolveExportCamera(EditDocument doc, EditDraftState draft)
+    {
+        if (draft.StripCameraModel || !InsightsUpload.IsDetailedEnabled) return null;
+        string? make = null;
+        string? model = null;
+        doc.Metadata.Photo?.Fields.TryGetValue(PhotoField.CameraMake, out make);
+        doc.Metadata.Photo?.Fields.TryGetValue(PhotoField.CameraModel, out model);
+        return LocalInsights.NormalizeCameraModel(make, model);
+    }
+
+    private static void RecordExportFailure(string operation, Exception error, string? source = null, string? camera = null, long durationMs = 0)
     {
         bool cancelled = error is OperationCanceledException;
         LocalInsights.RecordItem(new(operation, null, null, 0, cancelled ? 0 : 1, cancelled ? 1 : 0,
-            cancelled ? null : LocalInsights.Describe(error, operation)));
+            cancelled ? null : LocalInsights.Describe(error, operation),
+            Source: source, Camera: camera, DurationMs: durationMs));
     }
 
     public async Task ExportCurrentFrameAsync(
@@ -109,7 +121,10 @@ public sealed partial class EditExportService : IDisposable
             : null;
         cancellationToken = stopping?.Token ?? work.Token;
 
-        using var insights = LocalInsights.Begin("ExportFrame");
+        using var insights = LocalInsights.Begin("ExportFrame", selection: "Explicit");
+        var sw = Stopwatch.StartNew();
+        string source = doc.SourceProtocol.ToString();
+        string? camera = ResolveExportCamera(doc, draft);
         progress.NotifyBegin(ResourceService.GetString("EditPage_ExportCurrentFrameInProgress"));
         string? outputDir = Path.GetDirectoryName(targetPath);
 
@@ -213,17 +228,25 @@ public sealed partial class EditExportService : IDisposable
                 await PublishCopySafeAsync(publishSource, targetPath, MediaArtifactKind.PrimaryImage, overwrite: true, cancellationToken);
             }
 
-            LocalInsights.RecordItem(new("ExportFrame", null, null, 0, 0, 0, Images: 1));
+            sw.Stop();
+            LocalInsights.RecordItem(new("ExportFrame", null, null, 0, 0, 0,
+                Source: source, Images: 1, Camera: camera,
+                ActualFormat: LocalInsights.ActualFormat([targetPath]),
+                DurationMs: sw.ElapsedMilliseconds));
             LogService.FileOp($"ExportCurrentFrame -> '{targetPath}'", LogLevel.Info);
             progress.NotifyComplete(ResourceService.GetString("EditPage_ExportCurrentFrameComplete"), outputDir);
         }
         catch (OperationCanceledException)
         {
+            sw.Stop();
+            LocalInsights.RecordItem(new("ExportFrame", null, null, 0, 0, 1,
+                Source: source, Camera: camera, DurationMs: sw.ElapsedMilliseconds));
             progress.NotifyFailure(ResourceService.GetString("EditPage_ExportCurrentFrameFailed"), "Operation cancelled", outputDir);
         }
         catch (Exception ex)
         {
-            RecordExportFailure("ExportFrame", ex);
+            sw.Stop();
+            RecordExportFailure("ExportFrame", ex, source, camera, sw.ElapsedMilliseconds);
             LogService.FileOp($"ExportCurrentFrame failed: {ex.Message}", LogLevel.Error, ex);
             progress.NotifyFailure(ResourceService.GetString("EditPage_ExportCurrentFrameFailed"), ex.Message, outputDir);
         }
@@ -328,18 +351,22 @@ public sealed partial class EditExportService : IDisposable
         using var lease = work.TryBegin("ExportFrames");
         if (lease == null) return;
 
-        Directory.CreateDirectory(exportDir);
-
         CancelCurrentExport();
         using var active = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, work.Token);
         _activeCts = active;
         CancellationToken token = active.Token;
 
-        using var insights = LocalInsights.Begin("ExportFrames");
+        using var insights = LocalInsights.Begin("ExportFrames", selection: "Explicit");
+        string source = doc.SourceProtocol.ToString();
+        string? camera = ResolveExportCamera(doc, draft);
         progress.NotifyBegin($"0/{exportItems.Count}", ResourceService.GetString("EditPage_ExportAllFramesInProgress"));
 
+        int succeeded = 0;
+        int failed = 0;
+        int cancelledItems = 0;
         try
         {
+            Directory.CreateDirectory(exportDir);
             ImageContainer container = formatExt.Equals(".heic", StringComparison.OrdinalIgnoreCase)
                 ? ImageContainer.Heic
                 : ImageContainer.Jpeg;
@@ -348,7 +375,6 @@ public sealed partial class EditExportService : IDisposable
                 : null;
 
             int completed = 0;
-            int succeeded = 0;
             string? firstError = null;
 
             draft.ValidateAssets(doc);
@@ -359,6 +385,7 @@ public sealed partial class EditExportService : IDisposable
             var tasks = exportItems.Select(async (item, seqIdx) =>
             {
                 await semaphore.WaitAsync(token).ConfigureAwait(false);
+                var itemSw = Stopwatch.StartNew();
                 try
                 {
                     token.ThrowIfCancellationRequested();
@@ -425,16 +452,23 @@ public sealed partial class EditExportService : IDisposable
                         throw new FileNotFoundException("Frame source was not found.", item.AssetPath);
                     }
 
-                    LocalInsights.RecordItem(new("ExportFrames", null, null, 0, 0, 0, Images: 1));
+                    itemSw.Stop();
+                    LocalInsights.RecordItem(new("ExportFrames", null, null, 0, 0, 0,
+                        Source: source, Images: 1, Camera: camera,
+                        ActualFormat: LocalInsights.ActualFormat([finalPath]),
+                        DurationMs: itemSw.ElapsedMilliseconds));
                     Interlocked.Increment(ref succeeded);
                 }
                 catch (OperationCanceledException)
                 {
+                    Interlocked.Increment(ref cancelledItems);
                     throw;
                 }
                 catch (Exception ex)
                 {
-                    RecordExportFailure("ExportFrames", ex);
+                    itemSw.Stop();
+                    RecordExportFailure("ExportFrames", ex, source, camera, itemSw.ElapsedMilliseconds);
+                    Interlocked.Increment(ref failed);
                     Interlocked.CompareExchange(ref firstError, ex.Message, null);
                 }
                 finally
@@ -461,11 +495,18 @@ public sealed partial class EditExportService : IDisposable
         }
         catch (OperationCanceledException)
         {
+            int remaining = Math.Max(0, exportItems.Count - succeeded - failed);
+            int cancelledCount = remaining > 0 ? Math.Max(1, Math.Min(cancelledItems, remaining)) : 1;
+            int unstartedCount = Math.Max(0, remaining - cancelledCount);
+            for (int c = 0; c < cancelledCount; c++)
+                LocalInsights.RecordItem(new("ExportFrames", null, null, 0, 0, 1, Source: source, Camera: camera));
+            for (int u = 0; u < unstartedCount; u++)
+                LocalInsights.RecordItem(new("ExportFrames", null, null, 0, 0, 0, Source: source, Camera: camera, Unstarted: 1));
             progress.NotifyFailure(ResourceService.GetString("EditPage_ExportAllFramesFailed"), "Operation cancelled", exportDir);
         }
         catch (Exception ex)
         {
-            RecordExportFailure("ExportFrames", ex);
+            RecordExportFailure("ExportFrames", ex, source, camera);
             progress.NotifyFailure(ResourceService.GetString("EditPage_ExportAllFramesFailed"), ex.Message, exportDir);
         }
         finally
@@ -522,7 +563,10 @@ public sealed partial class EditExportService : IDisposable
             : null;
         cancellationToken = stopping?.Token ?? work.Token;
 
-        using var insights = LocalInsights.Begin("ExportVideo");
+        using var insights = LocalInsights.Begin("ExportVideo", selection: "Explicit");
+        var sw = Stopwatch.StartNew();
+        string source = doc.SourceProtocol.ToString();
+        string? camera = ResolveExportCamera(doc, draft);
         progress.NotifyBegin(ResourceService.GetString("EditPage_ExportVideoInProgress"));
         string? outputDir = Path.GetDirectoryName(targetPath);
 
@@ -531,6 +575,12 @@ public sealed partial class EditExportService : IDisposable
             bool isMp4 = Path.GetExtension(targetPath).Equals(".mp4", StringComparison.OrdinalIgnoreCase);
             VideoContainer targetContainer = isMp4 ? VideoContainer.Mp4 : VideoContainer.Mov;
             VideoCodec targetCodec = isMp4 ? VideoCodec.H264 : VideoCodec.Hevc;
+            bool remuxUsed = false;
+            bool reencoded = false;
+            bool hdrDegraded = false;
+            string? selectedEncoder = null;
+            bool hwFallback = false;
+            string? fallbackReason = null;
 
             draft.ValidateAssets(doc);
             var workspaceAttempt = MediaWorkspace.TryCreate(cancellationToken);
@@ -569,6 +619,12 @@ public sealed partial class EditExportService : IDisposable
                 if (!seqAttempt.Succeeded)
                     throw seqAttempt.Failure ?? new InvalidOperationException(seqAttempt.Diagnostic ?? "Native image sequence video export failed.");
 
+                reencoded = true;
+                selectedEncoder = !string.IsNullOrWhiteSpace(seqAttempt.Output?.EncoderName)
+                    ? LocalInsights.NormalizeEncoder(seqAttempt.Output.EncoderName)
+                    : null;
+                if (string.IsNullOrEmpty(selectedEncoder)) selectedEncoder = null;
+
                 await PublishCopySafeAsync(seqStagedPath, targetPath, MediaArtifactKind.MotionVideo, overwrite: true, cancellationToken).ConfigureAwait(false);
             }
             else if (eval.HasTrimChange || eval.HasTransformChange || eval.HasAudioChange || eval.HasFrameEdits)
@@ -602,6 +658,12 @@ public sealed partial class EditExportService : IDisposable
                 if (!editAttempt.Succeeded)
                     throw editAttempt.Failure ?? new InvalidOperationException(editAttempt.Diagnostic ?? "Native video edit export failed.");
 
+                reencoded = true;
+                selectedEncoder = !string.IsNullOrWhiteSpace(editAttempt.Output?.EncoderName)
+                    ? LocalInsights.NormalizeEncoder(editAttempt.Output.EncoderName)
+                    : null;
+                if (string.IsNullOrEmpty(selectedEncoder)) selectedEncoder = null;
+
                 await PublishCopySafeAsync(editedStagedPath, targetPath, MediaArtifactKind.MotionVideo, overwrite: true, cancellationToken).ConfigureAwait(false);
             }
             else
@@ -634,6 +696,17 @@ public sealed partial class EditExportService : IDisposable
                 if (!result.Success || result.OutputArtifact == null)
                     throw new InvalidOperationException(result.ErrorMessage ?? "Native video conversion failed.");
 
+                var exec = result.ExecutionRecord;
+                remuxUsed = exec.RemuxUsed || exec.StreamCopied;
+                reencoded = !remuxUsed;
+                hdrDegraded = exec.Truth.HdrGainMap == ConversionComponentOutcome.Degraded;
+                selectedEncoder = !string.IsNullOrWhiteSpace(exec.SelectedEncoder)
+                    ? LocalInsights.NormalizeEncoder(exec.SelectedEncoder)
+                    : null;
+                if (string.IsNullOrEmpty(selectedEncoder)) selectedEncoder = null;
+                hwFallback = exec.HardwareFallbackOccurred;
+                fallbackReason = hwFallback ? LocalInsights.NormalizeFallbackKey(exec.HardwareFallbackReason) : null;
+
                 var pub = await WindowsOutputArtifactPublisher.TryPublishCopyAsync(
                     result.OutputArtifact,
                     targetPath,
@@ -643,13 +716,24 @@ public sealed partial class EditExportService : IDisposable
                     throw pub.Failure;
             }
 
-            LocalInsights.RecordItem(new("ExportVideo", null, null, 0, 0, 0, Videos: 1));
+            sw.Stop();
+            LocalInsights.RecordItem(new("ExportVideo", null, targetContainer.ToString(), 0, 0, 0,
+                Source: source, Videos: 1, Camera: camera,
+                ActualFormat: LocalInsights.ActualFormat([targetPath]),
+                DurationMs: sw.ElapsedMilliseconds,
+                RemuxUsed: remuxUsed,
+                Reencoded: reencoded,
+                HdrDegraded: hdrDegraded,
+                HardwareFallback: hwFallback,
+                SelectedEncoder: selectedEncoder,
+                FallbackReason: fallbackReason));
             LogService.FileOp($"ExportVideo -> '{targetPath}'", LogLevel.Info);
             progress.NotifyComplete(ResourceService.GetString("EditPage_ExportVideoComplete"), outputDir);
         }
         catch (Exception ex)
         {
-            RecordExportFailure("ExportVideo", ex);
+            sw.Stop();
+            RecordExportFailure("ExportVideo", ex, source, camera, sw.ElapsedMilliseconds);
             LogService.FileOp($"ExportVideo failed: {ex.Message}", LogLevel.Error, ex);
             progress.NotifyFailure(ResourceService.GetString("EditPage_ExportVideoFailed"), ex.Message, outputDir);
         }
@@ -722,7 +806,10 @@ public sealed partial class EditExportService : IDisposable
         _activeCts = active;
         CancellationToken token = active.Token;
 
-        using var insights = LocalInsights.Begin("ExportGif");
+        using var insights = LocalInsights.Begin("ExportGif", selection: "Explicit");
+        var sw = Stopwatch.StartNew();
+        string source = doc.SourceProtocol.ToString();
+        string? camera = ResolveExportCamera(doc, draft);
         progress.NotifyBegin(ResourceService.GetString("EditPage_ExportGifInProgress"));
         string? outputDir = Path.GetDirectoryName(targetPath);
 
@@ -837,6 +924,21 @@ public sealed partial class EditExportService : IDisposable
                 if (samplePlan.Count == 0)
                     throw new InvalidDataException("No frames available to export as GIF.");
 
+                // Dense selections from the main source can use one identical JPEG decode pass.
+                // Leave sparse trims, timestamp-only samples and external videos on the original path.
+                var selected = samplePlan.Where(s => s.VideoPath == playableVideoPath && s.FrameIdx >= 0)
+                    .Select(s => s.FrameIdx).ToHashSet();
+                IReadOnlyList<NativeMediaService.TimelineFrameMetadata>? batch = null;
+                if (selected.Count >= 4 && selected.Max() < Math.Min(300, 2L * selected.Count))
+                {
+                    var attempt = await NativeMediaService.TryExtractVideoTimelineFramesAsync(
+                        playableVideoPath!, workspace.RootDirectory, extractMaxDim, (uint)selected.Max() + 1, 92, token)
+                        .ConfigureAwait(false);
+                    if (!attempt.Succeeded)
+                        throw attempt.Failure ?? new InvalidOperationException(attempt.Diagnostic ?? "GIF batch extraction failed.");
+                    batch = attempt.Frames;
+                }
+
                 int totalSteps = samplePlan.Count + 1;
                 for (int i = 0; i < samplePlan.Count; i++)
                 {
@@ -845,6 +947,10 @@ public sealed partial class EditExportService : IDisposable
                     if (step.StaticImagePath != null)
                     {
                         gifInputs.Add(new NativeMediaService.GifFrameInput(step.StaticImagePath, step.DurationUs));
+                    }
+                    else if (batch != null && step.VideoPath == playableVideoPath && (uint)step.FrameIdx < (uint)batch.Count)
+                    {
+                        gifInputs.Add(new NativeMediaService.GifFrameInput(batch[step.FrameIdx].FilePath, step.DurationUs));
                     }
                     else
                     {
@@ -894,17 +1000,25 @@ public sealed partial class EditExportService : IDisposable
 
             await PublishCopySafeAsync(stagedGif, targetPath, MediaArtifactKind.PrimaryImage, overwrite: true, token).ConfigureAwait(false);
 
-            LocalInsights.RecordItem(new("ExportGif", null, null, 0, 0, 0, Images: 1));
+            sw.Stop();
+            LocalInsights.RecordItem(new("ExportGif", null, "Gif", 0, 0, 0,
+                Source: source, Images: 1, Camera: camera,
+                ActualFormat: LocalInsights.ActualFormat([targetPath]),
+                DurationMs: sw.ElapsedMilliseconds));
             LogService.FileOp($"ExportGif -> '{targetPath}' ({gifInputs.Count} frames)", LogLevel.Info);
             progress.NotifyComplete(ResourceService.GetString("EditPage_ExportGifComplete"), outputDir);
         }
         catch (OperationCanceledException)
         {
+            sw.Stop();
+            LocalInsights.RecordItem(new("ExportGif", null, "Gif", 0, 0, 1,
+                Source: source, Camera: camera, DurationMs: sw.ElapsedMilliseconds));
             progress.NotifyFailure(ResourceService.GetString("EditPage_ExportGifFailed"), "Operation cancelled", outputDir);
         }
         catch (Exception ex)
         {
-            RecordExportFailure("ExportGif", ex);
+            sw.Stop();
+            RecordExportFailure("ExportGif", ex, source, camera, sw.ElapsedMilliseconds);
             LogService.FileOp($"ExportGif failed: {ex.Message}", LogLevel.Error, ex);
             progress.NotifyFailure(ResourceService.GetString("EditPage_ExportGifFailed"), ex.Message, outputDir);
         }
@@ -1043,7 +1157,6 @@ public sealed partial class EditExportService : IDisposable
         try
         {
             _activeCts?.Cancel();
-            _activeCts?.Dispose();
         }
         catch { }
         finally
@@ -1435,9 +1548,16 @@ public sealed partial class EditExportService : IDisposable
         };
         browseBtn.Click += async (_, _) =>
         {
-            string? picked = await FilePickerService.Instance.PickFolderAsync();
-            if (!string.IsNullOrWhiteSpace(picked))
-                pathBox.Text = picked;
+            try
+            {
+                string? picked = await FilePickerService.Instance.PickFolderAsync();
+                if (!string.IsNullOrWhiteSpace(picked))
+                    pathBox.Text = picked;
+            }
+            catch (Exception ex)
+            {
+                LogService.Warn($"Browse export folder failed: {ex.Message}", source: LogSource.UI);
+            }
         };
 
         var pathRow = new Grid

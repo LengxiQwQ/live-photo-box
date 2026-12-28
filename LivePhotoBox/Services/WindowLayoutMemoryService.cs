@@ -72,8 +72,12 @@ internal static class WindowLayoutMemoryService
         AppSettingsService.RemoveValue(LegacyWndKeyY);
     }
 
+    private static int _layoutResetEpoch;
+    internal static int LayoutResetEpoch => System.Threading.Volatile.Read(ref _layoutResetEpoch);
+
     public static void ResetAllSavedLayoutKeys()
     {
+        System.Threading.Interlocked.Increment(ref _layoutResetEpoch);
         foreach (string key in AllLayoutKeys)
         {
             AppSettingsService.RemoveValue(key);
@@ -158,7 +162,6 @@ internal sealed class DualModeSplitterPersistence
         _grid.SizeChanged += OnGridSizeChanged;
         _grid.AttachedToVisualTree += OnGridAttached;
         _grid.DetachedFromVisualTree += OnGridDetached;
-        SettingsViewModel.Instance.SettingsRestored += OnSettingsRestored;
     }
 
     private string CurrentRatioKey => _lastMaximized ? _fullscreenRatioKey : _windowRatioKey;
@@ -166,10 +169,24 @@ internal sealed class DualModeSplitterPersistence
     private double CurrentDefaultRatio => _lastMaximized ? _defaultFullscreenRatio : _defaultWindowRatio;
     private double? _windowSessionRatio;
     private double? _fullscreenSessionRatio;
+    private bool _settingsRestoredHooked;
+    private int _appliedResetEpoch = WindowLayoutMemoryService.LayoutResetEpoch;
 
     private void OnGridAttached(object? sender, VisualTreeAttachmentEventArgs e)
     {
         DetachWindowSubscription();
+        int currentEpoch = WindowLayoutMemoryService.LayoutResetEpoch;
+        if (_appliedResetEpoch != currentEpoch)
+        {
+            _appliedResetEpoch = currentEpoch;
+            _windowSessionRatio = null;
+            _fullscreenSessionRatio = null;
+        }
+        if (!_settingsRestoredHooked)
+        {
+            SettingsViewModel.Instance.SettingsRestored += OnSettingsRestored;
+            _settingsRestoredHooked = true;
+        }
         _attachedWindow = _grid.FindAncestorOfType<Window>();
         if (_attachedWindow != null)
         {
@@ -191,6 +208,11 @@ internal sealed class DualModeSplitterPersistence
     private void OnGridDetached(object? sender, VisualTreeAttachmentEventArgs e)
     {
         DetachWindowSubscription();
+        if (_settingsRestoredHooked)
+        {
+            SettingsViewModel.Instance.SettingsRestored -= OnSettingsRestored;
+            _settingsRestoredHooked = false;
+        }
     }
 
     private void DetachWindowSubscription()
@@ -202,6 +224,7 @@ internal sealed class DualModeSplitterPersistence
 
     private void OnSettingsRestored(object? sender, EventArgs e)
     {
+        _appliedResetEpoch = WindowLayoutMemoryService.LayoutResetEpoch;
         _windowSessionRatio = null;
         _fullscreenSessionRatio = null;
         ApplySavedRatioForCurrentMode();
@@ -263,12 +286,26 @@ internal sealed class DualModeSplitterPersistence
             return;
 
         double total = explicitTotalWidth ?? _grid.Bounds.Width;
-        if (total <= 6)
+        if (total <= 8)
             total = _lastMaximized ? 1920 : 1020;
 
+        SyncColumnBounds(total);
+
         double ratio = ReadSavedOrLegacyRatio(total);
-        double px = ClampWidth(total * ratio, total);
-        _grid.ColumnDefinitions[_targetColumnIndex].Width = new GridLength(Math.Round(px), GridUnitType.Pixel);
+        double px = Math.Round(ClampWidth(total * ratio, total));
+        var col = _grid.ColumnDefinitions[_targetColumnIndex];
+        if (!col.Width.IsAbsolute || Math.Abs(col.Width.Value - px) >= 0.5)
+            col.Width = new GridLength(px, GridUnitType.Pixel);
+    }
+
+    private void SyncColumnBounds(double totalWidth)
+    {
+        var col = _grid.ColumnDefinitions[_targetColumnIndex];
+        double effectiveMax = ComputeEffectiveMaxWidth(totalWidth);
+        if (Math.Abs(col.MinWidth - _minPanelWidth) >= 0.5)
+            col.MinWidth = _minPanelWidth;
+        if (Math.Abs(col.MaxWidth - effectiveMax) >= 0.5)
+            col.MaxWidth = effectiveMax;
     }
 
     private double ReadSavedOrLegacyRatio(double total)
@@ -291,14 +328,16 @@ internal sealed class DualModeSplitterPersistence
         return CurrentDefaultRatio;
     }
 
-    private double ClampWidth(double desiredPx, double totalWidth)
+    private double ComputeEffectiveMaxWidth(double totalWidth)
     {
-        double splitterW = _grid.ColumnDefinitions.Count > 1 ? 6 : 0;
+        double splitterW = _grid.ColumnDefinitions.Count > 1 ? 8 : 0;
         double maxByOpposite = Math.Max(_minPanelWidth, totalWidth - splitterW - _minOppositeStarWidth);
         double modeCap = _lastMaximized ? _maxFullscreenPanelWidth : _maxWindowPanelWidth;
-        double effectiveMax = Math.Max(_minPanelWidth, Math.Min(modeCap, maxByOpposite));
-        return Math.Clamp(desiredPx, _minPanelWidth, effectiveMax);
+        return Math.Max(_minPanelWidth, Math.Min(modeCap, maxByOpposite));
     }
+
+    private double ClampWidth(double desiredPx, double totalWidth) =>
+        Math.Clamp(desiredPx, _minPanelWidth, ComputeEffectiveMaxWidth(totalWidth));
 
     private void SaveRatioIfEnabled(double ratio)
     {

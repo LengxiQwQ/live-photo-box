@@ -145,12 +145,37 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
     [ObservableProperty]
     private string _searchFilterText = string.Empty;
 
-    partial void OnSearchFilterTextChanged(string value) => RefreshTaskView();
+    private DispatcherTimer? _searchDebounceTimer;
+
+    partial void OnSearchFilterTextChanged(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            _searchDebounceTimer?.Stop();
+            RefreshTaskView();
+            return;
+        }
+        _searchDebounceTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(140) };
+        _searchDebounceTimer.Tick -= OnSearchDebounceTick;
+        _searchDebounceTimer.Tick += OnSearchDebounceTick;
+        _searchDebounceTimer.Stop();
+        _searchDebounceTimer.Start();
+    }
+
+    private void OnSearchDebounceTick(object? sender, EventArgs e)
+    {
+        _searchDebounceTimer?.Stop();
+        RefreshTaskView();
+    }
 
     [ObservableProperty]
     private int _sortIndex;
 
-    partial void OnSortIndexChanged(int value) => RefreshTaskView();
+    partial void OnSortIndexChanged(int value)
+    {
+        if (value < 0) return;
+        RefreshTaskView();
+    }
 
     [ObservableProperty]
     private bool _sortDescending;
@@ -249,13 +274,10 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
         {
             if (value != null && value.Id != ProtocolIndex)
             {
-                _insightsTargetSelected = true;
                 ProtocolIndex = value.Id;
             }
         }
     }
-
-    private bool _insightsTargetSelected;
 
     [ObservableProperty]
     private BatchSelectOption? _selectedOutputFormat;
@@ -264,7 +286,6 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
     {
         if (value != null && value.Id != OutputFormatIndex)
         {
-            _insightsTargetSelected = true;
             OutputFormatIndex = value.Id;
         }
     }
@@ -767,6 +788,8 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
             OnPropertyChanged(nameof(NamingSeparatorIndex));
             OnPropertyChanged(nameof(AfterCompletionActionIndex));
             RefreshAvailableOutputFormats(ProtocolIndex);
+            if (NamingSegments.Count > 0)
+                LoadSegmentsFromTemplate();
             RefreshNamingPreview();
             OnPropertyChanged(nameof(ScanButtonText));
             OnPropertyChanged(nameof(ActionBtnText));
@@ -1027,13 +1050,22 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
                     .SelectMany(d => d.RelatedPaths.Prepend(d.PrimaryPath))))
             .ToArray();
 
+        var inputDirs = folderPaths
+            .Concat(!replace ? _lastScanScope?.InputDirectories ?? Array.Empty<string>() : Array.Empty<string>())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        string? excludedDir = null;
+        if (!string.IsNullOrWhiteSpace(OutputDirectory))
+        {
+            string normalizedOut = Path.TrimEndingDirectorySeparator(Path.GetFullPath(OutputDirectory));
+            if (!inputDirs.Any(d => string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(d)), normalizedOut, StringComparison.OrdinalIgnoreCase)))
+                excludedDir = normalizedOut;
+        }
         var options = new MergeScanOptions
         {
-            InputDirectories = folderPaths
-                .Concat(!replace ? _lastScanScope?.InputDirectories ?? Array.Empty<string>() : Array.Empty<string>())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToArray(),
+            InputDirectories = inputDirs,
             ExplicitFiles = filePaths.Concat(retainedFiles).ToArray(),
+            ExcludedDirectory = excludedDir,
             Recursive = AppSettingsService.GetValue("IsRecursiveScanEnabled", false)
         };
         _lastScanScope = options;
@@ -1045,10 +1077,12 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
 
         try
         {
-            ThumbnailCacheService.Instance.AdvanceGeneration();
+            if (replace)
+                ThumbnailCacheService.Instance.AdvanceGeneration();
             var reporter = CreateScanProgressReporter();
+            const DiscoveryScanMode splitScanMode = DiscoveryScanMode.SplitOnly | DiscoveryScanMode.CidMatch | DiscoveryScanMode.VivoMatch;
             var result = await Task.Run(
-                () => LivePhotoDiscoveryService.ScanFilesAsync(options, DiscoveryScanMode.SplitOnly, token, reporter),
+                () => LivePhotoDiscoveryService.ScanFilesAsync(options, splitScanMode, token, reporter),
                 token);
 
             if (!request.IsCurrent) return;
@@ -1058,8 +1092,12 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
                 return;
             }
 
+            static bool IsSplitCandidate(LivePhotoDiscoveryItem item) =>
+                item.LivePhotoType is LivePhotoType.SingleFileJpeg or LivePhotoType.SingleFileHeic ||
+                (item.LivePhotoType == LivePhotoType.DualFile && item.IsImage);
+
             var stagedTasks = await Task.Run(() => result.Items
-                .Where(item => item.LivePhotoType is LivePhotoType.SingleFileJpeg or LivePhotoType.SingleFileHeic)
+                .Where(IsSplitCandidate)
                 .Where(item => targetProtocol == null || MapNativeProtocol(item.Protocol) == targetProtocol.Value)
                 .ToDictionary(item =>
                 {
@@ -1076,7 +1114,7 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
             {
                 var diagnostics = result.Diagnostics.ToList();
                 var selected = result.Items
-                    .Where(i => i.LivePhotoType is LivePhotoType.SingleFileJpeg or LivePhotoType.SingleFileHeic)
+                    .Where(IsSplitCandidate)
                     .ToList();
 
                 foreach (var item in selected.Where(i => targetProtocol != null && MapNativeProtocol(i.Protocol) != targetProtocol.Value))
@@ -1112,6 +1150,9 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
 
                 Tasks.ReplaceRangeIfChanged(updated);
                 RefreshTaskView(final: true);
+
+                if (Tasks.Count == 0 && retained.Count > 0)
+                    IsDiagnosticsExpanded = true;
 
                 TotalCount = RecognizedCount = Tasks.Count;
                 SkippedCount = retained.Count;
@@ -1259,7 +1300,14 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
     public async Task RunSplitTasksAsync(bool showCompletionDialog = true)
     {
         SplitMediaFormat outputFormat;
-        using var insights = LocalInsights.Begin("Split", selection: _insightsTargetSelected ? "Explicit" : "Default");
+        bool isExplicitSelection = ProtocolIndex != 0 || OutputFormatIndex != 0;
+        IDisposable? insights = LocalInsights.Begin("Split", selection: isExplicitSelection ? "Explicit" : "Default");
+        void CompleteInsights()
+        {
+            insights?.Dispose();
+            insights = null;
+        }
+
         if (ScanDiagnostics.Count > 0)
             LocalInsights.RecordScanIssueCodes(ScanDiagnostics.Select(d => d.DiagnosticCode));
         try
@@ -1268,7 +1316,9 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
         {
+            LocalInsights.RecordFailure(LocalInsights.Describe(ex, "Selection"));
             LocalInsights.SetTaskStatus("PreparationFailed");
+            CompleteInsights();
             SetStatus("Status_Error", ex.Message);
             return;
         }
@@ -1299,8 +1349,11 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
                 using var originals = new SourceInputProtection(Tasks.SelectMany(t => new[] { t.SourcePath, t.SecondaryPath }));
                 if (!originals.IsComplete)
                 {
+                    _splitOperationFailed = true;
+                    LocalInsights.RecordFailure(new("Inspection", "SourceProtectionFailed", "SourceProtection", "confirmed"));
+                    LocalInsights.SetTaskStatus("PreparationFailed");
                     string diag = originals.Diagnostic ?? "来源保护未完成，未生成输出。";
-                    UiDispatcher.Post(() =>
+                    await UiDispatcher.InvokeAsync(() =>
                     {
                         if (BatchWorkCoordinator.Instance.IsClosing || _isCleaningUp) return;
                         foreach (var task in tasksToProcess)
@@ -1359,7 +1412,7 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
                                 outputBaseName,
                                 overwriteExisting,
                                 task.SecondaryPath,
-                                keepVideoStabilizationEdges: keepVideoStabilizationEdges);
+                                keepVideoStabilizationEdges: keepVideoStabilizationEdges, captureSourceAction: sourceAction is 1 or 2);
 
                             isSuccess = outcome.IsSuccess;
                             isCanceled = outcome.Status == ProductOperationStatus.Cancelled;
@@ -1384,6 +1437,7 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
                             {
                                 isSuccess = false;
                                 detailMessage = ResourceService.Format("Task_Error", ex.Message);
+                                LocalInsights.RecordFailure(LocalInsights.Describe(ex, "Split"));
                                 LogService.Split($"Split failed for {task.SourcePath}: {ex.Message}", LogLevel.Error, ex);
                             }
                         }
@@ -1466,6 +1520,8 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
         catch (Exception ex) when (LivePhotoScanSupport.CanReportOperationFailure(ex))
         {
             _splitOperationFailed = true;
+            LocalInsights.RecordFailure(LocalInsights.Describe(ex, "Preparation"));
+            LocalInsights.SetTaskStatus("PreparationFailed");
             ReportImportFailure(ex, OutputDirectory);
         }
         finally
@@ -1528,6 +1584,9 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
                                     sourceAction == 1 ? sourceArchive : null)
                             });
                         }
+                        LocalInsights.RecordItem(new("Split", task.LastOutcome?.RequestedSelection.TargetProtocol?.ToString(), null,
+                            0, 0, 0, LocalInsights.Describe(ex, "SourcePostProcessing"),
+                            task.LastOutcome?.SourceProtocol?.ToString(), ExportCompleted: task.LastOutcome?.HasUsableOutputs == true));
                         task.OutcomeSummary += Environment.NewLine + ResourceService.GetString("ProductWarning_SourceAction") + ": " + ex.Message;
                         task.Details = ResourceService.GetString("ProductWarning_SourceAction") + ": " + ex.Message;
                         NotifyStatsChanged();
@@ -1538,6 +1597,7 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
 
             wasCancelled = _cancelledByUser;
             FinalizeRunState();
+            CompleteInsights();
 
             if (showCompletionDialog && Tasks.Count > 0 && !_isCleaningUp && !_splitOperationFailed)
             {
@@ -1554,9 +1614,7 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
         string baseName = Path.GetFileNameWithoutExtension(task.SourcePath);
         string rendered = LivePhotoMergeService.RenderNamingTemplate(
             CustomNamingPattern, baseName, ProtocolIndex, task.Index, task.SourcePath);
-        char[] invalid = Path.GetInvalidFileNameChars();
-        string cleaned = new(rendered.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
-        return cleaned.Trim('_', '-', ' ', '+');
+        return LivePhotoMergeService.SanitizeOutputStem(rendered, baseName);
     }
 
     private void UpdateTaskStarted(SplitTaskItem task)
@@ -1674,6 +1732,7 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
         _splitOperationFailed = false;
         _splitStoppedByUser = false;
         _splitDone = false;
+        HasProblematicItems = false;
         _completedTasksCount = 0;
         _lastUiProgressCompleted = -1;
         _lastReportedElapsedSecond = -1;
@@ -1775,7 +1834,8 @@ public sealed partial class SplitViewModel : BatchWorkViewModelBase
 
     protected override void OnScanningEnded()
     {
-        if (BatchWorkCoordinator.Instance.IsClosing) return;
+        // Always release _scanLease via base.OnScanningEnded() even when closing,
+        // otherwise ApplicationShutdown.StopAndDrainAsync deadlocks waiting for WorkLifetime idle.
         base.OnScanningEnded();
         _scanCancellationTokenSource?.Dispose();
         _scanCancellationTokenSource = null;

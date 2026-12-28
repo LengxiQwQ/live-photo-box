@@ -38,88 +38,100 @@ public sealed class FilePickerService : IFilePickerService
 
     public void AttachHostWindow(Window window) => _hostWindow = window;
 
-    public async Task<string?> PickFolderAsync(string? title = null)
-    {
-        var storage = _hostWindow?.StorageProvider;
-        if (storage == null) return null;
-
-        var folders = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions
+    public Task<string?> PickFolderAsync(string? title = null) =>
+        UiDispatcher.Instance.InvokeAsync(async () =>
         {
-            AllowMultiple = false,
-            Title = title ?? ResourceService.GetString("History_SelectFolder.Text")
+            var storage = _hostWindow?.StorageProvider;
+            if (storage == null) return null;
+
+            var folders = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions
+            {
+                AllowMultiple = false,
+                Title = title ?? ResourceService.GetString("History_SelectFolder.Text")
+            });
+
+            return folders.FirstOrDefault()?.TryGetLocalPath();
         });
 
-        return folders.FirstOrDefault()?.TryGetLocalPath();
-    }
-
-    public async Task<string?> PickFileAsync(string? title = null, IReadOnlyList<FilePickerFileType>? fileTypes = null)
-    {
-        var storage = _hostWindow?.StorageProvider;
-        if (storage == null) return null;
-
-        var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+    public Task<string?> PickFileAsync(string? title = null, IReadOnlyList<FilePickerFileType>? fileTypes = null) =>
+        UiDispatcher.Instance.InvokeAsync(async () =>
         {
-            AllowMultiple = false,
-            Title = title ?? "Select File",
-            FileTypeFilter = fileTypes
+            var storage = _hostWindow?.StorageProvider;
+            if (storage == null) return null;
+
+            var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                AllowMultiple = false,
+                Title = title ?? "Select File",
+                FileTypeFilter = fileTypes
+            });
+
+            return files.FirstOrDefault()?.TryGetLocalPath();
         });
 
-        return files.FirstOrDefault()?.TryGetLocalPath();
-    }
-
-    public async Task<IReadOnlyList<string>> PickFilesAsync(string? title = null, IReadOnlyList<FilePickerFileType>? fileTypes = null)
-    {
-        var storage = _hostWindow?.StorageProvider;
-        if (storage == null) return Array.Empty<string>();
-
-        var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+    public Task<IReadOnlyList<string>> PickFilesAsync(string? title = null, IReadOnlyList<FilePickerFileType>? fileTypes = null) =>
+        UiDispatcher.Instance.InvokeAsync<IReadOnlyList<string>>(async () =>
         {
-            AllowMultiple = true,
-            Title = title ?? ResourceService.GetString("SplitPage_AddFilesBtn_Text.Text"),
-            FileTypeFilter = fileTypes
+            var storage = _hostWindow?.StorageProvider;
+            if (storage == null) return Array.Empty<string>();
+
+            var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                AllowMultiple = true,
+                Title = title ?? ResourceService.GetString("SplitPage_AddFilesBtn_Text.Text"),
+                FileTypeFilter = fileTypes
+            });
+
+            return files
+                .Select(f => f.TryGetLocalPath())
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Cast<string>()
+                .ToArray();
         });
 
-        return files
-            .Select(f => f.TryGetLocalPath())
-            .Where(p => !string.IsNullOrWhiteSpace(p))
-            .Cast<string>()
-            .ToArray();
-    }
-
-    public async Task<string?> SaveFileAsync(string suggestedFileName, string? title = null, IReadOnlyList<FilePickerFileType>? fileTypes = null)
-    {
-        var storage = _hostWindow?.StorageProvider;
-        if (storage == null) return null;
-
-        string ext = Path.GetExtension(suggestedFileName);
-        var file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+    public Task<string?> SaveFileAsync(string suggestedFileName, string? title = null, IReadOnlyList<FilePickerFileType>? fileTypes = null) =>
+        UiDispatcher.Instance.InvokeAsync(async () =>
         {
-            SuggestedFileName = suggestedFileName,
-            DefaultExtension = string.IsNullOrEmpty(ext) ? null : ext.TrimStart('.'),
-            Title = title ?? suggestedFileName,
-            FileTypeChoices = fileTypes
-        });
+            var storage = _hostWindow?.StorageProvider;
+            if (storage == null) return null;
 
-        return file?.TryGetLocalPath();
-    }
+            string ext = Path.GetExtension(suggestedFileName);
+            var file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                SuggestedFileName = suggestedFileName,
+                DefaultExtension = string.IsNullOrEmpty(ext) ? null : ext.TrimStart('.'),
+                Title = title ?? suggestedFileName,
+                FileTypeChoices = fileTypes
+            });
+
+            return file?.TryGetLocalPath();
+        });
 
     internal async Task<FileCopyExportResult> ExportFileCopyAsync(string sourcePath, string suggestedFileName)
     {
         try
         {
-            if (_hostWindow?.StorageProvider is not { } storage || !storage.CanSave || !File.Exists(sourcePath))
+            if (!File.Exists(sourcePath))
                 return FileCopyExportResult.Failed;
 
-            var destination = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+            string? destPath = await UiDispatcher.Instance.InvokeAsync<string?>(async () =>
             {
-                Title = suggestedFileName,
-                SuggestedFileName = suggestedFileName,
-                DefaultExtension = Path.GetExtension(suggestedFileName).TrimStart('.')
+                if (_hostWindow?.StorageProvider is not { } storage || !storage.CanSave)
+                    return null;
+
+                var destination = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+                {
+                    Title = suggestedFileName,
+                    SuggestedFileName = suggestedFileName,
+                    DefaultExtension = Path.GetExtension(suggestedFileName).TrimStart('.')
+                });
+                return destination == null ? string.Empty : (destination.TryGetLocalPath() ?? null);
             });
-            if (destination == null)
-                return FileCopyExportResult.Cancelled;
-            if (destination.TryGetLocalPath() is not { Length: > 0 } destPath)
+
+            if (destPath == null)
                 return FileCopyExportResult.Failed;
+            if (destPath.Length == 0)
+                return FileCopyExportResult.Cancelled;
 
             string fullSrc = Path.GetFullPath(sourcePath);
             string fullDst = Path.GetFullPath(destPath);
@@ -166,10 +178,9 @@ public sealed class FilePickerService : IFilePickerService
 
     public void OpenFolderInExplorer(string folderPath)
     {
-        if (string.IsNullOrWhiteSpace(folderPath)) return;
+        if (string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath)) return;
         try
         {
-            Directory.CreateDirectory(folderPath);
             Process.Start(new ProcessStartInfo
             {
                 FileName = "explorer.exe",
@@ -234,11 +245,18 @@ public sealed class FilePickerService : IFilePickerService
         if (string.IsNullOrWhiteSpace(uri))
             return Task.FromResult(false);
 
+        if (!Uri.TryCreate(uri, UriKind.Absolute, out Uri? parsed) ||
+            parsed.Scheme is not ("https" or "http" or "ms-windows-store" or "mailto"))
+        {
+            LogService.Warn($"Blocked unsupported URI scheme: {uri}", source: LogSource.UI);
+            return Task.FromResult(false);
+        }
+
         try
         {
             Process.Start(new ProcessStartInfo
             {
-                FileName = uri,
+                FileName = parsed.AbsoluteUri,
                 UseShellExecute = true
             });
             return Task.FromResult(true);

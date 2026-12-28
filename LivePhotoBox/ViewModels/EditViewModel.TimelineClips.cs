@@ -419,7 +419,9 @@ public sealed partial class EditViewModel
 
     public bool ShowClipTrimInspector => !IsFrameGridMode && HasEffectiveMotionVideo &&
         (_selectedVideoClipIds.Count == 1 || CanResetTrimRange);
-    public bool CanResetTrimRange => CurrentDraft.TrimStartUs.HasValue || CurrentDraft.TrimEndUs.HasValue;
+    public bool CanResetTrimRange =>
+        CurrentDraft.TrimStartUs.HasValue || CurrentDraft.TrimEndUs.HasValue ||
+        CurrentDraft.HasModifiedTimelineClips(CurrentDocument);
     public string ResetTimelineLabel => LocalizationService.Instance.IsChineseUi
         ? "重置时间轴上的全部编辑…" : "Reset all timeline edits…";
 
@@ -673,10 +675,12 @@ public sealed partial class EditViewModel
         }
     }
 
+    private TimelineProjection? _cachedLiveTrimProjection;
+
     private TimelineProjection GetTelemetryTimelineProjection()
     {
         if (_liveTrimPreviewVideos != null)
-            return TimelineProjection.Build(_liveTrimPreviewVideos, _liveTrimPreviewAudios ?? EffectiveAudioClips);
+            return _cachedLiveTrimProjection ??= TimelineProjection.Build(_liveTrimPreviewVideos, _liveTrimPreviewAudios ?? EffectiveAudioClips);
         return CurrentTimelineProjection;
     }
 
@@ -1019,6 +1023,7 @@ public sealed partial class EditViewModel
         {
             UiDispatcher.Instance.Post(() =>
             {
+                if (_disposed) return;
                 if (_isPreviewProxyRendering != rendering)
                 {
                     _isPreviewProxyRendering = rendering;
@@ -1028,7 +1033,12 @@ public sealed partial class EditViewModel
         };
         _previewProxyService.ProxyReady += (_, proxyPath) =>
         {
-            UiDispatcher.Instance.Post(() => CompositeProxyReady?.Invoke(proxyPath));
+            UiDispatcher.Instance.Post(() =>
+            {
+                if (_disposed) return;
+                InvalidateCachedCompositeProxyLookup();
+                CompositeProxyReady?.Invoke(proxyPath);
+            });
         };
     }
 
@@ -1036,6 +1046,7 @@ public sealed partial class EditViewModel
     {
         EnsurePreviewProxyHooked();
         _previewProxyService.ResetSession();
+        InvalidateCachedCompositeProxyLookup();
         _frameContextGroup = _rememberedAudio = null;
         _rememberedDraft = null;
         _selectedVideoClipId = null;
@@ -1388,38 +1399,52 @@ public sealed partial class EditViewModel
     }
 
     /// <summary>
-    /// 播放期间由虚拟时间轴调度器更新有效播放头位置。
+    /// 播放期间由虚拟时间轴调度器更新有效播放头位置（60Hz 轻量快路径，避免每帧触发全量遥测与工具栏重算）。
     /// </summary>
     public void UpdateEffectivePlaybackPosition(long effectiveUs)
     {
         long maxUs = Math.Max(0L, EffectiveTimelineDurationUs);
-        _playheadEffectiveUs = Math.Clamp(effectiveUs, 0L, maxUs);
-        PlaybackCurrentSeconds = _playheadEffectiveUs / 1_000_000.0;
+        long clampedUs = Math.Clamp(effectiveUs, 0L, maxUs);
+        int prevFrameIndex = _playheadFrameIndex;
+        string prevTimecode = FormattedCurrentTimecode;
+
+        _playheadEffectiveUs = clampedUs;
+        PlaybackCurrentSeconds = clampedUs / 1_000_000.0;
         PlaybackDurationSeconds = maxUs / 1_000_000.0;
 
         long[] pts = GetCachedTimelineFrameStartUs();
-        var mapped = CurrentTimelineProjection.MapTimelineToSource(_playheadEffectiveUs, pts, TotalDurationUs);
+        var mapped = CurrentTimelineProjection.MapTimelineToSource(clampedUs, pts, TotalDurationUs);
         if (mapped.HasValue && mapped.Value.SourceFrameIndex >= 0 && mapped.Value.SourceFrameIndex < TimelineFrames.Count)
         {
             _playheadFrameIndex = mapped.Value.SourceFrameIndex;
             _playheadTimestampUs = TimelineFrames[_playheadFrameIndex].TimestampUs;
         }
 
-        if (!HasExplicitFrameSelection)
-        {
-            TimelineFrame? nextTarget = PlayheadTimelineFrame;
-            if (!ReferenceEquals(SelectedTimelineFrame, nextTarget))
-                SelectedTimelineFrame = nextTarget;
-        }
-
-        if (_isFrameGridMode && _selectedFrameSliceIndices.Count <= 1)
+        if (_isFrameGridMode && _selectedFrameSliceIndices.Count <= 1 && _playheadFrameIndex != prevFrameIndex)
             EnsurePlayheadSliceSelected();
 
         OnPropertyChanged(nameof(PlayheadEffectiveUs));
-        OnPropertyChanged(nameof(PlayheadFrameIndex));
-        OnPropertyChanged(nameof(FormattedCurrentTimecode));
-        NotifyTimelineTelemetryChanged();
-        NotifyTimelineVisualChanged();
+        if (_playheadFrameIndex != prevFrameIndex)
+        {
+            OnPropertyChanged(nameof(PlayheadFrameIndex));
+            OnPropertyChanged(nameof(PlaybackFrameText));
+        }
+        if (!string.Equals(FormattedCurrentTimecode, prevTimecode, StringComparison.Ordinal))
+            OnPropertyChanged(nameof(FormattedCurrentTimecode));
+
+        // During active playback, TimelineControl.SyncPlaybackVisual invalidates the canvas directly;
+        // defer full ~60-property telemetry/toolbar broadcasts until pause or explicit seek.
+        if (!IsTimelinePlaying)
+        {
+            if (!HasExplicitFrameSelection)
+            {
+                TimelineFrame? nextTarget = PlayheadTimelineFrame;
+                if (!ReferenceEquals(SelectedTimelineFrame, nextTarget))
+                    SelectedTimelineFrame = nextTarget;
+            }
+            NotifyTimelineTelemetryChanged();
+            NotifyTimelineVisualChanged();
+        }
     }
 
     [RelayCommand]
@@ -1672,8 +1697,23 @@ public sealed partial class EditViewModel
         else CommitTimelineClipEdit(res);
     }
 
+    private EditDocument? _cachedProxyLookupDocument;
+    private EditDraftState? _cachedProxyLookupDraft;
+    private string? _cachedProxyLookupSource;
+    private string? _cachedProxyLookupResult;
+    private bool _cachedProxyLookupHasResult;
+
+    internal void InvalidateCachedCompositeProxyLookup()
+    {
+        _cachedProxyLookupDocument = null;
+        _cachedProxyLookupDraft = null;
+        _cachedProxyLookupSource = null;
+        _cachedProxyLookupResult = null;
+        _cachedProxyLookupHasResult = false;
+    }
+
     /// <summary>
-    /// 同步检查当前剪辑状态是否已有可直接用于零切换拖拽/播放的预览代理文件。
+    /// O(1) 缓存检查当前剪辑状态是否已有预览代理文件（消除播放/拖动 60Hz 每帧磁盘 stat 与全量 SHA-256 重算）。
     /// </summary>
     public bool TryGetCachedCompositeProxyPath(out string? proxyPath)
     {
@@ -1683,16 +1723,28 @@ public sealed partial class EditViewModel
             return false;
         }
         string? src = ActivePlayableVideoPath ?? CurrentDraft.ExternalVideoSource;
-        if (!string.IsNullOrWhiteSpace(src) &&
-            TimelinePreviewProxyService.NeedsProxy(CurrentDraft, CurrentDocument) &&
-            _previewProxyService.TryGetCachedProxy(src, CurrentDraft, out string? cached) &&
-            !string.IsNullOrWhiteSpace(cached))
+        EditDraftState draft = CurrentDraft;
+        EditDocument? doc = CurrentDocument;
+        if (ReferenceEquals(_cachedProxyLookupDocument, doc) &&
+            ReferenceEquals(_cachedProxyLookupDraft, draft) &&
+            string.Equals(_cachedProxyLookupSource, src, StringComparison.OrdinalIgnoreCase))
         {
-            proxyPath = cached;
-            return true;
+            proxyPath = _cachedProxyLookupHasResult ? _cachedProxyLookupResult : null;
+            return _cachedProxyLookupHasResult;
         }
-        proxyPath = null;
-        return false;
+
+        string? cached = null;
+        bool found = !string.IsNullOrWhiteSpace(src) &&
+            TimelinePreviewProxyService.NeedsProxy(draft, doc) &&
+            _previewProxyService.TryGetCachedProxy(src, draft, out cached) &&
+            !string.IsNullOrWhiteSpace(cached);
+        _cachedProxyLookupDocument = doc;
+        _cachedProxyLookupDraft = draft;
+        _cachedProxyLookupSource = src;
+        _cachedProxyLookupHasResult = found;
+        _cachedProxyLookupResult = found ? cached : null;
+        proxyPath = _cachedProxyLookupResult;
+        return found;
     }
 
     /// <summary>
@@ -2181,6 +2233,7 @@ public sealed partial class EditViewModel
         _trimBaselineAudios = EffectiveAudioClips;
         _liveTrimPreviewVideos = _trimBaselineVideos;
         _liveTrimPreviewAudios = _trimBaselineAudios;
+        _cachedLiveTrimProjection = null;
         _liveEdgeTrimState = null;
     }
 
@@ -2200,6 +2253,7 @@ public sealed partial class EditViewModel
 
         _liveTrimPreviewVideos = res.VideoClips;
         _liveTrimPreviewAudios = res.AudioClips;
+        _cachedLiveTrimProjection = TimelineProjection.Build(_liveTrimPreviewVideos, _liveTrimPreviewAudios);
         EnsureProjectionUpToDate();
 
         var group = TimelineProjection.GetLogicalClipMembers(_trimBaselineVideos, clipId);
@@ -2247,6 +2301,7 @@ public sealed partial class EditViewModel
 
         _liveTrimPreviewVideos = res.VideoClips;
         _liveTrimPreviewAudios = res.AudioClips;
+        _cachedLiveTrimProjection = TimelineProjection.Build(_liveTrimPreviewVideos, _liveTrimPreviewAudios);
         EnsureProjectionUpToDate();
 
         var nextAudio = res.AudioClips.FirstOrDefault(a => a.ClipId == audioClipId);

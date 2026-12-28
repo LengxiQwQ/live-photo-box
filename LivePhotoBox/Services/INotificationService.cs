@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security;
+using System.Threading;
+using System.Threading.Tasks;
 using Avalonia.Platform;
 using LivePhotoBox.Models;
 using LivePhotoBox.Services;
@@ -58,7 +60,8 @@ public sealed class NotificationService : INotificationService
     private readonly object _activeToastsLock = new();
     private readonly HashSet<ToastNotification> _activeToasts = new();
     private nint _windowHandle;
-    private bool _initialized;
+    private int _initialized;
+    private Task? _aumidRegistrationTask;
 
     public event Action<InAppBannerMessage>? InAppBannerRequested;
     public event Action<string?>? SystemNotificationActivated;
@@ -91,8 +94,7 @@ public sealed class NotificationService : INotificationService
 
     public void Initialize()
     {
-        if (_initialized) return;
-        _initialized = true;
+        if (Interlocked.Exchange(ref _initialized, 1) != 0) return;
 
         if (AppInfo.IsPackaged)
             return;
@@ -108,7 +110,7 @@ public sealed class NotificationService : INotificationService
             LogService.Debug($"SetCurrentProcessExplicitAppUserModelID error: {ex.Message}", LogSource.App);
         }
 
-        EnsureUnpackagedAumidRegistered();
+        _aumidRegistrationTask = Task.Run(EnsureUnpackagedAumidRegistered);
     }
 
     public void SetWindowHandle(nint handle)
@@ -183,6 +185,9 @@ public sealed class NotificationService : INotificationService
     {
         try
         {
+            if (_aumidRegistrationTask is { IsCompleted: false } regTask && !UiDispatcher.Instance.CheckAccess())
+                regTask.Wait(TimeSpan.FromSeconds(2));
+
             int soundIndex = AppSettingsService.GetOptionIndex("NotificationSoundIndex", 4);
             string soundUri = soundIndex switch
             {
@@ -210,7 +215,7 @@ public sealed class NotificationService : INotificationService
                 : $"<audio src=\"{soundUri}\" />";
 
             string xmlText =
-                $"<toast scenario=\"reminder\" launch=\"{safePageArg}\">" +
+                $"<toast launch=\"{safePageArg}\">" +
                 $"<visual><binding template=\"ToastGeneric\">" +
                 $"<text>{safeTitle}</text>" +
                 $"<text>{safeBody}</text>" +

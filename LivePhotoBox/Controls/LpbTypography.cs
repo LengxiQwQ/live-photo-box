@@ -19,9 +19,9 @@ internal static class LpbTypography
     private const string Inter = "avares://Avalonia.Fonts.Inter/Assets#Inter";
     private const string NotoSansSc = "avares://LivePhotoBox/Assets/Fonts#LPB Noto Sans SC";
 
-    // WinUI reading face, with the packaged font as fallback on non-Chinese systems.
-    public static FontFamily ReadingFontFamily { get; } = new($"Segoe UI, Microsoft YaHei UI, {NotoSansSc}, Segoe UI Emoji");
+    // Unified crisp Inter + packaged LPB Noto Sans SC stack across all UI and reading surfaces.
     internal static FontFamily UiFontFamily { get; } = new($"{Inter}, {NotoSansSc}, Segoe UI Emoji");
+    public static FontFamily ReadingFontFamily { get; } = UiFontFamily;
     internal static FontFamily MonospaceFontFamily { get; } = new($"Cascadia Code, Consolas, {NotoSansSc}");
 
     internal static FontManagerOptions CreateFontOptions() => new()

@@ -20,10 +20,9 @@ public static class LpbPopoverMaterial
     {
         EnabledProperty.Changed.AddClassHandler<Border>((border, args) =>
         {
+            border.AttachedToVisualTree -= OnAttached;
             if (args.GetNewValue<bool>())
                 border.AttachedToVisualTree += OnAttached;
-            else
-                border.AttachedToVisualTree -= OnAttached;
         });
     }
 

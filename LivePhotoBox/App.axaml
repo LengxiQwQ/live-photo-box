@@ -5,7 +5,7 @@
              RequestedThemeVariant="Default">
   <Application.Styles>
     <sty:FluentAvaloniaTheme UseSystemFontOnWindows="False"
-                             PreferSystemTheme="True"
+                             PreferSystemTheme="False"
                              PreferUserAccentColor="True" />
     <StyleInclude Source="/Styles/DesignTokens.axaml" />
     <StyleInclude Source="/Styles/CommonControls.axaml" />

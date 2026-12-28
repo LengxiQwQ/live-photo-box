@@ -42,11 +42,16 @@ public partial class LightboxPreview : UserControl
     private CancellationTokenSource? _prefetchCts;
     private CancellationTokenSource? _liveProbeCts;
 
+    private static readonly IBrush LiveToggleIdleBg = new SolidColorBrush(Color.Parse("#CC1A1D24"));
+    private static readonly IBrush TransportLoopInactiveBrush = new SolidColorBrush(Color.Parse("#88FFFFFF"));
+
     private D3D11VideoControl? _videoControl;
     private NativeD3D11VideoPlayer? _videoPlayer;
     private global::Avalonia.Media.Imaging.Bitmap? _ownedExternalBitmap;
+    private IInputElement? _previousFocusedElement;
     private bool _isPlayingVideoMode;
     private bool _isPlayingLiveOverlay;
+    private bool _isStartingLiveOverlay;
     private bool _isSeekingSlider;
     private bool _updatingSliderFromPlayer;
     private bool _isMuted;
@@ -54,6 +59,11 @@ public partial class LightboxPreview : UserControl
     private bool _isClosingAnimated;
     private int _transitionGeneration;
     private int _switchAnimGeneration;
+    private int _spinnerGeneration;
+    private int _positionUiPending;
+    private long _latestPendingPositionTicks;
+    private double _wheelDeltaAccumulator;
+    private long _lastWheelNavigateTickMs;
 
     public bool SuppressTransitions { get; set; }
     public bool IsOpen => IsVisible && !_isClosingAnimated;
@@ -73,6 +83,7 @@ public partial class LightboxPreview : UserControl
         // Per Phase 0 finding: Avalonia Slider marks PointerPressed/Released handled internally.
         TransportSlider.AddHandler(PointerPressedEvent, OnTransportSliderPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         TransportSlider.AddHandler(PointerReleasedEvent, OnTransportSliderPointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
+        TransportSlider.AddHandler(PointerCaptureLostEvent, OnTransportSliderPointerCaptureLost, RoutingStrategies.Tunnel, handledEventsToo: true);
         TransportSlider.PropertyChanged += OnTransportSliderPropertyChanged;
 
         AddHandler(KeyDownEvent, OnLightboxKeyDown, RoutingStrategies.Tunnel);
@@ -110,7 +121,10 @@ public partial class LightboxPreview : UserControl
             _stripItems.Add(item);
 
         bool wasAlreadyOpen = IsVisible && !_isClosingAnimated;
+        if (!wasAlreadyOpen)
+            _previousFocusedElement = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
         _isClosingAnimated = false;
+        _wheelDeltaAccumulator = 0;
         int gen = ++_transitionGeneration;
 
         ThumbnailStripBar.IsVisible = items.Count > 1;
@@ -148,6 +162,8 @@ public partial class LightboxPreview : UserControl
         _currentIndex = 0;
 
         bool wasAlreadyOpen = IsVisible && !_isClosingAnimated;
+        if (!wasAlreadyOpen)
+            _previousFocusedElement = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
         _isClosingAnimated = false;
         int gen = ++_transitionGeneration;
 
@@ -252,7 +268,13 @@ public partial class LightboxPreview : UserControl
         _items = [];
         _stripItems.Clear();
         _currentIndex = -1;
+        _isStartingLiveOverlay = false;
         IsVisible = false;
+        if (_previousFocusedElement is { } prevFocus)
+        {
+            _previousFocusedElement = null;
+            try { prevFocus.Focus(); } catch { }
+        }
         Closed?.Invoke(this, EventArgs.Empty);
     }
 
@@ -332,11 +354,11 @@ public partial class LightboxPreview : UserControl
 
             if (loaded)
             {
-                MetaInfoText.Text = FormatUserFriendlyMetaInfo(
-                    item,
-                    StagePhotoViewer.NaturalPixelWidth,
-                    StagePhotoViewer.NaturalPixelHeight);
+                int w = StagePhotoViewer.NaturalPixelWidth;
+                int h = StagePhotoViewer.NaturalPixelHeight;
+                MetaInfoText.Text = FormatUserFriendlyMetaInfoCore(item, w, h, totalBytes: null);
                 MetaInfoPill.IsVisible = true;
+                _ = PopulateMetaInfoFileSizeAsync(item, index, w, h, token);
 
                 if (animateSwitch && ShouldAnimate(out TopLevel? switchTopLevel))
                     StartItemSwitchFade(switchTopLevel!);
@@ -392,11 +414,11 @@ public partial class LightboxPreview : UserControl
                 UpdateLiveToggleUi(item, playing: _isPlayingLiveOverlay);
                 if (StagePhotoViewer.HasImage)
                 {
-                    MetaInfoText.Text = FormatUserFriendlyMetaInfo(
-                        item,
-                        StagePhotoViewer.NaturalPixelWidth,
-                        StagePhotoViewer.NaturalPixelHeight);
+                    int w = StagePhotoViewer.NaturalPixelWidth;
+                    int h = StagePhotoViewer.NaturalPixelHeight;
+                    MetaInfoText.Text = FormatUserFriendlyMetaInfoCore(item, w, h, totalBytes: null);
                     MetaInfoPill.IsVisible = true;
+                    _ = PopulateMetaInfoFileSizeAsync(item, expectedIndex, w, h, token);
                 }
             });
         }
@@ -406,7 +428,38 @@ public partial class LightboxPreview : UserControl
         }
     }
 
-    private static string FormatUserFriendlyMetaInfo(LightboxItem item, int pixelWidth, int pixelHeight)
+    private async Task PopulateMetaInfoFileSizeAsync(LightboxItem item, int expectedIndex, int pixelWidth, int pixelHeight, CancellationToken ct)
+    {
+        try
+        {
+            long? bytes = await Task.Run<long?>(() =>
+            {
+                if (ct.IsCancellationRequested || !File.Exists(item.ImagePath))
+                    return null;
+                long total = new FileInfo(item.ImagePath).Length;
+                if (!string.IsNullOrWhiteSpace(item.VideoPath) && File.Exists(item.VideoPath))
+                    total += new FileInfo(item.VideoPath).Length;
+                return total > 0 ? total : null;
+            }, ct).ConfigureAwait(false);
+
+            if (bytes == null || ct.IsCancellationRequested)
+                return;
+
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (!IsOpen || _currentIndex != expectedIndex || !ReferenceEquals(CurrentItem, item))
+                    return;
+                MetaInfoText.Text = FormatUserFriendlyMetaInfoCore(item, pixelWidth, pixelHeight, bytes);
+                MetaInfoPill.IsVisible = true;
+            });
+        }
+        catch
+        {
+            // Optional file size display.
+        }
+    }
+
+    private static string FormatUserFriendlyMetaInfoCore(LightboxItem item, int pixelWidth, int pixelHeight, long? totalBytes)
     {
         var parts = new List<string>(4);
         if (pixelWidth > 0 && pixelHeight > 0)
@@ -416,21 +469,8 @@ public partial class LightboxPreview : UserControl
         if (!string.IsNullOrEmpty(ext))
             parts.Add(ext == "JPEG" ? "JPG" : ext);
 
-        try
-        {
-            if (File.Exists(item.ImagePath))
-            {
-                long bytes = new FileInfo(item.ImagePath).Length;
-                if (!string.IsNullOrWhiteSpace(item.VideoPath) && File.Exists(item.VideoPath))
-                    bytes += new FileInfo(item.VideoPath).Length;
-                if (bytes > 0)
-                    parts.Add(FileSizeFormatter.Format(bytes));
-            }
-        }
-        catch
-        {
-            // Optional file size display.
-        }
+        if (totalBytes is > 0)
+            parts.Add(FileSizeFormatter.Format(totalBytes.Value));
 
         if (item.IsLivePhoto)
             parts.Add("LIVE");
@@ -456,27 +496,32 @@ public partial class LightboxPreview : UserControl
         int forward = direction >= 0 ? PreloadForward : PreloadBackward;
         int backward = direction >= 0 ? PreloadBackward : PreloadForward;
 
+        int count = _items.Count;
+        var scheduled = new HashSet<int> { centerIndex };
         for (int offset = 1; offset <= forward; offset++)
         {
-            int idx = centerIndex + offset;
-            if (idx >= _items.Count) break;
-            if (!_items[idx].IsPureVideo)
+            int idx = (centerIndex + offset) % count;
+            if (scheduled.Add(idx) && !_items[idx].IsPureVideo)
                 ThumbnailCacheService.Instance.Prefetch(_items[idx].ImagePath, bucket, token);
         }
 
         for (int offset = 1; offset <= backward; offset++)
         {
-            int idx = centerIndex - offset;
-            if (idx < 0) break;
-            if (!_items[idx].IsPureVideo)
+            int idx = ((centerIndex - offset) % count + count) % count;
+            if (scheduled.Add(idx) && !_items[idx].IsPureVideo)
                 ThumbnailCacheService.Instance.Prefetch(_items[idx].ImagePath, bucket, token);
         }
     }
 
     private int ComputeViewportBucket()
     {
-        double renderScale = VisualRoot is TopLevel tl ? tl.RenderScaling : 1.0;
-        double edge = Math.Max(Bounds.Width, Bounds.Height) * renderScale;
+        TopLevel? tl = TopLevel.GetTopLevel(this);
+        double renderScale = tl?.RenderScaling is > 0 ? tl.RenderScaling : 1.0;
+        double logicalEdge = Math.Max(Bounds.Width, Bounds.Height);
+        if (logicalEdge <= 1 && tl != null)
+            logicalEdge = Math.Max(tl.ClientSize.Width, tl.ClientSize.Height);
+
+        double edge = logicalEdge * renderScale;
         if (edge <= 0)
             return ThumbnailBuckets.PreviewLarge;
 
@@ -485,8 +530,9 @@ public partial class LightboxPreview : UserControl
 
     // ── Pure D3D11 Video / LIVE Playback ──────────────────────────
 
-    private async Task StartVideoStageAsync(string videoPath, bool loop, CancellationToken token)
+    private async Task<bool> StartVideoStageAsync(string videoPath, bool loop, CancellationToken token, bool keepPhotoUnderneathUntilFirstFrame = false)
     {
+        int spinGen = ++_spinnerGeneration;
         StageSpinnerText.Text = ResourceService.GetString("Lightbox_LoadingVideo");
         StageSpinner.IsVisible = true;
         StageSpinnerRing.IsActive = true;
@@ -495,26 +541,93 @@ public partial class LightboxPreview : UserControl
         {
             NativeD3D11VideoPlayer player = await EnsureVideoPlayerAsync(token);
             if (token.IsCancellationRequested || !IsOpen)
-                return;
+                return false;
 
             _isLooping = loop;
             player.IsLooping = loop;
             player.IsMuted = _isMuted;
             player.Volume = 1.0;
 
+            // Hide stale previous video frame until new video presents its first frame.
+            VideoStageHost.Opacity = 0;
             VideoStageHost.IsVisible = true;
-            bool opened = await player.OpenAsync(videoPath, token);
+
+            var control = _videoControl;
+            control?.ResetPresentationState();
+            bool firstFrameSeen = false;
+            void OnFirstFrame(object? s, EventArgs _)
+            {
+                if (control != null)
+                    control.FirstFramePresented -= OnFirstFrame;
+                firstFrameSeen = true;
+                if (token.IsCancellationRequested || !IsOpen)
+                    return;
+                VideoStageHost.Opacity = 1;
+                if (keepPhotoUnderneathUntilFirstFrame && _isPlayingLiveOverlay)
+                {
+                    StagePhotoViewer.IsVisible = false;
+                    ZoomToolbar.IsVisible = false;
+                }
+            }
+            if (control != null)
+                control.FirstFramePresented += OnFirstFrame;
+
+            bool opened;
+            try
+            {
+                opened = await player.OpenAsync(videoPath, token);
+            }
+            catch
+            {
+                if (control != null) control.FirstFramePresented -= OnFirstFrame;
+                throw;
+            }
             if (token.IsCancellationRequested || !IsOpen)
-                return;
+            {
+                if (control != null) control.FirstFramePresented -= OnFirstFrame;
+                return false;
+            }
 
             if (!opened)
             {
+                if (control != null) control.FirstFramePresented -= OnFirstFrame;
                 HideVideoStage(disposePlayer: false);
+                if (keepPhotoUnderneathUntilFirstFrame)
+                {
+                    StagePhotoViewer.IsVisible = true;
+                    ZoomToolbar.IsVisible = true;
+                }
                 MetaInfoText.Text = ResourceService.GetString("Lightbox_VideoOpenFailed");
                 MetaInfoPill.IsVisible = true;
-                return;
+                return false;
             }
 
+            if (firstFrameSeen || control == null)
+            {
+                VideoStageHost.Opacity = 1;
+                if (keepPhotoUnderneathUntilFirstFrame && _isPlayingLiveOverlay)
+                {
+                    StagePhotoViewer.IsVisible = false;
+                    ZoomToolbar.IsVisible = false;
+                }
+            }
+            else
+            {
+                // Safety fallback if GPU compositor is headless or slow to present first frame.
+                DispatcherTimer.RunOnce(() =>
+                {
+                    if (!firstFrameSeen && !token.IsCancellationRequested && IsOpen && _isPlayingVideoMode)
+                    {
+                        control.FirstFramePresented -= OnFirstFrame;
+                        VideoStageHost.Opacity = 1;
+                        if (keepPhotoUnderneathUntilFirstFrame && _isPlayingLiveOverlay)
+                        {
+                            StagePhotoViewer.IsVisible = false;
+                            ZoomToolbar.IsVisible = false;
+                        }
+                    }
+                }, TimeSpan.FromMilliseconds(350));
+            }
             _isPlayingVideoMode = true;
             VideoTransportBar.IsVisible = true;
             UpdateTransportIcons();
@@ -524,15 +637,19 @@ public partial class LightboxPreview : UserControl
             MetaInfoText.Text = $"{player.VideoWidth}×{player.VideoHeight} · {player.VideoCodec}{hdrTag} · {hwTag}";
             MetaInfoPill.IsVisible = true;
             TransportDurationText.Text = FormatTime(player.Duration);
+            return true;
         }
         catch (OperationCanceledException)
         {
-            // Switched items while opening.
+            return false;
         }
         finally
         {
-            StageSpinner.IsVisible = false;
-            StageSpinnerRing.IsActive = false;
+            if (_spinnerGeneration == spinGen)
+            {
+                StageSpinner.IsVisible = false;
+                StageSpinnerRing.IsActive = false;
+            }
         }
     }
 
@@ -543,7 +660,10 @@ public partial class LightboxPreview : UserControl
 
         TeardownVideoPlayer();
 
-        var control = new D3D11VideoControl();
+        var control = new D3D11VideoControl
+        {
+            ConsumeWheelAtFit = false
+        };
         VideoStageHost.Child = control;
         VideoStageHost.IsVisible = true;
         _videoControl = control;
@@ -562,6 +682,7 @@ public partial class LightboxPreview : UserControl
 
         player.PositionChanged += OnVideoPositionChanged;
         player.StateChanged += OnVideoStateChanged;
+        player.PlaybackError += OnVideoPlaybackError;
         control.Player = player;
         _videoPlayer = player;
         return player;
@@ -599,6 +720,7 @@ public partial class LightboxPreview : UserControl
         {
             _videoPlayer.PositionChanged -= OnVideoPositionChanged;
             _videoPlayer.StateChanged -= OnVideoStateChanged;
+            _videoPlayer.PlaybackError -= OnVideoPlaybackError;
             try
             {
                 _videoPlayer.Stop();
@@ -621,7 +743,12 @@ public partial class LightboxPreview : UserControl
             return;
         }
 
+        if (_isStartingLiveOverlay)
+            return;
+
+        _isStartingLiveOverlay = true;
         CancellationToken token = _itemLoadCts?.Token ?? CancellationToken.None;
+        int spinGen = ++_spinnerGeneration;
         StageSpinnerText.Text = ResourceService.GetString("Lightbox_LoadingLive");
         StageSpinner.IsVisible = true;
         StageSpinnerRing.IsActive = true;
@@ -635,16 +762,22 @@ public partial class LightboxPreview : UserControl
                 return;
 
             _isPlayingLiveOverlay = true;
-            StagePhotoViewer.IsVisible = false;
-            ZoomToolbar.IsVisible = false;
             UpdateLiveToggleUi(item, playing: true);
 
-            await StartVideoStageAsync(playable, loop: false, token);
+            bool started = await StartVideoStageAsync(playable, loop: false, token, keepPhotoUnderneathUntilFirstFrame: true);
+            if (!started && ReferenceEquals(CurrentItem, item))
+            {
+                RestorePhotoFromLiveOverlay();
+            }
         }
         finally
         {
-            StageSpinner.IsVisible = false;
-            StageSpinnerRing.IsActive = false;
+            _isStartingLiveOverlay = false;
+            if (_spinnerGeneration == spinGen)
+            {
+                StageSpinner.IsVisible = false;
+                StageSpinnerRing.IsActive = false;
+            }
         }
     }
 
@@ -660,31 +793,50 @@ public partial class LightboxPreview : UserControl
 
     private void OnVideoPositionChanged(object? sender, TimeSpan pos)
     {
+        Interlocked.Exchange(ref _latestPendingPositionTicks, pos.Ticks);
+        if (Interlocked.Exchange(ref _positionUiPending, 1) != 0)
+            return;
+
         Dispatcher.UIThread.Post(() =>
         {
-            if (!_isPlayingVideoMode || _videoPlayer == null) return;
-            TransportCurrentText.Text = FormatTime(pos);
-
-            if (!_isSeekingSlider && _videoPlayer.Duration.TotalMilliseconds > 1)
+            Interlocked.Exchange(ref _positionUiPending, 0);
+            if (!_isPlayingVideoMode || _videoPlayer == null || !ReferenceEquals(sender, _videoPlayer)) return;
+            TimeSpan latest = TimeSpan.FromTicks(Interlocked.Read(ref _latestPendingPositionTicks));
+            if (!_isSeekingSlider)
             {
-                _updatingSliderFromPlayer = true;
-                try
+                string formatted = FormatTime(latest);
+                if (!string.Equals(TransportCurrentText.Text, formatted, StringComparison.Ordinal))
+                    TransportCurrentText.Text = formatted;
+
+                if (_videoPlayer.Duration.TotalMilliseconds > 1)
                 {
-                    double ratio = Math.Clamp(pos.TotalMilliseconds / _videoPlayer.Duration.TotalMilliseconds, 0.0, 1.0);
-                    TransportSlider.Value = ratio * TransportSlider.Maximum;
-                }
-                finally
-                {
-                    _updatingSliderFromPlayer = false;
+                    _updatingSliderFromPlayer = true;
+                    try
+                    {
+                        double ratio = Math.Clamp(latest.TotalMilliseconds / _videoPlayer.Duration.TotalMilliseconds, 0.0, 1.0);
+                        TransportSlider.Value = ratio * TransportSlider.Maximum;
+                    }
+                    finally
+                    {
+                        _updatingSliderFromPlayer = false;
+                    }
                 }
             }
         }, DispatcherPriority.Background);
+    }
+
+    private void OnVideoPlaybackError(object? sender, string message)
+    {
+        if (sender is NativeD3D11VideoPlayer player) OnVideoPositionChanged(player, player.Position);
+        Debug.WriteLine(message);
     }
 
     private void OnVideoStateChanged(object? sender, VideoPlaybackState state)
     {
         Dispatcher.UIThread.Post(() =>
         {
+            if (!IsOpen || _videoPlayer == null || !ReferenceEquals(sender, _videoPlayer))
+                return;
             UpdateTransportIcons();
             if (state == VideoPlaybackState.Ended && _isPlayingLiveOverlay && !_isLooping)
             {
@@ -699,11 +851,13 @@ public partial class LightboxPreview : UserControl
         LiveToggleButton.IsVisible = show;
         if (!show) return;
 
-        LiveToggleText.Text = playing ? "返回静图" : "LIVE";
+        LiveToggleText.Text = playing
+            ? (LocalizationService.Instance.IsChineseUi ? "返回静图" : "Photo")
+            : "LIVE";
         LiveToggleIcon.Symbol = playing ? Symbol.Image : Symbol.Live;
         LiveToggleButton.Background = playing
-            ? new SolidColorBrush(Color.Parse("#DD005FB8"))
-            : new SolidColorBrush(Color.Parse("#CC1A1D24"));
+            ? LpbSystemAccent.ResolveAccentBrush(this)
+            : LiveToggleIdleBg;
     }
 
     private void UpdateTransportIcons()
@@ -712,8 +866,8 @@ public partial class LightboxPreview : UserControl
         TransportPlayIcon.Symbol = isPlaying ? Symbol.Pause : Symbol.Play;
         TransportMuteIcon.Symbol = _isMuted ? Symbol.SpeakerMute : Symbol.Speaker2;
         TransportLoopIcon.Foreground = _isLooping
-            ? new SolidColorBrush(Color.Parse("#60CDFF"))
-            : new SolidColorBrush(Color.Parse("#88FFFFFF"));
+            ? LpbSystemAccent.ResolveAccentBrush(this, isDarkOverride: true)
+            : TransportLoopInactiveBrush;
     }
 
     // ── Event Handlers ────────────────────────────────────────────
@@ -762,17 +916,29 @@ public partial class LightboxPreview : UserControl
     {
         if (!IsOpen || _items.Count <= 1) return;
 
-        // If user is zooming photo or holding Ctrl, PhotoViewer already handled it.
         if (e.Handled || e.KeyModifiers.HasFlag(KeyModifiers.Control))
             return;
 
         if (!_isPlayingVideoMode && StagePhotoViewer.CurrentScale > 1.01)
             return;
+        if (_isPlayingVideoMode && (_videoControl?.CurrentScale ?? 1.0) > 1.01)
+            return;
 
-        if (e.Delta.Y > 0)
-            _ = NavigatePreviousAsync();
-        else if (e.Delta.Y < 0)
-            _ = NavigateNextAsync();
+        long now = Environment.TickCount64;
+        if (now - _lastWheelNavigateTickMs > 400)
+            _wheelDeltaAccumulator = 0;
+
+        _wheelDeltaAccumulator += e.Delta.Y;
+        if (Math.Abs(_wheelDeltaAccumulator) >= 0.8 && (now - _lastWheelNavigateTickMs) >= 110)
+        {
+            double dir = _wheelDeltaAccumulator;
+            _wheelDeltaAccumulator = 0;
+            _lastWheelNavigateTickMs = now;
+            if (dir > 0)
+                _ = NavigatePreviousAsync();
+            else
+                _ = NavigateNextAsync();
+        }
 
         e.Handled = true;
     }
@@ -803,6 +969,8 @@ public partial class LightboxPreview : UserControl
                 break;
             case Key.Space:
             case Key.Enter:
+                if (e.Source is Button)
+                    return;
                 if (_isPlayingVideoMode && _videoPlayer != null)
                 {
                     if (_videoPlayer.State == VideoPlaybackState.Playing) _videoPlayer.Pause();
@@ -816,8 +984,11 @@ public partial class LightboxPreview : UserControl
                 e.Handled = true;
                 break;
             case Key.M:
-                OnTransportMuteClicked(this, e);
-                e.Handled = true;
+                if (_isPlayingVideoMode || CurrentItem is { IsLivePhoto: true } or { IsPureVideo: true })
+                {
+                    OnTransportMuteClicked(this, e);
+                    e.Handled = true;
+                }
                 break;
             case Key.L:
                 if (_isPlayingVideoMode)
@@ -828,27 +999,27 @@ public partial class LightboxPreview : UserControl
                 break;
             case Key.OemPlus:
             case Key.Add:
-                if (!_isPlayingVideoMode)
-                {
+                if (_isPlayingVideoMode)
+                    _videoControl?.ZoomIn();
+                else
                     StagePhotoViewer.ZoomIn();
-                    e.Handled = true;
-                }
+                e.Handled = true;
                 break;
             case Key.OemMinus:
             case Key.Subtract:
-                if (!_isPlayingVideoMode)
-                {
+                if (_isPlayingVideoMode)
+                    _videoControl?.ZoomOut();
+                else
                     StagePhotoViewer.ZoomOut();
-                    e.Handled = true;
-                }
+                e.Handled = true;
                 break;
             case Key.D0:
             case Key.NumPad0:
-                if (!_isPlayingVideoMode)
-                {
+                if (_isPlayingVideoMode)
+                    _videoControl?.ResetToFit();
+                else
                     StagePhotoViewer.ResetToFit();
-                    e.Handled = true;
-                }
+                e.Handled = true;
                 break;
         }
     }
@@ -913,9 +1084,19 @@ public partial class LightboxPreview : UserControl
 
     private void OnTransportSliderPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
+        FinishSliderSeek();
+    }
+
+    private void OnTransportSliderPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        FinishSliderSeek();
+    }
+
+    private void FinishSliderSeek()
+    {
         if (!_isSeekingSlider) return;
         _isSeekingSlider = false;
-        SeekFromSlider();
+        SeekFromSlider(finalExact: true);
     }
 
     private void OnTransportSliderPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
@@ -924,10 +1105,10 @@ public partial class LightboxPreview : UserControl
             return;
 
         if (_isSeekingSlider)
-            SeekFromSlider();
+            SeekFromSlider(finalExact: false);
     }
 
-    private void SeekFromSlider()
+    private void SeekFromSlider(bool finalExact)
     {
         if (_videoPlayer == null || _videoPlayer.Duration.TotalMilliseconds <= 1)
             return;
@@ -935,7 +1116,10 @@ public partial class LightboxPreview : UserControl
         double ratio = Math.Clamp(TransportSlider.Value / TransportSlider.Maximum, 0.0, 1.0);
         var target = TimeSpan.FromMilliseconds(_videoPlayer.Duration.TotalMilliseconds * ratio);
         TransportCurrentText.Text = FormatTime(target);
-        _ = _videoPlayer.SeekAsync(target, exact: true);
+        if (finalExact)
+            _ = _videoPlayer.SeekAsync(target, exact: true);
+        else
+            _videoPlayer.ScrubTo(target, preferFastKeyframe: true);
     }
 
     private void CancelItemLoadAndProbe()
@@ -968,7 +1152,7 @@ public partial class LightboxPreview : UserControl
     private bool ShouldAnimate(out TopLevel? topLevel)
     {
         topLevel = TopLevel.GetTopLevel(this);
-        return !SuppressTransitions && topLevel is { IsVisible: true };
+        return !SuppressTransitions && LpbSystemMotion.IsAnimationEnabled && topLevel is { IsVisible: true };
     }
 
     private void StartOpenTransition(TopLevel topLevel, int gen)
@@ -1008,9 +1192,9 @@ public partial class LightboxPreview : UserControl
     private void StartItemSwitchFade(TopLevel topLevel)
     {
         int gen = ++_switchAnimGeneration;
-        StagePhotoViewer.Opacity = 0.65;
+        StagePhotoViewer.Opacity = 0.88;
         var sw = Stopwatch.StartNew();
-        const double durationMs = 85.0;
+        const double durationMs = 70.0;
 
         void Step(TimeSpan _)
         {
@@ -1019,7 +1203,7 @@ public partial class LightboxPreview : UserControl
 
             double t = Math.Clamp(sw.Elapsed.TotalMilliseconds / durationMs, 0.0, 1.0);
             double eased = 1.0 - (1.0 - t) * (1.0 - t);
-            StagePhotoViewer.Opacity = 0.65 + 0.35 * eased;
+            StagePhotoViewer.Opacity = 0.88 + 0.12 * eased;
 
             if (t < 1.0)
                 topLevel.RequestAnimationFrame(Step);

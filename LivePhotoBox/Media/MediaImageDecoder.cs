@@ -161,8 +161,17 @@ public static class MediaImageDecoder
         ct.ThrowIfCancellationRequested();
         try
         {
+            int targetWidth = bucketPx;
+            try
+            {
+                var info = ImageFileInfo.Load(filePath);
+                if (info.Frames.Count > 0 && info.Frames[0].Width > 0 && info.Frames[0].Height > 0)
+                    targetWidth = ComputeTargetWidthForLongEdge(info.Frames[0].Width, info.Frames[0].Height, bucketPx);
+            }
+            catch { }
+
             using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 32768);
-            AvaloniaBitmap bmp = AvaloniaBitmap.DecodeToWidth(fs, bucketPx, BitmapInterpolationMode.MediumQuality);
+            AvaloniaBitmap bmp = AvaloniaBitmap.DecodeToWidth(fs, targetWidth, BitmapInterpolationMode.MediumQuality);
             return new DecodedBitmapResult(bmp, bmp.PixelSize.Width, bmp.PixelSize.Height, "Skia-Fallback");
         }
         catch
@@ -179,7 +188,7 @@ public static class MediaImageDecoder
     {
         ct.ThrowIfCancellationRequested();
 
-        bool hasAlpha = false;
+        bool? probedAlpha = null;
         int origMaxEdge = 0;
 
         try
@@ -188,7 +197,7 @@ public static class MediaImageDecoder
             if (info.Frames.Count > 0)
             {
                 ImageFileInfo.FrameInfo frame = info.Frames[0];
-                hasAlpha = frame.HasAlpha;
+                probedAlpha = frame.HasAlpha;
                 origMaxEdge = Math.Max(frame.Width, frame.Height);
             }
         }
@@ -232,6 +241,7 @@ public static class MediaImageDecoder
             throw new NotSupportedException($"Unsupported MagicScaler pixel format {srcFormat} for {filePath}.");
         }
 
+        bool hasAlpha = probedAlpha ?? isBgra32;
         AlphaFormat alphaFormat = (isBgra32 && hasAlpha) ? AlphaFormat.Premul : AlphaFormat.Opaque;
         var writeable = new WriteableBitmap(
             new PixelSize(width, height),
@@ -583,10 +593,8 @@ public static class MediaImageDecoder
     }
 
     /// <summary>
-    /// Fast header-only scan for JPEG APP2 ICC_PROFILE markers.
-    /// Wide-gamut Display P3 / HDR photos from Apple/Huawei/OPPO/Xiaomi carry ICC profiles
-    /// that Skia DecodeToWidth does not convert to sRGB; routing those through MagicScaler ensures
-    /// consistent SDR sRGB preview appearance.
+    /// Header-only JPEG marker walk (skipping large APP1 EXIF/XMP segments via Seek) up to SOS
+    /// to detect wide-gamut ICC_PROFILE segments while keeping standard sRGB JPEGs on the Skia fast path.
     /// </summary>
     private static bool HasNonSrgbJpegIccProfile(string filePath)
     {
@@ -600,40 +608,60 @@ public static class MediaImageDecoder
         try
         {
             using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096);
-            Span<byte> buf = stackalloc byte[4096];
-            int read = fs.Read(buf);
-            if (read < 4 || buf[0] != 0xFF || buf[1] != 0xD8)
+            Span<byte> hdr = stackalloc byte[4];
+            Span<byte> icc = stackalloc byte[1024];
+            if (fs.Read(hdr[..2]) < 2 || hdr[0] != 0xFF || hdr[1] != 0xD8)
                 return false;
 
-            int pos = 2;
-            while (pos + 4 <= read)
+            const int maxMarkers = 64;
+            for (int i = 0; i < maxMarkers && fs.Position < fs.Length; i++)
             {
-                if (buf[pos] != 0xFF)
-                    break;
-                while (pos < read && buf[pos] == 0xFF)
-                    pos++;
-                if (pos >= read)
-                    break;
+                int b = fs.ReadByte();
+                if (b < 0 || b != 0xFF) break;
+                while (b == 0xFF)
+                    b = fs.ReadByte();
+                if (b < 0) break;
 
-                byte marker = buf[pos++];
+                byte marker = (byte)b;
                 if (marker == 0xDA || marker == 0xD9) // SOS or EOI
                     break;
-                if (pos + 2 > read)
-                    break;
+                if (marker is >= 0xD0 and <= 0xD7 or 0x01) // Standalone markers
+                    continue;
 
-                int segLen = (buf[pos] << 8) | buf[pos + 1];
+                if (fs.Read(hdr[..2]) < 2)
+                    break;
+                int segLen = (hdr[0] << 8) | hdr[1];
                 if (segLen < 2)
                     break;
+                int payloadLen = segLen - 2;
 
-                // APP2 (0xE2) + "ICC_PROFILE\0"
-                if (marker == 0xE2 && pos + 14 <= read &&
-                    buf[pos + 2] == (byte)'I' && buf[pos + 3] == (byte)'C' &&
-                    buf[pos + 4] == (byte)'C' && buf[pos + 5] == (byte)'_')
+                if (marker == 0xE2 && payloadLen >= 14)
                 {
-                    return true;
-                }
+                    int inspectLen = Math.Min(payloadLen, icc.Length);
+                    int read = fs.Read(icc[..inspectLen]);
+                    if (read >= 14 &&
+                        icc[0] == (byte)'I' && icc[1] == (byte)'C' && icc[2] == (byte)'C' && icc[3] == (byte)'_' &&
+                        icc[4] == (byte)'P' && icc[5] == (byte)'R' && icc[6] == (byte)'O' && icc[7] == (byte)'F')
+                    {
+                        // Inspect ICC description/profile bytes for standard sRGB marker; route Display P3 / wide-gamut to MagicScaler.
+                        string ascii = System.Text.Encoding.ASCII.GetString(icc[14..read]);
+                        if (!ascii.Contains("sRGB", StringComparison.OrdinalIgnoreCase) ||
+                            ascii.Contains("P3", StringComparison.OrdinalIgnoreCase) ||
+                            ascii.Contains("Display", StringComparison.OrdinalIgnoreCase) ||
+                            ascii.Contains("2020", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return true;
+                        }
+                    }
 
-                pos += segLen;
+                    int remaining = payloadLen - read;
+                    if (remaining > 0)
+                        fs.Seek(remaining, SeekOrigin.Current);
+                }
+                else
+                {
+                    fs.Seek(payloadLen, SeekOrigin.Current);
+                }
             }
         }
         catch

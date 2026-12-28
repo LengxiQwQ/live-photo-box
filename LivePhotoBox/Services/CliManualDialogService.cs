@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -22,18 +23,26 @@ public static class CliManualDialogService
     private const string BlobUrlZh = "https://github.com/LengxiQwQ/live-photo-box/blob/master/docs/CLI-User-Guide.zh-CN.md";
     private const string BaseUrl = "https://github.com/LengxiQwQ/live-photo-box/blob/master/docs/";
 
-    private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private static readonly HttpClient HttpClient = CreateHttpClient();
 
-    static CliManualDialogService()
+    private static HttpClient CreateHttpClient()
     {
-        HttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("LivePhotoBox-CliManual/1.0");
+        var client = new HttpClient(new SocketsHttpHandler
+        {
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate
+        })
+        {
+            Timeout = TimeSpan.FromSeconds(15)
+        };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("LivePhotoBox-CliManual/1.0");
+        return client;
     }
 
     public static async Task ShowAsync()
     {
         bool isChinese = LocalizationService.Instance.IsChineseUi;
         string? localPath = TryGetLocalPath(isChinese);
-        string? localMarkdown = localPath != null ? TryReadFile(localPath) : null;
 
         var contentHost = new Border
         {
@@ -42,9 +51,7 @@ public static class CliManualDialogService
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(12, 8),
-            Child = localMarkdown != null
-                ? MarkdownRenderService.RenderToControl(localMarkdown, BaseUrl)
-                : ChangelogDialogService.BuildLoadingPanel(ResourceService.GetString("AboutPage_CliManualDialog_Loading"))
+            Child = ChangelogDialogService.BuildLoadingPanel(ResourceService.GetString("AboutPage_CliManualDialog_Loading"))
         };
         contentHost.Bind(Border.BackgroundProperty, contentHost.GetResourceObservable("LpbSurfaceSubtleBrush"));
         contentHost.Bind(Border.BorderBrushProperty, contentHost.GetResourceObservable("LpbBorderBrush"));
@@ -82,8 +89,7 @@ public static class CliManualDialogService
         var root = new StackPanel
         {
             Spacing = 6,
-            MinWidth = 0,
-            MaxWidth = 820
+            HorizontalAlignment = HorizontalAlignment.Stretch
         };
         root.Children.Add(headerGrid);
         root.Children.Add(contentHost);
@@ -94,38 +100,71 @@ public static class CliManualDialogService
             CloseButtonText = ResourceService.GetString("Msg_GotIt"),
             DefaultButton = FAContentDialogButton.Close
         };
+        dialog.Resources["ContentDialogMinWidth"] = 580.0;
+        dialog.Resources["ContentDialogMaxWidth"] = 820.0;
 
-        if (localMarkdown == null)
-            _ = FetchAndRenderAsync(contentHost, isChinese);
+        using var cts = new CancellationTokenSource();
+        dialog.Closed += (_, _) => { try { cts.Cancel(); } catch (ObjectDisposedException) { } };
 
+        _ = LoadAndRenderAsync(contentHost, localPath, isChinese, cts.Token);
         await DialogService.Instance.ShowCustomAsync(dialog);
+        cts.Cancel();
     }
 
-    private static async Task FetchAndRenderAsync(Border host, bool isChinese)
+    private static async Task LoadAndRenderAsync(Border host, string? localPath, bool isChinese, CancellationToken ct)
     {
         string? markdown = null;
         try
         {
-            string url = isChinese ? RawUrlZh : RawUrlEn;
-            markdown = await HttpClient.GetStringAsync(url).ConfigureAwait(false);
+            if (localPath != null)
+            {
+                try
+                {
+                    markdown = await File.ReadAllTextAsync(localPath, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    LogService.Warn($"Failed to read local CLI manual: {ex.Message}", source: LogSource.System);
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(markdown))
+            {
+                string url = isChinese ? RawUrlZh : RawUrlEn;
+                markdown = await HttpClient.GetStringAsync(url, ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return;
         }
         catch (Exception ex)
         {
             LogService.Warn($"Failed to fetch CLI manual: {ex.Message}", source: LogSource.System);
         }
 
+        if (ct.IsCancellationRequested)
+            return;
+
         UiDispatcher.Instance.Post(() =>
         {
+            if (ct.IsCancellationRequested)
+                return;
+
             if (string.IsNullOrWhiteSpace(markdown))
             {
-                host.Child = new TextBlock
-                {
-                    Text = ResourceService.GetString("AboutPage_CliManualDialog_Error"),
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    TextWrapping = TextWrapping.Wrap,
-                    Classes = { "lpb-body-compact" }
-                };
+                host.Child = ChangelogDialogService.BuildRetryErrorPanel(
+                    ResourceService.GetString("AboutPage_CliManualDialog_Error"),
+                    () =>
+                    {
+                        if (ct.IsCancellationRequested) return;
+                        host.Child = ChangelogDialogService.BuildLoadingPanel(ResourceService.GetString("AboutPage_CliManualDialog_Loading"));
+                        _ = LoadAndRenderAsync(host, localPath, isChinese, ct);
+                    });
             }
             else
             {
@@ -138,11 +177,5 @@ public static class CliManualDialogService
     {
         string path = Path.Combine(AppContext.BaseDirectory, isChinese ? LocalFileZh : LocalFileEn);
         return File.Exists(path) ? path : null;
-    }
-
-    private static string? TryReadFile(string path)
-    {
-        try { return File.ReadAllText(path); }
-        catch { return null; }
     }
 }

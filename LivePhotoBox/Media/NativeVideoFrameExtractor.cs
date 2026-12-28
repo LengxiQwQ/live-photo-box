@@ -146,7 +146,7 @@ public sealed unsafe class NativeVideoFrameSession : IDisposable
 
         int boundedDim = Math.Clamp(maxDimension, 32, 2560);
         int initialCapacity = checked(boundedDim * boundedDim * 4);
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(initialCapacity);
+        byte[] buffer = NativeVideoFrameExtractor.RentFrameBuffer(initialCapacity);
 
         try
         {
@@ -182,8 +182,8 @@ public sealed unsafe class NativeVideoFrameSession : IDisposable
                     int needed = checked(width * height * 4);
                     if (needed > buffer.Length && needed <= 64 * 1024 * 1024)
                     {
-                        ArrayPool<byte>.Shared.Return(buffer);
-                        buffer = ArrayPool<byte>.Shared.Rent(needed);
+                        NativeVideoFrameExtractor.ReturnFrameBuffer(buffer);
+                        buffer = NativeVideoFrameExtractor.RentFrameBuffer(needed);
                         fixed (int* pCancel = cancelBox)
                         fixed (byte* ptr = buffer)
                         {
@@ -215,7 +215,7 @@ public sealed unsafe class NativeVideoFrameSession : IDisposable
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            NativeVideoFrameExtractor.ReturnFrameBuffer(buffer);
         }
     }
 
@@ -416,6 +416,12 @@ public static unsafe class NativeVideoFrameExtractor
         }
     }
 
+    private static readonly ArrayPool<byte> LargeFramePool =
+        ArrayPool<byte>.Create(maxArrayLength: 32 * 1024 * 1024, maxArraysPerBucket: 4);
+
+    internal static byte[] RentFrameBuffer(int minLength) => LargeFramePool.Rent(minLength);
+    internal static void ReturnFrameBuffer(byte[] buffer) => LargeFramePool.Return(buffer);
+
     /// <summary>
     /// Early-exit single-frame BGRA32 extraction directly into an Avalonia WriteableBitmap.
     /// Ideal for one-off video first-frame thumbnails (&lt;100ms).
@@ -433,7 +439,7 @@ public static unsafe class NativeVideoFrameExtractor
 
         int boundedDim = Math.Clamp(maxDimension, 32, 2560);
         int initialCapacity = checked(boundedDim * boundedDim * 4);
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(initialCapacity);
+        byte[] buffer = RentFrameBuffer(initialCapacity);
         try
         {
             int width;
@@ -460,8 +466,8 @@ public static unsafe class NativeVideoFrameExtractor
                 int needed = checked(width * height * 4);
                 if (needed > buffer.Length && needed <= 64 * 1024 * 1024)
                 {
-                    ArrayPool<byte>.Shared.Return(buffer);
-                    buffer = ArrayPool<byte>.Shared.Rent(needed);
+                    ReturnFrameBuffer(buffer);
+                    buffer = RentFrameBuffer(needed);
                     fixed (byte* ptr = buffer)
                     {
                         rc = NativeD3D11PlayerInterop.lpb_video_extract_frame_bgra32(
@@ -491,7 +497,7 @@ public static unsafe class NativeVideoFrameExtractor
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            ReturnFrameBuffer(buffer);
         }
     }
 

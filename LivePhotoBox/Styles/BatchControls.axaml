@@ -19,17 +19,17 @@
   <Style Selector="Border.lpb-command-bar">
     <Setter Property="Container.Sizing" Value="Width" />
   </Style>
-  <Style Selector="StackPanel.lpb-repair-actions">
+  <Style Selector="StackPanel.lpb-repair-actions, StackPanel.lpb-batch-actions">
     <Setter Property="Grid.Column" Value="1" />
   </Style>
   <ContainerQuery Query="max-width: 880">
     <Style Selector="Button.lpb-batch-secondary, Button.lpb-batch-primary">
       <Setter Property="MinWidth" Value="106" />
     </Style>
-    <Style Selector="Grid.lpb-repair-heading, StackPanel.lpb-repair-actions">
+    <Style Selector="Grid.lpb-repair-heading, StackPanel.lpb-repair-actions, Grid.lpb-batch-heading, StackPanel.lpb-batch-actions">
       <Setter Property="Grid.ColumnSpan" Value="2" />
     </Style>
-    <Style Selector="StackPanel.lpb-repair-actions">
+    <Style Selector="StackPanel.lpb-repair-actions, StackPanel.lpb-batch-actions">
       <Setter Property="Grid.Column" Value="0" />
       <Setter Property="Grid.Row" Value="1" />
       <Setter Property="HorizontalAlignment" Value="Right" />
@@ -55,20 +55,14 @@
     <Setter Property="Padding" Value="10,0" />
   </Style>
 
-  <!-- The Fluent switch grid uses 10/Auto/10 rows around the 20 DIP track.
-       Remove the unused header gap and center that grid in the row
-       so the knob travels at its native size and stays inside the hit area. -->
+  <!-- Keep compact vertical footprint without clipping keyboard focus visuals. -->
   <Style Selector="ToggleSwitch.lpb-batch-switch">
-    <Setter Property="Height" Value="28" />
-    <Setter Property="ClipToBounds" Value="True" />
+    <Setter Property="MinHeight" Value="28" />
+    <Setter Property="Padding" Value="0" />
     <Setter Property="FontSize" Value="{x:Static ctrl:LpbTypography.Caption}" />
   </Style>
   <Style Selector="ToggleSwitch.lpb-batch-switch /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Margin" Value="0" />
-  </Style>
-  <Style Selector="ToggleSwitch.lpb-batch-switch /template/ Grid > Grid">
-    <Setter Property="MinHeight" Value="40" />
-    <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
   <Style Selector="Border.lpb-parameters ToggleSwitch.lpb-batch-switch">
     <Setter Property="Width" Value="40" />

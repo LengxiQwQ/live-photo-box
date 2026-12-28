@@ -78,23 +78,74 @@ public partial class BatchStatusFooter : UserControl
 
     static BatchStatusFooter()
     {
-        ProgressValueProperty.Changed.AddClassHandler<BatchStatusFooter>((c, _) => c.SyncVisuals());
-        IsIndeterminateProperty.Changed.AddClassHandler<BatchStatusFooter>((c, _) => c.SyncVisuals());
-        ProgressBarStateProperty.Changed.AddClassHandler<BatchStatusFooter>((c, _) => c.SyncVisuals());
-        StatusTextProperty.Changed.AddClassHandler<BatchStatusFooter>((c, _) => c.SyncVisuals());
-        ElapsedTimeTextProperty.Changed.AddClassHandler<BatchStatusFooter>((c, _) => c.SyncVisuals());
-        TotalCountProperty.Changed.AddClassHandler<BatchStatusFooter>((c, _) => c.SyncVisuals());
-        ShowTotalProperty.Changed.AddClassHandler<BatchStatusFooter>((c, _) => c.SyncVisuals());
-        SuccessCountProperty.Changed.AddClassHandler<BatchStatusFooter>((c, _) => c.SyncVisuals());
-        ShowSuccessProperty.Changed.AddClassHandler<BatchStatusFooter>((c, _) => c.SyncVisuals());
-        FailedCountProperty.Changed.AddClassHandler<BatchStatusFooter>((c, _) => c.SyncVisuals());
-        ShowFailedProperty.Changed.AddClassHandler<BatchStatusFooter>((c, _) => c.SyncVisuals());
-        PendingCountProperty.Changed.AddClassHandler<BatchStatusFooter>((c, _) => c.SyncVisuals());
-        ShowUnprocessedProperty.Changed.AddClassHandler<BatchStatusFooter>((c, _) => c.SyncVisuals());
-        CancelledCountProperty.Changed.AddClassHandler<BatchStatusFooter>((c, _) => c.SyncVisuals());
-        ShowCancelledProperty.Changed.AddClassHandler<BatchStatusFooter>((c, _) => c.SyncVisuals());
-        ShowProblematicItemsActionProperty.Changed.AddClassHandler<BatchStatusFooter>((c, _) => c.SyncVisuals());
-        ViewProblematicItemsCommandProperty.Changed.AddClassHandler<BatchStatusFooter>((c, _) => c.SyncVisuals());
+        ProgressValueProperty.Changed.AddClassHandler<BatchStatusFooter>((c, e) =>
+        {
+            if (c.FooterProgressBar != null) c.FooterProgressBar.Value = e.GetNewValue<double>();
+        });
+        IsIndeterminateProperty.Changed.AddClassHandler<BatchStatusFooter>((c, e) =>
+        {
+            if (c.FooterProgressBar != null) c.FooterProgressBar.IsIndeterminate = e.GetNewValue<bool>();
+        });
+        ProgressBarStateProperty.Changed.AddClassHandler<BatchStatusFooter>((c, e) =>
+        {
+            if (c.FooterProgressBar != null) c.FooterProgressBar.Foreground = BatchVisualSemantics.ProgressBrush(e.GetNewValue<ProgressBarState>());
+        });
+        StatusTextProperty.Changed.AddClassHandler<BatchStatusFooter>((c, e) =>
+        {
+            if (c.StatusTextBlock != null) c.StatusTextBlock.Text = e.GetNewValue<string>() ?? string.Empty;
+        });
+        ElapsedTimeTextProperty.Changed.AddClassHandler<BatchStatusFooter>((c, e) =>
+        {
+            if (c.ElapsedTextBlock != null) c.ElapsedTextBlock.Text = e.GetNewValue<string>() ?? string.Empty;
+        });
+        TotalCountProperty.Changed.AddClassHandler<BatchStatusFooter>((c, e) =>
+        {
+            if (c.TotalCountText != null) c.TotalCountText.Text = e.GetNewValue<int>().ToString();
+        });
+        ShowTotalProperty.Changed.AddClassHandler<BatchStatusFooter>((c, e) =>
+        {
+            if (c.TotalPanel != null) c.TotalPanel.IsVisible = e.GetNewValue<bool>();
+        });
+        SuccessCountProperty.Changed.AddClassHandler<BatchStatusFooter>((c, e) =>
+        {
+            if (c.SuccessCountText != null) c.SuccessCountText.Text = e.GetNewValue<int>().ToString();
+        });
+        ShowSuccessProperty.Changed.AddClassHandler<BatchStatusFooter>((c, e) =>
+        {
+            if (c.SuccessPanel != null) c.SuccessPanel.IsVisible = e.GetNewValue<bool>();
+        });
+        FailedCountProperty.Changed.AddClassHandler<BatchStatusFooter>((c, e) =>
+        {
+            if (c.FailedCountText != null) c.FailedCountText.Text = e.GetNewValue<int>().ToString();
+        });
+        ShowFailedProperty.Changed.AddClassHandler<BatchStatusFooter>((c, e) =>
+        {
+            if (c.FailedPanel != null) c.FailedPanel.IsVisible = e.GetNewValue<bool>();
+        });
+        PendingCountProperty.Changed.AddClassHandler<BatchStatusFooter>((c, e) =>
+        {
+            if (c.PendingCountText != null) c.PendingCountText.Text = e.GetNewValue<int>().ToString();
+        });
+        ShowUnprocessedProperty.Changed.AddClassHandler<BatchStatusFooter>((c, e) =>
+        {
+            if (c.UnprocessedPanel != null) c.UnprocessedPanel.IsVisible = e.GetNewValue<bool>();
+        });
+        CancelledCountProperty.Changed.AddClassHandler<BatchStatusFooter>((c, e) =>
+        {
+            if (c.CancelledCountText != null) c.CancelledCountText.Text = e.GetNewValue<int>().ToString();
+        });
+        ShowCancelledProperty.Changed.AddClassHandler<BatchStatusFooter>((c, e) =>
+        {
+            if (c.CancelledPanel != null) c.CancelledPanel.IsVisible = e.GetNewValue<bool>();
+        });
+        ShowProblematicItemsActionProperty.Changed.AddClassHandler<BatchStatusFooter>((c, e) =>
+        {
+            if (c.ViewIssuesButton != null) c.ViewIssuesButton.IsVisible = e.GetNewValue<bool>();
+        });
+        ViewProblematicItemsCommandProperty.Changed.AddClassHandler<BatchStatusFooter>((c, e) =>
+        {
+            if (c.ViewIssuesButton != null) c.ViewIssuesButton.Command = e.GetNewValue<ICommand?>();
+        });
     }
 
     public BatchStatusFooter()

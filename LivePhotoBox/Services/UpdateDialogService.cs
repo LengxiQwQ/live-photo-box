@@ -98,11 +98,22 @@ public static class UpdateDialogService
                         GitHubReleaseResponse? release = fetch.Release;
                         if (release == null)
                         {
-                            string key = fetch.IsNetworkError ? "Update_NetworkError_Message" : "Update_CheckFailed_Message";
+                            string message;
+                            if (fetch.HttpStatusCode is 403 or 429)
+                            {
+                                message = LocalizationService.Instance.IsChineseUi
+                                    ? "GitHub API 访问次数已达上限，请稍后再试，或在「设置 → 调试工具」中配置 GitHub Token。"
+                                    : "GitHub API rate limit exceeded. Please try again later or configure a GitHub Token in Settings → Debug Tools.";
+                            }
+                            else
+                            {
+                                string key = fetch.IsNetworkError ? "Update_NetworkError_Message" : "Update_CheckFailed_Message";
+                                message = ResourceService.GetString(key);
+                            }
                             UiDispatcher.Instance.Post(() =>
                             {
                                 if (!cts.IsCancellationRequested)
-                                    contentHost.Child = BuildCenteredMessage(ResourceService.GetString(key));
+                                    contentHost.Child = BuildCenteredMessage(message);
                             });
                             return;
                         }
@@ -121,7 +132,6 @@ public static class UpdateDialogService
                             return;
                         }
 
-                        UpdateService.ClearSkippedVersion();
                         UiDispatcher.Instance.Post(() =>
                         {
                             if (cts.IsCancellationRequested)
@@ -151,16 +161,19 @@ public static class UpdateDialogService
                     return;
             }
 
-            FAContentDialog updateDialog = BuildAvailableUpdateDialog(foundRelease, isPackaged);
+            bool isScoop = InstallChannelDetector.GetChannel() == GuiInstallChannel.Scoop;
+            FAContentDialog updateDialog = BuildAvailableUpdateDialog(foundRelease, isPackaged, isScoop);
+            InsightsUpload.QueueUpdateEvent("prompted", targetVersion: foundRelease.TagName);
             FAContentDialogResult result = await DialogService.Instance.ShowCustomAsync(updateDialog);
             if (result == FAContentDialogResult.Primary)
             {
+                UpdateService.ClearSkippedVersion();
                 if (isPackaged && !foundRelease.Prerelease)
                 {
                     bool ok = await FilePickerService.Instance.OpenUriAsync(UpdateService.StorePageProtocolUri);
                     if (!ok) await FilePickerService.Instance.OpenUriAsync(UpdateService.StorePageUrl);
                 }
-                else if (isPackaged)
+                else if (isPackaged || isScoop)
                 {
                     await FilePickerService.Instance.OpenUriAsync(
                         string.IsNullOrWhiteSpace(foundRelease.HtmlUrl) ? UpdateService.ReleasesUrl : foundRelease.HtmlUrl);
@@ -172,6 +185,7 @@ public static class UpdateDialogService
             }
             else if (result == FAContentDialogResult.Secondary)
             {
+                InsightsUpload.QueueUpdateEvent("skipped", targetVersion: foundRelease.TagName);
                 UpdateService.SkipVersion(foundRelease.TagName);
             }
         }
@@ -238,12 +252,12 @@ public static class UpdateDialogService
         return DialogService.Instance.ShowCustomAsync(dialog);
     }
 
-    private static FAContentDialog BuildAvailableUpdateDialog(GitHubReleaseResponse release, bool isPackaged)
+    private static FAContentDialog BuildAvailableUpdateDialog(GitHubReleaseResponse release, bool isPackaged, bool isScoop)
     {
         string latest = release.TagName.TrimStart('v', 'V');
         string baseUrl = $"https://github.com/LengxiQwQ/live-photo-box/blob/v{latest}/";
         bool useStore = isPackaged && !release.Prerelease;
-        bool useGitHubBrowser = isPackaged && release.Prerelease;
+        bool useGitHubBrowser = (isPackaged && release.Prerelease) || isScoop;
 
         var stack = new StackPanel
         {
@@ -394,12 +408,13 @@ public static class UpdateDialogService
             if (started)
                 return;
             started = true;
+            InsightsUpload.QueueUpdateEvent("download_started", targetVersion: release.TagName);
 
             downloadTask = Task.Run(async () =>
             {
                 try
                 {
-                    downloadedPath = await UpdateService.DownloadAssetAsync(release, progress, linkedCts.Token).ConfigureAwait(false);
+                    downloadedPath = await UpdateService.DownloadAssetAsync(release, progress, linkedCts.Token, userCts.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (userCts.IsCancellationRequested)
                 {
@@ -496,6 +511,7 @@ public static class UpdateDialogService
         FAContentDialogResult restartResult = await DialogService.Instance.ShowCustomAsync(restartDialog);
         if (restartResult != FAContentDialogResult.Primary)
         {
+            InsightsUpload.QueueUpdateEvent("install_deferred", targetVersion: release.TagName);
             LogService.Info("Update UI: User chose 'Update on close'. Preparing in background...", LogSource.System);
             Task<string> prepareTask = Task.Run(() =>
                 UpdateService.PrepareInstaller(downloadedPath, isSetup));
@@ -504,7 +520,7 @@ public static class UpdateDialogService
             {
                 string preparedPath = await prepareTask.ConfigureAwait(false);
                 UpdateService.ExecutePreparedInstaller(preparedPath, isSetup, restartAfterUpdate: restart);
-            });
+            }, release.TagName);
             return;
         }
 
@@ -517,6 +533,8 @@ public static class UpdateDialogService
         }
         catch (Exception ex)
         {
+            var fault = LocalInsights.Describe(ex, "Install");
+            InsightsUpload.QueueUpdateEvent("install_failed", targetVersion: release.TagName, errorCode: fault.Code, nativeCode: fault.NativeCode);
             LogService.Error($"Update UI: Failed to prepare installer: {ex.Message}", ex, LogSource.System);
             await DialogService.Instance.ShowInfoAsync(
                 ResourceService.GetString("Update_DownloadFailed_Title"),
@@ -525,7 +543,7 @@ public static class UpdateDialogService
         }
 
         if (mainWindow is not MainWindow window ||
-            !window.TryRestartForUpdate(() => UpdateService.ExecutePreparedInstaller(prepared, isSetup, restartAfterUpdate: true)))
+            !window.TryRestartForUpdate(() => UpdateService.ExecutePreparedInstaller(prepared, isSetup, restartAfterUpdate: true), release.TagName))
         {
             if (!ApplicationShutdown.IsShuttingDown)
                 await DialogService.Instance.ShowInfoAsync(

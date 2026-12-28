@@ -567,6 +567,11 @@ public sealed partial class RepairViewModel : BatchWorkViewModelBase
             token.ThrowIfCancellationRequested();
             if (discovery.Status == ScanOperationStatus.Failed)
             {
+                var codes = discovery.Diagnostics
+                    .Select(d => string.IsNullOrWhiteSpace(d.DiagnosticCode) ? d.Stage.ToString() : d.DiagnosticCode)
+                    .ToList();
+                if (codes.Count == 0) codes.Add("ScanFailed");
+                LocalInsights.RecordScanOnlyBlocked("Repair", codes, scanTiming.ElapsedMilliseconds);
                 SetStatus("Status_Error", discovery.ErrorMessage ?? string.Join("; ", discovery.Diagnostics.Select(d => d.Summary)));
                 return;
             }
@@ -775,6 +780,14 @@ public sealed partial class RepairViewModel : BatchWorkViewModelBase
                 SetStatus("RepairPage_Status_ScanDone", ThumbCorrectCount, ThumbErrorCount);
             else
             {
+                if (partialScan)
+                {
+                    var codes = discovery.Diagnostics
+                        .Select(d => string.IsNullOrWhiteSpace(d.DiagnosticCode) ? d.Stage.ToString() : d.DiagnosticCode)
+                        .ToList();
+                    if (codes.Count == 0) codes.Add("PartialScan");
+                    LocalInsights.RecordScanOnlyBlocked("Repair", codes, scanTiming.ElapsedMilliseconds);
+                }
                 IsDirectoryPanelOpen = true;
                 SetStatus(partialScan ? "ScanStatus_PartialDetails" : "RepairPage_Status_ScanNoFiles", scanProblems);
             }
@@ -786,6 +799,7 @@ public sealed partial class RepairViewModel : BatchWorkViewModelBase
         catch (Exception ex)
         {
             if (!request.IsCurrent) return;
+            LocalInsights.RecordScanOnlyBlocked("Repair", [LocalInsights.Describe(ex, "Discovery").Code], scanTiming.ElapsedMilliseconds);
             LogService.Repair($"ScanDirectory error: {ex.Message}", LogLevel.Error, ex);
             SetStatus("Status_Error", ex.Message);
         }
@@ -1038,9 +1052,20 @@ public sealed partial class RepairViewModel : BatchWorkViewModelBase
             FixVideoRotation = RepairOptions.FixVideoRotation
         };
 
-        using var insights = LocalInsights.Begin("Repair");
+        string repairSelection = (!options.FixImageRotation || !options.FixHeicOrientation ||
+                                  !options.FixVideoRotation || options.StripImageThumbnail)
+            ? "Explicit"
+            : "Default";
+        IDisposable? insights = LocalInsights.Begin("Repair", selection: repairSelection);
+        void CompleteInsights()
+        {
+            insights?.Dispose();
+            insights = null;
+        }
         using var batchContext = new RepairBatchContext();
         _totalRepairEntries = Tasks.Sum(t => t.Entries.Count);
+        int processedTasks = 0;
+        bool currentTaskStarted = false;
 
         try
         {
@@ -1051,6 +1076,7 @@ public sealed partial class RepairViewModel : BatchWorkViewModelBase
             {
                 token.ThrowIfCancellationRequested();
                 await Task.Run(() => PauseEvent.Wait(token), token);
+                currentTaskStarted = true;
 
                 foreach (var entry in task.Entries)
                 {
@@ -1066,13 +1092,25 @@ public sealed partial class RepairViewModel : BatchWorkViewModelBase
                     foreach (var entry in task.Entries)
                     {
                         entry.ExecutionStatus = RepairQueuePolicy.DiagnosticOutcome(entry.AnalysisResult?.IssueType, entry.IsImageRepairDisabled);
+                        string? issueCode = entry.AnalysisResult?.IssueType.ToString();
                         var diagnosisResult = new LivePhotoRepairService.RepairResult(
                             entry.ExecutionStatus,
                             entry.AnalysisResult?.IssueDescription ?? string.Empty)
                         {
                             Actions = LivePhotoRepairService.ActionResults(
                                 options, 0, 0, false,
-                                entry.ExecutionStatus == "healthy" ? "not_needed" : "not_checked")
+                                entry.ExecutionStatus == "healthy" ? "not_needed" : "not_checked"),
+                            InsightsFault = entry.ExecutionStatus == "failed"
+                                ? new LocalInsights.Fault(
+                                    Stage: "Repair",
+                                    Code: "DiagnosisFailed",
+                                    Evidence: issueCode ?? "DiagnosisFailed",
+                                    Confidence: "confirmed",
+                                    SubStage: "Analysis",
+                                    Category: "Inspection",
+                                    NativeCode: issueCode,
+                                    Fingerprint: LocalInsights.ComputeFingerprint("Repair", "Repair", null, "DiagnosisFailed", issueCode, null))
+                                : null
                         };
                         diagnosisResult = LivePhotoRepairService.EnsureRecorded(entry.FilePath, options, diagnosisResult);
                         entry.Details = LivePhotoRepairService.DescribeResult(diagnosisResult);
@@ -1080,6 +1118,8 @@ public sealed partial class RepairViewModel : BatchWorkViewModelBase
                             : entry.ExecutionStatus == "healthy" ? ProcessStatus.Success : ProcessStatus.Pending;
                         Interlocked.Increment(ref _completedEntriesCount);
                     }
+                    currentTaskStarted = false;
+                    processedTasks++;
                     NotifyStatsChanged();
                     continue;
                 }
@@ -1130,6 +1170,7 @@ public sealed partial class RepairViewModel : BatchWorkViewModelBase
                 }
                 catch (Exception ex)
                 {
+                    LocalInsights.RecordFailure(LocalInsights.Describe(ex, "Repair"));
                     LogService.Repair($"Repair failed: {ex.Message}", LogLevel.Error, ex);
                     foreach (var entry in task.Entries)
                     {
@@ -1142,6 +1183,9 @@ public sealed partial class RepairViewModel : BatchWorkViewModelBase
                     Interlocked.Decrement(ref _activeWorkerCount);
                     NotifyStatsChanged();
                 }
+
+                currentTaskStarted = false;
+                processedTasks++;
             }
 
             Progress = 100;
@@ -1151,12 +1195,21 @@ public sealed partial class RepairViewModel : BatchWorkViewModelBase
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             _cancelledByUser = true;
+            if (currentTaskStarted)
+            {
+                LocalInsights.RecordItem(new("Repair", null, null, 0, 0, 1));
+                processedTasks++;
+            }
+            int remainingUnstarted = Math.Max(0, Tasks.Count - processedTasks);
+            for (int u = 0; u < remainingUnstarted; u++)
+                LocalInsights.RecordItem(new("Repair", null, null, 0, 0, 0, Unstarted: 1));
         }
         finally
         {
             _stopwatch.Stop();
             bool wasCancelled = _cancelledByUser;
             FinalizeRunState();
+            CompleteInsights();
 
             if (Tasks.SelectMany(t => t.Entries).Any(e => e.Status is ProcessStatus.Failed or ProcessStatus.Warning))
                 ProgressBarState = ProgressBarState.Idle;
@@ -1282,7 +1335,10 @@ public sealed partial class RepairViewModel : BatchWorkViewModelBase
     {
         _repairStoppedByUser = false;
         _repairDone = false;
+        HasProblematicItems = false;
         _completedEntriesCount = 0;
+        _lastRepairUiCompleted = -1;
+        _lastRepairElapsedSec = -1;
         _stopwatch = Stopwatch.StartNew();
 
         foreach (var task in Tasks)
@@ -1381,18 +1437,26 @@ public sealed partial class RepairViewModel : BatchWorkViewModelBase
 
     protected override void OnScanningEnded()
     {
-        if (BatchWorkCoordinator.Instance.IsClosing) return;
         base.OnScanningEnded();
         _scanCancellationTokenSource?.Dispose();
         _scanCancellationTokenSource = null;
     }
 
+    private int _lastRepairUiCompleted = -1;
+    private long _lastRepairElapsedSec = -1;
+
     private void UiUpdateTimer_Tick(object? sender, EventArgs e)
     {
         if (_totalRepairEntries == 0) return;
         int currentCompleted = _completedEntriesCount;
-        Progress = (currentCompleted * 100.0) / _totalRepairEntries;
-        ProgressText = $"{currentCompleted}/{_totalRepairEntries}";
+        if (currentCompleted != _lastRepairUiCompleted)
+        {
+            _lastRepairUiCompleted = currentCompleted;
+            Progress = (currentCompleted * 100.0) / _totalRepairEntries;
+            ProgressText = $"{currentCompleted}/{_totalRepairEntries}";
+            OnPropertyChanged(nameof(FooterProgressValue));
+            OnPropertyChanged(nameof(FooterStatusText));
+        }
         CheckAndApplyPendingState();
 
         if (IsPaused && _stopwatch.IsRunning)
@@ -1400,9 +1464,12 @@ public sealed partial class RepairViewModel : BatchWorkViewModelBase
         else if (!IsPaused && !_stopwatch.IsRunning && !_repairStoppedByUser && !_repairDone)
             _stopwatch.Start();
 
-        OnPropertyChanged(nameof(ElapsedTimeText));
-        OnPropertyChanged(nameof(FooterProgressValue));
-        OnPropertyChanged(nameof(FooterStatusText));
+        long elapsedSec = (long)_stopwatch.Elapsed.TotalSeconds;
+        if (elapsedSec != _lastRepairElapsedSec)
+        {
+            _lastRepairElapsedSec = elapsedSec;
+            OnPropertyChanged(nameof(ElapsedTimeText));
+        }
     }
 
     // ── Folder Commands ───────────────────────────────────────────

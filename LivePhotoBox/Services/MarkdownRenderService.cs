@@ -50,7 +50,7 @@ public static class MarkdownRenderService
         {
             var emptyText = new TextBlock
             {
-                Text = "(No content)",
+                Text = LocalizationService.Instance.IsChineseUi ? "（暂无内容）" : "(No content)",
                 FontSize = LpbTypography.Body,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 24)
@@ -231,8 +231,13 @@ public static class MarkdownRenderService
 
         int colCount = rows.Max(r => r.Count);
         var grid = new Grid();
+        bool useWideScroll = colCount >= 4;
         for (int c = 0; c < colCount; c++)
-            grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+        {
+            grid.ColumnDefinitions.Add(useWideScroll
+                ? new ColumnDefinition(GridLength.Star) { MinWidth = 110 }
+                : new ColumnDefinition(GridLength.Star));
+        }
         for (int r = 0; r < rows.Count; r++)
             grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
 
@@ -268,12 +273,21 @@ public static class MarkdownRenderService
             }
         }
 
+        Control tableContent = useWideScroll
+            ? new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = grid
+            }
+            : grid;
+
         var tableFrame = new Border
         {
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
             ClipToBounds = true,
-            Child = grid
+            Child = tableContent
         };
         BindResourceBrush(tableFrame, Border.BorderBrushProperty, "LpbBorderBrush");
         return tableFrame;
@@ -295,7 +309,7 @@ public static class MarkdownRenderService
         BindResourceBrush(tb, TextBlock.ForegroundProperty, "LpbTextBrush");
 
         if (inline != null && tb.Inlines != null)
-            AppendInlines(tb.Inlines, inline, baseUrl, weight, FontStyle.Normal);
+            AppendInlines(tb.Inlines, inline, baseUrl, weight, FontStyle.Normal, null);
 
         return tb;
     }
@@ -305,7 +319,8 @@ public static class MarkdownRenderService
         ContainerInline container,
         string? baseUrl,
         FontWeight weight,
-        FontStyle style)
+        FontStyle style,
+        TextDecorationCollection? decorations)
     {
         for (Markdig.Syntax.Inlines.Inline? current = container.FirstChild; current != null; current = current.NextSibling)
         {
@@ -315,7 +330,8 @@ public static class MarkdownRenderService
                     target.Add(new Run(lit.Content.ToString())
                     {
                         FontWeight = weight,
-                        FontStyle = style
+                        FontStyle = style,
+                        TextDecorations = decorations
                     });
                     break;
 
@@ -327,15 +343,23 @@ public static class MarkdownRenderService
                     target.Add(new Run($" {code.Content} ")
                     {
                         FontFamily = LpbTypography.MonospaceFontFamily,
-                        Background = GetBrush("LpbSurfaceSubtleBrush", Brushes.Transparent),
-                        FontSize = LpbTypography.Compact
+                        Background = GetBrush("LpbSurfaceAltBrush", Brushes.Transparent),
+                        FontSize = LpbTypography.Compact,
+                        TextDecorations = decorations
                     });
                     break;
 
                 case EmphasisInline em:
-                    FontWeight nextW = em.DelimiterCount >= 2 ? FontWeight.SemiBold : weight;
-                    FontStyle nextS = em.DelimiterCount is 1 or 3 ? FontStyle.Italic : style;
-                    AppendInlines(target, em, baseUrl, nextW, nextS);
+                    if (em.DelimiterChar == '~')
+                    {
+                        AppendInlines(target, em, baseUrl, weight, style, TextDecorations.Strikethrough);
+                    }
+                    else
+                    {
+                        FontWeight nextW = em.DelimiterCount >= 2 ? FontWeight.SemiBold : weight;
+                        FontStyle nextS = em.DelimiterCount is 1 or 3 ? FontStyle.Italic : style;
+                        AppendInlines(target, em, baseUrl, nextW, nextS, decorations);
+                    }
                     break;
 
                 case LinkInline link:
@@ -365,12 +389,12 @@ public static class MarkdownRenderService
                     }
                     else
                     {
-                        target.Add(new Run(linkText));
+                        target.Add(new Run(linkText) { TextDecorations = decorations });
                     }
                     break;
 
                 case ContainerInline nested:
-                    AppendInlines(target, nested, baseUrl, weight, style);
+                    AppendInlines(target, nested, baseUrl, weight, style, decorations);
                     break;
             }
         }
@@ -398,7 +422,9 @@ public static class MarkdownRenderService
             raw.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             return raw;
 
-        if (!string.IsNullOrWhiteSpace(baseUrl) && Uri.TryCreate(new Uri(baseUrl), raw, out Uri? combined))
+        if (!string.IsNullOrWhiteSpace(baseUrl) &&
+            Uri.TryCreate(new Uri(baseUrl), raw, out Uri? combined) &&
+            combined.Scheme is "http" or "https")
             return combined.ToString();
 
         return null;

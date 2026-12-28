@@ -1,25 +1,31 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using Avalonia.Data;
+using Avalonia.Data.Core;
 using Avalonia.Markup.Xaml;
-using LivePhotoBox.Services;
+using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.Markup.Xaml.MarkupExtensions.CompiledBindings;
+using LivePhotoBox.Models;
 
 namespace LivePhotoBox.Services;
 
 /// <summary>
 /// Runtime localization provider for LivePhotoBox.
-/// Bridges Core's IResourceProvider and exposes an observable indexer + XAML markup extension
-/// for instant live language switching without app restart.
+/// Bridges Core's IResourceProvider and exposes zero-reflection compiled XAML bindings
+/// with lazy locale JSON loading and instant live language switching.
 /// </summary>
 public sealed class LocalizationService : IResourceProvider, INotifyPropertyChanged
 {
     public static LocalizationService Instance { get; } = new();
 
+    private readonly object _tableLock = new();
     private readonly Dictionary<string, IReadOnlyDictionary<string, string>> _tables = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, LocKeyBindingSource> _keySources = new(StringComparer.Ordinal);
     private string _currentLanguage = "zh-Hans";
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -27,10 +33,10 @@ public sealed class LocalizationService : IResourceProvider, INotifyPropertyChan
 
     private LocalizationService()
     {
-        LoadLocale("zh-Hans");
-        LoadLocale("en-US");
         int savedIndex = AppSettingsService.GetValue("LanguageIndex", 0);
         _currentLanguage = LanguageIndexToTag(savedIndex);
+        EnsureLocaleLoaded(_currentLanguage);
+        ApplyThreadCulture(_currentLanguage);
     }
 
     public string CurrentLanguage => _currentLanguage;
@@ -55,9 +61,28 @@ public sealed class LocalizationService : IResourceProvider, INotifyPropertyChan
     {
         string normalized = NormalizeLanguage(languageTag);
         if (string.Equals(_currentLanguage, normalized, StringComparison.OrdinalIgnoreCase))
+        {
+            ApplyThreadCulture(normalized);
             return;
+        }
 
+        EnsureLocaleLoaded(normalized);
         _currentLanguage = normalized;
+        ApplyThreadCulture(normalized);
+
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CurrentLanguage)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsChineseUi)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs("Item[]"));
+        foreach (var source in _keySources.Values)
+            source.NotifyChanged();
+        LanguageChanged?.Invoke(this, _currentLanguage);
+    }
+
+    internal LocKeyBindingSource GetKeySource(string key) =>
+        _keySources.GetOrAdd(key, static k => new LocKeyBindingSource(k));
+
+    private static void ApplyThreadCulture(string normalized)
+    {
         try
         {
             var culture = new CultureInfo(normalized);
@@ -68,12 +93,6 @@ public sealed class LocalizationService : IResourceProvider, INotifyPropertyChan
         {
             // Ignore culture switch errors.
         }
-
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CurrentLanguage)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsChineseUi)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs("Item[]"));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs("Item"));
-        LanguageChanged?.Invoke(this, _currentLanguage);
     }
 
     public string GetString(string key) => GetStringForLanguage(_currentLanguage, key);
@@ -83,7 +102,7 @@ public sealed class LocalizationService : IResourceProvider, INotifyPropertyChan
         string template = GetString(key);
         try
         {
-            return string.Format(CultureInfo.CurrentCulture, template, args);
+            return string.Format(CultureInfo.CurrentUICulture, template, args);
         }
         catch
         {
@@ -111,7 +130,8 @@ public sealed class LocalizationService : IResourceProvider, INotifyPropertyChan
     private bool TryLookup(string locale, string key, out string value)
     {
         value = string.Empty;
-        if (!_tables.TryGetValue(locale, out var table))
+        IReadOnlyDictionary<string, string>? table = EnsureLocaleLoaded(locale);
+        if (table == null)
             return false;
 
         if (table.TryGetValue(key, out var exact))
@@ -148,24 +168,32 @@ public sealed class LocalizationService : IResourceProvider, INotifyPropertyChan
         return false;
     }
 
-    private void LoadLocale(string locale)
+    private IReadOnlyDictionary<string, string>? EnsureLocaleLoaded(string locale)
     {
-        string path = Path.Combine(AppContext.BaseDirectory, "Assets", "Strings", $"{locale}.json");
-        if (!File.Exists(path))
-            return;
+        lock (_tableLock)
+        {
+            if (_tables.TryGetValue(locale, out var existing))
+                return existing;
 
-        try
-        {
-            string json = File.ReadAllText(path);
-            var parsed = JsonSerializer.Deserialize<Dictionary<string, string>>(json);
-            if (parsed != null)
+            string path = Path.Combine(AppContext.BaseDirectory, "Assets", "Strings", $"{locale}.json");
+            if (!File.Exists(path))
+                return null;
+
+            try
             {
-                _tables[locale] = parsed;
+                string json = File.ReadAllText(path);
+                var parsed = JsonSerializer.Deserialize<Dictionary<string, string>>(json);
+                if (parsed != null)
+                {
+                    _tables[locale] = parsed;
+                    return parsed;
+                }
             }
-        }
-        catch
-        {
-            // Keep fallback behavior if locale JSON fails to load.
+            catch (Exception ex)
+            {
+                LogService.Warn($"LocalizationService: failed to load locale '{locale}': {ex.Message}", source: LogSource.System);
+            }
+            return null;
         }
     }
 
@@ -173,21 +201,41 @@ public sealed class LocalizationService : IResourceProvider, INotifyPropertyChan
     {
         if (string.IsNullOrWhiteSpace(tag) || string.Equals(tag, "system", StringComparison.OrdinalIgnoreCase))
         {
-            string ui = CultureInfo.InstalledUICulture.Name;
+            string ui = CultureInfo.CurrentUICulture.Name;
             if (string.IsNullOrEmpty(ui))
-                ui = CultureInfo.CurrentUICulture.Name;
+                ui = CultureInfo.InstalledUICulture.Name;
             return ui.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "zh-Hans" : "en-US";
         }
 
         return tag.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "zh-Hans" : "en-US";
     }
+
+    internal sealed class LocKeyBindingSource(string key) : INotifyPropertyChanged
+    {
+        private static readonly PropertyChangedEventArgs ValueChangedArgs = new(nameof(Value));
+
+        public string Value => Instance.GetString(key);
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        public void NotifyChanged() => PropertyChanged?.Invoke(this, ValueChangedArgs);
+    }
 }
 
 /// <summary>
-/// XAML MarkupExtension for live-updating localized strings: {loc:Loc Key}
+/// Zero-reflection compiled XAML MarkupExtension for live-updating localized strings: {loc:Loc Key}
 /// </summary>
 public sealed class LocExtension : MarkupExtension
 {
+    private static readonly CompiledBindingPath ValueBindingPath = new CompiledBindingPathBuilder()
+        .Property(
+            new ClrPropertyInfo(
+                nameof(LocalizationService.LocKeyBindingSource.Value),
+                static target => ((LocalizationService.LocKeyBindingSource)target).Value,
+                null,
+                typeof(string)),
+            PropertyInfoAccessorFactory.CreateInpcPropertyAccessor)
+        .Build();
+
     public LocExtension()
     {
     }
@@ -201,9 +249,9 @@ public sealed class LocExtension : MarkupExtension
 
     public override object ProvideValue(IServiceProvider serviceProvider)
     {
-        return new Binding($"[{Key}]")
+        return new CompiledBindingExtension(ValueBindingPath)
         {
-            Source = LocalizationService.Instance,
+            Source = LocalizationService.Instance.GetKeySource(Key),
             Mode = BindingMode.OneWay
         };
     }

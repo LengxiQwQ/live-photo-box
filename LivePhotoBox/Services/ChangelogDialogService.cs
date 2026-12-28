@@ -1,5 +1,6 @@
 using System;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -19,11 +20,20 @@ public static class ChangelogDialogService
     private const string BlobUrlZh = "https://github.com/LengxiQwQ/live-photo-box/blob/master/changelogs/CHANGELOG.md";
     private const string BaseUrl = "https://github.com/LengxiQwQ/live-photo-box/blob/master/changelogs/";
 
-    private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private static readonly HttpClient HttpClient = CreateHttpClient();
 
-    static ChangelogDialogService()
+    private static HttpClient CreateHttpClient()
     {
-        HttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("LivePhotoBox-Changelog/1.0");
+        var client = new HttpClient(new SocketsHttpHandler
+        {
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate
+        })
+        {
+            Timeout = TimeSpan.FromSeconds(15)
+        };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("LivePhotoBox-Changelog/1.0");
+        return client;
     }
 
     public static async Task ShowAsync()
@@ -68,8 +78,7 @@ public static class ChangelogDialogService
         var root = new StackPanel
         {
             Spacing = 6,
-            MinWidth = 0,
-            MaxWidth = 760
+            HorizontalAlignment = HorizontalAlignment.Stretch
         };
         root.Children.Add(headerGrid);
         root.Children.Add(contentHost);
@@ -80,42 +89,88 @@ public static class ChangelogDialogService
             CloseButtonText = ResourceService.GetString("Msg_GotIt"),
             DefaultButton = FAContentDialogButton.Close
         };
+        dialog.Resources["ContentDialogMinWidth"] = 580.0;
+        dialog.Resources["ContentDialogMaxWidth"] = 820.0;
 
-        _ = LoadAsync(contentHost, isChinese);
+        using var cts = new CancellationTokenSource();
+        dialog.Closed += (_, _) => { try { cts.Cancel(); } catch (ObjectDisposedException) { } };
+
+        _ = LoadAsync(contentHost, isChinese, cts.Token);
         await DialogService.Instance.ShowCustomAsync(dialog);
+        cts.Cancel();
     }
 
-    private static async Task LoadAsync(Border host, bool isChinese)
+    private static async Task LoadAsync(Border host, bool isChinese, CancellationToken ct)
     {
         string? markdown = null;
         try
         {
             string url = isChinese ? RawUrlZh : RawUrlEn;
-            markdown = await HttpClient.GetStringAsync(url).ConfigureAwait(false);
+            markdown = await HttpClient.GetStringAsync(url, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return;
         }
         catch (Exception ex)
         {
             LogService.Warn($"Failed to fetch changelog: {ex.Message}", source: LogSource.System);
         }
 
+        if (ct.IsCancellationRequested)
+            return;
+
         UiDispatcher.Instance.Post(() =>
         {
+            if (ct.IsCancellationRequested)
+                return;
+
             if (string.IsNullOrWhiteSpace(markdown))
             {
-                host.Child = new TextBlock
-                {
-                    Text = ResourceService.GetString("AboutPage_ChangelogDialog_Error"),
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    TextWrapping = TextWrapping.Wrap,
-                    Classes = { "lpb-body-compact" }
-                };
+                host.Child = BuildRetryErrorPanel(
+                    ResourceService.GetString("AboutPage_ChangelogDialog_Error"),
+                    () =>
+                    {
+                        if (ct.IsCancellationRequested) return;
+                        host.Child = BuildLoadingPanel(ResourceService.GetString("AboutPage_ChangelogDialog_Loading"));
+                        _ = LoadAsync(host, isChinese, ct);
+                    });
             }
             else
             {
                 host.Child = MarkdownRenderService.RenderToControl(markdown, BaseUrl);
             }
         });
+    }
+
+    internal static Control BuildRetryErrorPanel(string message, Action retryAction)
+    {
+        var retryBtn = new Button
+        {
+            Content = LocalizationService.Instance.IsChineseUi ? "重试" : "Retry",
+            Classes = { "lpb-btn" },
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        retryBtn.Click += (_, _) => retryAction();
+
+        return new StackPanel
+        {
+            Spacing = 12,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = message,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    TextAlignment = TextAlignment.Center,
+                    TextWrapping = TextWrapping.Wrap,
+                    Classes = { "lpb-body-compact" }
+                },
+                retryBtn
+            }
+        };
     }
 
     internal static Control BuildLoadingPanel(string message)

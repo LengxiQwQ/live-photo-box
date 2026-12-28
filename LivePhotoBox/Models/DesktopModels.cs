@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json.Serialization;
+using CommunityToolkit.Mvvm.ComponentModel;
 using FluentIcons.Common;
 using LivePhotoBox.Controls;
 using LivePhotoBox.Media.Models;
@@ -57,23 +58,29 @@ public sealed class HistoryEntry
     };
 }
 
-public sealed record ProductHistoryCard(
-    string Title,
-    string Summary,
-    string Outputs,
-    string Evidence,
-    string KindLabel,
-    Symbol KindSymbol,
-    string StatusLabel,
-    bool IsSuccess,
-    bool IsFailed,
-    string TimeDisplay,
-    string FileHeadline,
-    string TargetSpecPill,
-    string? PrimaryOutputPath,
-    bool HasResolvableOutput,
-    string TechnicalDetails)
+public sealed partial class ProductHistoryCard : ObservableObject
 {
+    public string Title { get; init; } = string.Empty;
+    public string Summary { get; init; } = string.Empty;
+    public string Outputs { get; init; } = string.Empty;
+    public string Evidence { get; init; } = string.Empty;
+    public string KindLabel { get; init; } = string.Empty;
+    public Symbol KindSymbol { get; init; }
+    public string StatusLabel { get; init; } = string.Empty;
+    public bool IsSuccess { get; init; }
+    public bool IsFailed { get; init; }
+    public string TimeDisplay { get; init; } = string.Empty;
+    public string FileHeadline { get; init; } = string.Empty;
+    public string TargetSpecPill { get; init; } = string.Empty;
+    public string? PrimaryOutputPath { get; init; }
+    public bool HasResolvableOutput { get; init; }
+    public string TechnicalDetails { get; init; } = string.Empty;
+
+    [ObservableProperty]
+    private bool _isTechnicalDetailsExpanded;
+
+    public bool IsOtherStatus => !IsSuccess && !IsFailed;
+
     internal static ProductHistoryCard From(ProductOperationOutcome outcome)
     {
         bool isSuccess = outcome.Status == ProductOperationStatus.Success;
@@ -150,22 +157,24 @@ public sealed record ProductHistoryCard(
 
         string techDetails = string.Join("\n", new[] { summary, outputs, evidence.ToString() }.Where(s => !string.IsNullOrWhiteSpace(s)));
 
-        return new ProductHistoryCard(
-            Title: title,
-            Summary: summary,
-            Outputs: outputs,
-            Evidence: evidence.ToString(),
-            KindLabel: kind,
-            KindSymbol: kindSymbol,
-            StatusLabel: status,
-            IsSuccess: isSuccess,
-            IsFailed: isFailed,
-            TimeDisplay: timeDisplay,
-            FileHeadline: fileHeadline,
-            TargetSpecPill: targetSpecPill,
-            PrimaryOutputPath: primaryOutput,
-            HasResolvableOutput: hasOutputOnDisk,
-            TechnicalDetails: techDetails);
+        return new ProductHistoryCard
+        {
+            Title = title,
+            Summary = summary,
+            Outputs = outputs,
+            Evidence = evidence.ToString(),
+            KindLabel = kind,
+            KindSymbol = kindSymbol,
+            StatusLabel = status,
+            IsSuccess = isSuccess,
+            IsFailed = isFailed,
+            TimeDisplay = timeDisplay,
+            FileHeadline = fileHeadline,
+            TargetSpecPill = targetSpecPill,
+            PrimaryOutputPath = primaryOutput,
+            HasResolvableOutput = hasOutputOnDisk,
+            TechnicalDetails = techDetails
+        };
     }
 
     private static string FormatFriendlyFileList(IEnumerable<string> paths)

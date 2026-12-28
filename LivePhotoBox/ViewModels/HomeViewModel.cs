@@ -5,6 +5,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using LivePhotoBox.Models;
 using LivePhotoBox.Services;
 
 namespace LivePhotoBox.ViewModels;
@@ -24,17 +25,20 @@ public sealed partial class HomeViewModel : ObservableObject
     [ObservableProperty] private HomeStatBar[] _chart = [];
     [ObservableProperty] private HomeStatRow[] _recent = [];
     private int _refreshGeneration;
+    private bool _skipFirstAttachRefresh;
 
     public HomeViewModel()
     {
         BannerImage = SettingsViewModel.Instance.GetHomeBannerBitmap();
         SettingsViewModel.Instance.BannerImageChanged += (_, bmp) => BannerImage = bmp;
+        LocalizationService.Instance.LanguageChanged += (_, _) => Refresh();
 
         // Pre-populate initial 7-day summary synchronously before first frame so the
         // home page height and scrollbar state are stable on launch (no post-open jump).
         try
         {
             ApplySummary(LocalInsights.GetSummary(7));
+            _skipFirstAttachRefresh = true;
         }
         catch
         {
@@ -44,18 +48,35 @@ public sealed partial class HomeViewModel : ObservableObject
 
     partial void OnPeriodIndexChanged(int value) => Refresh();
 
+    public void RefreshOnAttached()
+    {
+        if (_skipFirstAttachRefresh)
+        {
+            _skipFirstAttachRefresh = false;
+            return;
+        }
+        Refresh();
+    }
+
     public void Refresh() => _ = RefreshAsync();
 
     private async Task RefreshAsync()
     {
         int generation = ++_refreshGeneration;
         int days = PeriodIndex == 1 ? 30 : 7;
-        var summary = await Task.Run(() => LocalInsights.GetSummary(days));
-        await Dispatcher.UIThread.InvokeAsync(() =>
+        try
         {
-            if (generation != _refreshGeneration) return;
-            ApplySummary(summary);
-        });
+            var summary = await Task.Run(() => LocalInsights.GetSummary(days)).ConfigureAwait(false);
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (generation != _refreshGeneration) return;
+                ApplySummary(summary);
+            });
+        }
+        catch (Exception ex)
+        {
+            LogService.Debug($"Home stats refresh skipped: {ex.Message}", LogSource.UI);
+        }
     }
 
     private void ApplySummary(LocalInsights.Summary summary)
@@ -79,6 +100,7 @@ public sealed partial class HomeViewModel : ObservableObject
                 "editsave" => ResourceService.GetString("HomeStats_EditSave"),
                 "exportframe" or "exportframes" => ResourceService.GetString("HomeStats_ExportFrames"),
                 "exportvideo" => ResourceService.GetString("HomeStats_ExportVideo"),
+                "exportgif" => ResourceService.GetString("EditPage_ExportGif.Text"),
                 _ => task.Operation
             };
             var targets = task.Routes.Where(route => route.Target != null)
@@ -110,7 +132,7 @@ public sealed partial class HomeViewModel : ObservableObject
         "HuaweiMovingPhoto" => "HUAWEI",
         "HonorMovingPhoto" => "HONOR",
         "VivoLivePhoto" => "vivo",
-        "VivoLegacyDualFile" => "vivo (2 files)",
+        "VivoLegacyDualFile" => LocalizationService.Instance.IsChineseUi ? "vivo（双文件）" : "vivo (2 files)",
         "GoogleMicroVideoV1" => "Google v1",
         "GoogleMotionPhotoV2" => "Google v2",
         _ => value

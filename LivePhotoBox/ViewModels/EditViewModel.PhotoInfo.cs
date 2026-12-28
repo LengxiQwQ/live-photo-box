@@ -185,6 +185,7 @@ public sealed partial class EditViewModel
 
     private void RefreshPhotoInfo()
     {
+        if (_disposed) return;
         if (!ReferenceEquals(_infoDocument, CurrentDocument))
         {
             _infoDocument = CurrentDocument;
@@ -244,7 +245,7 @@ public sealed partial class EditViewModel
             var color = await NativeMediaService.ReadEditorPhotoColorAsync(coverPath, SourceProtocol.NonLive, format, false, token).ConfigureAwait(false);
             RunOnUi(() =>
             {
-                if (token.IsCancellationRequested) return;
+                if (_disposed || token.IsCancellationRequested) return;
                 _infoReplacement = photo;
                 _replacementPhotoColor = color;
                 _infoReplacementSize = size;
@@ -282,6 +283,7 @@ public sealed partial class EditViewModel
 
     private void RefreshPhotoAddress(bool force = false)
     {
+        if (_disposed) return;
         string? coordinate = BasicPhotoFields.FirstOrDefault()?.RawValue;
         var settings = SettingsViewModel.Instance;
         var region = (PhotoAddressRegion)Math.Clamp(settings.GeoLocationRegionIndex, 0, 2);
@@ -310,7 +312,7 @@ public sealed partial class EditViewModel
             var result = await PhotoAddressLookup.Default.FindAsync(lat, lon, language, region, token).ConfigureAwait(false);
             RunOnUi(() =>
             {
-                if (token.IsCancellationRequested) return;
+                if (_disposed || token.IsCancellationRequested) return;
                 PhotoAddress = result.Address ?? ResourceService.GetString(result.Status switch
                 {
                     PhotoAddressStatus.NotFound => "EditPage_InfoLookupNotFound",

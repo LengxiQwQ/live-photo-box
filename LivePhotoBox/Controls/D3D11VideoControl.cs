@@ -28,11 +28,20 @@ public sealed record D3D11SurfaceCapabilities(
 /// </summary>
 public sealed class D3D11VideoControl : Control
 {
+    private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
+    private static readonly Cursor SizeAllCursor = new(StandardCursorType.SizeAll);
+
     public static readonly StyledProperty<double> MaxZoomProperty =
         AvaloniaProperty.Register<D3D11VideoControl, double>(nameof(MaxZoom), 10.0);
 
     public static readonly StyledProperty<bool> ZoomEnabledProperty =
         AvaloniaProperty.Register<D3D11VideoControl, bool>(nameof(ZoomEnabled), true);
+
+    public static readonly StyledProperty<bool> ConsumeWheelAtFitProperty =
+        AvaloniaProperty.Register<D3D11VideoControl, bool>(nameof(ConsumeWheelAtFit), true);
+
+    public static readonly StyledProperty<Stretch> StretchProperty =
+        AvaloniaProperty.Register<D3D11VideoControl, Stretch>(nameof(Stretch), Stretch.Uniform);
 
     public double MaxZoom
     {
@@ -46,7 +55,19 @@ public sealed class D3D11VideoControl : Control
         set => SetValue(ZoomEnabledProperty, value);
     }
 
-    private readonly TaskCompletionSource<D3D11SurfaceCapabilities> _surfaceReadyTcs =
+    public bool ConsumeWheelAtFit
+    {
+        get => GetValue(ConsumeWheelAtFitProperty);
+        set => SetValue(ConsumeWheelAtFitProperty, value);
+    }
+
+    public Stretch Stretch
+    {
+        get => GetValue(StretchProperty);
+        set => SetValue(StretchProperty, value);
+    }
+
+    private TaskCompletionSource<D3D11SurfaceCapabilities> _surfaceReadyTcs =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private Compositor? _compositor;
@@ -61,10 +82,15 @@ public sealed class D3D11VideoControl : Control
 
     private NativeD3D11VideoPlayer? _player;
     private int _frameUpdatePending;
+    private int _attachGeneration;
+    private int _playerGeneration;
     private bool _isPresenting;
     private bool _reschedulePending;
     private bool _initializing;
     private bool _disposed;
+    private bool _hasPresentedFirstFrame;
+    private int _consecutivePresentErrors;
+    private bool _needsSlotReset;
 
     private double _currentScale = 1.0;
     private double _panTx;
@@ -75,15 +101,33 @@ public sealed class D3D11VideoControl : Control
     private double _dragStartTy;
     private IPointer? _capturedPointer;
 
+    static D3D11VideoControl()
+    {
+        StretchProperty.Changed.AddClassHandler<D3D11VideoControl>((c, _) => c.OnStretchChanged());
+    }
+
     public D3D11VideoControl()
     {
         ClipToBounds = true;
         DoubleTapped += OnControlDoubleTapped;
     }
 
+    private void OnStretchChanged()
+    {
+        var (tx, ty) = ClampTranslation(_currentScale, _panTx, _panTy);
+        ApplyTransform(_currentScale, tx, ty);
+    }
+
+    public void ResetPresentationState()
+    {
+        _hasPresentedFirstFrame = false;
+        _consecutivePresentErrors = 0;
+    }
+
     public double CurrentScale => _currentScale;
 
     public event Action<double>? ScaleChanged;
+    public event EventHandler? FirstFramePresented;
     public event EventHandler<string>? InteropError;
     public string? LastError { get; private set; }
     public Task<D3D11SurfaceCapabilities> SurfaceReadyTask => _surfaceReadyTcs.Task;
@@ -121,6 +165,14 @@ public sealed class D3D11VideoControl : Control
                 _player.FrameReady -= OnPlayerFrameReady;
 
             _player = value;
+            _playerGeneration++;
+            _hasPresentedFirstFrame = false;
+            _consecutivePresentErrors = 0;
+            // Invalidate imported shared handles so Windows LIFO kernel handle reuse never aliases an old player's slot.
+            _needsSlotReset = true;
+            _importedGeneration = 0;
+            _importedWidth = 0;
+            _importedHeight = 0;
 
             if (_player != null)
             {
@@ -192,16 +244,34 @@ public sealed class D3D11VideoControl : Control
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        if (_disposed)
+        {
+            _disposed = false;
+            _initializing = false;
+            _hasPresentedFirstFrame = false;
+            _consecutivePresentErrors = 0;
+            _needsSlotReset = true;
+            _surfaceReadyTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (_player != null)
+            {
+                _player.FrameReady -= OnPlayerFrameReady;
+                _player.FrameReady += OnPlayerFrameReady;
+            }
+        }
         if (!_initializing && _gpuInterop == null)
         {
             _initializing = true;
-            _ = InitializeCompositionAsync();
+            int attachGen = ++_attachGeneration;
+            _ = InitializeCompositionAsync(attachGen);
         }
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        _attachGeneration++;
         _disposed = true;
+        _initializing = false;
+        _surfaceReadyTcs.TrySetResult(new D3D11SurfaceCapabilities(false, 0, true, true, "Detached"));
         EndDrag();
         if (_player != null)
             _player.FrameReady -= OnPlayerFrameReady;
@@ -227,11 +297,16 @@ public sealed class D3D11VideoControl : Control
         if (vwPx <= 0 || vhPx <= 0)
             return;
 
+        bool ctrlHeld = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+        if (!ConsumeWheelAtFit && !ctrlHeld && _currentScale <= 1.005)
+            return;
+
         double delta = e.Delta.Y;
         if (Math.Abs(delta) < 0.001)
             return;
 
-        double factor = delta > 0 ? 1.18 : 1.0 / 1.18;
+        // Scale proportionally so Windows Precision Touchpad fractional deltas zoom smoothly.
+        double factor = Math.Pow(1.18, Math.Clamp(delta, -3.0, 3.0));
         PerformZoom(_currentScale * factor, e.GetPosition(this));
         e.Handled = true;
     }
@@ -254,7 +329,7 @@ public sealed class D3D11VideoControl : Control
         _dragStartTy = _panTy;
         _capturedPointer = e.Pointer;
         e.Pointer.Capture(this);
-        Cursor = new Cursor(StandardCursorType.Hand);
+        Cursor = HandCursor;
         e.Handled = true;
     }
 
@@ -310,7 +385,7 @@ public sealed class D3D11VideoControl : Control
             try { _capturedPointer.Capture(null); } catch { }
             _capturedPointer = null;
         }
-        Cursor = _currentScale > 1.01 ? new Cursor(StandardCursorType.SizeAll) : Cursor.Default;
+        Cursor = _currentScale > 1.01 ? SizeAllCursor : Cursor.Default;
     }
 
     private (int Width, int Height) GetEffectiveVideoDimensions()
@@ -328,7 +403,9 @@ public sealed class D3D11VideoControl : Control
         if (vw <= 0 || vh <= 0 || videoW <= 0 || videoH <= 0)
             return (0.0, 0.0, vw, vh);
 
-        double fitScale = Math.Min(vw / videoW, vh / videoH);
+        double fitScale = Stretch == Stretch.UniformToFill
+            ? Math.Max(vw / videoW, vh / videoH)
+            : Math.Min(vw / videoW, vh / videoH);
         double cw = videoW * fitScale;
         double ch = videoH * fitScale;
         return ((vw - cw) * 0.5, (vh - ch) * 0.5, cw, ch);
@@ -406,9 +483,11 @@ public sealed class D3D11VideoControl : Control
         _panTx = tx;
         _panTy = ty;
 
-        Cursor = scale > 1.01
-            ? (_isDragging ? new Cursor(StandardCursorType.Hand) : new Cursor(StandardCursorType.SizeAll))
+        Cursor targetCursor = scale > 1.01
+            ? (_isDragging ? HandCursor : SizeAllCursor)
             : Cursor.Default;
+        if (!ReferenceEquals(Cursor, targetCursor))
+            Cursor = targetCursor;
 
         UpdateVisualLayout(_importedWidth, _importedHeight);
 
@@ -416,32 +495,38 @@ public sealed class D3D11VideoControl : Control
             ScaleChanged?.Invoke(_currentScale);
     }
 
-    private async Task InitializeCompositionAsync()
+    private async Task InitializeCompositionAsync(int attachGen)
     {
+        var readyTcs = _surfaceReadyTcs;
         try
         {
             var selfVisual = ElementComposition.GetElementVisual(this);
-            _compositor = selfVisual?.Compositor;
-            if (_compositor == null)
+            var compositor = selfVisual?.Compositor;
+            if (compositor == null)
             {
-                _surfaceReadyTcs.TrySetResult(new D3D11SurfaceCapabilities(false, 0, true, true, "No compositor"));
+                readyTcs.TrySetResult(new D3D11SurfaceCapabilities(false, 0, true, true, "No compositor"));
                 return;
             }
 
-            _gpuInterop = await _compositor.TryGetCompositionGpuInterop();
-            if (_gpuInterop == null)
+            var gpuInterop = await compositor.TryGetCompositionGpuInterop();
+            if (_disposed || attachGen != _attachGeneration)
             {
-                _surfaceReadyTcs.TrySetResult(new D3D11SurfaceCapabilities(false, 0, true, true, "GPU interop unavailable"));
+                readyTcs.TrySetResult(new D3D11SurfaceCapabilities(false, 0, true, true, "Detached"));
+                return;
+            }
+            if (gpuInterop == null)
+            {
+                readyTcs.TrySetResult(new D3D11SurfaceCapabilities(false, 0, true, true, "GPU interop unavailable"));
                 return;
             }
 
-            var supported = _gpuInterop.SupportedImageHandleTypes;
+            var supported = gpuInterop.SupportedImageHandleTypes;
             bool supportsNt = supported.Contains(KnownPlatformGraphicsExternalImageHandleTypes.D3D11TextureNtHandle);
             bool supportsGlobal = supported.Contains(KnownPlatformGraphicsExternalImageHandleTypes.D3D11TextureGlobalSharedHandle);
 
             if (!supportsNt && !supportsGlobal)
             {
-                _surfaceReadyTcs.TrySetResult(new D3D11SurfaceCapabilities(
+                readyTcs.TrySetResult(new D3D11SurfaceCapabilities(
                     false, 0, false, false, $"Unsupported handles: {string.Join(", ", supported)}"));
                 return;
             }
@@ -450,26 +535,36 @@ public sealed class D3D11VideoControl : Control
                 ? KnownPlatformGraphicsExternalImageHandleTypes.D3D11TextureNtHandle
                 : KnownPlatformGraphicsExternalImageHandleTypes.D3D11TextureGlobalSharedHandle;
 
-            var syncCaps = _gpuInterop.GetSynchronizationCapabilities(selectedType);
-            _ = syncCaps;
+            var syncCaps = gpuInterop.GetSynchronizationCapabilities(selectedType);
+            bool preferKeyedMutex = syncCaps.HasFlag(CompositionGpuImportedImageSynchronizationCapabilities.KeyedMutex);
 
             ulong luid = 0;
-            if (_gpuInterop.DeviceLuid is { Length: >= 8 } luidBytes)
+            if (gpuInterop.DeviceLuid is { Length: >= 8 } luidBytes)
                 luid = BitConverter.ToUInt64(luidBytes, 0);
 
-            _drawingSurface = _compositor.CreateDrawingSurface();
-            _surfaceVisual = _compositor.CreateSurfaceVisual();
+            if (_disposed || attachGen != _attachGeneration)
+            {
+                readyTcs.TrySetResult(new D3D11SurfaceCapabilities(false, 0, true, true, "Detached"));
+                return;
+            }
+
+            _compositor = compositor;
+            _gpuInterop = gpuInterop;
+            _drawingSurface = compositor.CreateDrawingSurface();
+            _surfaceVisual = compositor.CreateSurfaceVisual();
             _surfaceVisual.Surface = _drawingSurface;
             ElementComposition.SetElementChildVisual(this, _surfaceVisual);
 
             UpdateVisualLayout(0, 0);
 
             string info = $"D3D11 {(supportsNt ? "NT" : "Global")}+PingPongKeyedMutex(0→0)";
-            _surfaceReadyTcs.TrySetResult(new D3D11SurfaceCapabilities(true, luid, supportsNt, true, info));
+            readyTcs.TrySetResult(new D3D11SurfaceCapabilities(true, luid, supportsNt, preferKeyedMutex, info));
+            if (_player != null)
+                RequestFramePresent();
         }
         catch (Exception ex)
         {
-            _surfaceReadyTcs.TrySetResult(new D3D11SurfaceCapabilities(false, 0, true, true, ex.Message));
+            readyTcs.TrySetResult(new D3D11SurfaceCapabilities(false, 0, true, true, ex.Message));
         }
     }
 
@@ -511,21 +606,28 @@ public sealed class D3D11VideoControl : Control
                 if (_disposed || _player == null || _drawingSurface == null || _gpuInterop == null)
                     break;
 
-                SharedD3D11SurfaceSnapshot? snap = _player.GetSharedSurface();
-                if (snap == null || snap.SharedHandle == nint.Zero || snap.Width <= 0 || snap.Height <= 0 ||
-                    snap.SlotIndex is < 0 or >= 2)
-                {
-                    continue;
-                }
-
                 try
                 {
-                    bool sizeOrGenChanged = _importedGeneration != snap.SurfaceGeneration ||
+                    var activePlayer = _player;
+                    int playerGen = _playerGeneration;
+                    int attachGen = _attachGeneration;
+                    SharedD3D11SurfaceSnapshot? snap = activePlayer.GetSharedSurface();
+                    if (snap == null || snap.SharedHandle == nint.Zero || snap.Width <= 0 || snap.Height <= 0 ||
+                        snap.SlotIndex is < 0 or >= 2)
+                    {
+                        continue;
+                    }
+
+                    bool sizeOrGenChanged = _needsSlotReset ||
+                                            _importedGeneration != snap.SurfaceGeneration ||
                                             _importedWidth != snap.Width ||
                                             _importedHeight != snap.Height;
                     if (sizeOrGenChanged)
                     {
+                        _needsSlotReset = false;
                         await DisposeAllSlotImagesAsync();
+                        if (_disposed || attachGen != _attachGeneration || playerGen != _playerGeneration || _drawingSurface == null || _gpuInterop == null)
+                            break;
                         _importedGeneration = snap.SurfaceGeneration;
                         _importedWidth = snap.Width;
                         _importedHeight = snap.Height;
@@ -538,9 +640,12 @@ public sealed class D3D11VideoControl : Control
                     int slot = snap.SlotIndex;
                     if (_slotImages[slot] == null || _slotHandles[slot] != snap.SharedHandle)
                     {
-                        await DisposeImportedImageAsync(_slotImages[slot]);
+                        var staleImg = _slotImages[slot];
                         _slotImages[slot] = null;
                         _slotHandles[slot] = nint.Zero;
+                        await DisposeImportedImageAsync(staleImg);
+                        if (_disposed || attachGen != _attachGeneration || playerGen != _playerGeneration || _drawingSurface == null || _gpuInterop == null)
+                            break;
 
                         string handleType = snap.IsNtHandle
                             ? KnownPlatformGraphicsExternalImageHandleTypes.D3D11TextureNtHandle
@@ -559,6 +664,11 @@ public sealed class D3D11VideoControl : Control
                             new PlatformHandle(snap.SharedHandle, handleType),
                             props);
                         await imported.ImportCompleted;
+                        if (_disposed || attachGen != _attachGeneration || playerGen != _playerGeneration || _drawingSurface == null || _gpuInterop == null)
+                        {
+                            await DisposeImportedImageAsync(imported);
+                            break;
+                        }
                         _slotImages[slot] = imported;
                         _slotHandles[slot] = snap.SharedHandle;
                     }
@@ -571,19 +681,34 @@ public sealed class D3D11VideoControl : Control
                     }
 
                     ICompositionImportedGpuImage? img = _slotImages[slot];
-                    if (img != null)
+                    if (img != null && !_disposed && attachGen == _attachGeneration && _drawingSurface != null)
                     {
                         await _drawingSurface.UpdateWithKeyedMutexAsync(img, acquireIndex: 0u, releaseIndex: 0u);
+                        if (_disposed || attachGen != _attachGeneration || playerGen != _playerGeneration || !ReferenceEquals(_player, activePlayer))
+                            break;
+                        _consecutivePresentErrors = 0;
+                        if (!_hasPresentedFirstFrame)
+                        {
+                            _hasPresentedFirstFrame = true;
+                            FirstFramePresented?.Invoke(this, EventArgs.Empty);
+                        }
                     }
                 }
                 catch (Exception ex)
                 {
+                    if (_disposed)
+                        break;
                     LastError = ex.Message;
                     InteropError?.Invoke(this, ex.Message);
                     await DisposeAllSlotImagesAsync();
                     _importedGeneration = 0;
                     _importedWidth = 0;
                     _importedHeight = 0;
+                    if (++_consecutivePresentErrors >= 5)
+                    {
+                        _reschedulePending = false;
+                        break;
+                    }
                     await Task.Delay(100);
                 }
             }
@@ -620,7 +745,9 @@ public sealed class D3D11VideoControl : Control
             return;
         }
 
-        double fitScale = Math.Min(boundsW / videoW, boundsH / videoH);
+        double fitScale = Stretch == Stretch.UniformToFill
+            ? Math.Max(boundsW / videoW, boundsH / videoH)
+            : Math.Min(boundsW / videoW, boundsH / videoH);
         double cw = videoW * fitScale;
         double ch = videoH * fitScale;
         double cl = (boundsW - cw) * 0.5;
@@ -638,22 +765,48 @@ public sealed class D3D11VideoControl : Control
     private void ReleaseGpuResources()
     {
         try { ElementComposition.SetElementChildVisual(this, null); } catch { }
-        _ = DisposeAllSlotImagesAsync();
-        _drawingSurface?.Dispose();
+        var surfaceToDispose = _drawingSurface;
+        // Snapshot and clear instance slot arrays synchronously so rapid re-attach never has its new slots disposed by old teardown.
+        var detachedSlots = new ICompositionImportedGpuImage?[_slotImages.Length];
+        for (int i = 0; i < _slotImages.Length; i++)
+        {
+            detachedSlots[i] = _slotImages[i];
+            _slotImages[i] = null;
+            _slotHandles[i] = nint.Zero;
+        }
         _drawingSurface = null;
         _surfaceVisual = null;
         _gpuInterop = null;
         _compositor = null;
+        _importedGeneration = 0;
+        _importedWidth = 0;
+        _importedHeight = 0;
+        _ = ReleaseGpuResourcesAsync(surfaceToDispose, detachedSlots);
+    }
+
+    private static async Task ReleaseGpuResourcesAsync(
+        CompositionDrawingSurface? surfaceToDispose,
+        ICompositionImportedGpuImage?[] detachedSlots)
+    {
+        for (int i = 0; i < detachedSlots.Length; i++)
+        {
+            await DisposeImportedImageAsync(detachedSlots[i]);
+            detachedSlots[i] = null;
+        }
+        try { surfaceToDispose?.Dispose(); } catch { }
     }
 
     private async Task DisposeAllSlotImagesAsync()
     {
+        var snapshot = new ICompositionImportedGpuImage?[_slotImages.Length];
         for (int i = 0; i < _slotImages.Length; i++)
         {
-            await DisposeImportedImageAsync(_slotImages[i]);
+            snapshot[i] = _slotImages[i];
             _slotImages[i] = null;
             _slotHandles[i] = nint.Zero;
         }
+        for (int i = 0; i < snapshot.Length; i++)
+            await DisposeImportedImageAsync(snapshot[i]);
     }
 
     private static async Task DisposeImportedImageAsync(ICompositionImportedGpuImage? image)

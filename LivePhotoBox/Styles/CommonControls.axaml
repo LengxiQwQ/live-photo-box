@@ -33,7 +33,13 @@
                               Foreground="{TemplateBinding Foreground}"
                               HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                               VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
-                              RecognizesAccessKey="True" />
+                              RecognizesAccessKey="True">
+              <ContentPresenter.Transitions>
+                <Transitions>
+                  <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.08" />
+                </Transitions>
+              </ContentPresenter.Transitions>
+            </ContentPresenter>
           </Border>
         </ControlTemplate>
       </Setter>
@@ -65,7 +71,13 @@
                               Foreground="{TemplateBinding Foreground}"
                               HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                               VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
-                              RecognizesAccessKey="True" />
+                              RecognizesAccessKey="True">
+              <ContentPresenter.Transitions>
+                <Transitions>
+                  <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.08" />
+                </Transitions>
+              </ContentPresenter.Transitions>
+            </ContentPresenter>
           </Border>
         </ControlTemplate>
       </Setter>
@@ -115,13 +127,14 @@
                     Width="3"
                     Height="28"
                     CornerRadius="1.5"
+                    RenderTransformOrigin="50%,50%"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
                     Background="{DynamicResource LpbControlBorderBrush}">
               <Border.Transitions>
                 <Transitions>
                   <BrushTransition Property="Background" Duration="0:0:0.10" />
-                  <DoubleTransition Property="Height" Duration="0:0:0.10" />
+                  <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.10" />
                 </Transitions>
               </Border.Transitions>
             </Border>
@@ -157,6 +170,7 @@
                     Width="10"
                     Height="10"
                     CornerRadius="5"
+                    RenderTransformOrigin="50%,50%"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
                     Background="{DynamicResource LpbAccentBrush}"
@@ -164,8 +178,7 @@
                     BorderThickness="1.5">
               <Border.Transitions>
                 <Transitions>
-                  <DoubleTransition Property="Width" Duration="0:0:0.08" />
-                  <DoubleTransition Property="Height" Duration="0:0:0.08" />
+                  <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.08" />
                   <BrushTransition Property="Background" Duration="0:0:0.08" />
                 </Transitions>
               </Border.Transitions>
@@ -269,7 +282,6 @@
     <Setter Property="BorderBrush" Value="{DynamicResource LpbAccentBrush}" />
   </Style>
   <Style Selector="Button.lpb-btn:disabled">
-    <Setter Property="Opacity" Value="0.52" />
     <Setter Property="Foreground" Value="{DynamicResource LpbTextDisabledBrush}" />
   </Style>
   <Style Selector="Button.lpb-btn:disabled /template/ Border#PART_Surface">
@@ -290,6 +302,15 @@
   <Style Selector="Button.lpb-btn-warn:pressed /template/ Border#PART_Surface">
     <Setter Property="Opacity" Value="0.86" />
   </Style>
+  <Style Selector="Button.lpb-btn-warn:pressed /template/ ContentPresenter#PART_Label">
+    <Setter Property="RenderTransform" Value="scale(0.98)" />
+  </Style>
+  <Style Selector="Button.lpb-btn-warn:focus-visible /template/ Border#PART_Surface">
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbAccentBrush}" />
+  </Style>
+  <Style Selector="Button.lpb-btn-warn:disabled">
+    <Setter Property="Opacity" Value="0.48" />
+  </Style>
 
   <!-- 3. Primary Accent CTA Button -->
   <Style Selector="Button.lpb-btn-accent">
@@ -306,6 +327,9 @@
   </Style>
   <Style Selector="Button.lpb-btn-accent:pressed /template/ ContentPresenter#PART_Label">
     <Setter Property="RenderTransform" Value="scale(0.98)" />
+  </Style>
+  <Style Selector="Button.lpb-btn-accent:focus-visible /template/ Border#PART_Surface">
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbTextBrush}" />
   </Style>
   <Style Selector="Button.lpb-btn-accent:disabled">
     <Setter Property="Foreground" Value="{DynamicResource LpbTextDisabledBrush}" />
@@ -330,6 +354,9 @@
   <Style Selector="Button.lpb-btn-danger:pressed /template/ ContentPresenter#PART_Label">
     <Setter Property="RenderTransform" Value="scale(0.98)" />
   </Style>
+  <Style Selector="Button.lpb-btn-danger:focus-visible /template/ Border#PART_Surface">
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbTextBrush}" />
+  </Style>
   <Style Selector="Button.lpb-btn-danger:disabled">
     <Setter Property="Opacity" Value="0.45" />
   </Style>
@@ -350,6 +377,9 @@
   <Style Selector="Button.lpb-btn-ghost:pressed /template/ Border#PART_Surface">
     <Setter Property="Background" Value="{DynamicResource LpbSubtlePressBrush}" />
   </Style>
+  <Style Selector="Button.lpb-btn-ghost:pressed /template/ ContentPresenter#PART_Label">
+    <Setter Property="RenderTransform" Value="scale(0.97)" />
+  </Style>
   <Style Selector="Button.lpb-btn-ghost:focus-visible /template/ Border#PART_Surface">
     <Setter Property="BorderBrush" Value="{DynamicResource LpbAccentBrush}" />
   </Style>
@@ -362,7 +392,8 @@
     <Setter Property="Theme" Value="{StaticResource LpbButtonControlTheme}" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderBrush" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="4" />
     <Setter Property="Foreground" Value="{DynamicResource LpbText2Brush}" />
     <Setter Property="FontSize" Value="{x:Static ctrl:LpbTypography.Compact}" />
     <Setter Property="Padding" Value="6,2" />
@@ -374,6 +405,9 @@
   <Style Selector="Button.lpb-btn-text:pressed">
     <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
     <Setter Property="Opacity" Value="0.72" />
+  </Style>
+  <Style Selector="Button.lpb-btn-text:focus-visible /template/ Border#PART_Surface">
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbAccentBrush}" />
   </Style>
   <Style Selector="Button.lpb-btn-text:disabled">
     <Setter Property="Opacity" Value="0.42" />
@@ -394,7 +428,8 @@
     <Setter Property="Theme" Value="{StaticResource LpbToggleButtonControlTheme}" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderBrush" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="4" />
     <Setter Property="Foreground" Value="{DynamicResource LpbAccentTextBrush}" />
     <Setter Property="FontSize" Value="{x:Static ctrl:LpbTypography.Compact}" />
     <Setter Property="Padding" Value="2,0" />
@@ -406,13 +441,17 @@
   <Style Selector="ToggleButton.lpb-toggle-link:pressed">
     <Setter Property="Opacity" Value="0.75" />
   </Style>
+  <Style Selector="ToggleButton.lpb-toggle-link:focus-visible /template/ Border#PART_Surface">
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbAccentBrush}" />
+  </Style>
 
   <!-- 5c. Task-Row / Inline Bare Cell Button (ZERO hover background fill inside already-hoverable rows) -->
   <Style Selector="Button.lpb-cell-btn">
     <Setter Property="Theme" Value="{StaticResource LpbButtonControlTheme}" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderBrush" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="4" />
     <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
     <Setter Property="FontSize" Value="{x:Static ctrl:LpbTypography.Compact}" />
     <Setter Property="Padding" Value="4,2" />
@@ -420,6 +459,9 @@
   </Style>
   <Style Selector="Button.lpb-cell-btn:pressed">
     <Setter Property="Opacity" Value="0.74" />
+  </Style>
+  <Style Selector="Button.lpb-cell-btn:focus-visible /template/ Border#PART_Surface">
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbAccentBrush}" />
   </Style>
   <Style Selector="Button.lpb-cell-btn:disabled">
     <Setter Property="Opacity" Value="0.42" />
@@ -438,7 +480,6 @@
     <Setter Property="VerticalAlignment" Value="Stretch" />
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
-    <Setter Property="ctrl:LpbRenderAssist.GrayscaleText" Value="True" />
   </Style>
   <Style Selector="Button.lpb-card-btn /template/ Border#PART_Surface">
     <Setter Property="BoxShadow" Value="{DynamicResource LpbCardShadow}" />
@@ -544,7 +585,7 @@
     <Setter Property="Theme" Value="{StaticResource LpbToggleButtonControlTheme}" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderBrush" Value="Transparent" />
-    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="BorderThickness" Value="1" />
     <Setter Property="Foreground" Value="{DynamicResource LpbTextBrush}" />
     <Setter Property="CornerRadius" Value="{DynamicResource LpbControlRadius}" />
     <Setter Property="FontSize" Value="{x:Static ctrl:LpbTypography.Compact}" />
@@ -567,25 +608,27 @@
   <Style Selector="ToggleButton.lpb-toggle-ghost:checked:pointerover /template/ Border#PART_Surface">
     <Setter Property="Background" Value="{DynamicResource LpbAccentSoftHoverBrush}" />
   </Style>
+  <Style Selector="ToggleButton.lpb-toggle-ghost:focus-visible /template/ Border#PART_Surface">
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbAccentBrush}" />
+  </Style>
   <Style Selector="ToggleButton.lpb-toggle-ghost:disabled">
     <Setter Property="Opacity" Value="0.42" />
   </Style>
 
-  <!-- 8c. Compact NLE Toolbar Slider (slim 3px track + crisp 10px thumb dot) -->
+  <!-- 8c. Compact NLE Toolbar Slider (GPU-composited scale transitions; zero layout thrash) -->
   <Style Selector="Thumb.lpb-slider-thumb:pointerover /template/ Border#PART_Dot">
-    <Setter Property="Width" Value="12" />
-    <Setter Property="Height" Value="12" />
-    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="RenderTransform" Value="scale(1.2)" />
     <Setter Property="Background" Value="{DynamicResource LpbAccentHoverBrush}" />
   </Style>
   <Style Selector="Thumb.lpb-slider-thumb:pressed /template/ Border#PART_Dot">
-    <Setter Property="Width" Value="11" />
-    <Setter Property="Height" Value="11" />
-    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="RenderTransform" Value="scale(1.1)" />
     <Setter Property="Background" Value="{DynamicResource LpbAccentPressBrush}" />
   </Style>
   <Style Selector="Slider.lpb-slider-compact">
     <Setter Property="Theme" Value="{StaticResource LpbCompactSliderControlTheme}" />
+  </Style>
+  <Style Selector="Slider.lpb-slider-compact:focus-visible /template/ Thumb#PART_Thumb /template/ Border#PART_Dot">
+    <Setter Property="RenderTransform" Value="scale(1.25)" />
   </Style>
   <Style Selector="Slider.lpb-slider-compact:disabled">
     <Setter Property="Opacity" Value="0.42" />
@@ -625,6 +668,12 @@
   <Style Selector="Button.lpb-overlay-btn:pressed /template/ Border#PART_Surface">
     <Setter Property="Background" Value="#E60B0E14" />
     <Setter Property="BorderBrush" Value="#88FFFFFF" />
+  </Style>
+  <Style Selector="Button.lpb-overlay-btn:focus-visible /template/ Border#PART_Surface">
+    <Setter Property="BorderBrush" Value="{DynamicResource LpbAccentBrush}" />
+  </Style>
+  <Style Selector="Button.lpb-overlay-btn:disabled">
+    <Setter Property="Opacity" Value="0.42" />
   </Style>
 
   <!-- Use FluentAvalonia's paired accent colors for both editable and selectable text. -->
@@ -675,8 +724,7 @@
     <Setter Property="CornerRadius" Value="{DynamicResource LpbCardRadius}" />
     <Setter Property="Padding" Value="0,4" />
     <Setter Property="Margin" Value="10,4,10,14" />
-    <Setter Property="BoxShadow" Value="0 8 24 0 #26000000, 0 2 6 0 #14000000" />
-    <Setter Property="ctrl:LpbRenderAssist.GrayscaleText" Value="True" />
+    <Setter Property="BoxShadow" Value="{DynamicResource LpbPopoverShadow}" />
   </Style>
   <Style Selector="ComboBoxItem">
     <Setter Property="CornerRadius" Value="4" />
@@ -723,7 +771,7 @@
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{DynamicResource LpbCardRadius}" />
     <Setter Property="Margin" Value="10,4,10,14" />
-    <Setter Property="BoxShadow" Value="0 8 24 0 #26000000, 0 2 6 0 #14000000" />
+    <Setter Property="BoxShadow" Value="{DynamicResource LpbPopoverShadow}" />
   </Style>
   <Style Selector="MenuFlyoutPresenter Separator">
     <Setter Property="Background" Value="{DynamicResource LpbDividerBrush}" />
@@ -770,7 +818,7 @@
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{DynamicResource LpbCardRadius}" />
     <Setter Property="Margin" Value="10,4,10,14" />
-    <Setter Property="BoxShadow" Value="0 8 24 0 #26000000, 0 2 6 0 #14000000" />
+    <Setter Property="BoxShadow" Value="{DynamicResource LpbPopoverShadow}" />
   </Style>
 
   <!-- Submenus use a separate popup template from the top-level menu. -->
@@ -781,11 +829,11 @@
     <Setter Property="CornerRadius" Value="{DynamicResource LpbCardRadius}" />
     <Setter Property="Padding" Value="0,4" />
     <Setter Property="Margin" Value="10,4,10,14" />
-    <Setter Property="BoxShadow" Value="0 8 24 0 #26000000, 0 2 6 0 #14000000" />
+    <Setter Property="BoxShadow" Value="{DynamicResource LpbPopoverShadow}" />
     <Setter Property="ctrl:LpbPopoverMaterial.Enabled" Value="True" />
   </Style>
 
-  <!-- Workbench Column Resizer with Subtle Visible Grip Pill -->
+  <!-- Workbench Column Resizer with Subtle Visible Grip Pill (GPU scaleY, zero layout thrash) -->
   <Style Selector="GridSplitter.lpb-splitter">
     <Setter Property="Theme" Value="{StaticResource LpbGridSplitterControlTheme}" />
     <Setter Property="Width" Value="8" />
@@ -794,11 +842,11 @@
   </Style>
   <Style Selector="GridSplitter.lpb-splitter:pointerover /template/ Border#PART_GripPill">
     <Setter Property="Background" Value="{DynamicResource LpbAccentBrush}" />
-    <Setter Property="Height" Value="38" />
+    <Setter Property="RenderTransform" Value="scaleY(1.36)" />
   </Style>
   <Style Selector="GridSplitter.lpb-splitter:pressed /template/ Border#PART_GripPill">
     <Setter Property="Background" Value="{DynamicResource LpbAccentPressBrush}" />
-    <Setter Property="Height" Value="42" />
+    <Setter Property="RenderTransform" Value="scaleY(1.50)" />
   </Style>
 
   <!-- Modern Win11 Overlay ScrollBars (auto-collapsing slim pill, arrowless clean track) -->
@@ -827,7 +875,6 @@
     <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="6" />
-    <Setter Property="ctrl:LpbRenderAssist.GrayscaleText" Value="True" />
   </Style>
   <Style Selector="ListBox.lpb-task-list ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource LpbSubtleHoverBrush}" />

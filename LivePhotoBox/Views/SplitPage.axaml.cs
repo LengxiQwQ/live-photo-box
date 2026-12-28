@@ -111,12 +111,18 @@ public partial class SplitPage : UserControl
     private void OnAttached(object? sender, VisualTreeAttachmentEventArgs e)
     {
         AddHandler(KeyDownEvent, OnPageKeyDown, RoutingStrategies.Tunnel);
+        LocalizationService.Instance.LanguageChanged += OnPageLanguageChanged;
+        UpdateDiagnosticsToggleVisual();
     }
 
     private void OnDetached(object? sender, VisualTreeAttachmentEventArgs e)
     {
         RemoveHandler(KeyDownEvent, OnPageKeyDown);
+        LocalizationService.Instance.LanguageChanged -= OnPageLanguageChanged;
     }
+
+    private void OnPageLanguageChanged(object? sender, string _) =>
+        UiDispatcher.Instance.Post(UpdateDiagnosticsToggleVisual);
 
     /// <summary>
     /// Allows MainWindow to forward external file/folder drops directly into SplitPage when SplitPage is active.
@@ -139,55 +145,82 @@ public partial class SplitPage : UserControl
     private async void OnAddFilesClicked(object? sender, RoutedEventArgs e)
     {
         if (!ViewModel.CanEditInputConfiguration) return;
-
-        var types = new[]
+        try
         {
-            new FilePickerFileType("Live Photo")
+            var types = new[]
             {
-                Patterns = ["*.jpg", "*.jpeg", "*.heic", "*.heif"]
-            }
-        };
+                new FilePickerFileType("Live Photo")
+                {
+                    Patterns = ["*.jpg", "*.jpeg", "*.heic", "*.heif"]
+                }
+            };
 
-        IReadOnlyList<string> files = await FilePickerService.Instance.PickFilesAsync(
-            ResourceService.GetString("SplitPage_AddFilesBtn_Text.Text"),
-            types);
-        if (files.Count == 0) return;
+            IReadOnlyList<string> files = await FilePickerService.Instance.PickFilesAsync(
+                ResourceService.GetString("SplitPage_AddFilesBtn_Text.Text"),
+                types);
+            if (files.Count == 0) return;
 
-        bool wasEmpty = ViewModel.Tasks.Count == 0;
-        await ViewModel.ImportStorageItemsAsync(Array.Empty<string>(), files, replace: false);
-        AutoFillOutputIfEmpty(wasEmpty, Array.Empty<string>(), files);
+            bool wasEmpty = ViewModel.Tasks.Count == 0;
+            await ViewModel.ImportStorageItemsAsync(Array.Empty<string>(), files, replace: false);
+            AutoFillOutputIfEmpty(wasEmpty, Array.Empty<string>(), files);
+        }
+        catch (Exception ex)
+        {
+            LogService.Warn($"Split AddFiles failed: {ex.Message}", source: LogSource.UI);
+        }
     }
 
     private async void OnBrowseInputClicked(object? sender, RoutedEventArgs e)
     {
         if (!ViewModel.CanChangeInputDirectory) return;
-        string? folder = await FilePickerService.Instance.PickFolderAsync(
-            ResourceService.GetString("SplitPage_InputLabel.Text"));
-        if (!string.IsNullOrWhiteSpace(folder))
-            ViewModel.InputDirectory = folder;
+        try
+        {
+            string? folder = await FilePickerService.Instance.PickFolderAsync(
+                ResourceService.GetString("SplitPage_InputLabel.Text"));
+            if (!string.IsNullOrWhiteSpace(folder))
+                ViewModel.InputDirectory = folder;
+        }
+        catch (Exception ex)
+        {
+            LogService.Warn($"Split BrowseInput failed: {ex.Message}", source: LogSource.UI);
+        }
     }
 
     private async void OnBrowseOutputClicked(object? sender, RoutedEventArgs e)
     {
         if (!ViewModel.CanEditOutputConfiguration) return;
-        string? folder = await FilePickerService.Instance.PickFolderAsync(
-            ResourceService.GetString("SplitPage_OutputLabel.Text"));
-        if (!string.IsNullOrWhiteSpace(folder))
+        try
         {
-            ViewModel.OutputDirectory = folder;
-            ViewModel.AutoFillOriginalDirectory();
+            string? folder = await FilePickerService.Instance.PickFolderAsync(
+                ResourceService.GetString("SplitPage_OutputLabel.Text"));
+            if (!string.IsNullOrWhiteSpace(folder))
+            {
+                ViewModel.OutputDirectory = folder;
+                ViewModel.AutoFillOriginalDirectory();
+            }
+        }
+        catch (Exception ex)
+        {
+            LogService.Warn($"Split BrowseOutput failed: {ex.Message}", source: LogSource.UI);
         }
     }
 
     private async void OnBrowseOriginalDirClicked(object? sender, RoutedEventArgs e)
     {
         if (!ViewModel.CanEditSelectedMode) return;
-        string? folder = await FilePickerService.Instance.PickFolderAsync(
-            ResourceService.GetString("SplitPage_OriginalDirHeader.Text"));
-        if (!string.IsNullOrWhiteSpace(folder))
+        try
         {
-            ViewModel.MarkOriginalDirectoryUserSet();
-            ViewModel.OriginalDirectory = folder;
+            string? folder = await FilePickerService.Instance.PickFolderAsync(
+                ResourceService.GetString("SplitPage_OriginalDirHeader.Text"));
+            if (!string.IsNullOrWhiteSpace(folder))
+            {
+                ViewModel.MarkOriginalDirectoryUserSet();
+                ViewModel.OriginalDirectory = folder;
+            }
+        }
+        catch (Exception ex)
+        {
+            LogService.Warn($"Split BrowseOriginalDir failed: {ex.Message}", source: LogSource.UI);
         }
     }
 
@@ -225,34 +258,40 @@ public partial class SplitPage : UserControl
     private async void OnNamingAddSegmentClicked(object? sender, RoutedEventArgs e)
     {
         if (!ViewModel.CanEditSelectedMode || sender is not MenuItem { Tag: string tag }) return;
-
-        NamingSegmentType type = tag switch
+        try
         {
-            "OriginalName" => NamingSegmentType.OriginalName,
-            "Date" => NamingSegmentType.Date,
-            "Time" => NamingSegmentType.Time,
-            "ExifDate" => NamingSegmentType.ExifDate,
-            "ExifTime" => NamingSegmentType.ExifTime,
-            "Counter" => NamingSegmentType.Counter,
-            "Literal" => NamingSegmentType.Literal,
-            _ => NamingSegmentType.OriginalName
-        };
+            NamingSegmentType type = tag switch
+            {
+                "OriginalName" => NamingSegmentType.OriginalName,
+                "Date" => NamingSegmentType.Date,
+                "Time" => NamingSegmentType.Time,
+                "ExifDate" => NamingSegmentType.ExifDate,
+                "ExifTime" => NamingSegmentType.ExifTime,
+                "Counter" => NamingSegmentType.Counter,
+                "Literal" => NamingSegmentType.Literal,
+                _ => NamingSegmentType.OriginalName
+            };
 
-        string format = type switch
+            string format = type switch
+            {
+                NamingSegmentType.Date => "yyyyMMdd",
+                NamingSegmentType.Time => "HHmmss",
+                NamingSegmentType.ExifDate => "yyyyMMdd",
+                NamingSegmentType.ExifTime => "HHmmss",
+                NamingSegmentType.Counter => "D3",
+                NamingSegmentType.Literal => await PromptForLiteralAsync(),
+                _ => string.Empty
+            };
+
+            if (type == NamingSegmentType.Literal && string.IsNullOrWhiteSpace(format))
+                return;
+
+            ViewModel.AddNamingSegment(type, format);
+        }
+        catch (Exception ex)
         {
-            NamingSegmentType.Date => "yyyyMMdd",
-            NamingSegmentType.Time => "HHmmss",
-            NamingSegmentType.ExifDate => "yyyyMMdd",
-            NamingSegmentType.ExifTime => "HHmmss",
-            NamingSegmentType.Counter => "D3",
-            NamingSegmentType.Literal => await PromptForLiteralAsync(),
-            _ => string.Empty
-        };
-
-        if (type == NamingSegmentType.Literal && string.IsNullOrWhiteSpace(format))
-            return;
-
-        ViewModel.AddNamingSegment(type, format);
+            LogService.Warn($"Split AddNamingSegment failed: {ex.Message}", source: LogSource.UI);
+        }
     }
 
     private static async Task<string> PromptForLiteralAsync()
@@ -435,8 +474,8 @@ public partial class SplitPage : UserControl
 
     private void OnLeftDragOver(object? sender, DragEventArgs e)
     {
-        string[] paths = ExtractDropPaths(e);
-        bool allFolders = paths.Length > 0 && paths.All(Directory.Exists);
+        IStorageItem[]? items = e.DataTransfer.TryGetFiles();
+        bool allFolders = items is { Length: > 0 } && items.All(i => i is IStorageFolder);
         if (allFolders && ViewModel.CanChangeInputDirectory)
         {
             e.DragEffects = DragDropEffects.Copy;
@@ -470,10 +509,10 @@ public partial class SplitPage : UserControl
 
     private void OnRightDragOver(object? sender, DragEventArgs e)
     {
-        string[] paths = ExtractDropPaths(e);
-        if (paths.Length > 0 && ViewModel.CanEditInputConfiguration)
+        IStorageItem[]? items = e.DataTransfer.TryGetFiles();
+        if (items is { Length: > 0 } && ViewModel.CanEditInputConfiguration)
         {
-            bool allFolders = paths.All(Directory.Exists);
+            bool allFolders = items.All(i => i is IStorageFolder);
             e.DragEffects = DragDropEffects.Copy;
             RightDragOverlay.Text = allFolders
                 ? ResourceService.GetString("SplitPage_DropFolderToAppend")
@@ -496,11 +535,18 @@ public partial class SplitPage : UserControl
     private async void OnRightDrop(object? sender, DragEventArgs e)
     {
         RightDragOverlay.IsVisible = false;
-        string[] paths = ExtractDropPaths(e);
-        if (paths.Length == 0 || !ViewModel.CanEditInputConfiguration) return;
+        try
+        {
+            string[] paths = ExtractDropPaths(e);
+            if (paths.Length == 0 || !ViewModel.CanEditInputConfiguration) return;
 
-        e.Handled = true;
-        await ImportDroppedPathsAsync(paths);
+            e.Handled = true;
+            await ImportDroppedPathsAsync(paths);
+        }
+        catch (Exception ex)
+        {
+            LogService.Warn($"Split drop import failed: {ex.Message}", source: LogSource.UI);
+        }
     }
 
     private static string[] ExtractDropPaths(DragEventArgs e)

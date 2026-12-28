@@ -484,6 +484,12 @@ public static class BatchDiagnosticDialog
                 return;
             }
 
+            if (!LpbSystemMotion.IsAnimationEnabled)
+            {
+                TearDown();
+                return;
+            }
+
             _isClosing = true;
             int gen = ++_animGeneration;
             _surface.RenderTransformOrigin = _surface.GetBeakTipOrigin();
@@ -514,6 +520,15 @@ public static class BatchDiagnosticDialog
         private void StartOpenAnimation()
         {
             int gen = ++_animGeneration;
+            if (!LpbSystemMotion.IsAnimationEnabled)
+            {
+                _surface.Opacity = 1;
+                _scaleTransform.ScaleX = 1;
+                _scaleTransform.ScaleY = 1;
+                _translateTransform.X = 0;
+                _translateTransform.Y = 0;
+                return;
+            }
             _surface.RenderTransformOrigin = _surface.GetBeakTipOrigin();
 
             _surface.Opacity = 0;
@@ -552,6 +567,24 @@ public static class BatchDiagnosticDialog
         private void StartGlideAnimation(OverlayPlacementResult target)
         {
             int gen = ++_animGeneration;
+            if (!LpbSystemMotion.IsAnimationEnabled)
+            {
+                _currentLeft = target.Left;
+                _currentTop = target.Top;
+                _currentArrowOffset = target.ArrowCenterOffset;
+                _currentSide = target.ResolvedSide;
+                _currentShowArrow = target.ShowArrow;
+                Canvas.SetLeft(_surface, _currentLeft);
+                Canvas.SetTop(_surface, _currentTop);
+                _surface.UpdateArrow(_currentSide, _currentArrowOffset, _currentShowArrow);
+                _surface.Opacity = 1;
+                _scaleTransform.ScaleX = 1;
+                _scaleTransform.ScaleY = 1;
+                _translateTransform.X = 0;
+                _translateTransform.Y = 0;
+                _bodyContent.Opacity = 1;
+                return;
+            }
             double fromLeft = _currentLeft;
             double fromTop = _currentTop;
             double fromArrow = _currentArrowOffset;
@@ -889,20 +922,27 @@ public static class BatchDiagnosticDialog
 
         private async void OnCopyClicked(object? sender, RoutedEventArgs e)
         {
-            if (TopLevel.Clipboard == null) return;
-            int version = ++_copyVersion;
-            await TopLevel.Clipboard.SetTextAsync(_request.DetailText);
-
-            _copyBtnIcon.Symbol = Symbol.Checkmark;
-            _copyBtnIcon.Bind(SymbolIcon.ForegroundProperty, _copyBtnIcon.GetResourceObservable("LpbOkTextBrush"));
-            _copyBtnText.Text = Resolve("Batch_Diag_Copied", "已复制");
-
-            await Task.Delay(1400);
-            if (_isAlive && _copyVersion == version)
+            try
             {
-                _copyBtnIcon.Symbol = Symbol.Copy;
-                _copyBtnIcon.ClearValue(SymbolIcon.ForegroundProperty);
-                _copyBtnText.Text = Resolve("Batch_Diag_Copy.Content", "复制详情");
+                if (TopLevel.Clipboard == null) return;
+                int version = ++_copyVersion;
+                await TopLevel.Clipboard.SetTextAsync(_request.DetailText);
+
+                _copyBtnIcon.Symbol = Symbol.Checkmark;
+                _copyBtnIcon.Bind(SymbolIcon.ForegroundProperty, _copyBtnIcon.GetResourceObservable("LpbOkTextBrush"));
+                _copyBtnText.Text = Resolve("Batch_Diag_Copied", "已复制");
+
+                await Task.Delay(1400);
+                if (_isAlive && _copyVersion == version)
+                {
+                    _copyBtnIcon.Symbol = Symbol.Copy;
+                    _copyBtnIcon.ClearValue(SymbolIcon.ForegroundProperty);
+                    _copyBtnText.Text = Resolve("Batch_Diag_Copy.Content", "复制详情");
+                }
+            }
+            catch (Exception ex)
+            {
+                LogService.Warn($"Copy diagnostic detail failed: {ex.Message}", source: LogSource.UI);
             }
         }
 

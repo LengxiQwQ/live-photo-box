@@ -100,7 +100,9 @@ public sealed partial class RepairFileEntryItem : ObservableObject
     [ObservableProperty] private string _filePath = string.Empty;
     [ObservableProperty] private ProcessStatus _status = ProcessStatus.Pending;
     [ObservableProperty] private string _issueDescription = string.Empty;
-    [ObservableProperty] private bool _needsRepair;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayStatus))]
+    private bool _needsRepair;
     [ObservableProperty] private string _details = string.Empty;
     [ObservableProperty] private bool _isCancelled;
     [ObservableProperty] private bool _isImage = true;

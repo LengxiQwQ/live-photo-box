@@ -62,6 +62,7 @@ public sealed class BatchTutorialCoach
     private readonly ScaleTransform _cardScale = new(1, 1);
     private readonly TranslateTransform _cardTranslate = new(0, 0);
     private readonly List<Border> _dotPills = new();
+    private readonly List<IDisposable> _dotPillBindings = new();
 
     private int _currentIndex = -1;
     private bool _isOpen;
@@ -170,7 +171,7 @@ public sealed class BatchTutorialCoach
 
         _stepRequestGeneration++;
 
-        if (immediate || _topLevel == null || _rootCanvas == null)
+        if (immediate || _topLevel == null || _rootCanvas == null || !LpbSystemMotion.IsAnimationEnabled)
         {
             TearDownOverlay();
             return;
@@ -455,15 +456,18 @@ public sealed class BatchTutorialCoach
         _nextButtonText!.Text = Resolve(isLast ? _doneKey : _nextKey, isLast ? "完成" : "下一步");
         _nextButtonIcon!.Symbol = isLast ? Symbol.Checkmark : Symbol.ArrowRight;
 
-        // Update step indicator pills
+        // Update step indicator pills (dispose previous resource bindings first)
+        foreach (var sub in _dotPillBindings)
+            sub.Dispose();
+        _dotPillBindings.Clear();
         for (int i = 0; i < _dotPills.Count; i++)
         {
             Border pill = _dotPills[i];
             bool active = i == index;
             pill.Width = active ? 20 : 6;
-            pill.Bind(
+            _dotPillBindings.Add(pill.Bind(
                 Border.BackgroundProperty,
-                pill.GetResourceObservable(active ? "LpbAccentBrush" : "LpbControlBorderBrush"));
+                pill.GetResourceObservable(active ? "LpbAccentBrush" : "LpbControlBorderBrush")));
         }
     }
 
@@ -511,6 +515,18 @@ public sealed class BatchTutorialCoach
     private void StartOpenAnimation(Rect targetSpot)
     {
         int gen = ++_animGeneration;
+        if (!LpbSystemMotion.IsAnimationEnabled)
+        {
+            _rootCanvas!.Opacity = 1;
+            _cardScale.ScaleX = 1;
+            _cardScale.ScaleY = 1;
+            _cardTranslate.X = 0;
+            _cardTranslate.Y = 0;
+            _currentSpotlight = targetSpot;
+            _scrim!.SetHighlightRect(targetSpot);
+            return;
+        }
+
         Rect startSpot = targetSpot.Width > 0 && targetSpot.Height > 0
             ? targetSpot.Inflate(16)
             : targetSpot;
@@ -559,6 +575,27 @@ public sealed class BatchTutorialCoach
     private void StartMorphAnimation(Rect targetSpot, OverlayPlacementResult targetCard)
     {
         int gen = ++_animGeneration;
+
+        if (!LpbSystemMotion.IsAnimationEnabled)
+        {
+            _currentSpotlight = targetSpot;
+            _currentCardLeft = targetCard.Left;
+            _currentCardTop = targetCard.Top;
+            _currentArrowOffset = targetCard.ArrowCenterOffset;
+            _currentSide = targetCard.ResolvedSide;
+            _currentShowArrow = targetCard.ShowArrow;
+            _cardScale.ScaleX = 1;
+            _cardScale.ScaleY = 1;
+            _cardTranslate.X = 0;
+            _cardTranslate.Y = 0;
+            _scrim!.SetHighlightRect(targetSpot);
+            Canvas.SetLeft(_surface!, _currentCardLeft);
+            Canvas.SetTop(_surface!, _currentCardTop);
+            _surface!.UpdateArrow(_currentSide, _currentArrowOffset, _currentShowArrow);
+            _paragraphsPanel!.Opacity = 1;
+            _titleText!.Opacity = 1;
+            return;
+        }
 
         Rect fromSpot = _currentSpotlight;
         double fromLeft = _currentCardLeft;
@@ -743,6 +780,9 @@ public sealed class BatchTutorialCoach
         _surface = null;
         _overlayLayer = null;
         _topLevel = null;
+        foreach (var sub in _dotPillBindings)
+            sub.Dispose();
+        _dotPillBindings.Clear();
         _dotPills.Clear();
     }
 
@@ -791,7 +831,7 @@ public sealed class BatchTutorialCoach
             var boldRun = new Run
             {
                 Text = para[(start + 2)..end],
-                FontWeight = FontWeight.Normal
+                FontWeight = FontWeight.SemiBold
             };
             boldRun.Bind(TextElement.ForegroundProperty, tb.GetResourceObservable("LpbTextBrush"));
             tb.Inlines?.Add(boldRun);
@@ -834,7 +874,20 @@ public sealed class BatchTutorialCoach
         protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
         {
             base.OnAttachedToVisualTree(e);
+            LpbSystemAccent.AccentChanged += OnSystemAccentChanged;
             RefreshBrushes();
+        }
+
+        protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+        {
+            LpbSystemAccent.AccentChanged -= OnSystemAccentChanged;
+            base.OnDetachedFromVisualTree(e);
+        }
+
+        private void OnSystemAccentChanged(object? sender, EventArgs e)
+        {
+            RefreshBrushes();
+            InvalidateVisual();
         }
 
         public void SetHighlightRect(Rect rect)
@@ -867,7 +920,7 @@ public sealed class BatchTutorialCoach
                     context.DrawRectangle(null, glowPen, new RoundedRect(_highlightRect.Inflate(1), 11));
                 }
 
-                IBrush accent = _accentBrush ?? new SolidColorBrush(Color.Parse("#0078D4"));
+                IBrush accent = _accentBrush ?? LpbSystemAccent.ResolveAccentBrush(this);
                 var ringPen = new Pen(accent, 2, lineJoin: PenLineJoin.Round);
                 context.DrawRectangle(null, ringPen, new RoundedRect(_highlightRect, 10));
             }

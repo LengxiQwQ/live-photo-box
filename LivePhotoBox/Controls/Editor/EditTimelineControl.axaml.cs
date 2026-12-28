@@ -69,7 +69,8 @@ public partial class EditTimelineControl : UserControl
             RoutingStrategies.Tunnel,
             handledEventsToo: true);
 
-        DetachedFromVisualTree += (_, _) => HoverLoupeChanged?.Invoke(null);
+        AttachedToVisualTree += OnControlAttached;
+        DetachedFromVisualTree += OnControlDetached;
 
         TimelineScrollViewer.ScrollChanged += (_, e) =>
         {
@@ -94,9 +95,34 @@ public partial class EditTimelineControl : UserControl
         };
 
         DataContextChanged += (_, _) => BindViewModel(DataContext as EditViewModel);
-        LocalizationService.Instance.LanguageChanged += (_, _) => UpdateLocalizedLabels();
         UpdateLocalizedLabels();
     }
+
+    private DispatcherTimer? _prefetchDebounceTimer;
+    private bool _languageHooked;
+
+    private void OnControlAttached(object? sender, VisualTreeAttachmentEventArgs e)
+    {
+        if (!_languageHooked)
+        {
+            LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
+            _languageHooked = true;
+        }
+        UpdateLocalizedLabels();
+    }
+
+    private void OnControlDetached(object? sender, VisualTreeAttachmentEventArgs e)
+    {
+        HoverLoupeChanged?.Invoke(null);
+        _prefetchDebounceTimer?.Stop();
+        if (_languageHooked)
+        {
+            LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
+            _languageHooked = false;
+        }
+    }
+
+    private void OnLanguageChanged(object? sender, string language) => UpdateLocalizedLabels();
 
     /// <summary>
     /// 分段对数缩放映射：滑块 [0.0 .. 0.5] 平滑映射 [0.15x .. 1.0x] 全局总览，
@@ -629,7 +655,20 @@ public partial class EditTimelineControl : UserControl
     {
         TimelineCanvas.UpdateViewport(TimelineScrollViewer.Offset.X, GetEffectiveViewportWidth());
         if (prefetchTiles)
-            TimelineCanvas.RequestVisibleTilePrefetch();
+        {
+            // Debounce filmstrip tile prefetch during continuous scroll/zoom slider drags.
+            _prefetchDebounceTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(55) };
+            _prefetchDebounceTimer.Tick -= OnPrefetchDebounceTick;
+            _prefetchDebounceTimer.Tick += OnPrefetchDebounceTick;
+            _prefetchDebounceTimer.Stop();
+            _prefetchDebounceTimer.Start();
+        }
+    }
+
+    private void OnPrefetchDebounceTick(object? sender, EventArgs e)
+    {
+        _prefetchDebounceTimer?.Stop();
+        TimelineCanvas.RequestVisibleTilePrefetch();
     }
 
     private void SetZoomFactorAnchored(double requestedZoom, double anchorViewportX)

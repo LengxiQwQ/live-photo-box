@@ -23,12 +23,23 @@ public enum GuiInstallChannel
 /// </summary>
 public static class InstallChannelDetector
 {
+    private static readonly Lazy<GuiInstallChannel> CachedDefaultChannel = new(() => DetectChannelCore(AppContext.BaseDirectory, logResult: true));
+
     public static GuiInstallChannel GetChannel(string? baseDirectory = null)
     {
-        string dir = baseDirectory ?? AppContext.BaseDirectory;
+        if (string.IsNullOrEmpty(baseDirectory))
+            return CachedDefaultChannel.Value;
 
+        return DetectChannelCore(baseDirectory, logResult: false);
+    }
+
+    private static GuiInstallChannel DetectChannelCore(string dir, bool logResult)
+    {
         GuiInstallChannel channel;
-        if (AppInfo.IsPackaged)
+        if (AppInfo.IsPackaged && string.Equals(
+                Path.TrimEndingDirectorySeparator(dir),
+                Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),
+                StringComparison.OrdinalIgnoreCase))
             channel = GuiInstallChannel.Store;
         else if (IsInnoSetupUninstaller(dir))
             channel = GuiInstallChannel.InnoSetup;
@@ -37,7 +48,8 @@ public static class InstallChannelDetector
         else
             channel = GuiInstallChannel.Portable;
 
-        LogService.Info($"InstallChannel detected: {channel} (dir={dir})", LogSource.System);
+        if (logResult)
+            LogService.Info($"InstallChannel detected: {channel} (dir={dir})", LogSource.System);
         return channel;
     }
 
@@ -86,14 +98,24 @@ public static class InstallChannelDetector
 
     private static bool IsUnderScoopApps(string dir, string? envOverride, Environment.SpecialFolder defaultFolder)
     {
-        string root = !string.IsNullOrEmpty(envOverride)
-            ? envOverride
+        string? trimmedEnv = envOverride?.Trim().Trim('"').Trim();
+        string root = !string.IsNullOrWhiteSpace(trimmedEnv)
+            ? trimmedEnv
             : Path.Combine(Environment.GetFolderPath(defaultFolder), "scoop");
 
-        if (string.IsNullOrEmpty(root))
+        if (string.IsNullOrWhiteSpace(root))
             return false;
 
-        string appsDir = Path.Combine(root, "apps");
-        return dir.StartsWith(appsDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            string appsDir = Path.GetFullPath(Path.Combine(root, "apps"))
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string normalizedDir = Path.GetFullPath(dir);
+            return normalizedDir.StartsWith(appsDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
     }
 }

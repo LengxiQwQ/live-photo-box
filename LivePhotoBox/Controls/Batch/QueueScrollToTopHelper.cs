@@ -47,12 +47,24 @@ public static class QueueScrollToTopHelper
 
         listBox.TemplateApplied += (_, _) => EnsureHooked();
         listBox.Loaded += (_, _) => EnsureHooked();
-        listBox.LayoutUpdated += (_, _) =>
+        listBox.DetachedFromVisualTree += (_, _) =>
         {
-            if (hookedScroll == null)
-                EnsureHooked();
-            else if (listBox.ItemCount == 0 && scrollToTopButton.IsVisible)
-                scrollToTopButton.IsVisible = false;
+            if (hookedScroll != null)
+            {
+                hookedScroll.ScrollChanged -= OnScrollChanged;
+                hookedScroll = null;
+            }
+            scrollToTopButton.IsVisible = false;
+        };
+        listBox.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == ItemsControl.ItemCountProperty)
+            {
+                if (hookedScroll == null)
+                    EnsureHooked();
+                else
+                    UpdateVisibility();
+            }
         };
 
         scrollToTopButton.Click += (_, _) =>

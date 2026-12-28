@@ -102,7 +102,10 @@ public abstract partial class BatchWorkViewModelBase : ObservableObject
     [NotifyPropertyChangedFor(nameof(CanEditInputConfiguration))]
     [NotifyPropertyChangedFor(nameof(CanEditOutputConfiguration))]
     [NotifyPropertyChangedFor(nameof(IsScanIndeterminate))]
+    [NotifyPropertyChangedFor(nameof(ShowEmptyQueuePlaceholder))]
     private bool _isScanning;
+
+    public bool ShowEmptyQueuePlaceholder => IsQueueEmpty && !IsScanning;
 
     partial void OnIsScanningChanged(bool value)
     {
@@ -124,6 +127,7 @@ public abstract partial class BatchWorkViewModelBase : ObservableObject
     private string _progressText = "0/0";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowEmptyQueuePlaceholder))]
     private bool _isQueueEmpty = true;
 
     private ProgressBarState _progressBarState = ProgressBarState.Idle;

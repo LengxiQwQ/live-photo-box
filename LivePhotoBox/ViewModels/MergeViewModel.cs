@@ -49,7 +49,7 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
 
     private int _mergeLocalScanTotal;
     private int _mergeLocalScanProcessed;
-    private volatile int _completedTasksCount;
+    private int _completedTasksCount;
     private int _lastUiProgressCompleted = -1;
     private int _lastReportedElapsedSecond = -1;
     private bool _originalDirectoryUserSet;
@@ -147,12 +147,37 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
     [ObservableProperty]
     private string _searchFilterText = string.Empty;
 
-    partial void OnSearchFilterTextChanged(string value) => RefreshTaskView();
+    private DispatcherTimer? _searchDebounceTimer;
+
+    partial void OnSearchFilterTextChanged(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            _searchDebounceTimer?.Stop();
+            RefreshTaskView();
+            return;
+        }
+        _searchDebounceTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(140) };
+        _searchDebounceTimer.Tick -= OnSearchDebounceTick;
+        _searchDebounceTimer.Tick += OnSearchDebounceTick;
+        _searchDebounceTimer.Stop();
+        _searchDebounceTimer.Start();
+    }
+
+    private void OnSearchDebounceTick(object? sender, EventArgs e)
+    {
+        _searchDebounceTimer?.Stop();
+        RefreshTaskView();
+    }
 
     [ObservableProperty]
     private int _sortIndex;
 
-    partial void OnSortIndexChanged(int value) => RefreshTaskView();
+    partial void OnSortIndexChanged(int value)
+    {
+        if (value < 0) return;
+        RefreshTaskView();
+    }
 
     [ObservableProperty]
     private bool _sortDescending;
@@ -248,13 +273,10 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
         {
             if (value != null && value.Id != SelectedModeIndex)
             {
-                _insightsTargetSelected = true;
                 SelectedModeIndex = value.Id;
             }
         }
     }
-
-    private bool _insightsTargetSelected;
 
     public bool ShowSamsungVersion => SelectedModeIndex == 5;
     public bool ShowHuaweiVersion => SelectedModeIndex == 6;
@@ -288,7 +310,6 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
     {
         if (value != null && value.Id != OutputFormatIndex)
         {
-            _insightsTargetSelected = true;
             OutputFormatIndex = value.Id;
         }
     }
@@ -625,7 +646,7 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
                 Id = id,
                 DisplayName = ResourceService.GetString(nameKey),
                 Hint = ResolveHint(hintKey),
-                HasWarning = nameKey == "MergePage_Protocol_Vivo.Content"
+                HasWarning = nameKey == "MergePage_Pairing_Vivo.Content"
             });
         }
 
@@ -810,6 +831,8 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
             OnPropertyChanged(nameof(HuaweiVersionIndex));
             OnPropertyChanged(nameof(PairingMethodIndex));
             RefreshAvailableOutputFormats(SelectedModeIndex);
+            if (NamingSegments.Count > 0)
+                LoadSegmentsFromTemplate();
             RefreshNamingPreview();
             OnPropertyChanged(nameof(ScanButtonText));
             OnPropertyChanged(nameof(ActionBtnText));
@@ -1056,13 +1079,23 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
                 .Concat(oldPending.SelectMany(t => new[] { t.ImagePath, t.VideoPath })))
             .ToArray();
 
+        var inputDirs = folderPaths
+            .Concat(!replace ? _lastScanScope?.InputDirectories ?? Array.Empty<string>() : Array.Empty<string>())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        string? excludedDir = null;
+        if (!string.IsNullOrWhiteSpace(OutputDirectory))
+        {
+            string normalizedOut = Path.TrimEndingDirectorySeparator(Path.GetFullPath(OutputDirectory));
+            if (!inputDirs.Any(d => string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(d)), normalizedOut, StringComparison.OrdinalIgnoreCase)))
+                excludedDir = normalizedOut;
+        }
+
         var options = new MergeScanOptions
         {
-            InputDirectories = folderPaths
-                .Concat(!replace ? _lastScanScope?.InputDirectories ?? Array.Empty<string>() : Array.Empty<string>())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToArray(),
+            InputDirectories = inputDirs,
             ExplicitFiles = filePaths.Concat(retainedFiles).ToArray(),
+            ExcludedDirectory = excludedDir,
             Mode = PairingMethodIndex switch { 1 => PairingMode.Cid, 2 => PairingMode.Vivo, _ => PairingMode.Name },
             RequireSourcePair = false,
             Recursive = AppSettingsService.GetValue("IsRecursiveScanEnabled", false)
@@ -1076,7 +1109,8 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
 
         try
         {
-            ThumbnailCacheService.Instance.AdvanceGeneration();
+            if (replace)
+                ThumbnailCacheService.Instance.AdvanceGeneration();
             var reporter = CreateScanProgressReporter();
             var result = await Task.Run(() => LivePhotoMergeScanService.ScanAsync(options, token, reporter), token);
 
@@ -1155,6 +1189,9 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
 
                 Tasks.ReplaceRangeIfChanged(updated);
                 RefreshTaskView(final: true);
+
+                if (Tasks.Count == 0 && retained.Count > 0)
+                    IsDiagnosticsExpanded = true;
 
                 TotalPairsCount = Tasks.Count;
                 StandaloneImagesCount = retained.Count(d => d.DiagnosticCode == "UnmatchedImage");
@@ -1325,7 +1362,17 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
     public async Task RunMergeTasksAsync(bool showCompletionDialog = true)
     {
         OutputProfile outputProfile;
-        using var insights = LocalInsights.Begin("Merge", selection: _insightsTargetSelected ? "Explicit" : "Default");
+        bool isExplicitSelection = SelectedModeIndex != 2
+            || OutputFormatIndex != 0
+            || (ShowSamsungVersion && SamsungVersionIndex != 1)
+            || (ShowHuaweiVersion && HuaweiVersionIndex != 0);
+        IDisposable? insights = LocalInsights.Begin("Merge", selection: isExplicitSelection ? "Explicit" : "Default");
+        void CompleteInsights()
+        {
+            insights?.Dispose();
+            insights = null;
+        }
+
         if (ScanDiagnostics.Count > 0)
             LocalInsights.RecordScanIssueCodes(ScanDiagnostics.Select(d => d.DiagnosticCode));
         try
@@ -1334,7 +1381,9 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
         {
+            LocalInsights.RecordFailure(LocalInsights.Describe(ex, "Selection"));
             LocalInsights.SetTaskStatus("PreparationFailed");
+            CompleteInsights();
             SetStatus("Status_Error", ex.Message);
             return;
         }
@@ -1347,10 +1396,10 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
         string outputDir = OutputDirectory;
         int sourceAction = AfterCompletionActionIndex;
         string sourceArchive = OriginalDirectory;
-        var succeededThisRun = new ConcurrentBag<MergeTaskItem>();
+        var succeededThisRun = new ConcurrentBag<(MergeTaskItem Item, ProductOperationOutcome Outcome)>();
         bool operationFailed = false;
         int alreadySucceeded = Tasks.Count(t => t.Status == ProcessStatus.Success);
-        _completedTasksCount = alreadySucceeded;
+        Volatile.Write(ref _completedTasksCount, alreadySucceeded);
         string capabilityDiagnostic = string.Empty;
 
         try
@@ -1368,6 +1417,7 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
 
             var options = new LivePhotoMergeRunOptions
             {
+                CaptureSourceAction = sourceAction is 1 or 2,
                 OutputDirectory = outputDir,
                 OutputProfile = outputProfile,
                 KeepVideoStabilizationEdges = AppSettingsService.GetValue("KeepVideoStabilizationEdges", false),
@@ -1407,8 +1457,19 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
                 {
                     if (task is MergeTaskItem item)
                     {
-                        if (outcome.IsSuccess) succeededThisRun.Add(item);
-                        UiDispatcher.InvokeAsync(() =>
+                        if (outcome.IsSuccess) succeededThisRun.Add((item, outcome));
+                        int latestCompleted = Volatile.Read(ref _completedTasksCount);
+                        if (outcome.Status != ProductOperationStatus.Cancelled)
+                        {
+                            int targetCompleted = alreadySucceeded + completedCount;
+                            while (targetCompleted > latestCompleted)
+                            {
+                                int observed = Interlocked.CompareExchange(ref _completedTasksCount, targetCompleted, latestCompleted);
+                                if (observed == latestCompleted) { latestCompleted = targetCompleted; break; }
+                                latestCompleted = observed;
+                            }
+                        }
+                        UiDispatcher.Post(() =>
                         {
                             if (BatchWorkCoordinator.Instance.IsClosing || _isCleaningUp) return;
                             item.LastOutcome = outcome;
@@ -1420,13 +1481,13 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
                             if (outcome.Status == ProductOperationStatus.Cancelled)
                                 UpdateTaskCancelled(item, details);
                             else
-                            {
-                                _completedTasksCount = Math.Max(_completedTasksCount, alreadySucceeded + completedCount);
-                                UpdateTaskCompleted(item, outcome.IsSuccess, details, _completedTasksCount);
-                            }
-                        }).GetAwaiter().GetResult();
+                                UpdateTaskCompleted(item, outcome.IsSuccess, details, latestCompleted);
+                        });
                     }
                 }), CancellationToken.None);
+
+            // Drain any queued per-item UI updates before post-processing and finalization.
+            await UiDispatcher.InvokeAsync(() => { });
 
             if (token.IsCancellationRequested)
                 ReportMergeCancelled();
@@ -1438,6 +1499,8 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             operationFailed = _mergeOperationFailed = true;
+            LocalInsights.RecordFailure(LocalInsights.Describe(ex, "Preparation"));
+            LocalInsights.SetTaskStatus("PreparationFailed");
             LogService.Merge($"Batch input/output protection failed; processing stopped: {ex}", LogLevel.Error, ex);
             ScanDiagnostics.Add(ScanDiagnosticItem.FromDiagnostic(
                 LivePhotoScanSupport.Failure(InputDirectory, ex, "BatchSafetyFailed", stage: ScanDiagnosticStage.Read)));
@@ -1446,6 +1509,8 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
         catch (Exception ex) when (LivePhotoScanSupport.CanReportOperationFailure(ex))
         {
             operationFailed = _mergeOperationFailed = true;
+            LocalInsights.RecordFailure(LocalInsights.Describe(ex, "Preparation"));
+            LocalInsights.SetTaskStatus("PreparationFailed");
             ReportImportFailure(ex, InputDirectory);
         }
         finally
@@ -1453,15 +1518,19 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
             _stopwatch.Stop();
             bool wasCancelled = _cancelledByUser;
 
+            // Ensure queued UI state updates have landed even on exception/cancellation paths.
+            if (!BatchWorkCoordinator.Instance.IsClosing && !_isCleaningUp)
+                await UiDispatcher.InvokeAsync(() => { });
+
             // Safe post-processing: only for tasks that succeeded in this run, never overwrites originals
             if (!wasCancelled && !operationFailed && sourceAction is 1 or 2)
             {
-                foreach (var task in succeededThisRun)
+                foreach (var (task, recordedOutcome) in succeededThisRun)
                 {
                     if (token.IsCancellationRequested || BatchWorkCoordinator.Instance.IsClosing) break;
                     try
                     {
-                        var outcome = task.LastOutcome ?? throw new IOException("Missing completion receipt.");
+                        var outcome = task.LastOutcome ?? recordedOutcome;
                         string[] paths = new[] { task.ImagePath, task.VideoPath }
                             .Where(p => !string.IsNullOrWhiteSpace(p))
                             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -1507,6 +1576,9 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
                                     sourceAction == 1 ? sourceArchive : null)
                             });
                         }
+                        LocalInsights.RecordItem(new("Merge", task.LastOutcome?.RequestedSelection.TargetProtocol?.ToString(), null,
+                            0, 0, 0, LocalInsights.Describe(ex, "SourcePostProcessing"),
+                            task.LastOutcome?.SourceProtocol?.ToString(), ExportCompleted: task.LastOutcome?.HasUsableOutputs == true));
                         task.OutcomeSummary += Environment.NewLine + ResourceService.GetString("ProductWarning_SourceAction") + ": " + ex.Message;
                         task.Details = ResourceService.GetString("ProductWarning_SourceAction") + ": " + ex.Message;
                         NotifyStatsChanged();
@@ -1517,6 +1589,7 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
 
             wasCancelled = _cancelledByUser;
             FinalizeRunState();
+            CompleteInsights();
 
             if (showCompletionDialog && Tasks.Count > 0 && !_isCleaningUp && !operationFailed)
             {
@@ -1753,7 +1826,6 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
 
     protected override void OnScanningEnded()
     {
-        if (BatchWorkCoordinator.Instance.IsClosing) return;
         base.OnScanningEnded();
         _scanCancellationTokenSource?.Dispose();
         _scanCancellationTokenSource = null;

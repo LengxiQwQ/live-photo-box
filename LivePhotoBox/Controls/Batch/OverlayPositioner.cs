@@ -5,6 +5,7 @@ using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Shapes;
 using Avalonia.Media;
 using Avalonia.VisualTree;
+using LivePhotoBox.Helpers;
 
 namespace LivePhotoBox.Controls.Batch;
 
@@ -66,8 +67,9 @@ internal static class OverlayPositioner
                     {
                         Rect clipRect = new Rect(current.Bounds.Size).TransformToAABB(clipMatrix.Value);
                         Rect intersected = rect.Intersect(clipRect);
-                        if (intersected.Width > 4 && intersected.Height > 4)
-                            rect = intersected;
+                        if (intersected.Width <= 4 || intersected.Height <= 4)
+                            return false;
+                        rect = intersected;
                     }
                 }
                 current = current.GetVisualParent();
@@ -373,8 +375,9 @@ internal sealed class FluentCalloutSurface : Panel
                 // Card is to the right of target -> beak on left edge pointing left
                 {
                     double cy = Math.Clamp(_lastArrowOffset, OverlayPositioner.MinArrowEdgePadding, Math.Max(OverlayPositioner.MinArrowEdgePadding, h - OverlayPositioner.MinArrowEdgePadding));
-                    _arrowFill.Data = Geometry.Parse($"M {BeakDepth + 1},0 L 0,{half} L {BeakDepth + 1},{BeakBase} Z");
-                    _arrowStroke.Data = Geometry.Parse($"M {BeakDepth + 0.5},0.5 L 0.5,{half} L {BeakDepth + 0.5},{BeakBase - 0.5}");
+                    var (fillPath, strokePath) = OverlayArrowGeometryFormatter.Format(OverlayArrowSide.Right, BeakDepth, BeakBase);
+                    _arrowFill.Data = Geometry.Parse(fillPath);
+                    _arrowStroke.Data = Geometry.Parse(strokePath);
                     Canvas.SetLeft(_arrowFill, -BeakDepth);
                     Canvas.SetTop(_arrowFill, cy - half);
                     Canvas.SetLeft(_arrowStroke, -BeakDepth);
@@ -385,8 +388,9 @@ internal sealed class FluentCalloutSurface : Panel
                 // Card is to the left of target -> beak on right edge pointing right
                 {
                     double cy = Math.Clamp(_lastArrowOffset, OverlayPositioner.MinArrowEdgePadding, Math.Max(OverlayPositioner.MinArrowEdgePadding, h - OverlayPositioner.MinArrowEdgePadding));
-                    _arrowFill.Data = Geometry.Parse($"M 0,0 L {BeakDepth + 1},{half} L 0,{BeakBase} Z");
-                    _arrowStroke.Data = Geometry.Parse($"M 0.5,0.5 L {BeakDepth + 0.5},{half} L 0.5,{BeakBase - 0.5}");
+                    var (fillPath, strokePath) = OverlayArrowGeometryFormatter.Format(OverlayArrowSide.Left, BeakDepth, BeakBase);
+                    _arrowFill.Data = Geometry.Parse(fillPath);
+                    _arrowStroke.Data = Geometry.Parse(strokePath);
                     Canvas.SetLeft(_arrowFill, w - 1);
                     Canvas.SetTop(_arrowFill, cy - half);
                     Canvas.SetLeft(_arrowStroke, w - 1);
@@ -397,8 +401,9 @@ internal sealed class FluentCalloutSurface : Panel
                 // Card is below target -> beak on top edge pointing up
                 {
                     double cx = Math.Clamp(_lastArrowOffset, OverlayPositioner.MinArrowEdgePadding, Math.Max(OverlayPositioner.MinArrowEdgePadding, w - OverlayPositioner.MinArrowEdgePadding));
-                    _arrowFill.Data = Geometry.Parse($"M 0,{BeakDepth + 1} L {half},0 L {BeakBase},{BeakDepth + 1} Z");
-                    _arrowStroke.Data = Geometry.Parse($"M 0.5,{BeakDepth + 0.5} L {half},0.5 L {BeakBase - 0.5},{BeakDepth + 0.5}");
+                    var (fillPath, strokePath) = OverlayArrowGeometryFormatter.Format(OverlayArrowSide.Bottom, BeakDepth, BeakBase);
+                    _arrowFill.Data = Geometry.Parse(fillPath);
+                    _arrowStroke.Data = Geometry.Parse(strokePath);
                     Canvas.SetLeft(_arrowFill, cx - half);
                     Canvas.SetTop(_arrowFill, -BeakDepth);
                     Canvas.SetLeft(_arrowStroke, cx - half);
@@ -409,8 +414,9 @@ internal sealed class FluentCalloutSurface : Panel
                 // Card is above target -> beak on bottom edge pointing down
                 {
                     double cx = Math.Clamp(_lastArrowOffset, OverlayPositioner.MinArrowEdgePadding, Math.Max(OverlayPositioner.MinArrowEdgePadding, w - OverlayPositioner.MinArrowEdgePadding));
-                    _arrowFill.Data = Geometry.Parse($"M 0,0 L {half},{BeakDepth + 1} L {BeakBase},0 Z");
-                    _arrowStroke.Data = Geometry.Parse($"M 0.5,0.5 L {half},{BeakDepth + 0.5} L {BeakBase - 0.5},0.5");
+                    var (fillPath, strokePath) = OverlayArrowGeometryFormatter.Format(OverlayArrowSide.Top, BeakDepth, BeakBase);
+                    _arrowFill.Data = Geometry.Parse(fillPath);
+                    _arrowStroke.Data = Geometry.Parse(strokePath);
                     Canvas.SetLeft(_arrowFill, cx - half);
                     Canvas.SetTop(_arrowFill, h - 1);
                     Canvas.SetLeft(_arrowStroke, cx - half);

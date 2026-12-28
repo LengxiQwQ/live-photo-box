@@ -102,7 +102,7 @@
             </ui:FASettingsExpander.IconSource>
             <ui:FASettingsExpander.Footer>
               <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <Slider Minimum="0.1" Maximum="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True"
+                <Slider Minimum="0.35" Maximum="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True"
                         Value="{Binding WindowOpacity, Mode=TwoWay}" Width="180" VerticalAlignment="Center" />
                 <Border Classes="lpb-pill" MinWidth="54" Height="30" Padding="8,0" VerticalAlignment="Center">
                   <TextBlock Text="{Binding WindowOpacityText}" Classes="lpb-tabular lpb-body-compact" HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -448,12 +448,6 @@
             </ui:FASettingsExpander.IconSource>
             <ui:FASettingsExpander.Footer>
               <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <Button Classes="lpb-btn" IsEnabled="False">
-                  <StackPanel Orientation="Horizontal" Spacing="6">
-                    <ic:SymbolIcon Symbol="ArrowDownload" FontSize="14" />
-                    <TextBlock Text="{loc:Loc SettingsPage_SampleContent_DownloadButtonText.Text}" VerticalAlignment="Center" />
-                  </StackPanel>
-                </Button>
                 <Button Classes="lpb-btn" Command="{Binding ClearLocalSamplesCommand}">
                   <StackPanel Orientation="Horizontal" Spacing="6">
                     <ic:SymbolIcon Symbol="Delete" FontSize="14" />
@@ -692,12 +686,12 @@
                     <Slider Minimum="1" Maximum="{Binding MaxHeicConcurrency}" TickFrequency="1" IsSnapToTickEnabled="True"
                             Value="{Binding HeicConcurrency, Mode=TwoWay}" Width="180" VerticalAlignment="Center">
                       <Slider.Resources>
-                        <SolidColorBrush x:Key="SliderTrackValueFill" Color="#D32F2F" />
-                        <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="#EF5350" />
-                        <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="#C62828" />
-                        <SolidColorBrush x:Key="SliderThumbBackground" Color="#D32F2F" />
-                        <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="#EF5350" />
-                        <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="#C62828" />
+                        <SolidColorBrush x:Key="SliderTrackValueFill" Color="{DynamicResource LpbDangerColor}" />
+                        <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="{DynamicResource LpbDangerHoverColor}" />
+                        <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="{DynamicResource LpbDangerPressColor}" />
+                        <SolidColorBrush x:Key="SliderThumbBackground" Color="{DynamicResource LpbDangerColor}" />
+                        <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="{DynamicResource LpbDangerHoverColor}" />
+                        <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="{DynamicResource LpbDangerPressColor}" />
                       </Slider.Resources>
                     </Slider>
                     <Border Classes="lpb-pill" MinWidth="52" Height="30" Padding="8,0" VerticalAlignment="Center">

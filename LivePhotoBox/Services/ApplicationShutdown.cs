@@ -25,6 +25,7 @@ internal static class ApplicationShutdown
     private static string _stage = "running";
     private static string[]? _reopenArgs;
     private static Func<bool, Task>? _pendingExitHook;
+    private static string? _pendingExitHookUpdateVersion;
     private static readonly object ActivationGate = new();
 
     public static bool IsShuttingDown => Volatile.Read(ref _started) != 0;
@@ -59,7 +60,7 @@ internal static class ApplicationShutdown
             {
                 HadCleanupFailure = true;
                 LogService.Error("Shutdown layout save failed.", ex, LogSource.App);
-                InsightsUpload.QueueDiagnostic("Shutdown", LocalInsights.Describe(ex, "Layout"), crash: true);
+                InsightsUpload.QueueDiagnostic("Shutdown", LocalInsights.Describe(ex, "Layout"), crash: false);
             }
         }
 
@@ -75,14 +76,22 @@ internal static class ApplicationShutdown
         _ = DrainAndFinishAsync(desktop, restartAfterDrain, cleanupUiResourcesAction, elapsed);
     }
 
-    internal static void RegisterPendingExitHook(Func<bool, Task> hook)
+    internal static void RegisterPendingExitHook(Func<bool, Task> hook, string? updateVersion = null)
     {
-        lock (ActivationGate) _pendingExitHook = hook;
+        lock (ActivationGate)
+        {
+            _pendingExitHook = hook;
+            _pendingExitHookUpdateVersion = updateVersion;
+        }
     }
 
     internal static void ClearPendingExitHook()
     {
-        lock (ActivationGate) _pendingExitHook = null;
+        lock (ActivationGate)
+        {
+            _pendingExitHook = null;
+            _pendingExitHookUpdateVersion = null;
+        }
     }
 
     internal static bool DeferActivation(string[] args)
@@ -102,6 +111,7 @@ internal static class ApplicationShutdown
             await BatchWorkCoordinator.Instance.StopAndDrainAsync().ConfigureAwait(false);
             Trace("drain.end");
 
+            bool allWindowsClosed = false;
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 Trace("ui.cleanup.begin");
@@ -113,8 +123,9 @@ internal static class ApplicationShutdown
                 {
                     HadCleanupFailure = true;
                     LogService.Error("Shutdown UI cleanup failed.", ex, LogSource.App);
-                    InsightsUpload.QueueDiagnostic("Shutdown", LocalInsights.Describe(ex, "Cleanup"), crash: true);
+                    InsightsUpload.QueueDiagnostic("Shutdown", LocalInsights.Describe(ex, "Cleanup"), crash: false);
                 }
+                allWindowsClosed = desktop?.Windows.Count == 0;
                 Trace("ui.cleanup.end");
             });
 
@@ -125,20 +136,41 @@ internal static class ApplicationShutdown
                 LogService.Warn("Shutdown could not persist settings.", source: LogSource.System);
             }
 
-            if (desktop?.Windows.Count == 0)
+            bool hasPendingHook;
+            lock (ActivationGate)
+                hasPendingHook = _pendingExitHook != null;
+
+            if (allWindowsClosed)
             {
-                var remaining = TimeSpan.FromMilliseconds(Math.Min(6500, 9500 - elapsed.Elapsed.TotalMilliseconds));
+                double maxInsightsMs = hasPendingHook ? 1500.0 : 6500.0;
+                var remaining = TimeSpan.FromMilliseconds(Math.Max(0, Math.Min(maxInsightsMs, 9500 - elapsed.Elapsed.TotalMilliseconds)));
                 await InsightsUpload.FinishAsync(remaining).ConfigureAwait(false);
             }
+
+            // Close the single-instance pipe BEFORE taking the final _reopenArgs snapshot so no late
+            // activation arriving while exitHook runs can be accepted and then silently lost.
+            try
+            {
+                await Dispatcher.UIThread.InvokeAsync(() => Program.SingleInstance?.Dispose());
+            }
+            catch
+            {
+                Program.SingleInstance?.Dispose();
+            }
+
             string[]? reopenArgs;
             Func<bool, Task>? exitHook;
+            string? pendingUpdateVersion;
             lock (ActivationGate)
             {
                 reopenArgs = _reopenArgs;
                 exitHook = _pendingExitHook;
+                pendingUpdateVersion = _pendingExitHookUpdateVersion;
                 _pendingExitHook = null;
+                _pendingExitHookUpdateVersion = null;
             }
 
+            bool hadExitHookFailure = false;
             if (exitHook != null && !HadCleanupFailure && reopenArgs == null)
             {
                 Trace("exit.hook");
@@ -148,7 +180,9 @@ internal static class ApplicationShutdown
                 }
                 catch (Exception ex)
                 {
-                    HadCleanupFailure = true;
+                    hadExitHookFailure = true;
+                    var fault = LocalInsights.Describe(ex, "Install");
+                    InsightsUpload.QueueUpdateEvent("install_failed", targetVersion: pendingUpdateVersion, errorCode: fault.Code, nativeCode: fault.NativeCode);
                     LogService.Error("Pending exit hook failed.", ex, LogSource.App);
                 }
             }
@@ -161,24 +195,43 @@ internal static class ApplicationShutdown
                     TryLaunchRestart(reopenArgs);
             }
 
+            // An exit-hook installer launch failure is not an application crash;
+            // still mark clean shutdown unless core cleanup/settings persistence failed.
             if (!HadCleanupFailure)
             {
                 Trace("mark.clean");
                 LogService.MarkCleanShutdown();
+                if (Volatile.Read(ref _wroteTimeoutDiagnostic))
+                {
+                    try
+                    {
+                        string timeoutFile = Path.Combine(LogService.LogDirectory, "shutdown-timeout.txt");
+                        if (File.Exists(timeoutFile)) File.Delete(timeoutFile);
+                    }
+                    catch { }
+                }
             }
             else
             {
                 LogService.ForceFlush();
             }
 
-            await Dispatcher.UIThread.InvokeAsync(() => desktop?.Shutdown(HadCleanupFailure ? 1 : 0));
+            int exitCode = (HadCleanupFailure || hadExitHookFailure) ? 1 : 0;
+            await Dispatcher.UIThread.InvokeAsync(() => desktop?.Shutdown(exitCode));
         }
         catch (Exception ex)
         {
-            ReadyToClose = false;
             HadCleanupFailure = true;
             LogService.Error($"shutdown pipeline failed: {ex}", ex, LogSource.App);
             LogService.ForceFlush();
+            try
+            {
+                Dispatcher.UIThread.Post(() => desktop?.Shutdown(1));
+            }
+            catch
+            {
+                // ShutdownDeadline remains active as the ultimate backstop.
+            }
         }
     }
 
@@ -188,7 +241,14 @@ internal static class ApplicationShutdown
         try
         {
             string? exe = Environment.ProcessPath;
-            Program.SingleInstance?.Dispose();
+            try
+            {
+                Dispatcher.UIThread.InvokeAsync(() => Program.SingleInstance?.Dispose()).GetAwaiter().GetResult();
+            }
+            catch
+            {
+                Program.SingleInstance?.Dispose();
+            }
             if (!string.IsNullOrWhiteSpace(exe))
             {
                 using var current = Process.GetCurrentProcess();
@@ -232,20 +292,20 @@ internal static class ApplicationShutdown
             LogSource.App);
     }
 
+    private static bool _wroteTimeoutDiagnostic;
+
     private static void WriteTimeoutDiagnostic()
     {
         try
         {
             LogService.RecordShutdownTimeout();
-            string dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "LivePhotoBox",
-                "Logs");
+            string dir = LogService.LogDirectory;
             Directory.CreateDirectory(dir);
             var active = BatchWorkCoordinator.Instance.Work.ActiveOperations;
             File.WriteAllText(
                 Path.Combine(dir, "shutdown-timeout.txt"),
-                $"Forced shutdown after 10 seconds. UTC={DateTimeOffset.UtcNow:O}; Tick={Stopwatch.GetTimestamp()}; Stage={Volatile.Read(ref _stage)}; Active=[{string.Join(",", active)}]; Debugger={Debugger.IsAttached}\nExitCode=1460. Recovery records retained.\n");
+                $"Forced shutdown after 10 seconds. UTC={DateTimeOffset.UtcNow:O}; Version={AppInfo.DisplayVersion}; Tick={Stopwatch.GetTimestamp()}; Stage={Volatile.Read(ref _stage)}; Active=[{string.Join(",", active)}]; Debugger={Debugger.IsAttached}\nExitCode=1460. Recovery records retained.\n");
+            Volatile.Write(ref _wroteTimeoutDiagnostic, true);
         }
         catch
         {

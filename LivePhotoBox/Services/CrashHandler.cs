@@ -36,6 +36,19 @@ internal static class CrashHandler
         MiniDumpWithModuleHeaders = 0x00080000,
     }
 
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    private struct MiniDumpExceptionInformation
+    {
+        public uint ThreadId;
+        public nint ExceptionPointers;
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool ClientPointers;
+    }
+
+    [DllImport("kernel32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern uint GetCurrentThreadId();
+
     [DllImport("dbghelp.dll", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -85,7 +98,7 @@ internal static class CrashHandler
 
     private static void RegisterWerLocalDump()
     {
-        if (!OperatingSystem.IsWindows())
+        if (!OperatingSystem.IsWindows() || AppInfo.IsPackaged)
             return;
 
         try
@@ -157,15 +170,26 @@ internal static class CrashHandler
     private static void OnTaskSchedulerUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
     {
         Exception ex = e.Exception;
-        InsightsUpload.QueueCrashAndTryFlush("UnobservedTask", ex);
-        LogService.Error($"Unobserved Task Exception: {ex.Message}", ex, LogSource.System);
-        LogService.WriteCrashSection("TaskScheduler.UnobservedTaskException", ex,
-        [
-            ("ObservedBefore", e.Observed.ToString(CultureInfo.InvariantCulture)),
-            ("Build", AppInfo.DisplayVersionWithRevision)
-        ]);
-        TryWriteCrashDumpOnce("TaskScheduler-UnobservedTask");
-        LogService.ForceFlush();
+        bool observedBefore = e.Observed;
+        // Never block the CLR Finalizer thread with cross-process Mutex or file I/O.
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try
+            {
+                InsightsUpload.QueueCrashDeferred("UnobservedTask", ex);
+                LogService.Error($"Unobserved Task Exception: {ex.Message}", ex, LogSource.System);
+                LogService.WriteCrashSection("TaskScheduler.UnobservedTaskException", ex,
+                [
+                    ("ObservedBefore", observedBefore.ToString(CultureInfo.InvariantCulture)),
+                    ("Build", AppInfo.DisplayVersionWithRevision)
+                ]);
+                LogService.ForceFlush();
+            }
+            catch
+            {
+                // Best-effort diagnostics.
+            }
+        });
     }
 
     private static void TryWriteCrashDumpOnce(string source)
@@ -175,6 +199,21 @@ internal static class CrashHandler
         if (Interlocked.Exchange(ref _dumpWritten, 1) != 0)
             return;
 
+        uint crashingThreadId = GetCurrentThreadId();
+        nint exceptionPointers = Marshal.GetExceptionPointers();
+
+        // Execute MiniDumpWriteDump from a helper thread to avoid self-suspension/loader-lock deadlocks.
+        var dumpThread = new Thread(() => WriteCrashDumpCore(source, crashingThreadId, exceptionPointers))
+        {
+            IsBackground = true,
+            Name = "LPB MiniDump Writer"
+        };
+        dumpThread.Start();
+        dumpThread.Join(TimeSpan.FromSeconds(5));
+    }
+
+    private static void WriteCrashDumpCore(string source, uint crashingThreadId, nint exceptionPointers)
+    {
         try
         {
             string dumpDir = Path.Combine(LogService.LogDirectory, "Dumps");
@@ -198,14 +237,36 @@ internal static class CrashHandler
                 MiniDumpType.MiniDumpWithIndirectlyReferencedMemory |
                 MiniDumpType.MiniDumpIgnoreInaccessibleMemory;
 
-            bool ok = MiniDumpWriteDump(
-                process.Handle,
-                (uint)process.Id,
-                fs.SafeFileHandle,
-                flags,
-                nint.Zero,
-                nint.Zero,
-                nint.Zero);
+            nint exParamPtr = nint.Zero;
+            if (exceptionPointers != nint.Zero)
+            {
+                var exInfo = new MiniDumpExceptionInformation
+                {
+                    ThreadId = crashingThreadId,
+                    ExceptionPointers = exceptionPointers,
+                    ClientPointers = false
+                };
+                exParamPtr = Marshal.AllocHGlobal(Marshal.SizeOf<MiniDumpExceptionInformation>());
+                Marshal.StructureToPtr(exInfo, exParamPtr, fDeleteOld: false);
+            }
+
+            bool ok;
+            try
+            {
+                ok = MiniDumpWriteDump(
+                    process.Handle,
+                    (uint)process.Id,
+                    fs.SafeFileHandle,
+                    flags,
+                    exParamPtr,
+                    nint.Zero,
+                    nint.Zero);
+            }
+            finally
+            {
+                if (exParamPtr != nint.Zero)
+                    Marshal.FreeHGlobal(exParamPtr);
+            }
 
             if (ok)
             {
