@@ -16,6 +16,7 @@ struct google_xmp_request {
  int64_t primary_cover_us{};
  std::string primary_mime{"image/jpeg"};
  uint64_t primary_padding{};
+ int64_t micamera_offset_adjustment{};
  // Validated Neutral assets, in final byte order; excludes Primary/MotionPhoto.
  std::vector<lpb::media::target_xmp_item> auxiliary_items;
  bool hdr_relationship_validated{};

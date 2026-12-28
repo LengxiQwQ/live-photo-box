@@ -31,11 +31,16 @@ bool replace_jpeg_xml(std::vector<uint8_t>& bytes,std::string_view xml,std::stri
  media::jpeg_gainmap_mpf::jpeg_info after;
  if(!media::jpeg_gainmap_mpf::parse_jpeg(changed,after)||changed.size()<trailing)return false;
  if(after.mpf_status==media::jpeg_gainmap_mpf::status::present) {
-  if(after.mpf.image_count==2&&trailing) {
-   const uint32_t second_size=before.mpf.entries[1].size?before.mpf.entries[1].size:static_cast<uint32_t>(trailing);
-   const uint64_t rel_offset=before.mpf.entries[1].absolute_offset>=before.eoi_end?before.mpf.entries[1].absolute_offset-before.eoi_end:0;
-   const uint64_t new_offset=after.eoi_end+rel_offset;
-   if(!media::jpeg_gainmap_mpf::patch_layout(changed,after.mpf,after.eoi_end,static_cast<size_t>(new_offset),static_cast<size_t>(second_size)))return false;
+  if(after.mpf.image_count>=2&&trailing) {
+   if(after.eoi_end>UINT32_MAX||before.mpf.image_count!=after.mpf.image_count)return false;
+   media::jpeg_gainmap_mpf::write_u32(changed,after.mpf.entries[0].size_field_offset,static_cast<uint32_t>(after.eoi_end),after.mpf.little_endian);
+   for(size_t i=1;i<before.mpf.image_count;++i) {
+    const uint64_t rel_offset=before.mpf.entries[i].absolute_offset>=before.eoi_end?before.mpf.entries[i].absolute_offset-before.eoi_end:0;
+    const uint64_t new_offset=after.eoi_end+rel_offset;
+    if(new_offset<after.mpf.tiff_header_offset||new_offset-after.mpf.tiff_header_offset>UINT32_MAX||new_offset>changed.size())return false;
+    media::jpeg_gainmap_mpf::write_u32(changed,after.mpf.entries[i].offset_field_offset,
+     static_cast<uint32_t>(new_offset-after.mpf.tiff_header_offset),after.mpf.little_endian);
+   }
   }else if(!media::jpeg_gainmap_mpf::patch_singleton_primary(changed,after))return false;
  }
  bytes=std::move(changed);return true;
@@ -62,17 +67,44 @@ bool prepare_samsung_target(lpb_context* context,std::span<const uint8_t> input,
     tags.push_back({tag.marker,static_cast<uint32_t>(ordinary.size()),static_cast<uint32_t>(tag.size)});
     ordinary.insert(ordinary.end(),input.begin()+static_cast<ptrdiff_t>(tag.offset),input.begin()+static_cast<ptrdiff_t>(tag.offset+tag.size));
    }
+   media::jpeg_gainmap_mpf::jpeg_info before_info;
+   const bool had_mpf = media::jpeg_gainmap_mpf::parse_jpeg(input, before_info) &&
+    before_info.mpf_status == media::jpeg_gainmap_mpf::status::present && before_info.mpf.image_count >= 2;
    prefix.assign(input.begin(),input.begin()+static_cast<ptrdiff_t>(range.offset));
    prefix.insert(prefix.end(),input.begin()+static_cast<ptrdiff_t>(range.offset+range.length),input.end());
-   media::jpeg_gainmap_mpf::jpeg_info pinfo;
-   if(media::jpeg_gainmap_mpf::parse_jpeg(prefix,pinfo)&&pinfo.mpf_status==media::jpeg_gainmap_mpf::status::present&&pinfo.mpf.image_count==2) {
-    media::jpeg_gainmap_mpf::patch_layout(prefix,pinfo.mpf,pinfo.eoi_end,pinfo.eoi_end,pinfo.mpf.entries[1].size);
+   if (had_mpf) {
+    media::jpeg_gainmap_mpf::jpeg_info pinfo;
+    if (!media::jpeg_gainmap_mpf::parse_jpeg(prefix, pinfo) ||
+        pinfo.mpf_status != media::jpeg_gainmap_mpf::status::present ||
+        pinfo.mpf.image_count != before_info.mpf.image_count ||
+        pinfo.eoi_end > UINT32_MAX) return fail("Samsung SEF strip invalidated MPF structure");
+    media::jpeg_gainmap_mpf::write_u32(prefix, pinfo.mpf.entries[0].size_field_offset,
+     static_cast<uint32_t>(pinfo.eoi_end), pinfo.mpf.little_endian);
+    const uint64_t range_end = range.offset + range.length;
+    for (size_t i = 1; i < before_info.mpf.image_count; ++i) {
+     const uint64_t old_abs = before_info.mpf.entries[i].absolute_offset;
+     const uint64_t sz = before_info.mpf.entries[i].size;
+     uint64_t new_abs = old_abs;
+     if (old_abs >= range_end) new_abs = old_abs - range.length;
+     else if (old_abs + sz > range.offset) return fail("Samsung SEF overlaps an MPF secondary image");
+     if (new_abs < pinfo.mpf.tiff_header_offset ||
+         new_abs - pinfo.mpf.tiff_header_offset > UINT32_MAX ||
+         new_abs > prefix.size() || sz > prefix.size() - new_abs)
+      return fail("Samsung SEF strip MPF offset out of bounds");
+     media::jpeg_gainmap_mpf::write_u32(prefix, pinfo.mpf.entries[i].offset_field_offset,
+      static_cast<uint32_t>(new_abs - pinfo.mpf.tiff_header_offset), pinfo.mpf.little_endian);
+    }
    }
   }else prefix.assign(input.begin(),input.end());
   const uint64_t ordinary_size=ordinary.size();
   const uint64_t tail_length=31+20+(tags.size()+2)*12;
   google_xmp_request request;request.target=5;request.format=heic?2:0;
   request.video_length=movie_length+tail_length+(heic?ordinary_size+36+8:0);
+  if (!heic) {
+   if (ordinary_size > static_cast<uint64_t>(INT64_MAX) || facts.samsung_metadata.length > static_cast<uint64_t>(INT64_MAX))
+    return fail("Samsung MiCamera offset adjustment overflows 64-bit signed range");
+   request.micamera_offset_adjustment = static_cast<int64_t>(ordinary_size) - static_cast<int64_t>(facts.samsung_metadata.length);
+  }
   request.cover_present=cover_present;request.cover_us=cover;request.primary_mime=heic?"image/heic":"image/jpeg";
   request.hdr_relationship_validated=std::any_of(facts.auxiliaries.begin(),facts.auxiliaries.end(),[](const auto& a){return a.semantic=="GainMap";});
   if(heic) {

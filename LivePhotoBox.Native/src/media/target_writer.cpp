@@ -555,18 +555,50 @@ lpb_result serialize_extended_primary(lpb_context* context,lpb_target_writer_ses
     constexpr uint64_t primary_budget=64ULL*1024*1024;
     uint64_t encoding_boundary=session.primary_facts.encoding_boundary;
     bool removed_samsung_metadata=false;
+    uint64_t stripped_sef_length=0;
     const bool best_effort = (session.request.reserved0 == 1);
     if(session.primary_facts.samsung_metadata.length > 0 && session.request.target_profile != LPB_TARGET_SAMSUNG) {
         const auto range = session.primary_facts.samsung_metadata;
-        if(range.offset < primary.size() && range.offset + range.length <= primary.size()) {
+        if(range.offset < primary.size() && range.length <= primary.size() - range.offset) {
+            lpb::media::jpeg_gainmap_mpf::jpeg_info before_info;
+            const bool had_mpf = lpb::media::jpeg_gainmap_mpf::parse_jpeg(primary, before_info) &&
+                before_info.mpf_status == lpb::media::jpeg_gainmap_mpf::status::present && before_info.mpf.image_count >= 2;
             std::vector<uint8_t> stripped;
             stripped.assign(primary.begin(), primary.begin() + static_cast<ptrdiff_t>(range.offset));
             stripped.insert(stripped.end(), primary.begin() + static_cast<ptrdiff_t>(range.offset + range.length), primary.end());
-            lpb::media::jpeg_gainmap_mpf::jpeg_info pinfo;
-            if(lpb::media::jpeg_gainmap_mpf::parse_jpeg(stripped, pinfo) && pinfo.mpf_status == lpb::media::jpeg_gainmap_mpf::status::present && pinfo.mpf.image_count == 2) {
-                lpb::media::jpeg_gainmap_mpf::patch_layout(stripped, pinfo.mpf, pinfo.eoi_end, pinfo.eoi_end, pinfo.mpf.entries[1].size);
+            if (had_mpf) {
+                lpb::media::jpeg_gainmap_mpf::jpeg_info pinfo;
+                if (!lpb::media::jpeg_gainmap_mpf::parse_jpeg(stripped, pinfo) ||
+                    pinfo.mpf_status != lpb::media::jpeg_gainmap_mpf::status::present ||
+                    pinfo.mpf.image_count != before_info.mpf.image_count ||
+                    pinfo.eoi_end > UINT32_MAX) {
+                    set_error(context, "[Stage] Stripping Samsung SEF invalidated MPF structure.");
+                    return LPB_RESULT_INVALID_ARGUMENT;
+                }
+                lpb::media::jpeg_gainmap_mpf::write_u32(stripped, pinfo.mpf.entries[0].size_field_offset,
+                    static_cast<uint32_t>(pinfo.eoi_end), pinfo.mpf.little_endian);
+                const uint64_t range_end = range.offset + range.length;
+                for (size_t i = 1; i < before_info.mpf.image_count; ++i) {
+                    const uint64_t old_abs = before_info.mpf.entries[i].absolute_offset;
+                    const uint64_t sz = before_info.mpf.entries[i].size;
+                    uint64_t new_abs = old_abs;
+                    if (old_abs >= range_end) new_abs = old_abs - range.length;
+                    else if (old_abs + sz > range.offset) {
+                        set_error(context, "[Stage] Samsung SEF overlaps an MPF secondary image.");
+                        return LPB_RESULT_INVALID_ARGUMENT;
+                    }
+                    if (new_abs < pinfo.mpf.tiff_header_offset ||
+                        new_abs - pinfo.mpf.tiff_header_offset > UINT32_MAX ||
+                        new_abs > stripped.size() || sz > stripped.size() - new_abs) {
+                        set_error(context, "[Stage] Stripping Samsung SEF MPF offset out of bounds.");
+                        return LPB_RESULT_INVALID_ARGUMENT;
+                    }
+                    lpb::media::jpeg_gainmap_mpf::write_u32(stripped, pinfo.mpf.entries[i].offset_field_offset,
+                        static_cast<uint32_t>(new_abs - pinfo.mpf.tiff_header_offset), pinfo.mpf.little_endian);
+                }
             }
             owned=std::move(stripped); primary=owned;
+            stripped_sef_length = range.length;
             session.primary_facts.samsung_metadata = {};
             removed_samsung_metadata=true;
             lpb::media::jpeg_gainmap_mpf::jpeg_info jinfo;
@@ -618,6 +650,10 @@ lpb_result serialize_extended_primary(lpb_context* context,lpb_target_writer_ses
     request.hdr_relationship_validated=std::any_of(session.auxiliaries.begin(),session.auxiliaries.end(),
         [](const auto& asset){return std::string_view(asset.semantic)=="GainMap";});
     request.best_effort = best_effort;
+    if (removed_samsung_metadata) {
+        if (stripped_sef_length > static_cast<uint64_t>(INT64_MAX)) return LPB_RESULT_INVALID_ARGUMENT;
+        request.micamera_offset_adjustment = -static_cast<int64_t>(stripped_sef_length);
+    }
     if(session.primary_facts.container==LPB_IMAGE_CONTAINER_HEIC) {
         std::vector<uint32_t> resolved_ids;
         resolved_ids.reserve(session.auxiliaries.size());
@@ -743,6 +779,8 @@ lpb_result serialize_extended_primary(lpb_context* context,lpb_target_writer_ses
             set_error(context, "[Stage] expand_owned_mpf failed.");
             return LPB_RESULT_INVALID_ARGUMENT;
         }
+        // MPF now has image_count > 1; clear stale singleton_mpf so post-stage normalization doesn't fail.
+        session.primary_facts.singleton_mpf = false;
         primary=owned;
     }
     return lpb::target::build_google_primary(context,primary,request,serialized,&session.comment_mapping);
@@ -1009,8 +1047,9 @@ static lpb_result prepare_target_writer(lpb_context* context,const lpb_target_wr
         if(ordinary) {
             static_assert(sizeof(lpb_target_ordinary_metadata_v1)==1520);
             static_assert(sizeof(lpb_target_writer_request_v4)==1304);
+            // Align with lpb_target_validate_v4: OpaqueCameraRecords capsule is implemented for targets 1..3 (Google V1/V2, OPPO).
             if(!extended||compound_token||ordinary->metadata_count!=1||!ordinary->metadata||ordinary->reserved||ordinary->reserved_tail||
-                request->target_profile<LPB_TARGET_GOOGLE_V1||request->target_profile>LPB_TARGET_HUAWEI)return LPB_RESULT_UNSUPPORTED;
+                request->target_profile<LPB_TARGET_GOOGLE_V1||request->target_profile>LPB_TARGET_OPPO)return LPB_RESULT_UNSUPPORTED;
             const auto& metadata=*ordinary->metadata;const auto& artifact=metadata.materialized;
             if(metadata.struct_size!=sizeof(metadata)||metadata.version!=1||metadata.kind!=1||metadata.owner_index||metadata.flags||metadata.reserved||
                 !fixed_text(metadata.stable_identity)||!fixed_text(metadata.owner_identity)||!fixed_text(metadata.semantic)||!fixed_text(metadata.relationship)||
@@ -1135,7 +1174,9 @@ lpb_result LPB_CALL lpb_target_writer_stage_v1(lpb_context* context,lpb_target_w
                 }
                 const uint64_t movie_length=huawei?session->huawei_movie.output_length:
                     vivo?vivo_movie.copy_length+vivo_movie.suffix.size():session->inputs[1].size();
-                const bool huawei_stream_jpeg=huawei && session->primary_facts.container == LPB_IMAGE_CONTAINER_JPEG;
+                const bool huawei_strip_sef = huawei && session->primary_facts.container == LPB_IMAGE_CONTAINER_JPEG &&
+                    session->primary_facts.samsung_metadata.length > 0;
+                const bool huawei_stream_jpeg=huawei && session->primary_facts.container == LPB_IMAGE_CONTAINER_JPEG && !huawei_strip_sef;
                 bool patch_streamed_mpf=false;
                 size_t streamed_mpf_size_offset=0;
                 std::array<uint8_t,4> streamed_mpf_size_bytes{};
@@ -1148,7 +1189,86 @@ lpb_result LPB_CALL lpb_target_writer_stage_v1(lpb_context* context,lpb_target_w
                         set_error(context,error.c_str());result=LPB_RESULT_INVALID_ARGUMENT;
                     }
                 }else if(huawei) {
-                    if(!huawei_stream_jpeg &&
+                    if(huawei_strip_sef) {
+                        std::vector<uint8_t> raw_hw;
+                        if(!session->inputs[0].read_all_bounded(4,64ULL*1024*1024,raw_hw)) {
+                            result=LPB_RESULT_INTERNAL_ERROR;
+                        } else {
+                            const auto range = session->primary_facts.samsung_metadata;
+                            if(range.offset < raw_hw.size() && range.length <= raw_hw.size() - range.offset) {
+                                lpb::media::jpeg_gainmap_mpf::jpeg_info before_info;
+                                const bool had_mpf = lpb::media::jpeg_gainmap_mpf::parse_jpeg(raw_hw, before_info) &&
+                                    before_info.mpf_status == lpb::media::jpeg_gainmap_mpf::status::present && before_info.mpf.image_count >= 2;
+                                serialized.assign(raw_hw.begin(), raw_hw.begin() + static_cast<ptrdiff_t>(range.offset));
+                                serialized.insert(serialized.end(), raw_hw.begin() + static_cast<ptrdiff_t>(range.offset + range.length), raw_hw.end());
+                                const uint64_t range_end = range.offset + range.length;
+                                // If XMP Container:Directory declared Primary Item:Padding covering the stripped SEF,
+                                // update Primary Item:Padding so post-stage observe_target_primary stays aligned.
+                                int64_t xmp_eoi_delta = 0;
+                                if (session->primary_facts.xmp.directory_present &&
+                                    !session->primary_facts.xmp.items.empty() &&
+                                    session->primary_facts.xmp.items[0].padding >= range.length) {
+                                    std::string cur_xmp, new_xmp, xmp_err;
+                                    lpb::media::xmp_observation_failure xmp_why{};
+                                    lpb::media::jpeg_gainmap_mpf::jpeg_info pre_xmp_info{}, post_xmp_info{};
+                                    std::vector<uint8_t> xmp_patched;
+                                    const uint64_t new_padding = session->primary_facts.xmp.items[0].padding - range.length;
+                                    if (!lpb::media::jpeg_gainmap_mpf::parse_jpeg(serialized, pre_xmp_info) ||
+                                        !lpb::metadata::extract_standard_jpeg_xmp(serialized, cur_xmp) ||
+                                        !lpb::media::rewrite_target_primary_padding(cur_xmp, new_padding, new_xmp, xmp_why, true) ||
+                                        lpb::metadata::replace_standard_jpeg_xmp_unchecked(
+                                            serialized,
+                                            std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(new_xmp.data()), new_xmp.size()),
+                                            xmp_patched, xmp_err) != LPB_RESULT_OK ||
+                                        !lpb::media::jpeg_gainmap_mpf::parse_jpeg(xmp_patched, post_xmp_info)) {
+                                        set_error(context, "[Stage] Failed to update XMP Primary Item:Padding after stripping Samsung SEF for Huawei target.");
+                                        result = LPB_RESULT_INVALID_ARGUMENT;
+                                    } else {
+                                        xmp_eoi_delta = static_cast<int64_t>(post_xmp_info.eoi_end) - static_cast<int64_t>(pre_xmp_info.eoi_end);
+                                        serialized = std::move(xmp_patched);
+                                    }
+                                }
+                                if (result == LPB_RESULT_OK && had_mpf) {
+                                    lpb::media::jpeg_gainmap_mpf::jpeg_info pinfo;
+                                    if (!lpb::media::jpeg_gainmap_mpf::parse_jpeg(serialized, pinfo) ||
+                                        pinfo.mpf_status != lpb::media::jpeg_gainmap_mpf::status::present ||
+                                        pinfo.mpf.image_count != before_info.mpf.image_count ||
+                                        pinfo.eoi_end > UINT32_MAX) {
+                                        set_error(context, "[Stage] Huawei SEF strip invalidated MPF structure.");
+                                        result = LPB_RESULT_INVALID_ARGUMENT;
+                                    } else {
+                                        lpb::media::jpeg_gainmap_mpf::write_u32(serialized, pinfo.mpf.entries[0].size_field_offset,
+                                            static_cast<uint32_t>(pinfo.eoi_end), pinfo.mpf.little_endian);
+                                        for (size_t i = 1; i < before_info.mpf.image_count; ++i) {
+                                            const uint64_t old_abs = before_info.mpf.entries[i].absolute_offset;
+                                            const uint64_t sz = before_info.mpf.entries[i].size;
+                                            int64_t adjusted = static_cast<int64_t>(old_abs) + xmp_eoi_delta;
+                                            if (old_abs >= range_end) adjusted -= static_cast<int64_t>(range.length);
+                                            else if (old_abs + sz > range.offset) {
+                                                set_error(context, "[Stage] Huawei SEF strip overlaps an MPF secondary image.");
+                                                result = LPB_RESULT_INVALID_ARGUMENT;
+                                                break;
+                                            }
+                                            if (adjusted < 0 ||
+                                                static_cast<uint64_t>(adjusted) < pinfo.mpf.tiff_header_offset ||
+                                                static_cast<uint64_t>(adjusted) - pinfo.mpf.tiff_header_offset > UINT32_MAX ||
+                                                static_cast<uint64_t>(adjusted) > serialized.size() ||
+                                                sz > serialized.size() - static_cast<uint64_t>(adjusted)) {
+                                                set_error(context, "[Stage] Huawei SEF strip MPF offset out of bounds.");
+                                                result = LPB_RESULT_INVALID_ARGUMENT;
+                                                break;
+                                            }
+                                            lpb::media::jpeg_gainmap_mpf::write_u32(serialized, pinfo.mpf.entries[i].offset_field_offset,
+                                                static_cast<uint32_t>(static_cast<uint64_t>(adjusted) - pinfo.mpf.tiff_header_offset),
+                                                pinfo.mpf.little_endian);
+                                        }
+                                    }
+                                }
+                            } else {
+                                serialized = std::move(raw_hw);
+                            }
+                        }
+                    } else if(!huawei_stream_jpeg &&
                         !session->inputs[0].read_all_bounded(4,32ULL*1024*1024,serialized))result=LPB_RESULT_INTERNAL_ERROR;
                 }
                 else if(session->extended)result=serialize_extended_primary(context,*session,movie_length,serialized);

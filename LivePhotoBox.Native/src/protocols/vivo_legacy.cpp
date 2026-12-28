@@ -321,6 +321,48 @@ static lpb_result rewrite_video_metadata_impl(
             set_error(context, error.c_str());
             return LPB_RESULT_INVALID_ARGUMENT;
         }
+        // If the last top-level MP4 box uses implicit size=0 ("extends to EOF"), patch it to its
+        // explicit byte length before appending vivoMediaExtInfo so the UUID box is not swallowed.
+        size_t pos = 0;
+        while (pos + 8 <= result.size())
+        {
+            const uint32_t size32 = (static_cast<uint32_t>(result[pos]) << 24) |
+                (static_cast<uint32_t>(result[pos + 1]) << 16) |
+                (static_cast<uint32_t>(result[pos + 2]) << 8) |
+                static_cast<uint32_t>(result[pos + 3]);
+            if (size32 == 0)
+            {
+                const size_t remaining = result.size() - pos;
+                if (remaining > std::numeric_limits<uint32_t>::max())
+                {
+                    set_error(context, "Final implicit-size MP4 box exceeds 32-bit size limit.");
+                    return LPB_RESULT_UNSUPPORTED;
+                }
+                const uint32_t patched = static_cast<uint32_t>(remaining);
+                result[pos] = static_cast<uint8_t>(patched >> 24);
+                result[pos + 1] = static_cast<uint8_t>(patched >> 16);
+                result[pos + 2] = static_cast<uint8_t>(patched >> 8);
+                result[pos + 3] = static_cast<uint8_t>(patched);
+                break;
+            }
+            uint64_t box_size = size32;
+            if (size32 == 1)
+            {
+                if (pos + 16 > result.size()) break;
+                box_size = (static_cast<uint64_t>(result[pos + 8]) << 56) |
+                    (static_cast<uint64_t>(result[pos + 9]) << 48) |
+                    (static_cast<uint64_t>(result[pos + 10]) << 40) |
+                    (static_cast<uint64_t>(result[pos + 11]) << 32) |
+                    (static_cast<uint64_t>(result[pos + 12]) << 24) |
+                    (static_cast<uint64_t>(result[pos + 13]) << 16) |
+                    (static_cast<uint64_t>(result[pos + 14]) << 8) |
+                    static_cast<uint64_t>(result[pos + 15]);
+                if (box_size < 16) break;
+            }
+            else if (box_size < 8) break;
+            if (box_size > result.size() - pos) break;
+            pos += static_cast<size_t>(box_size);
+        }
         result.insert(result.end(), box.begin(), box.end());
         return copy_output(context, result, output, output_size, required_size);
     }

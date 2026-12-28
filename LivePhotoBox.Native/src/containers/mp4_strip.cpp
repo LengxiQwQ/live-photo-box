@@ -250,8 +250,7 @@ extern "C" lpb_result LPB_CALL lpb_mp4_strip_uuid_box(
             size = input_size - position;
         }
 
-        if (size < header_size || size > static_cast<uint64_t>(std::numeric_limits<int32_t>::max())
-            || size > input_size - position)
+        if (size < header_size || size > input_size - position)
         {
             break;
         }
@@ -442,8 +441,11 @@ static bool rebuild_moov_without_matching_tracks(
                     isobmff_box_header ref{};if(!try_read_box_header(data.data(),r,at+child.size,ref))return false;
                     const std::string kind(reinterpret_cast<const char*>(data.data()+r+4),4);
                     if(!kinds.insert(kind).second||
-                       (kind!="chap"&&kind!="hint"&&kind!="cdsc"&&kind!="cdep"&&kind!="vmap")||
-                       ref.size==ref.header_size||(ref.size-ref.header_size)%4)return false;
+                       (kind!="chap"&&kind!="hint"&&kind!="cdsc"&&kind!="cdep"&&kind!="vmap"&&kind!="tmcd")||
+                       ref.size==ref.header_size||(ref.size-ref.header_size)%4) {
+                        set_error(context,"Unsupported or malformed track reference in moov.");
+                        return false;
+                    }
                     std::set<uint32_t> ids;
                     for(size_t p=r+ref.header_size;p<r+ref.size;p+=4) {
                         const uint32_t id=read_be32u(data.data()+p);

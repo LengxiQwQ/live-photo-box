@@ -282,7 +282,7 @@ bool write_heic_cover_file(
         !output.write_all(encoded) ||
         !output.flush() ||
         !output.ready_to_consume() ||
-        !output.publish_no_replace(dest))
+        !output.publish_registered_no_replace(context, LPB_ARTIFACT_PRIMARY_IMAGE, dest))
     {
         static_cast<void>(abort_owned_output_and_report(
             context, output, "Failed to write HEIC cover image atomically."));
@@ -835,13 +835,13 @@ int32_t d4_to_lpb_jpeg_transform(int rot_cw, bool flip_h) noexcept
         }
     }
     // FlipH o RotCW(rot_cw):
-    // rot_cw=0 -> HFLIP; 180 -> VFLIP; 90 -> TRANSVERSE; 270 -> TRANSPOSE
+    // rot_cw=0 -> HFLIP; 180 -> VFLIP; 90 -> TRANSPOSE; 270 -> TRANSVERSE
     switch (rot_cw)
     {
     case 0: return LPB_JPEG_TRANSFORM_FLIP_HORIZONTAL;
-    case 90: return LPB_JPEG_TRANSFORM_TRANSVERSE;
+    case 90: return LPB_JPEG_TRANSFORM_TRANSPOSE;
     case 180: return LPB_JPEG_TRANSFORM_FLIP_VERTICAL;
-    case 270: return LPB_JPEG_TRANSFORM_TRANSPOSE;
+    case 270: return LPB_JPEG_TRANSFORM_TRANSVERSE;
     default: return -1;
     }
 }
@@ -2065,6 +2065,10 @@ lpb_result edit_image(
             const lpb_result enc_res = encode_heic_primary_metadata_bytes(
                 context, transformed_surface, quality, tiff, {}, encoded_heic);
             if (enc_res != LPB_RESULT_OK) return enc_res;
+            // A separately exported rotation stays usable without incompatible
+            // auxiliary images. The source and metadata-only path retain them.
+            if (!facts.auxiliaries.empty())
+                log_message(context, LPB_LOG_INFO, "HEIC rotation export retains the primary image; untransformed auxiliary images stay in the source.");
             working_heic = std::move(encoded_heic);
         }
         else if (need_exif_edit)
@@ -2077,43 +2081,29 @@ lpb_result edit_image(
                 return LPB_RESULT_INVALID_ARGUMENT;
             }
 
-            if (!props.exif_payload.empty())
+            if (!props.exif_payload.empty() || dt_len == 19U)
             {
-                bool len_changed = false;
-                if (!apply_exif_edits_to_payload(props.exif_payload, true, strip_gps, strip_camera, dt_str, len_changed) ||
-                    !lpb::containers::replace_primary_exif_payload(working_heic, props.exif_payload, error))
+                bool length_changed = false;
+                if (props.exif_payload.empty())
+                    props.exif_payload = build_minimal_exif_payload_with_datetime(dt_str);
+                else if (!apply_exif_edits_to_payload(props.exif_payload, true, strip_gps, strip_camera, dt_str, length_changed))
                 {
-                    // Fallback re-encode if HEIC Exif box grew and in-place replacement couldn't accommodate
-                    {
-                        char msg[256]{};
-                        std::snprintf(msg, sizeof(msg),
-                            "HEIC in-place EXIF replacement failed (%s); falling back to full HEIC re-encode.",
-                            error.empty() ? "EXIF payload changed size or layout" : error.c_str());
-                        log_message(context, LPB_LOG_WARNING, msg);
-                    }
-                    pixel_surface surface{};
-                    if (decode_heic_primary_file(context, input_image_path, surface, nullptr, false) != LPB_RESULT_OK)
-                        return LPB_RESULT_INTERNAL_ERROR;
-                    const std::span<const uint8_t> tiff = props.exif_payload.size() > 6U
-                        ? std::span<const uint8_t>(props.exif_payload).subspan(6U)
-                        : std::span<const uint8_t>{};
-                    std::vector<uint8_t> encoded_heic;
-                    if (encode_heic_primary_metadata_bytes(context, surface, quality, tiff, {}, encoded_heic) != LPB_RESULT_OK)
-                        return LPB_RESULT_INTERNAL_ERROR;
-                    working_heic = std::move(encoded_heic);
+                    set_error(context, "Could not apply the requested HEIC metadata edits.");
+                    return LPB_RESULT_INVALID_ARGUMENT;
                 }
-            }
-            else if (dt_len == 19U)
-            {
-                std::vector<uint8_t> exif_payload = build_minimal_exif_payload_with_datetime(dt_str);
-                pixel_surface surface{};
-                if (decode_heic_primary_file(context, input_image_path, surface, nullptr, false) != LPB_RESULT_OK)
-                    return LPB_RESULT_INTERNAL_ERROR;
-                const std::span<const uint8_t> tiff = std::span<const uint8_t>(exif_payload).subspan(6U);
-                std::vector<uint8_t> encoded_heic;
-                if (encode_heic_primary_metadata_bytes(context, surface, quality, tiff, {}, encoded_heic) != LPB_RESULT_OK)
-                    return LPB_RESULT_INTERNAL_ERROR;
-                working_heic = std::move(encoded_heic);
+                if (!lpb::containers::replace_primary_exif_payload(working_heic, props.exif_payload, error))
+                {
+                    // Rewrite the Exif item, not the image: auxiliary items and their links stay intact.
+                    if (props.exif_payload.size() <= 6U) return LPB_RESULT_INVALID_ARGUMENT;
+                    std::vector<uint8_t> item(4, 0), rewritten;
+                    item.insert(item.end(), props.exif_payload.begin() + 6, props.exif_payload.end());
+                    if (!lpb::containers::rewrite_primary_exif(working_heic, item, rewritten, error))
+                    {
+                        set_error(context, error.empty() ? "Cannot update HEIC metadata without losing other image items." : error.c_str());
+                        return LPB_RESULT_UNSUPPORTED;
+                    }
+                    working_heic = std::move(rewritten);
+                }
             }
         }
 

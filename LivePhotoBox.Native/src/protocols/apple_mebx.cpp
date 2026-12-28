@@ -735,6 +735,24 @@ namespace { static bool is_box_type(const uint8_t* p, const char* type) { return
 
 
 
+    uint32_t compute_mebx_one_frame(uint32_t timescale) noexcept {
+        return static_cast<uint32_t>(std::max<int64_t>(1,
+            static_cast<int64_t>(std::round(static_cast<double>(std::max<uint32_t>(1U, timescale)) / 600.0))));
+    }
+
+    uint32_t compute_mebx_cover_ticks(double coverSeconds, uint32_t timescale) noexcept {
+        if (!std::isfinite(coverSeconds) || coverSeconds <= 0.0 || timescale == 0U)
+            return 0U;
+        const double raw = std::round(coverSeconds * static_cast<double>(timescale));
+        if (!std::isfinite(raw) || raw <= 0.0)
+            return 0U;
+        const uint32_t oneFrame = compute_mebx_one_frame(timescale);
+        const uint32_t maxCover = std::numeric_limits<uint32_t>::max() - oneFrame;
+        if (raw >= static_cast<double>(maxCover))
+            return maxCover;
+        return static_cast<uint32_t>(raw);
+    }
+
     std::vector<uint8_t> build_mebx_cover_track(int trackId, int timescale, double coverSeconds, int dataOff) {
 
         std::vector<uint8_t> trak(MebxCoverTrackTemplate, MebxCoverTrackTemplate + sizeof(MebxCoverTrackTemplate));
@@ -749,13 +767,11 @@ namespace { static bool is_box_type(const uint8_t* p, const char* type) { return
 
 
 
-        int coverDur = static_cast<int>(std::round(coverSeconds * timescale));
+        const uint32_t clampedScale = static_cast<uint32_t>(std::max(1, timescale));
 
-        if (coverDur < 0) coverDur = 0;
+        const uint32_t coverDur = compute_mebx_cover_ticks(coverSeconds, clampedScale);
 
-        int oneFrame = static_cast<int>(std::round((double)timescale / 600.0));
-
-        if (oneFrame < 1) oneFrame = 1;
+        const uint32_t oneFrame = compute_mebx_one_frame(clampedScale);
 
 
 
@@ -1195,6 +1211,32 @@ namespace { static bool is_box_type(const uint8_t* p, const char* type) { return
 
     }
 
+    bool trak_media_handler_is(const std::vector<uint8_t>& trak, const char* handler4cc) {
+        isobmff_box_header trak_h{};
+        if (!try_read_box_header(trak.data(), 0, trak.size(), trak_h) || trak_h.size != trak.size()) return false;
+        size_t pos = trak_h.header_size;
+        while (pos < trak.size()) {
+            isobmff_box_header child{};
+            if (!try_read_box_header(trak.data(), pos, trak.size(), child)) return false;
+            if (is_box_type(trak.data() + pos, "mdia")) {
+                size_t mpos = pos + child.header_size;
+                const size_t mend = pos + child.size;
+                while (mpos < mend) {
+                    isobmff_box_header mc{};
+                    if (!try_read_box_header(trak.data(), mpos, mend, mc)) return false;
+                    if (is_box_type(trak.data() + mpos, "hdlr")) {
+                        if (mc.size < mc.header_size + 12U) return false;
+                        return std::memcmp(trak.data() + mpos + mc.header_size + 8U, handler4cc, 4U) == 0;
+                    }
+                    mpos += mc.size;
+                }
+                return false;
+            }
+            pos += child.size;
+        }
+        return false;
+    }
+
     bool canonicalize_apple_input(const std::vector<uint8_t>& input, std::vector<uint8_t>& out,
                                   std::vector<uint8_t>& trailing_metadata, std::string& failure) {
 
@@ -1274,9 +1316,9 @@ namespace { static bool is_box_type(const uint8_t* p, const char* type) { return
 
                     std::vector<uint8_t> track(rebuilt_moov.begin()+at,rebuilt_moov.begin()+at+box.size);
 
-                    const bool video=contains_atom_recursive(track,8,track.size(),"vmhd");
+                    const bool video = trak_media_handler_is(track, "vide") && contains_atom_recursive(track, 8, track.size(), "vmhd");
 
-                    const bool audio=contains_atom_recursive(track,8,track.size(),"smhd");
+                    const bool audio = trak_media_handler_is(track, "soun") && contains_atom_recursive(track, 8, track.size(), "smhd");
 
                     if(video&&audio)return false;order=video?0:audio?1:2;
 
@@ -1568,9 +1610,9 @@ static lpb_result append_mebx_tracks_impl(
 
         if (c.type != "trak") continue;
 
-        bool isVideo = contains_atom_recursive(c.data, 8, c.data.size(), "vmhd");
+        bool isVideo = trak_media_handler_is(c.data, "vide") && contains_atom_recursive(c.data, 8, c.data.size(), "vmhd");
 
-        bool isAudio = contains_atom_recursive(c.data, 8, c.data.size(), "smhd");
+        bool isAudio = trak_media_handler_is(c.data, "soun") && contains_atom_recursive(c.data, 8, c.data.size(), "smhd");
 
         ptrdiff_t tkhd = find_atom(c.data, 8, c.data.size(), "tkhd");
         if (tkhd >= 0 && static_cast<size_t>(tkhd) + 12 > c.data.size()) {
@@ -1662,7 +1704,8 @@ static lpb_result append_mebx_tracks_impl(
 
                                        (normAudio.empty() ? 0 : static_cast<int64_t>(normAudio.size()) - audioOldLen);
 
-    const int MetadataTrakSize = 1043 + 672 + (preserve_meta ? 20 : 0) - (std::round(cover_seconds*timescale)==0 ? 12 : 0);
+    const uint32_t resolvedCoverTicks = compute_mebx_cover_ticks(cover_seconds, timescale);
+    const int MetadataTrakSize = 1043 + 672 + (preserve_meta ? 20 : 0) - (resolvedCoverTicks == 0U ? 12 : 0);
 
     std::vector<uint8_t> contentMeta;
 
@@ -1832,9 +1875,9 @@ static lpb_result append_mebx_tracks_impl(
 
         } else if (c.type == "trak") {
 
-            bool isVideo = contains_atom_recursive(c.data, 8, c.data.size(), "vmhd");
+            bool isVideo = trak_media_handler_is(c.data, "vide") && contains_atom_recursive(c.data, 8, c.data.size(), "vmhd");
 
-            bool isAudio = contains_atom_recursive(c.data, 8, c.data.size(), "smhd");
+            bool isAudio = trak_media_handler_is(c.data, "soun") && contains_atom_recursive(c.data, 8, c.data.size(), "smhd");
 
             if (isVideo && !normVideo.empty()) newMoovPayload.push_back(normVideo);
 

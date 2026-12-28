@@ -312,6 +312,9 @@ static lpb_result validate_target_extended(lpb_context* context,const lpb_target
   }
   if(media.media.quicktime!=(!huawei&&!samsung&&expected.media_format!=0)||media.media.video_codec!=expected.expected_video_codec)
    return reject(2,5,127,"Observed video container/codec differs from target expectations");
+  if(media.profile.classification!=lpb::media::video_profile_class::ordinary_sdr &&
+     media.profile.classification!=lpb::media::video_profile_class::preservation_critical)
+   return reject(4,5,127,"Observed video color/HDR profile classification is unsupported",true);
   if(expected.cover_timestamp_present&&!selects(media.media.timeline,expected.cover_timestamp_us))return reject(2,6,128,"Current cover does not select an observed visible sample");
   if(oppo&&!selects(media.media.timeline,request->primary_timestamp_us))return reject(2,6,129,"Original timestamp does not select an observed visible sample");
   if(huawei) {

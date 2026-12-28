@@ -273,6 +273,8 @@ bool read_all_bytes(const lpb::random_access_reader& source,
     std::vector<uint8_t>& output) noexcept;
 bool read_metadata_bytes(const lpb::random_access_reader& reader,
     std::vector<uint8_t>& bytes, std::vector<isobmff_media_data_range>& mdats) noexcept;
+bool read_moov_display_metadata_bytes(const lpb::random_access_reader& reader,
+    std::vector<uint8_t>& bytes) noexcept;
 bool record_static_preservation(std::span<const uint8_t> source,
     std::span<const uint8_t> output, lpb_video_preservation_result_v1* result,
     std::span<const isobmff_media_data_range> source_mdats = {},

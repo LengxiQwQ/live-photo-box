@@ -33,6 +33,36 @@ bool read_metadata_bytes(const lpb::random_access_reader& reader,
     } catch (...) { bytes.clear(); return false; }
 }
 
+bool read_moov_display_metadata_bytes(const lpb::random_access_reader& reader,
+    std::vector<uint8_t>& bytes) noexcept {
+    bytes.clear();
+    try {
+        const auto boxes = ::scan_top_level_boxes(reader);
+        uint64_t position = 0U;
+        bool has_moov = false;
+        bool has_mdat = false;
+        for (const auto& box : boxes) {
+            if (box.offset != position || box.size < box.header_size || box.size > reader.length - position) return false;
+            position += box.size;
+            if (std::memcmp(box.type, "mdat", 4U) == 0) { has_mdat = true; continue; }
+            if (std::memcmp(box.type, "moov", 4U) == 0) {
+                if (has_moov) return false;
+                has_moov = true;
+            }
+            if (std::memcmp(box.type, "moov", 4U) == 0 || std::memcmp(box.type, "ftyp", 4U) == 0) {
+                if (box.size > 64ULL * 1024 * 1024 || box.size > (std::numeric_limits<size_t>::max)() - bytes.size()) return false;
+                const size_t begin = bytes.size();
+                bytes.resize(begin + static_cast<size_t>(box.size));
+                if (!reader.read_exact(box.offset, std::span<uint8_t>(bytes).subspan(begin))) return false;
+            }
+        }
+        if (position != reader.length || !has_moov || !has_mdat) return false;
+        constexpr uint8_t placeholder[] = {0, 0, 0, 8, 'm', 'd', 'a', 't'};
+        bytes.insert(bytes.end(), std::begin(placeholder), std::end(placeholder));
+        return true;
+    } catch (...) { bytes.clear(); return false; }
+}
+
 bool record_static_preservation(std::span<const uint8_t> source,
     std::span<const uint8_t> output, lpb_video_preservation_result_v1* result,
     std::span<const isobmff_media_data_range> source_mdats,

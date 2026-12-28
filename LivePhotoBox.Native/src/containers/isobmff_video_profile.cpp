@@ -572,7 +572,10 @@ bool parse_hevc_sps(
     }
     uint32_t amp_enabled = 0, sao_enabled = 0, pcm_enabled = 0;
     if (!bits.read(1, amp_enabled) || !bits.read(1, sao_enabled) || !bits.read(1, pcm_enabled)) return false;
-    if (pcm_enabled != 0 && (!bits.skip(32) || !bits.read(1, ignored))) return false;
+    // Per ISO/IEC 23008-2 §7.3.2.2.1: pcm_sample_bit_depth_luma_minus1 u(4),
+    // pcm_sample_bit_depth_chroma_minus1 u(4), log2_min_pcm_luma_coding_block_size_minus3 ue(v),
+    // log2_diff_max_min_pcm_luma_coding_block_size ue(v), pcm_loop_filter_disabled_flag u(1).
+    if (pcm_enabled != 0 && (!bits.skip(8) || !bits.read_ue(ignored) || !bits.read_ue(ignored) || !bits.read(1, ignored))) return false;
     uint32_t short_term_set_count = 0;
     if (!bits.read_ue(short_term_set_count) || short_term_set_count > 64) return false;
     std::array<uint32_t, 64> delta_poc_counts{};

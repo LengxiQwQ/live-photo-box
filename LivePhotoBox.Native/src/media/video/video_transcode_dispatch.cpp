@@ -1,4 +1,5 @@
 #include "media/video/video_internal.h"
+#include "media/target_video_observation.h"
 
 namespace lpb::media {
 using namespace video_detail;
@@ -92,7 +93,9 @@ lpb_result transcode_video_file(
     video_display_geometry display_geometry;
     if(display_area_policy) {
         std::vector<uint8_t> metadata;std::vector<isobmff_media_data_range> ranges;
-        if(!read_metadata_bytes(semantic_reader,metadata,ranges)||!inspect_video_display_geometry(metadata,display_geometry)) {
+        const bool have_metadata = read_metadata_bytes(semantic_reader,metadata,ranges) ||
+            (compatible_profile && read_moov_display_metadata_bytes(semantic_reader,metadata));
+        if(!have_metadata||!inspect_video_display_geometry(metadata,display_geometry)) {
             set_error(context,"DisplayGeometry: cannot safely interpret the declared video aperture.");
             return LPB_RESULT_INVALID_ARGUMENT;
         }
@@ -163,8 +166,10 @@ lpb_result transcode_video_file(
         set_error(context, "Orientation repair requires a detected rotation and the original codec and container.");
         return LPB_RESULT_INVALID_ARGUMENT;
     }
+    // Media Foundation software never physically rotates pixels and writes identity tkhd matrix;
+    // route ALL rotated sources (Strict or BestEffort) to minimal_libav_sidecar unconditionally.
     video_conversion_owner owner = (all_intra || repair_orientation || reflection != 0 ||
-        (compatible_profile && src_facts.rotation_degrees != 0) || (display_area_policy && display_geometry.has_aperture)) && original_owner == video_conversion_owner::media_foundation_software
+        src_facts.rotation_degrees != 0 || (display_area_policy && display_geometry.has_aperture)) && original_owner == video_conversion_owner::media_foundation_software
         ? video_conversion_owner::minimal_libav_sidecar : original_owner;
     if (force_sidecar_transcode && compatible_profile) {
         owner = video_conversion_owner::minimal_libav_sidecar;
@@ -182,17 +187,28 @@ lpb_result transcode_video_file(
             }
         }
     }
-    // MP4 compatible export normalizes actual non-AAC audio through the
-    // existing per-track AAC route while stream-copying the video. Strict
-    // retains its exact-copy contract; AAC inputs still use project remux.
-    if(compatible_profile&&target_container==LPB_VIDEO_CONTAINER_MP4&&owner==video_conversion_owner::project_remux) {
-        isobmff_reader_observation audio_inventory;
-        isobmff_reader_diagnostic audio_diagnostic;
-        if(!inspect_isobmff_reader(semantic_reader,true,audio_inventory,audio_diagnostic)) {
-            const std::string message=std::string("Cannot inventory MP4 audio preparation requirements: ")+audio_diagnostic.detail;
-            set_error(context,message.c_str());return LPB_RESULT_INVALID_ARGUMENT;
+    // Compatible export normalizes non-AAC MP4 audio and non-allowlisted tracks
+    // or non-compliant container metadata (e.g., QuickTime tmcd tracks, unclassified
+    // mdir handlers, malformed/ambiguous iTunes atoms) through stream-copying
+    // sidecar assembly instead of blind project remux.
+    if (compatible_profile && owner == video_conversion_owner::project_remux) {
+        if (target_container == LPB_VIDEO_CONTAINER_MP4) {
+            isobmff_reader_observation audio_inventory{};
+            isobmff_reader_diagnostic audio_diag{};
+            if (!inspect_isobmff_reader(semantic_reader, true, audio_inventory, audio_diag) ||
+                audio_inventory.other_audio_tracks) {
+                owner = video_conversion_owner::minimal_libav_sidecar;
+            }
         }
-        if(audio_inventory.other_audio_tracks)owner=video_conversion_owner::minimal_libav_sidecar;
+        if (owner == video_conversion_owner::project_remux) {
+            target_video_observation target_obs{};
+            target_video_diagnostic target_diag{};
+            const bool target_compatible = observe_target_video(
+                semantic_reader, target_container == LPB_VIDEO_CONTAINER_MP4, target_obs, target_diag);
+            if (!target_compatible && target_diag.failure != target_video_failure::source_binding) {
+                owner = video_conversion_owner::minimal_libav_sidecar;
+            }
+        }
     }
     bool mf_fallback = false;
     bool remux_fallback = false;
@@ -465,8 +481,12 @@ lpb_result transcode_video_file(
         };
 
         const bool rotated = (target_codec != LPB_VIDEO_CODEC_COPY) && (src_facts.rotation_degrees != 0 || reflection);
-        const uint32_t frame_w = src_facts.width - (display_area_policy && !keep_stabilization_edges ? display_geometry.left + display_geometry.right : 0);
-        const uint32_t frame_h = src_facts.height - (display_area_policy && !keep_stabilization_edges ? display_geometry.top + display_geometry.bottom : 0);
+        uint32_t frame_w = src_facts.width - (display_area_policy && !keep_stabilization_edges ? display_geometry.left + display_geometry.right : 0);
+        uint32_t frame_h = src_facts.height - (display_area_policy && !keep_stabilization_edges ? display_geometry.top + display_geometry.bottom : 0);
+        if (compatible_profile && target_codec != LPB_VIDEO_CODEC_COPY) {
+            frame_w &= ~1U;
+            frame_h &= ~1U;
+        }
         const uint32_t expected_w = rotated && (src_facts.rotation_degrees == 90 || src_facts.rotation_degrees == 270) ? frame_h : frame_w;
         const uint32_t expected_h = rotated && (src_facts.rotation_degrees == 90 || src_facts.rotation_degrees == 270) ? frame_w : frame_h;
         const int32_t expected_rot = rotated ? 0 : src_facts.rotation_degrees;
@@ -644,12 +664,14 @@ lpb_result transcode_video_file(
                 return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
                     "Minimal-libav Stage A did not preserve the requested codec, container, depth, CICP/range, audio, or orientation facts.");
             }
-            if (bridge.used_hardware && all_intra && !bridge.stream_copied) {
+            if (all_intra && !bridge.stream_copied) {
                 isobmff_reader_observation stage_a_sync_obs{};
                 isobmff_reader_diagnostic stage_a_sync_diag{};
                 if (!inspect_isobmff_reader(stage_a_reader, true, stage_a_sync_obs, stage_a_sync_diag) ||
                     !lpb::media::all_video_samples_sync(stage_a_sync_obs.moov_bytes)) {
-                    if (retry_if_hardware("Stage A all-intra sync sample validation failed")) continue;
+                    if (bridge.used_hardware && retry_if_hardware("Stage A all-intra sync sample validation failed")) continue;
+                    return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
+                        "Stage A all-intra output failed sync-sample validation.");
                 }
             }
             if (bridge.used_hardware && compatible_profile && !bridge.stream_copied) {
@@ -659,6 +681,8 @@ lpb_result transcode_video_file(
                     !inspect_isobmff_video_presentation_timeline(stage_a_bytes, out_tl) ||
                     !presentation_timing_within_source_frame_intervals(src_tl, out_tl, bad_frame)) {
                     if (retry_if_hardware("Stage A compatible-mode presentation timing mismatch")) continue;
+                    return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
+                        "Stage A compatible-mode presentation timing validation failed.");
                 }
             }
             if (bridge.used_hardware && adapter != nullptr) {
@@ -897,6 +921,24 @@ lpb_result transcode_video_file(
         const uint32_t output_profile_depth = std::min<uint32_t>(
             output_profile.bit_depth_luma, output_profile.bit_depth_chroma);
         const int32_t expected_range = output_profile.full_range != 0U ? 2 : 1;
+        const bool stage_b_compatible_sdr = compatible_profile &&
+            expected_profile.classification == video_profile_class::ordinary_sdr &&
+            output_profile.classification == video_profile_class::ordinary_sdr &&
+            output_profile.bit_depth_luma == 8U && output_profile.bit_depth_chroma == 8U;
+        const bool stage_b_color_ok = stage_b_compatible_sdr ||
+            (output_profile.color_primaries == expected_profile.color_primaries &&
+             output_profile.transfer_characteristics == expected_profile.transfer_characteristics &&
+             (output_profile.matrix_coefficients == expected_profile.matrix_coefficients ||
+              (compatible_profile && ((output_profile.matrix_coefficients == 5 && expected_profile.matrix_coefficients == 6) ||
+                                      (output_profile.matrix_coefficients == 6 && expected_profile.matrix_coefficients == 5)))) &&
+             output_profile.full_range_known != 0U && expected_profile.full_range_known != 0U &&
+             output_profile.full_range == expected_profile.full_range &&
+             sidecar_facts.color_range == expected_range &&
+             sidecar_facts.color_primaries == output_profile.color_primaries &&
+             sidecar_facts.color_transfer == output_profile.transfer_characteristics &&
+             (sidecar_facts.color_matrix == output_profile.matrix_coefficients ||
+              (compatible_profile && ((sidecar_facts.color_matrix == 5 && output_profile.matrix_coefficients == 6) ||
+                                      (sidecar_facts.color_matrix == 6 && output_profile.matrix_coefficients == 5)))));
         const bool preserved_profile =
             output_facts.container == sidecar_container && output_facts.codec == effective_target_codec &&
             output_facts.width == sidecar_facts.output_width && output_facts.height == sidecar_facts.output_height &&
@@ -909,19 +951,7 @@ lpb_result transcode_video_file(
             output_profile.bit_depth_chroma == expected_profile.bit_depth_chroma &&
             output_profile.chroma_format == expected_profile.chroma_format &&
             sidecar_facts.output_pixel_depth == output_profile_depth &&
-            output_profile.color_primaries == expected_profile.color_primaries &&
-            output_profile.transfer_characteristics == expected_profile.transfer_characteristics &&
-            (output_profile.matrix_coefficients == expected_profile.matrix_coefficients ||
-             (compatible_profile && ((output_profile.matrix_coefficients == 5 && expected_profile.matrix_coefficients == 6) ||
-                                     (output_profile.matrix_coefficients == 6 && expected_profile.matrix_coefficients == 5)))) &&
-            output_profile.full_range_known != 0U && expected_profile.full_range_known != 0U &&
-            output_profile.full_range == expected_profile.full_range &&
-            sidecar_facts.color_range == expected_range &&
-            sidecar_facts.color_primaries == output_profile.color_primaries &&
-            sidecar_facts.color_transfer == output_profile.transfer_characteristics &&
-            (sidecar_facts.color_matrix == output_profile.matrix_coefficients ||
-             (compatible_profile && ((sidecar_facts.color_matrix == 5 && output_profile.matrix_coefficients == 6) ||
-                                     (sidecar_facts.color_matrix == 6 && output_profile.matrix_coefficients == 5)))) &&
+            stage_b_color_ok &&
             sidecar_facts.video_frames > 0U &&
             (src_facts.has_audio == 0 || output_facts.has_audio != 0);
         if (!preserved_profile) {

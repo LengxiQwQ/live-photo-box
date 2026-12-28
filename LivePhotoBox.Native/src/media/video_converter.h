@@ -60,6 +60,7 @@ lpb_result transcode_video_file(
     bool all_intra = false, bool prefer_hardware = false) noexcept;
 
 lpb_result probe_video_display_geometry(lpb_context*, const char*, uint32_t* edges) noexcept;
+lpb_result probe_video_target_normalization(lpb_context*, const char*, int32_t require_mp4_ftyp, int32_t* out_needs_normalization) noexcept;
 
 lpb_result extract_video_frame(
     lpb_context* context,

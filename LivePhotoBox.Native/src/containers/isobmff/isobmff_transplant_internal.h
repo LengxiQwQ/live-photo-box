@@ -128,7 +128,7 @@ bool static_inventory(std::span<const uint8_t> data, size_t begin, size_t end,
 const track_record* unique_video(const file_record& file);
 bool hdr_static_inventory(std::span<const uint8_t> data, const track_record& video, static_boxes& found);
 bool same_static(std::span<const uint8_t> source, const static_boxes& a,
-    std::span<const uint8_t> target, const static_boxes& b);
+    std::span<const uint8_t> target, const static_boxes& b, bool transpose_pasp = false);
 bool geometry_box(std::span<const uint8_t> data, size_t start);
 bool replace_child_bytes(std::span<const uint8_t> data, const isobmff_box_header& parent,
     const isobmff_box_header& child, std::span<const uint8_t> replacement, std::vector<uint8_t>& result);

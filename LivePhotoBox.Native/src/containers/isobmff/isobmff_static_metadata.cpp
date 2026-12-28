@@ -41,6 +41,13 @@ bool offset_free_meta(std::span<const uint8_t> data, const isobmff_box_header& m
     const bool mdta = std::memcmp(data.data() + hb + 8U, "mdta", 4U) == 0;
     const bool mdir = std::memcmp(data.data() + hb + 8U, "mdir", 4U) == 0;
     if (!mdta && !mdir) return false;
+    if (mdir) {
+        const std::string_view mfr(reinterpret_cast<const char*>(data.data() + hb + 12U), 4U);
+        if (mfr != "appl" && mfr != "ohav" && mfr != std::string_view("\0\0\0\0", 4U) && mfr != "    ") return false;
+        if (read_u32(data.data() + hb + 4U) != 0U ||
+            read_u32(data.data() + hb + 16U) != 0U ||
+            read_u32(data.data() + hb + 20U) != 0U) return false;
+    }
     uint32_t key_count = 0U;
     if (mdta) {
         if (keys == nullptr || keys->size < keys->header_size + 8U) return false;
@@ -272,15 +279,52 @@ bool hdr_static_inventory(std::span<const uint8_t> data, const track_record& vid
     return true;
 }
 
+bool track_rotates_90_or_270(std::span<const uint8_t> data, const track_record& track) {
+    isobmff_box_header trak{}, tkhd{};
+    size_t start = 0U;
+    if (!try_read_box_header(data.data(), track.start, track.end, trak) ||
+        !unique_child(data, track.start + trak.header_size, track.end, "tkhd", tkhd, start) ||
+        tkhd.size < tkhd.header_size + 4U) return false;
+    const uint8_t version = data[tkhd.start + tkhd.header_size];
+    const size_t matrix_off = tkhd.header_size + (version == 1U ? 52U : 40U);
+    if (tkhd.size < matrix_off + 36U) return false;
+    const uint8_t* m = data.data() + tkhd.start + matrix_off;
+    const int32_t a = static_cast<int32_t>(read_u32(m));
+    const int32_t b = static_cast<int32_t>(read_u32(m + 4U));
+    const int32_t c = static_cast<int32_t>(read_u32(m + 12U));
+    const int32_t d = static_cast<int32_t>(read_u32(m + 16U));
+    return a == 0 && d == 0 && b != 0 && c != 0;
+}
+
+bool track_axes_transposed(std::span<const uint8_t> source, const track_record& src_track,
+    std::span<const uint8_t> target, const track_record& dst_track) {
+    return track_rotates_90_or_270(source, src_track) != track_rotates_90_or_270(target, dst_track);
+}
+
+void write_canonical_pasp(std::span<const uint8_t> data, const isobmff_box_header& box,
+    bool transpose, std::vector<uint8_t>& out) {
+    out.assign(data.begin() + box.start, data.begin() + box.start + box.size);
+    if (transpose && box.size == box.header_size + 8U) {
+        std::memcpy(out.data() + box.header_size, data.data() + box.start + box.header_size + 4U, 4U);
+        std::memcpy(out.data() + box.header_size + 4U, data.data() + box.start + box.header_size, 4U);
+    }
+}
+
 bool same_static(std::span<const uint8_t> source, const static_boxes& a,
-    std::span<const uint8_t> target, const static_boxes& b) {
+    std::span<const uint8_t> target, const static_boxes& b, bool transpose_pasp) {
+    std::vector<uint8_t> expected_pasp;
     for (const auto& box : a) {
         const isobmff_box_header* found = nullptr;
         for (const auto& candidate : b) {
             if (same_metadata_key(source, box, target, candidate)) found = &candidate;
         }
-        if (found == nullptr || found->size != box.size ||
-            std::memcmp(source.data() + box.start, target.data() + found->start, box.size) != 0) return false;
+        if (found == nullptr || found->size != box.size) return false;
+        if (transpose_pasp && box_type(source, box.start, "pasp") && box.size == box.header_size + 8U) {
+            write_canonical_pasp(source, box, true, expected_pasp);
+            if (std::memcmp(expected_pasp.data(), target.data() + found->start, box.size) != 0) return false;
+        } else if (std::memcmp(source.data() + box.start, target.data() + found->start, box.size) != 0) {
+            return false;
+        }
     }
     return true;
 }
@@ -389,10 +433,18 @@ bool preserve_visual_geometry(std::span<const uint8_t> source, const track_recor
         if (!strip_box) entry.insert(entry.end(), stage.begin() + p, stage.begin() + p + child.size);
         p += child.size;
     }
+    const bool axes_transposed = track_axes_transposed(source, input, stage, target);
+    std::vector<uint8_t> pasp_buf;
     for (const auto& box : metadata) {
         if (!geometry_box(source, box.start)) continue;
         if (remove_aperture && box_type(source, box.start, "clap")) continue;
         if (hdr_degraded_to_sdr && hdr_only_box(source, box.start)) continue;
+        if (axes_transposed && box_type(source, box.start, "pasp") && box.size == box.header_size + 8U) {
+            // Transpose hSpacing <-> vSpacing when coded pixels were rotated 90°/270°.
+            write_canonical_pasp(source, box, true, pasp_buf);
+            entry.insert(entry.end(), pasp_buf.begin(), pasp_buf.end());
+            continue;
+        }
         entry.insert(entry.end(), source.begin() + box.start, source.begin() + box.start + box.size);
     }
     if (te.header_size == 16U) write_u64(entry.data() + 8U, entry.size());
@@ -525,20 +577,28 @@ bool capture_isobmff_static_metadata_evidence(std::span<const uint8_t> source,
                 return false;
             sh.erase(std::remove_if(sh.begin(), sh.end(), [&](const auto& box) { return hdr_only_box(source, box.start); }), sh.end());
         }
-        if (sh.size() != th.size() || !same_static(source, sh, output, th)) return false;
+        const bool axes_transposed = track_axes_transposed(source, *a, output, *b);
+        if (sh.size() != th.size() || !same_static(source, sh, output, th, axes_transposed)) return false;
         reason("scoped metadata byte comparison");
         lpb::crypto::sha256_ctx source_hash, output_hash;
+        std::vector<uint8_t> canonical_pasp;
         for (uint8_t scope = 0U; scope < 5U; ++scope) {
             const auto& original = scope == 4U ? sh : s[scope];
             const auto& actual = scope == 4U ? th : t[scope];
-            if (!same_static(source, original, output, actual)) return false;
+            const bool transpose_scope_pasp = (scope == 4U) && axes_transposed;
+            if (!same_static(source, original, output, actual, transpose_scope_pasp)) return false;
             for (const auto& box : original) {
                 const auto it = std::find_if(actual.begin(), actual.end(), [&](const auto& candidate) {
                     return same_metadata_key(source, box, output, candidate);
                 });
                 if (it == actual.end()) return false;
                 source_hash.update(&scope, 1U); output_hash.update(&scope, 1U);
-                source_hash.update(source.data() + box.start, box.size);
+                if (transpose_scope_pasp && box_type(source, box.start, "pasp") && box.size == box.header_size + 8U) {
+                    write_canonical_pasp(source, box, true, canonical_pasp);
+                    source_hash.update(canonical_pasp.data(), canonical_pasp.size());
+                } else {
+                    source_hash.update(source.data() + box.start, box.size);
+                }
                 output_hash.update(output.data() + it->start, it->size);
                 ++evidence.box_count;
                 if (box_type(source, box.start, "uuid")) ++evidence.opaque_count;
@@ -684,7 +744,8 @@ bool preserve_isobmff_copy_display_geometry(std::span<const uint8_t> source,
         if(!video||!hdr_static_inventory(source,*original,before)||!hdr_static_inventory(output,*video,after))return false;
         before.erase(std::remove_if(before.begin(),before.end(),[&](const auto& b){return !geometry_box(source,b.start);}),before.end());
         after.erase(std::remove_if(after.begin(),after.end(),[&](const auto& b){return !geometry_box(output,b.start);}),after.end());
-        if(before.size()!=after.size()||!same_static(source,before,output,after))return false;
+        const bool axes_transposed = track_axes_transposed(source, *original, output, *video);
+        if(before.size()!=after.size()||!same_static(source,before,output,after,axes_transposed))return false;
         changed=output.size()!=stage.size()||!std::equal(output.begin(),output.end(),stage.begin());return true;
     } catch(...){output.clear();changed=false;return false;}
 }

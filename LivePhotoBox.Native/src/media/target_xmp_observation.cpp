@@ -41,7 +41,37 @@ bool target_xml_lexical(std::string_view xml) {
         if(c=='&') {
             const size_t end=xml.find(';',p+1);if(end==std::string_view::npos)return false;
             const auto e=xml.substr(p,end-p+1);
-            if(e!="&amp;"&&e!="&lt;"&&e!="&gt;"&&e!="&quot;"&&e!="&apos;")return false;
+            bool valid_entity = (e=="&amp;"||e=="&lt;"||e=="&gt;"||e=="&quot;"||e=="&apos;");
+            if (!valid_entity && e.size() >= 4 && e[1] == '#') {
+                // Accept well-formed XML 1.0 §4.1 [66] numeric character references (&#10;, &#xA;, &#39;, etc.).
+                uint32_t cp = 0;
+                bool ok = true;
+                if (e[2] == 'x') {
+                    if (e.size() < 5) ok = false;
+                    for (size_t k = 3; ok && k + 1 < e.size(); ++k) {
+                        const char ch = e[k];
+                        uint32_t digit = 0;
+                        if (ch >= '0' && ch <= '9') digit = static_cast<uint32_t>(ch - '0');
+                        else if (ch >= 'a' && ch <= 'f') digit = static_cast<uint32_t>(10 + ch - 'a');
+                        else if (ch >= 'A' && ch <= 'F') digit = static_cast<uint32_t>(10 + ch - 'A');
+                        else { ok = false; break; }
+                        if (cp > (0x10FFFFU - digit) / 16U) { ok = false; break; }
+                        cp = (cp << 4) | digit;
+                    }
+                } else {
+                    for (size_t k = 2; ok && k + 1 < e.size(); ++k) {
+                        const char ch = e[k];
+                        if (ch < '0' || ch > '9') { ok = false; break; }
+                        const uint32_t digit = static_cast<uint32_t>(ch - '0');
+                        if (cp > (0x10FFFFU - digit) / 10U) { ok = false; break; }
+                        cp = cp * 10U + digit;
+                    }
+                }
+                valid_entity = ok && (cp == 0x9U || cp == 0xAU || cp == 0xDU ||
+                    (cp >= 0x20U && cp <= 0xD7FFU) || (cp >= 0xE000U && cp <= 0xFFFDU) ||
+                    (cp >= 0x10000U && cp <= 0x10FFFFU));
+            }
+            if(!valid_entity)return false;
             p=end;
         }
     }
@@ -387,10 +417,11 @@ bool observe_target_xmp(std::string_view xml,target_xmp_observation& output,
             }return true;
         };
         if(!outside_ok(xml.substr(0,begin))||!outside_ok(xml.substr(finish)))return false;
-        // Inventory actual RDF properties by expanded name and subject, not
-        // prefixes or namespace declarations. A standard/extended packet pair
-        // is one logical property set, so shadow properties cannot hide there.
-        for(const auto& description:nodes)if(node_is(description,rdf_namespace,"Description")) {
+        // Inventory top-level RDF properties (direct children of rdf:RDF) by expanded name and subject.
+        // Nested blank-node <rdf:Description> items inside sequences (xmpMM:History, mwg-rs:Regions, etc.)
+        // legally repeat properties such as stEvt:action across distinct sequence entries.
+        for(const auto& description:nodes)if(node_is(description,rdf_namespace,"Description") &&
+            description.parent_index == rdf_index) {
             std::string_view subject;
             for(const auto& a:description.attributes)if(a.resolved_uri==rdf_namespace&&local_name(a.name)=="about")subject=a.value;
             const auto remember=[&](std::string_view uri,std::string_view name) {

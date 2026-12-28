@@ -48,7 +48,9 @@ LPB_API lpb_result LPB_CALL lpb_repair_huawei_v1(lpb_context* context,const char
         lpb_source_media_facts facts{};facts.struct_size=sizeof(facts);
         const auto inspected=inspect_source(context,path,nullptr,&facts);
         if(inspected!=LPB_RESULT_OK)return inspected;
-        if(facts.protocol!=LPB_SOURCE_PROTOCOL_HUAWEI_MOVING_PHOTO)return fail("Huawei repair requires a confirmed Huawei dynamic photo.");
+        if(facts.protocol!=LPB_SOURCE_PROTOCOL_HUAWEI_MOVING_PHOTO &&
+           facts.protocol!=LPB_SOURCE_PROTOCOL_HONOR_MOVING_PHOTO)
+            return fail("Huawei/Honor repair requires a confirmed Huawei or Honor dynamic photo.");
         const auto image_length=facts.primary_image.file_range.length;
         const auto video=facts.motion_video.file_range;
         if(facts.primary_image.file_range.offset||!image_length||image_length>original.size()||
@@ -82,7 +84,7 @@ LPB_API lpb_result LPB_CALL lpb_repair_huawei_v1(lpb_context* context,const char
                         if(!stage_movie(context,input,original_movie))return fail("Cannot stage Huawei embedded video.");
                         status=transcode_video_file(context,in_name.c_str(),out_name.c_str(),observed.container,observed.codec,18,nullptr,0,nullptr,nullptr,nullptr,true);
                         if(status==LPB_RESULT_CANCELLED)return status;
-                        if(status!=LPB_RESULT_OK&&status!=LPB_RESULT_UNSUPPORTED)return status;
+                        if(status!=LPB_RESULT_OK && status!=LPB_RESULT_UNSUPPORTED && status!=LPB_RESULT_INVALID_ARGUMENT)return status;
                         windows_readonly_source encoded_file;std::vector<uint8_t> encoded_bytes;
                         if(status!=LPB_RESULT_OK||!encoded_file.open(encoded)||!encoded_file.read_all_bounded(4,1024ULL*1024*1024,encoded_bytes)||
                            !replace_isobmff_main_video(original_movie,encoded_bytes,repaired_movie)||!verify_repair_video(original_movie,repaired_movie)) {

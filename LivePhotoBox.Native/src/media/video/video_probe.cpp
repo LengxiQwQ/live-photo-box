@@ -1,4 +1,5 @@
 #include "media/video/video_internal.h"
+#include "media/target_video_observation.h"
 
 namespace lpb::media {
 using namespace video_detail;
@@ -139,7 +140,21 @@ lpb_result probe_video_reader(
                             if (stbl_pos != SIZE_MAX) {
                                 size_t stsd_pos = find_child_box(moov_data, stbl_pos + 8, minf_end, "stsd");
                                 if (stsd_pos != SIZE_MAX) {
-                                    out_video_facts->has_audio = 1;
+                                    // Verify the audio track actually contains >= 1 sample (empty 0-sample
+                                    // silent audio placeholder shells on vivo/Android must not claim has_audio = 1).
+                                    bool has_samples = true;
+                                    size_t stsz_pos = find_child_box(moov_data, stbl_pos + 8, minf_end, "stsz");
+                                    if (stsz_pos != SIZE_MAX && stsz_pos + 20 <= minf_end) {
+                                        uint32_t sample_count =
+                                            (static_cast<uint32_t>(moov_data[stsz_pos + 16]) << 24) |
+                                            (static_cast<uint32_t>(moov_data[stsz_pos + 17]) << 16) |
+                                            (static_cast<uint32_t>(moov_data[stsz_pos + 18]) << 8)  |
+                                            (static_cast<uint32_t>(moov_data[stsz_pos + 19]));
+                                        has_samples = sample_count > 0U;
+                                    }
+                                    if (has_samples) {
+                                        out_video_facts->has_audio = 1;
+                                    }
                                 }
                             }
                         }
@@ -330,13 +345,35 @@ lpb_result probe_video_display_geometry(lpb_context* context, const char* path, 
     std::vector<uint8_t> metadata;
     std::vector<isobmff_media_data_range> ranges;
     video_display_geometry geometry;
-    if(!file.open(utf8_to_path(path)) || !read_metadata_bytes(file.reader(),metadata,ranges) ||
+    if(!file.open(utf8_to_path(path)) ||
+        (!read_metadata_bytes(file.reader(),metadata,ranges) && !read_moov_display_metadata_bytes(file.reader(),metadata)) ||
         !inspect_video_display_geometry(metadata,geometry)) {
         set_error(context,"DisplayGeometry: the declared video aperture cannot be interpreted safely.");
         return LPB_RESULT_INVALID_ARGUMENT;
     }
     edges[0]=geometry.has_aperture?1u:0u;edges[1]=geometry.top;edges[2]=geometry.bottom;
     edges[3]=geometry.left;edges[4]=geometry.right;
+    return LPB_RESULT_OK;
+}
+
+lpb_result probe_video_target_normalization(lpb_context* context, const char* path,
+    int32_t require_mp4_ftyp, int32_t* out_needs_normalization) noexcept
+{
+    if (!context || !path || !out_needs_normalization) return LPB_RESULT_INVALID_ARGUMENT;
+    *out_needs_normalization = 0;
+    windows_readonly_source file;
+    if (!file.open(utf8_to_path(path))) {
+        set_error(context, "Cannot open video file for target container compatibility check.");
+        return LPB_RESULT_INTERNAL_ERROR;
+    }
+    target_video_observation obs{};
+    target_video_diagnostic diag{};
+    const bool ok = observe_target_video(file.reader(), require_mp4_ftyp != 0, obs, diag);
+    if (!ok && diag.failure == target_video_failure::io) {
+        set_error(context, diag.reason.empty() ? "Video target compatibility check failed to read file." : diag.reason.c_str());
+        return LPB_RESULT_INTERNAL_ERROR;
+    }
+    *out_needs_normalization = (!ok && diag.failure != target_video_failure::source_binding) ? 1 : 0;
     return LPB_RESULT_OK;
 }
 

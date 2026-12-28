@@ -698,11 +698,11 @@ lpb_result run_software_video_mft(
                 if (drain == mf_encoder_drain_status::cancelled) return LPB_RESULT_CANCELLED;
                 if (drain == mf_encoder_drain_status::failed) return LPB_RESULT_INTERNAL_ERROR;
             }
+        } else if ((flags & MF_SOURCE_READERF_STREAMTICK) != 0U) {
+            if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0U) reached_end = true;
+            continue;
         } else if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) == 0U) {
             set_error(context, "Video SourceReader returned no decoded sample before end-of-stream.");
-            return LPB_RESULT_INTERNAL_ERROR;
-        } else if ((flags & MF_SOURCE_READERF_STREAMTICK) != 0U) {
-            set_error(context, "Video SourceReader reported a stream tick without a decoded sample.");
             return LPB_RESULT_INTERNAL_ERROR;
         }
         if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0U) reached_end = true;

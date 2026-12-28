@@ -1,4 +1,5 @@
 #include "video_player_abi.h"
+#include "video_stream_orientation.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -117,27 +118,16 @@ int64_t GetQpcMicroseconds() noexcept {
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&now);
     if (freq.QuadPart <= 0) return 0;
-    return static_cast<int64_t>((now.QuadPart * 1000000LL) / freq.QuadPart);
+    // Split quotient and remainder to avoid 64-bit overflow after ~10.67 days of Windows uptime at 10MHz TSC.
+    const int64_t sec = now.QuadPart / freq.QuadPart;
+    const int64_t rem = now.QuadPart % freq.QuadPart;
+    return sec * 1000000LL + (rem * 1000000LL) / freq.QuadPart;
 }
 
-int NormalizeRotationDegrees(const AVStream* stream) noexcept {
-    if (!stream || !stream->codecpar) return 0;
-    for (int i = 0; i < stream->codecpar->nb_coded_side_data; ++i) {
-        const auto& side = stream->codecpar->coded_side_data[i];
-        if (side.type == AV_PKT_DATA_DISPLAYMATRIX && side.size >= static_cast<int>(sizeof(int32_t) * 9)) {
-            const auto* m = reinterpret_cast<const int32_t*>(side.data);
-            double angle = av_display_rotation_get(m);
-            if (!std::isnan(angle)) {
-                int ccw = static_cast<int>(std::round(angle));
-                int cw = ((-ccw) % 360 + 360) % 360;
-                if (cw == 0 || cw == 90 || cw == 180 || cw == 270)
-                    return cw;
-            }
-            if (m[0] == 0 && m[4] == 0 && m[1] == 65536 && m[3] == 65536) return 90;
-            if (m[0] == 0 && m[4] == 0 && m[1] == -65536 && m[3] == -65536) return 270;
-        }
-    }
-    return 0;
+inline bool IsCancelFlagSet(const int32_t* cancel_flag) noexcept {
+    if (!cancel_flag) return false;
+    return InterlockedCompareExchange(
+        reinterpret_cast<volatile LONG*>(const_cast<int32_t*>(cancel_flag)), 0, 0) != 0;
 }
 
 int64_t RescaleToUs(int64_t ts, AVRational tb) noexcept {
@@ -179,7 +169,12 @@ void RotateBgraBuffer(
     int srcH,
     uint8_t* dst,
     int dstStride,
-    int rotCw) noexcept {
+    int rotCw, uint32_t reflection) noexcept {
+    if (reflection != 0) {
+        lpb::video::rotate_plane_cw(reinterpret_cast<const uint32_t*>(src), srcStride / 4, srcW, srcH,
+            reinterpret_cast<uint32_t*>(dst), dstStride / 4, rotCw, reflection);
+        return;
+    }
     if (rotCw == 0) {
         const size_t rowBytes = static_cast<size_t>(srcW) * 4U;
         for (int y = 0; y < srcH; ++y) {
@@ -404,15 +399,27 @@ public:
         auto readSample = [&](int ch, int idx) -> float {
             int clampedCh = std::min(ch, inCh - 1);
             int clampedIdx = std::clamp(idx, 0, inSamples - 1);
+            const uint8_t* const* planes = frame->extended_data ? frame->extended_data : frame->data;
+            auto getPlane = [&](int planeIdx) -> const uint8_t* {
+                return planes ? planes[planeIdx] : nullptr;
+            };
             switch (fmt) {
-            case AV_SAMPLE_FMT_FLTP:
-                return reinterpret_cast<const float*>(frame->data[clampedCh])[clampedIdx];
-            case AV_SAMPLE_FMT_FLT:
-                return reinterpret_cast<const float*>(frame->data[0])[clampedIdx * inCh + clampedCh];
-            case AV_SAMPLE_FMT_S16P:
-                return reinterpret_cast<const int16_t*>(frame->data[clampedCh])[clampedIdx] / 32768.0f;
-            case AV_SAMPLE_FMT_S16:
-                return reinterpret_cast<const int16_t*>(frame->data[0])[clampedIdx * inCh + clampedCh] / 32768.0f;
+            case AV_SAMPLE_FMT_FLTP: {
+                const uint8_t* p = getPlane(clampedCh);
+                return p ? reinterpret_cast<const float*>(p)[clampedIdx] : 0.0f;
+            }
+            case AV_SAMPLE_FMT_FLT: {
+                const uint8_t* p = getPlane(0);
+                return p ? reinterpret_cast<const float*>(p)[clampedIdx * inCh + clampedCh] : 0.0f;
+            }
+            case AV_SAMPLE_FMT_S16P: {
+                const uint8_t* p = getPlane(clampedCh);
+                return p ? reinterpret_cast<const int16_t*>(p)[clampedIdx] / 32768.0f : 0.0f;
+            }
+            case AV_SAMPLE_FMT_S16: {
+                const uint8_t* p = getPlane(0);
+                return p ? reinterpret_cast<const int16_t*>(p)[clampedIdx * inCh + clampedCh] / 32768.0f : 0.0f;
+            }
             case AV_SAMPLE_FMT_S32P:
                 return static_cast<float>(reinterpret_cast<const int32_t*>(frame->data[clampedCh])[clampedIdx] / 2147483648.0);
             case AV_SAMPLE_FMT_S32:
@@ -649,19 +656,39 @@ private:
                         const bool isMuted = muted_.load();
                         const float gain = isMuted ? 0.0f : std::clamp(volume_.load(), 0.0f, 2.0f);
                         const size_t totalSamples = static_cast<size_t>(toWrite) * static_cast<size_t>(mixChannels);
+                        bool written = false;
+                        auto sanitizeSample = [gain](float raw) -> double {
+                            double scaled = static_cast<double>(raw) * static_cast<double>(gain);
+                            return std::isfinite(scaled) ? std::clamp(scaled, -1.0, 1.0) : 0.0;
+                        };
                         if (isFloat && bitsPerSample == 32) {
                             auto* dst = reinterpret_cast<float*>(data);
                             for (size_t i = 0; i < totalSamples; ++i) {
-                                dst[i] = std::clamp(drainBuf[i] * gain, -1.0f, 1.0f);
+                                dst[i] = static_cast<float>(sanitizeSample(drainBuf[i]));
                             }
+                            written = true;
                         } else if (!isFloat && bitsPerSample == 16) {
                             auto* dst = reinterpret_cast<int16_t*>(data);
                             for (size_t i = 0; i < totalSamples; ++i) {
-                                float s = std::clamp(drainBuf[i] * gain, -1.0f, 1.0f);
-                                dst[i] = static_cast<int16_t>(s * 32767.0f);
+                                dst[i] = static_cast<int16_t>(sanitizeSample(drainBuf[i]) * 32767.0);
                             }
+                            written = true;
+                        } else if (!isFloat && bitsPerSample == 32) {
+                            auto* dst = reinterpret_cast<int32_t*>(data);
+                            for (size_t i = 0; i < totalSamples; ++i) {
+                                dst[i] = static_cast<int32_t>(sanitizeSample(drainBuf[i]) * 2147483647.0);
+                            }
+                            written = true;
+                        } else if (!isFloat && bitsPerSample == 24) {
+                            for (size_t i = 0; i < totalSamples; ++i) {
+                                int32_t v = static_cast<int32_t>(sanitizeSample(drainBuf[i]) * 8388607.0);
+                                data[i * 3 + 0] = static_cast<BYTE>(v & 0xFF);
+                                data[i * 3 + 1] = static_cast<BYTE>((v >> 8) & 0xFF);
+                                data[i * 3 + 2] = static_cast<BYTE>((v >> 16) & 0xFF);
+                            }
+                            written = true;
                         }
-                        render->ReleaseBuffer(toWrite, isMuted ? AUDCLNT_BUFFERFLAGS_SILENT : 0);
+                        render->ReleaseBuffer(toWrite, (isMuted || !written) ? AUDCLNT_BUFFERFLAGS_SILENT : 0);
                     }
                 }
 
@@ -866,6 +893,7 @@ struct lpb_video_player_handle {
     int display_width = 0;
     int display_height = 0;
     int rotation_degrees = 0;
+    uint32_t reflection = 0;
     bool used_hw_decode = false;
     bool is_hdr = false;
     AVColorTransferCharacteristic color_trc = AVCOL_TRC_UNSPECIFIED;
@@ -894,7 +922,9 @@ struct lpb_video_player_handle {
     std::atomic<bool> clock_reset_pending{false};
     std::atomic<bool> seek_restart_on_play{false};
     std::atomic<bool> sync_decoder_on_play{false};
-    int64_t prearmed_pts_us_ = -1;
+    std::atomic<int64_t> prearmed_pts_us_{-1};
+    bool last_blit_keyed_mutex_timeout_ = false;
+    HANDLE pace_timer_ = nullptr;
     std::atomic<bool> scrub_pending{false};
     std::atomic<int64_t> scrub_target_us{0};
     std::atomic<bool> scrub_fast_hint{false};
@@ -1296,7 +1326,7 @@ struct lpb_video_player_handle {
             vp_in_height = static_cast<int>(srcDesc.Height);
             vp_in_format = srcDesc.Format;
         }
-        if (rotation_degrees != 0 && !vp_supports_rotation)
+        if (reflection != 0 || (rotation_degrees != 0 && !vp_supports_rotation))
             return false;
         return EnsureVpIntermediateLocked();
     }
@@ -1325,8 +1355,10 @@ struct lpb_video_player_handle {
             return false;
         }
 
+        last_blit_keyed_mutex_timeout_ = false;
         std::lock_guard<std::recursive_mutex> devLock(d3d_lock.mutex);
         if (keyed_mutexes[slot]->AcquireSync(0ULL, 50) != S_OK) {
+            last_blit_keyed_mutex_timeout_ = true;
             return false;
         }
         context->CopyResource(shared_textures[slot].get(), vp_intermediate.get());
@@ -1490,10 +1522,27 @@ struct lpb_video_player_handle {
             return true;
         }
 
-        gpu_yuv_upload_disabled = true;
-        yuv_staging_tex.reset();
-        yuv_input_tex.reset();
+        // Do not permanently disable GPU YUV upload on a transient KeyedMutex contention timeout.
+        if (!last_blit_keyed_mutex_timeout_) {
+            gpu_yuv_upload_disabled = true;
+            yuv_staging_tex.reset();
+            yuv_input_tex.reset();
+        }
         return false;
+    }
+
+    static void ConfigureSwsColorspace(SwsContext* ctx, const AVFrame* frame) noexcept {
+        if (!ctx || !frame) return;
+        int csFlag = SWS_CS_ITU709;
+        if (frame->colorspace == AVCOL_SPC_BT470BG || frame->colorspace == AVCOL_SPC_SMPTE170M)
+            csFlag = SWS_CS_ITU601;
+        else if (frame->colorspace == AVCOL_SPC_BT2020_NCL || frame->colorspace == AVCOL_SPC_BT2020_CL)
+            csFlag = SWS_CS_BT2020;
+        const auto fmt = static_cast<AVPixelFormat>(frame->format);
+        const bool isYuvj = (fmt == AV_PIX_FMT_YUVJ420P || fmt == AV_PIX_FMT_YUVJ422P || fmt == AV_PIX_FMT_YUVJ444P);
+        const int fullRange = (isYuvj || frame->color_range == AVCOL_RANGE_JPEG) ? 1 : 0;
+        const int* coeffs = sws_getCoefficients(csFlag);
+        sws_setColorspaceDetails(ctx, coeffs, fullRange, coeffs, 1, 0, 1 << 16, 1 << 16);
     }
 
     bool UploadSoftwareFrame(AVFrame* decoded, int slot) noexcept {
@@ -1506,43 +1555,49 @@ struct lpb_video_player_handle {
                 av_frame_free(&transferred);
                 return false;
             }
+            av_frame_copy_props(transferred, decoded);
             swFrame = transferred;
         }
 
         const int w = swFrame->width;
         const int h = swFrame->height;
         const auto fmt = static_cast<AVPixelFormat>(swFrame->format);
-        if (w <= 0 || h <= 0 || fmt == AV_PIX_FMT_NONE) {
+        if (w <= 0 || h <= 0 || fmt == AV_PIX_FMT_NONE || tex_width <= 0 || tex_height <= 0) {
             if (transferred) av_frame_free(&transferred);
             return false;
         }
 
+        const bool swapped = (rotation_degrees == 90 || rotation_degrees == 270);
+        const int preRotW = swapped ? tex_height : tex_width;
+        const int preRotH = swapped ? tex_width : tex_height;
+
         if (!headless) {
             if (!sws_ctx || sws_w != w || sws_h != h || sws_fmt != fmt) {
                 if (sws_ctx) sws_freeContext(sws_ctx);
-                sws_ctx = sws_getContext(w, h, fmt, w, h, AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
+                sws_ctx = sws_getContext(w, h, fmt, preRotW, preRotH, AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
                 sws_w = w;
                 sws_h = h;
                 sws_fmt = fmt;
+                ConfigureSwsColorspace(sws_ctx, swFrame);
             }
             if (!sws_ctx) {
                 if (transferred) av_frame_free(&transferred);
                 return false;
             }
 
-            const int srcStride = w * 4;
-            staging_bgra.resize(static_cast<size_t>(srcStride) * h);
+            const int srcStride = preRotW * 4;
+            staging_bgra.resize(static_cast<size_t>(srcStride) * static_cast<size_t>(preRotH));
             uint8_t* dstData[4] = { staging_bgra.data(), nullptr, nullptr, nullptr };
             int dstLines[4] = { srcStride, 0, 0, 0 };
             sws_scale(sws_ctx, swFrame->data, swFrame->linesize, 0, h, dstData, dstLines);
 
-            ApplySimpleHdrToneMapToBgra(staging_bgra.data(), srcStride, w, h, color_trc);
+            ApplySimpleHdrToneMapToBgra(staging_bgra.data(), srcStride, preRotW, preRotH, color_trc);
 
             const int outStride = tex_width * 4;
             const uint8_t* uploadPtr = staging_bgra.data();
-            if (rotation_degrees != 0) {
-                rotated_bgra.resize(static_cast<size_t>(outStride) * tex_height);
-                RotateBgraBuffer(staging_bgra.data(), srcStride, w, h, rotated_bgra.data(), outStride, rotation_degrees);
+            if (rotation_degrees != 0 || reflection != 0) {
+                rotated_bgra.resize(static_cast<size_t>(outStride) * static_cast<size_t>(tex_height));
+                RotateBgraBuffer(staging_bgra.data(), srcStride, preRotW, preRotH, rotated_bgra.data(), outStride, rotation_degrees, reflection);
                 uploadPtr = rotated_bgra.data();
             }
 
@@ -1562,7 +1617,29 @@ struct lpb_video_player_handle {
         return true;
     }
 
-    void CommitAndNotifyPresentedFrame(int targetSlot, int64_t ptsUs, bool gpuBlit, bool fromDownscaledCache) noexcept {
+    struct PendingFrameNotify {
+        bool valid = false;
+        lpb_video_player_frame_callback_v1 cb = nullptr;
+        void* cbCtx = nullptr;
+        uint64_t gen = 0;
+        uint64_t serial = 0;
+        int64_t ptsUs = 0;
+        int w = 0;
+        int h = 0;
+    };
+
+    void InvokeFrameNotify(const PendingFrameNotify& n) noexcept {
+        if (n.valid && n.cb) {
+            n.cb(n.cbCtx, n.gen, n.serial, n.ptsUs, n.w, n.h);
+        }
+    }
+
+    void CommitAndNotifyPresentedFrame(
+        int targetSlot,
+        int64_t ptsUs,
+        bool gpuBlit,
+        bool fromDownscaledCache,
+        PendingFrameNotify* deferredNotify = nullptr) noexcept {
         uint64_t gen = 0;
         uint64_t serial = 0;
         int w = 0;
@@ -1590,12 +1667,21 @@ struct lpb_video_player_handle {
             cb = frame_cb;
             cbCtx = frame_cb_ctx;
         }
-        if (cb) {
+        if (deferredNotify) {
+            deferredNotify->valid = (cb != nullptr);
+            deferredNotify->cb = cb;
+            deferredNotify->cbCtx = cbCtx;
+            deferredNotify->gen = gen;
+            deferredNotify->serial = serial;
+            deferredNotify->ptsUs = clampedPts;
+            deferredNotify->w = w;
+            deferredNotify->h = h;
+        } else if (cb) {
             cb(cbCtx, gen, serial, clampedPts, w, h);
         }
     }
 
-    bool PresentVideoFrame(AVFrame* frame, int64_t ptsUs) noexcept {
+    bool PresentVideoFrame(AVFrame* frame, int64_t ptsUs, PendingFrameNotify* deferredNotify = nullptr) noexcept {
         if (!frame) return false;
         if (!EnsureSharedSurface(display_width, display_height)) return false;
 
@@ -1605,23 +1691,26 @@ struct lpb_video_player_handle {
             targetSlot = (front_slot == 0) ? 1 : 0;
         }
 
+        last_blit_keyed_mutex_timeout_ = false;
         bool gpuBlit = false;
         bool presented = false;
         if (!headless && frame->format == AV_PIX_FMT_D3D11) {
             presented = TryBlitD3D11VideoFrame(frame, targetSlot);
             gpuBlit = presented;
         }
-        if (!presented && !headless) {
+        if (!presented && !headless && !last_blit_keyed_mutex_timeout_) {
             presented = TryUploadAndBlitYuvFrame(frame, targetSlot);
             gpuBlit = presented;
         }
-        if (!presented) {
+        if (!presented && !last_blit_keyed_mutex_timeout_) {
             presented = UploadSoftwareFrame(frame, targetSlot);
         }
         if (!presented) return false;
 
-        CommitAndNotifyPresentedFrame(targetSlot, ptsUs, gpuBlit, false);
-        DepositPresentedSlotOrFrameLocked(targetSlot, frame, ptsUs, ptsUs);
+        // Populate GOP cache BEFORE waking Avalonia's compositor on targetSlot (and prefer vp_intermediate
+        // so zero extra KeyedMutex acquisition contends with the compositor).
+        DepositPresentedSlotOrFrameLocked(targetSlot, frame, ptsUs, ptsUs, gpuBlit);
+        CommitAndNotifyPresentedFrame(targetSlot, ptsUs, gpuBlit, false, deferredNotify);
         return true;
     }
 
@@ -1697,6 +1786,7 @@ struct lpb_video_player_handle {
                 av_frame_free(&transferred);
                 return false;
             }
+            av_frame_copy_props(transferred, decoded);
             swFrame = transferred;
         }
 
@@ -1723,6 +1813,7 @@ struct lpb_video_player_handle {
             cache_sws_src_fmt = fmt;
             cache_sws_dst_w = preRotW;
             cache_sws_dst_h = preRotH;
+            ConfigureSwsColorspace(cache_sws_ctx, swFrame);
         }
         if (!cache_sws_ctx) {
             if (transferred) av_frame_free(&transferred);
@@ -1739,9 +1830,9 @@ struct lpb_video_player_handle {
 
         const int outStride = cacheW * 4;
         const uint8_t* uploadPtr = cache_staging_rgba.data();
-        if (rotation_degrees != 0) {
+        if (rotation_degrees != 0 || reflection != 0) {
             cache_rotated_rgba.resize(static_cast<size_t>(outStride) * static_cast<size_t>(cacheH));
-            RotateBgraBuffer(cache_staging_rgba.data(), preStride, preRotW, preRotH, cache_rotated_rgba.data(), outStride, rotation_degrees);
+            RotateBgraBuffer(cache_staging_rgba.data(), preStride, preRotW, preRotH, cache_rotated_rgba.data(), outStride, rotation_degrees, reflection);
             uploadPtr = cache_rotated_rgba.data();
         }
 
@@ -1754,7 +1845,7 @@ struct lpb_video_player_handle {
         return true;
     }
 
-    void DepositPresentedSlotOrFrameLocked(int presentedSlot, AVFrame* frame, int64_t ptsUs, int64_t anchorTargetUs) noexcept {
+    void DepositPresentedSlotOrFrameLocked(int presentedSlot, AVFrame* frame, int64_t ptsUs, int64_t anchorTargetUs, bool copyFromVpIntermediate = false) noexcept {
         if (display_width <= 0 || display_height <= 0) return;
         const int64_t clampedPts = std::max<int64_t>(0, ptsUs);
 
@@ -1777,7 +1868,10 @@ struct lpb_video_player_handle {
                     bool copied = false;
                     {
                         std::lock_guard<std::recursive_mutex> devLock(d3d_lock.mutex);
-                        if (keyed_mutexes[presentedSlot]->AcquireSync(0ULL, 50) == S_OK) {
+                        if (copyFromVpIntermediate && vp_intermediate) {
+                            context->CopyResource(entry.tex.get(), vp_intermediate.get());
+                            copied = true;
+                        } else if (keyed_mutexes[presentedSlot]->AcquireSync(0ULL, 50) == S_OK) {
                             context->CopyResource(entry.tex.get(), shared_textures[presentedSlot].get());
                             keyed_mutexes[presentedSlot]->ReleaseSync(0ULL);
                             copied = true;
@@ -1897,7 +1991,7 @@ struct lpb_video_player_handle {
                     }
                 }
 
-                if (cache_vp && cache_vp_enum && (rotation_degrees == 0 || cache_vp_supports_rotation)) {
+                if (reflection == 0 && cache_vp && cache_vp_enum && (rotation_degrees == 0 || cache_vp_supports_rotation)) {
                     if (!entry.out_view) {
                         D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC outViewDesc{};
                         outViewDesc.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
@@ -1930,10 +2024,13 @@ struct lpb_video_player_handle {
         if (!cacheTex || !shared_textures[slot] || !keyed_mutexes[slot])
             return false;
 
+        last_blit_keyed_mutex_timeout_ = false;
         if (cacheW == tex_width && cacheH == tex_height) {
             std::lock_guard<std::recursive_mutex> devLock(d3d_lock.mutex);
-            if (keyed_mutexes[slot]->AcquireSync(0ULL, 50) != S_OK)
+            if (keyed_mutexes[slot]->AcquireSync(0ULL, 50) != S_OK) {
+                last_blit_keyed_mutex_timeout_ = true;
                 return false;
+            }
             context->CopyResource(shared_textures[slot].get(), cacheTex);
             keyed_mutexes[slot]->ReleaseSync(0ULL);
             return true;
@@ -2000,8 +2097,10 @@ struct lpb_video_player_handle {
         }
 
         std::lock_guard<std::recursive_mutex> devLock(d3d_lock.mutex);
-        if (keyed_mutexes[slot]->AcquireSync(0ULL, 50) != S_OK)
+        if (keyed_mutexes[slot]->AcquireSync(0ULL, 50) != S_OK) {
+            last_blit_keyed_mutex_timeout_ = true;
             return false;
+        }
         context->CopyResource(shared_textures[slot].get(), vp_intermediate.get());
         keyed_mutexes[slot]->ReleaseSync(0ULL);
         return true;
@@ -2050,8 +2149,10 @@ struct lpb_video_player_handle {
 
         if (!headless) {
             if (!best->tex || !BlitCachedRgbaToSlotLocked(best->tex.get(), best->width, best->height, targetSlot)) {
-                upscale_vp_failed = true;
-                ClearGopCacheLocked();
+                if (!last_blit_keyed_mutex_timeout_) {
+                    upscale_vp_failed = true;
+                    ClearGopCacheLocked();
+                }
                 return false;
             }
         }
@@ -2089,7 +2190,7 @@ struct lpb_video_player_handle {
         scrub_pending.store(false);
         pause_audio_pending.store(false);
         sync_decoder_on_play.store(false);
-        prearmed_pts_us_ = -1;
+        prearmed_pts_us_.store(-1, std::memory_order_release);
         audio_sink.Shutdown();
         audio_clock_initialized = false;
         audio_base_pts_us = 0;
@@ -2120,6 +2221,7 @@ struct lpb_video_player_handle {
         duration_us = 0;
         duration_us_atomic.store(0);
         src_width = src_height = display_width = display_height = rotation_degrees = 0;
+        reflection = 0;
         used_hw_decode = false;
         is_hdr = false;
         codec_name.clear();
@@ -2329,7 +2431,7 @@ struct lpb_video_player_handle {
         ClearPendingVideoPacketsLocked();
         audio_clock_initialized = false;
         audio_base_pts_us = clampedUs;
-        prearmed_pts_us_ = -1;
+        prearmed_pts_us_.store(-1, std::memory_order_release);
 
         const int64_t kfUs = FindPrecedingKeyframeUs(clampedUs);
         const int64_t seekTargetUs = !keyframe_pts_us_.empty()
@@ -2405,7 +2507,7 @@ struct lpb_video_player_handle {
         bool requireNativeRes = false) noexcept {
         if (outNeedsSettle) *outNeedsSettle = false;
         if (!fmt_ctx || !vdec_ctx || video_stream_idx < 0) return false;
-        prearmed_pts_us_ = -1;
+        prearmed_pts_us_.store(-1, std::memory_order_release);
 
         const int64_t clampedUs = std::clamp<int64_t>(targetUs, 0, std::max<int64_t>(0, duration_us));
 
@@ -2527,7 +2629,7 @@ struct lpb_video_player_handle {
             if (canPrearmOnLanding && landedDirectlyOnCursor && landedCursorPtsUs >= 0) {
                 // 解码器已精准停在目标帧且音频同步就绪：直接预缓冲 300ms 音频，点播放零二次解码即刻起播
                 PrebufferAudioLocked(landedCursorPtsUs);
-                prearmed_pts_us_ = landedCursorPtsUs;
+                prearmed_pts_us_.store(landedCursorPtsUs, std::memory_order_release);
                 sync_decoder_on_play.store(false, std::memory_order_release);
             } else {
                 sync_decoder_on_play.store(true, std::memory_order_release);
@@ -2551,7 +2653,7 @@ struct lpb_video_player_handle {
             if (stop_audio_pending.exchange(false)) {
                 std::lock_guard<std::mutex> mlock(media_mutex);
                 audio_sink.StopAndReset();
-                prearmed_pts_us_ = -1;
+                prearmed_pts_us_.store(-1, std::memory_order_release);
             } else if (pause_audio_pending.exchange(false)) {
                 std::lock_guard<std::mutex> mlock(media_mutex);
                 audio_sink.Pause();
@@ -2615,7 +2717,7 @@ struct lpb_video_player_handle {
                         const int64_t targetPos = std::max<int64_t>(0, position_us.load(std::memory_order_acquire));
                         const int64_t landed = PrepareDecoderForPlayFromLocked(targetPos, /*abortOnScrub=*/true);
                         if (landed >= 0) {
-                            prearmed_pts_us_ = landed;
+                            prearmed_pts_us_.store(landed, std::memory_order_release);
                             sync_decoder_on_play.store(false, std::memory_order_release);
                         }
                     }
@@ -2662,10 +2764,9 @@ struct lpb_video_player_handle {
                 clockReset = false;
                 hasPresentedInRun = true;
                 lastPresentedPtsUs = mediaBaseUs;
-            } else if (prearmed_pts_us_ >= 0) {
+            } else if (const int64_t prearmed = prearmed_pts_us_.exchange(-1, std::memory_order_acq_rel); prearmed >= 0) {
                 // 已在空闲期后台预热完成：0ms 直接锚定时钟开播
-                const int64_t landedUs = prearmed_pts_us_;
-                prearmed_pts_us_ = -1;
+                const int64_t landedUs = prearmed;
                 clock_reset_pending.store(false);
                 wallBaseUs = GetQpcMicroseconds();
                 mediaBaseUs = landedUs;
@@ -2695,10 +2796,13 @@ struct lpb_video_player_handle {
 
                 if (!gotFrame || (effEndUs > 0 && ptsUs > effEndUs)) {
                     if (loop_enabled.load()) {
-                        PrepareDecoderForPlayFromLocked(effStartUs);
+                        int64_t landedLoopUs = PrepareDecoderForPlayFromLocked(effStartUs);
                         if (audio_sink.IsActive()) audio_sink.Start();
-                        clockReset = true;
-                        hasPresentedInRun = false;
+                        wallBaseUs = GetQpcMicroseconds();
+                        mediaBaseUs = landedLoopUs >= 0 ? landedLoopUs : effStartUs;
+                        clockReset = false;
+                        hasPresentedInRun = true;
+                        lastPresentedPtsUs = mediaBaseUs;
                         if (gotFrame) av_frame_unref(frame);
                         continue;
                     } else {
@@ -2742,27 +2846,47 @@ struct lpb_video_player_handle {
                 clockReset = false;
             }
 
-            // Pace presentation strictly against the monotonic QPC clock so short/ended audio tracks never stall video.
+            // Pace presentation against monotonic QPC with Windows high-resolution waitable timer (~0.5ms accuracy).
+            if (!pace_timer_) {
+                constexpr DWORD kHighResFlag = 0x00000002; // CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+                pace_timer_ = CreateWaitableTimerExW(nullptr, nullptr, kHighResFlag, TIMER_ALL_ACCESS);
+                if (!pace_timer_) {
+                    pace_timer_ = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
+                }
+            }
             for (;;) {
                 if (stop_worker.load() || state.load() != LPB_VIDEO_PLAYER_STATE_PLAYING) break;
                 int64_t refUs = mediaBaseUs + (GetQpcMicroseconds() - wallBaseUs);
                 int64_t waitUs = ptsUs - refUs;
-                if (waitUs <= 2000) break;
-                if (waitUs > 100000) {
-                    // Resync after large jump/seek
+                if (waitUs <= 1200) break;
+                if (waitUs > 1000000) {
+                    // Resync only on true large discontinuities (>1s), preserving VFR low-light Live Photo intervals.
                     wallBaseUs = GetQpcMicroseconds();
                     mediaBaseUs = ptsUs;
                     break;
                 }
+                const int64_t sliceUs = std::min<int64_t>(waitUs - 800, 12000);
+                if (pace_timer_ && sliceUs >= 500) {
+                    LARGE_INTEGER due{};
+                    due.QuadPart = -sliceUs * 10LL; // 100ns units, relative
+                    if (SetWaitableTimer(pace_timer_, &due, 0, nullptr, nullptr, FALSE)) {
+                        WaitForSingleObject(pace_timer_, 20);
+                        continue;
+                    }
+                }
                 std::unique_lock<std::mutex> lock(state_mutex);
-                state_cv.wait_for(lock, std::chrono::microseconds(std::min<int64_t>(waitUs - 1000, 15000)), [&] {
+                state_cv.wait_for(lock, std::chrono::microseconds(sliceUs), [&] {
                     return stop_worker.load() || state.load() != LPB_VIDEO_PLAYER_STATE_PLAYING;
                 });
             }
 
             if (!stop_worker.load() && state.load() == LPB_VIDEO_PLAYER_STATE_PLAYING) {
-                std::lock_guard<std::mutex> mlock(media_mutex);
-                PresentVideoFrame(frame, ptsUs);
+                PendingFrameNotify pendingNotify{};
+                {
+                    std::lock_guard<std::mutex> mlock(media_mutex);
+                    PresentVideoFrame(frame, ptsUs, &pendingNotify);
+                }
+                InvokeFrameNotify(pendingNotify);
                 hasPresentedInRun = true;
                 lastPresentedPtsUs = ptsUs;
             }
@@ -2775,6 +2899,10 @@ struct lpb_video_player_handle {
         stop_worker.store(true);
         state_cv.notify_all();
         if (worker_thread.joinable()) worker_thread.join();
+        if (pace_timer_) {
+            CloseHandle(pace_timer_);
+            pace_timer_ = nullptr;
+        }
 
         {
             std::lock_guard<std::mutex> mlock(media_mutex);
@@ -2922,7 +3050,7 @@ LPB_VIDEO_PLAYER_EXPORT int32_t LPB_VIDEO_PLAYER_CALL lpb_video_player_open(
 
     handle->src_width = handle->vdec_ctx->width;
     handle->src_height = handle->vdec_ctx->height;
-    handle->rotation_degrees = NormalizeRotationDegrees(vStream);
+    lpb::video::extract_stream_orientation(vStream, handle->rotation_degrees, handle->reflection);
     const bool swapped = (handle->rotation_degrees == 90 || handle->rotation_degrees == 270);
     handle->display_width = swapped ? handle->src_height : handle->src_width;
     handle->display_height = swapped ? handle->src_width : handle->src_height;
@@ -2935,10 +3063,7 @@ LPB_VIDEO_PLAYER_EXPORT int32_t LPB_VIDEO_PLAYER_CALL lpb_video_player_open(
 
     handle->color_trc = vStream->codecpar->color_trc;
     const auto pixFmt = static_cast<AVPixelFormat>(vStream->codecpar->format);
-    const AVPixFmtDescriptor* desc = av_pix_fmt_desc_get(pixFmt);
-    const int depth = (desc && desc->nb_components > 0) ? desc->comp[0].depth : 8;
-    handle->is_hdr = (depth > 8) ||
-        handle->color_trc == AVCOL_TRC_ARIB_STD_B67 ||
+    handle->is_hdr = handle->color_trc == AVCOL_TRC_ARIB_STD_B67 ||
         handle->color_trc == AVCOL_TRC_SMPTE2084;
 
     const char* cname = vcodec->long_name ? vcodec->long_name : vcodec->name;
@@ -3296,7 +3421,7 @@ namespace {
 
 bool ConvertDecodedFrameToOrientedBgra32(
     const AVFrame* frame,
-    int rotCw,
+    int rotCw, uint32_t reflection,
     uint32_t maxDimension,
     SwsContext*& cachedSws,
     int& cachedSrcW,
@@ -3344,7 +3469,8 @@ bool ConvertDecodedFrameToOrientedBgra32(
         else if (frame->colorspace == AVCOL_SPC_BT470BG || frame->colorspace == AVCOL_SPC_SMPTE170M)
             cs = SWS_CS_ITU601;
         const int* coeffs = sws_getCoefficients(cs);
-        const int fullRange = frame->color_range == AVCOL_RANGE_JPEG ? 1 : 0;
+        const bool isYuvj = (srcFmt == AV_PIX_FMT_YUVJ420P || srcFmt == AV_PIX_FMT_YUVJ422P || srcFmt == AV_PIX_FMT_YUVJ444P);
+        const int fullRange = (isYuvj || frame->color_range == AVCOL_RANGE_JPEG) ? 1 : 0;
         sws_setColorspaceDetails(cachedSws, coeffs, fullRange, coeffs, 1, 0, 1 << 16, 1 << 16);
 
         cachedSrcW = srcW;
@@ -3380,11 +3506,11 @@ bool ConvertDecodedFrameToOrientedBgra32(
     outH = swapDims ? dstW : dstH;
     const int outStride = outW * 4;
     const size_t outBytes = static_cast<size_t>(outStride) * static_cast<size_t>(outH);
-    if (rotCw == 0 && scaledStride == outStride) {
+    if (rotCw == 0 && reflection == 0 && scaledStride == outStride) {
         outOriented.swap(tempScaled);
     } else {
         outOriented.resize(outBytes);
-        RotateBgraBuffer(tempScaled.data(), scaledStride, dstW, dstH, outOriented.data(), outStride, rotCw);
+        RotateBgraBuffer(tempScaled.data(), scaledStride, dstW, dstH, outOriented.data(), outStride, rotCw, reflection);
     }
     return true;
 }
@@ -3446,7 +3572,9 @@ LPB_VIDEO_PLAYER_EXPORT int32_t LPB_VIDEO_PLAYER_CALL lpb_video_probe_frame_time
         return LPB_VIDEO_PLAYER_UNSUPPORTED;
     }
 
-    const int rotCw = NormalizeRotationDegrees(vs);
+    int rotCw = 0;
+    uint32_t reflection = 0;
+    lpb::video::extract_stream_orientation(vs, rotCw, reflection);
     const bool swapDims = (rotCw == 90 || rotCw == 270);
     out_probe->display_width = swapDims ? vs->codecpar->height : vs->codecpar->width;
     out_probe->display_height = swapDims ? vs->codecpar->width : vs->codecpar->height;
@@ -3454,9 +3582,7 @@ LPB_VIDEO_PLAYER_EXPORT int32_t LPB_VIDEO_PLAYER_CALL lpb_video_probe_frame_time
     out_probe->has_audio = audIdx >= 0 ? 1 : 0;
 
     const AVColorTransferCharacteristic trc = vs->codecpar->color_trc;
-    const AVPixFmtDescriptor* pdesc = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(vs->codecpar->format));
-    const int bitDepth = pdesc ? pdesc->comp[0].depth : 8;
-    out_probe->is_hdr = (trc == AVCOL_TRC_ARIB_STD_B67 || trc == AVCOL_TRC_SMPTE2084 || bitDepth > 8) ? 1 : 0;
+    out_probe->is_hdr = (trc == AVCOL_TRC_ARIB_STD_B67 || trc == AVCOL_TRC_SMPTE2084) ? 1 : 0;
 
     double fps = 0.0;
     if (vs->avg_frame_rate.num > 0 && vs->avg_frame_rate.den > 0)
@@ -3660,7 +3786,9 @@ LPB_VIDEO_PLAYER_EXPORT int32_t LPB_VIDEO_PLAYER_CALL lpb_video_extract_frame_bg
         return LPB_VIDEO_PLAYER_INTERNAL_ERROR;
     }
 
-    const int rotCw = NormalizeRotationDegrees(vs);
+    int rotCw = 0;
+    uint32_t reflection = 0;
+    lpb::video::extract_stream_orientation(vs, rotCw, reflection);
     const int64_t basePts = ComputeBasePtsInStreamTb(vs);
 
     if (!firstFrameFastPath && target_frame_index < 0 && target_pts_us > 0) {
@@ -3754,7 +3882,7 @@ LPB_VIDEO_PLAYER_EXPORT int32_t LPB_VIDEO_PLAYER_CALL lpb_video_extract_frame_bg
     std::vector<uint8_t> oriented;
     int finalW = 0, finalH = 0;
     if (!ConvertDecodedFrameToOrientedBgra32(
-            bestFrame, rotCw, max_dimension,
+            bestFrame, rotCw, reflection, max_dimension,
             sws, cSrcW, cSrcH, cSrcFmt, cDstW, cDstH,
             tempScaled, oriented, finalW, finalH)) {
         cleanup();
@@ -3853,7 +3981,9 @@ LPB_VIDEO_PLAYER_EXPORT int32_t LPB_VIDEO_PLAYER_CALL lpb_video_extract_frame_ba
         return LPB_VIDEO_PLAYER_INTERNAL_ERROR;
     }
 
-    const int rotCw = NormalizeRotationDegrees(vs);
+    int rotCw = 0;
+    uint32_t reflection = 0;
+    lpb::video::extract_stream_orientation(vs, rotCw, reflection);
     const int64_t basePts = ComputeBasePtsInStreamTb(vs);
     const uint32_t limit = max_frames == 0U ? 64U : max_frames;
 
@@ -3894,7 +4024,7 @@ LPB_VIDEO_PLAYER_EXPORT int32_t LPB_VIDEO_PLAYER_CALL lpb_video_extract_frame_ba
 
         int finalW = 0, finalH = 0;
         if (!ConvertDecodedFrameToOrientedBgra32(
-                frame, rotCw, max_dimension,
+                frame, rotCw, reflection, max_dimension,
                 sws, cSrcW, cSrcH, cSrcFmt, cDstW, cDstH,
                 tempScaled, oriented, finalW, finalH)) {
             return;
@@ -4166,6 +4296,7 @@ struct lpb_video_frame_session_handle {
     AVStream* vs = nullptr;
     int vid_idx = -1;
     int rot_cw = 0;
+    uint32_t reflection = 0;
     int64_t base_pts = 0;
     lpb_video_frame_probe_v1 probe{};
     std::vector<int64_t> frame_pts_us;
@@ -4324,7 +4455,7 @@ struct lpb_video_frame_session_handle {
         bool isFirstFrameFast,
         const int32_t* cancelFlag,
         bool allowHwRetry = true) noexcept {
-        if (cancelFlag && *cancelFlag != 0)
+        if (IsCancelFlagSet(cancelFlag))
             return LPB_VIDEO_PLAYER_CANCELLED;
         if (!fmt || !dec || !vs || !pkt || !work_frame)
             return LPB_VIDEO_PLAYER_INTERNAL_ERROR;
@@ -4453,7 +4584,7 @@ struct lpb_video_frame_session_handle {
         };
 
         while (!done) {
-            if (cancelFlag && *cancelFlag != 0) {
+            if (IsCancelFlagSet(cancelFlag)) {
                 cancelled = true;
                 break;
             }
@@ -4603,7 +4734,7 @@ LPB_VIDEO_PLAYER_EXPORT int32_t LPB_VIDEO_PLAYER_CALL lpb_video_frame_session_op
     sess->vid_idx = vidIdx;
     sess->vs = vs;
     sess->codec = codec;
-    sess->rot_cw = NormalizeRotationDegrees(vs);
+    lpb::video::extract_stream_orientation(vs, sess->rot_cw, sess->reflection);
     sess->base_pts = ComputeBasePtsInStreamTb(vs);
 
     const bool swapDims = (sess->rot_cw == 90 || sess->rot_cw == 270);
@@ -4614,9 +4745,7 @@ LPB_VIDEO_PLAYER_EXPORT int32_t LPB_VIDEO_PLAYER_CALL lpb_video_frame_session_op
     sess->probe.has_audio = audIdx >= 0 ? 1 : 0;
 
     const AVColorTransferCharacteristic trc = vs->codecpar->color_trc;
-    const AVPixFmtDescriptor* pdesc = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(vs->codecpar->format));
-    const int bitDepth = pdesc ? pdesc->comp[0].depth : 8;
-    sess->probe.is_hdr = (trc == AVCOL_TRC_ARIB_STD_B67 || trc == AVCOL_TRC_SMPTE2084 || bitDepth > 8) ? 1 : 0;
+    sess->probe.is_hdr = (trc == AVCOL_TRC_ARIB_STD_B67 || trc == AVCOL_TRC_SMPTE2084) ? 1 : 0;
 
     double fps = 0.0;
     if (vs->avg_frame_rate.num > 0 && vs->avg_frame_rate.den > 0)
@@ -4787,7 +4916,7 @@ LPB_VIDEO_PLAYER_EXPORT int32_t LPB_VIDEO_PLAYER_CALL lpb_video_frame_session_ex
     *out_width = 0;
     *out_height = 0;
     if (out_selected_pts_us) *out_selected_pts_us = 0;
-    if (cancel_flag && *cancel_flag != 0)
+    if (IsCancelFlagSet(cancel_flag))
         return LPB_VIDEO_PLAYER_CANCELLED;
 
     std::lock_guard<std::mutex> lock(session->mutex);
@@ -4807,7 +4936,7 @@ LPB_VIDEO_PLAYER_EXPORT int32_t LPB_VIDEO_PLAYER_CALL lpb_video_frame_session_ex
     int finalW = 0;
     int finalH = 0;
     if (!ConvertDecodedFrameToOrientedBgra32(
-            session->cached_frame, session->rot_cw, max_dimension,
+            session->cached_frame, session->rot_cw, session->reflection, max_dimension,
             session->sws, session->c_src_w, session->c_src_h, session->c_src_fmt,
             session->c_dst_w, session->c_dst_h,
             session->temp_scaled, session->oriented, finalW, finalH)) {
@@ -4841,7 +4970,7 @@ LPB_VIDEO_PLAYER_EXPORT int32_t LPB_VIDEO_PLAYER_CALL lpb_video_frame_session_ex
     if (!session || !frame_indices || index_count == 0U || !callback) {
         return LPB_VIDEO_PLAYER_INVALID_ARGUMENT;
     }
-    if (cancel_flag && *cancel_flag != 0)
+    if (IsCancelFlagSet(cancel_flag))
         return LPB_VIDEO_PLAYER_CANCELLED;
 
     std::lock_guard<std::mutex> lock(session->mutex);
@@ -4850,7 +4979,7 @@ LPB_VIDEO_PLAYER_EXPORT int32_t LPB_VIDEO_PLAYER_CALL lpb_video_frame_session_ex
 
     uint32_t emitted = 0U;
     for (uint32_t i = 0U; i < index_count; ++i) {
-        if (cancel_flag && *cancel_flag != 0) {
+        if (IsCancelFlagSet(cancel_flag)) {
             if (out_emitted_count) *out_emitted_count = emitted;
             return LPB_VIDEO_PLAYER_CANCELLED;
         }
@@ -4871,7 +5000,7 @@ LPB_VIDEO_PLAYER_EXPORT int32_t LPB_VIDEO_PLAYER_CALL lpb_video_frame_session_ex
         int finalW = 0;
         int finalH = 0;
         if (!ConvertDecodedFrameToOrientedBgra32(
-                session->cached_frame, session->rot_cw, max_dimension,
+                session->cached_frame, session->rot_cw, session->reflection, max_dimension,
                 session->sws, session->c_src_w, session->c_src_h, session->c_src_fmt,
                 session->c_dst_w, session->c_dst_h,
                 session->temp_scaled, session->oriented, finalW, finalH)) {

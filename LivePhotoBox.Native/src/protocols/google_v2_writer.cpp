@@ -248,7 +248,18 @@ lpb_result build_google_primary(lpb_context* context,std::span<const uint8_t> in
   std::string rebased;
   std::string_view packet=jpeg.xmp;
   if(packet.find("XMPMeta")!=std::string_view::npos){
-   if(!lpb::media::rebase_micamera_offsets(packet,request.video_length+(request.target==5?24:0),rebased)) {
+   const uint64_t base_append = request.video_length + (request.target == 5 ? 24ULL : 0ULL);
+   if (base_append > static_cast<uint64_t>(INT64_MAX)) {
+    set_error(context, "[Stage] rebase_micamera_offsets overflow");
+    return LPB_RESULT_UNSUPPORTED;
+   }
+   const int64_t base_i64 = static_cast<int64_t>(base_append);
+   if ((request.micamera_offset_adjustment > 0 && base_i64 > INT64_MAX - request.micamera_offset_adjustment) ||
+       (request.micamera_offset_adjustment < 0 && base_i64 < INT64_MIN - request.micamera_offset_adjustment)) {
+    set_error(context, "[Stage] rebase_micamera_offsets overflow");
+    return LPB_RESULT_UNSUPPORTED;
+   }
+   if(!lpb::media::rebase_micamera_offsets_delta(packet, base_i64 + request.micamera_offset_adjustment, rebased)) {
     set_error(context, "[Stage] rebase_micamera_offsets failed");
     return LPB_RESULT_UNSUPPORTED;
    }

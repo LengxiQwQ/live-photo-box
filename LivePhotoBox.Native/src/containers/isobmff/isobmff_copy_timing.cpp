@@ -354,8 +354,8 @@ bool timed_header(std::span<const uint8_t> data, const isobmff_box_header& box,
         if (transposes_axes) {
             const uint32_t w = read_u32(data.data() + body + prefix + 52U);
             const uint32_t h = read_u32(data.data() + body + prefix + 56U);
-            write_u32(result.data() + 8U + new_prefix + 52U, std::min(w, h));
-            write_u32(result.data() + 8U + new_prefix + 56U, std::max(w, h));
+            write_u32(result.data() + 8U + new_prefix + 52U, h);
+            write_u32(result.data() + 8U + new_prefix + 56U, w);
         }
     }
     return true;
@@ -418,7 +418,7 @@ bool map_header_parent(std::span<const uint8_t> source, const isobmff_box_header
         if (match == before.end()) {
             if (ordinary) continue;
             if (!handler) {
-                static char nomatch_msg[64]{};
+                thread_local char nomatch_msg[64]{};
                 std::snprintf(nomatch_msg, sizeof(nomatch_msg), "no match in before for %.4s",
                     reinterpret_cast<const char*>(target.data() + child.start + 4U));
                 return mfail(nomatch_msg);

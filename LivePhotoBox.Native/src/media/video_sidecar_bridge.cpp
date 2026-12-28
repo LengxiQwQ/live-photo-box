@@ -607,9 +607,12 @@ video_sidecar_edit_bridge_result run_video_sidecar_edit_frames(
     if (status != outcome.sidecar_result.status || status != LPB_VIDEO_SIDECAR_OK)
     {
         outcome.native_result = map_status(status);
-        static_cast<void>(_snprintf_s(outcome.reason.data(), outcome.reason.size(), _TRUNCATE,
-            "Minimal-libav frame edit failed (status=%d, library_error=%d).",
-            status, outcome.sidecar_result.library_error));
+        if (status == LPB_VIDEO_SIDECAR_DECODE_FAILURE)
+            static_cast<void>(_snprintf_s(outcome.reason.data(), outcome.reason.size(), _TRUNCATE,
+                "Cannot decode the selected timeline video or audio (library_error=%d).", outcome.sidecar_result.library_error));
+        else
+            static_cast<void>(_snprintf_s(outcome.reason.data(), outcome.reason.size(), _TRUNCATE,
+                "Minimal-libav frame edit failed (status=%d, library_error=%d).", status, outcome.sidecar_result.library_error));
         return outcome;
     }
 

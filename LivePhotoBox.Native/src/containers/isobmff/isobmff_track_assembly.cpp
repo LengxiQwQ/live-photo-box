@@ -423,23 +423,120 @@ bool preserve_isobmff_additional_tracks(std::span<const uint8_t> source,
         if (!sv || !tv || (rotation!=0U&&rotation!=90U&&rotation!=180U&&rotation!=270U)) return false;
         bool source_qt=false,target_qt=false;
         if(!quicktime_file(source,source_qt)||!quicktime_file(stage,target_qt))return false;
-        const track_record *sa = nullptr, *ta = nullptr;
-        for (const auto& t : input.tracks) if (std::memcmp(t.handler, "soun", 4U) == 0 && t.sample_table.sample_count > 0 && !sa) sa = &t;
-        for (const auto& t : target.tracks) if (std::memcmp(t.handler, "soun", 4U) == 0 && t.sample_table.sample_count > 0 && !ta) ta = &t;
-        if ((sa == nullptr) != (ta == nullptr)) return false;
-        // Existing target must contain only the transformed main pair. Do not
-        // infer how an unrelated target graph should be merged by numeric ID.
-        if (target.tracks.size() != (ta ? 2U : 1U)) return false;
-        std::vector<uint8_t> movie(stage.begin()+target.moov_start, stage.begin()+target.moov_end);
-        const auto assign_id = [&](const track_record& t, uint32_t id) {
-            isobmff_box_header h{}; size_t at=0;
-            if (!unique_child(stage,t.start+8U,t.end,"tkhd",h,at)) return false;
-            const size_t body=at+h.header_size;
-            const size_t field=body+(stage[body]==0U?12U:20U);
-            if (stage[body]>1U || field+4U>at+h.size) return false;
-            write_u32(movie.data()+field-target.moov_start,id); return true;
+        enum class audio_track_kind { not_audio, non_empty, valid_empty_shell, malformed };
+        const auto classify_audio_track = [](std::span<const uint8_t> data, const file_record& file, const track_record& t) -> audio_track_kind {
+            if (std::memcmp(t.handler, "soun", 4U) != 0) return audio_track_kind::not_audio;
+            if (t.stbl_start == t.stbl_end)
+                return t.media_duration == 0U ? audio_track_kind::valid_empty_shell : audio_track_kind::malformed;
+            isobmff_sample_table_layout table{};
+            uint64_t bad = 0U;
+            if (inspect_isobmff_strict_sample_table(data, t.stbl_box_start, t.stbl_end, file.mdats, 0U, table, bad)) {
+                if (table.sample_count > 0U) return audio_track_kind::non_empty;
+                return t.media_duration == 0U ? audio_track_kind::valid_empty_shell : audio_track_kind::malformed;
+            }
+            if (t.media_duration != 0U) return audio_track_kind::malformed;
+            static_boxes stbl_children;
+            if (!children_of(data, t.stbl_start, t.stbl_end, stbl_children)) return audio_track_kind::malformed;
+            size_t stsd_count = 0U, stts_count = 0U, stsc_count = 0U, stsz_count = 0U, chunk_table_count = 0U;
+            for (const auto& box : stbl_children) {
+                const size_t body = box.start + box.header_size;
+                const size_t body_len = box.size - box.header_size;
+                if (box_type(data, box.start, "stsd")) {
+                    ++stsd_count;
+                } else if (box_type(data, box.start, "stts")) {
+                    if (body_len != 8U || read_u32(data.data() + body) != 0U || read_u32(data.data() + body + 4U) != 0U)
+                        return audio_track_kind::malformed;
+                    ++stts_count;
+                } else if (box_type(data, box.start, "stsc")) {
+                    if (body_len != 8U || read_u32(data.data() + body) != 0U || read_u32(data.data() + body + 4U) != 0U)
+                        return audio_track_kind::malformed;
+                    ++stsc_count;
+                } else if (box_type(data, box.start, "stsz")) {
+                    if (body_len != 12U || read_u32(data.data() + body) != 0U || read_u32(data.data() + body + 8U) != 0U)
+                        return audio_track_kind::malformed;
+                    ++stsz_count;
+                } else if (box_type(data, box.start, "stco") || box_type(data, box.start, "co64")) {
+                    if (body_len != 8U || read_u32(data.data() + body) != 0U || read_u32(data.data() + body + 4U) != 0U)
+                        return audio_track_kind::malformed;
+                    ++chunk_table_count;
+                } else {
+                    return audio_track_kind::malformed;
+                }
+            }
+            return (stsd_count == 1U && stts_count == 1U && stsc_count == 1U && stsz_count == 1U && chunk_table_count == 1U)
+                ? audio_track_kind::valid_empty_shell
+                : audio_track_kind::malformed;
         };
-        if (!assign_id(*tv,sv->track_id) || (ta && !assign_id(*ta,sa->track_id))) return false;
+        const track_record *sa = nullptr, *ta = nullptr;
+        for (const auto& t : input.tracks) {
+            const auto kind = classify_audio_track(source, input, t);
+            if (kind == audio_track_kind::malformed) return false;
+            if (kind == audio_track_kind::non_empty && !sa) sa = &t;
+        }
+        for (const auto& t : target.tracks) {
+            const auto kind = classify_audio_track(stage, target, t);
+            if (kind == audio_track_kind::malformed) return false;
+            if (kind == audio_track_kind::non_empty && !ta) ta = &t;
+        }
+        if ((sa == nullptr) != (ta == nullptr)) return false;
+        // Existing target must contain only the transformed main pair (ignoring verified empty 0-sample audio shells).
+        // Malformed soun tracks fail closed above; do not infer how an unrelated target graph should be merged.
+        size_t non_empty_target_tracks = 0U;
+        for (const auto& t : target.tracks) {
+            if (&t == tv || &t == ta) { ++non_empty_target_tracks; continue; }
+            if (classify_audio_track(stage, target, t) == audio_track_kind::valid_empty_shell) continue;
+            return false;
+        }
+        if (non_empty_target_tracks != (ta ? 2U : 1U)) return false;
+        // Build movie from stage's moov while stripping any empty 0-sample soun
+        // shell tracks so they cannot collide on track_id or break final track
+        // count verification.
+        std::vector<uint8_t> movie;
+        movie.reserve(target.moov_end - target.moov_start);
+        movie.insert(movie.end(), stage.begin() + target.moov_start,
+            stage.begin() + target.moov_start + target.moov_header_size);
+        static_boxes target_moov_children;
+        if (!children_of(stage, target.moov_start + target.moov_header_size, target.moov_end, target_moov_children))
+            return false;
+        const auto is_dropped_empty_target_audio = [&](size_t child_start, size_t child_end) noexcept {
+            for (const auto& t : target.tracks) {
+                if (&t == tv || &t == ta) continue;
+                if (t.start == child_start && t.end == child_end) return true;
+            }
+            return false;
+        };
+        size_t tv_movie_start = 0U, tv_movie_size = 0U;
+        size_t ta_movie_start = 0U, ta_movie_size = 0U;
+        bool found_tv_in_movie = false, found_ta_in_movie = false;
+        for (const auto& c : target_moov_children) {
+            if (box_type(stage, c.start, "trak") && is_dropped_empty_target_audio(c.start, c.start + c.size))
+                continue;
+            const size_t dest_start = movie.size();
+            if (c.start == tv->start && c.start + c.size == tv->end) {
+                tv_movie_start = dest_start;
+                tv_movie_size = c.size;
+                found_tv_in_movie = true;
+            }
+            if (ta && c.start == ta->start && c.start + c.size == ta->end) {
+                ta_movie_start = dest_start;
+                ta_movie_size = c.size;
+                found_ta_in_movie = true;
+            }
+            movie.insert(movie.end(), stage.begin() + c.start, stage.begin() + c.start + c.size);
+        }
+        if (!found_tv_in_movie || (ta && !found_ta_in_movie) || movie.size() > UINT32_MAX) return false;
+        write_u32(movie.data(), uint32_t(movie.size()));
+        const auto assign_id = [&](size_t trak_start, size_t trak_size, uint32_t id) {
+            isobmff_box_header trak_h{}, h{}; size_t at = 0;
+            if (!try_read_box_header(movie.data(), trak_start, trak_start + trak_size, trak_h) ||
+                !unique_child(movie, trak_start + trak_h.header_size, trak_start + trak_size, "tkhd", h, at)) return false;
+            const size_t body = at + h.header_size;
+            const size_t field = body + (movie[body] == 0U ? 12U : 20U);
+            if (movie[body] > 1U || field + 4U > at + h.size) return false;
+            write_u32(movie.data() + field, id); return true;
+        };
+        if (!assign_id(tv_movie_start, tv_movie_size, sv->track_id) ||
+            (ta && !assign_id(ta_movie_start, ta_movie_size, sa->track_id))) return false;
         // Carry movie-level offset-free ordinary metadata. Its eligibility is
         // checked structurally; arbitrary unknown graphs are not relocated.
         static_boxes metadata;
@@ -455,12 +552,69 @@ bool preserve_isobmff_additional_tracks(std::span<const uint8_t> source,
             !mapped_timed_header(source,source_mvhd,movie,target_mvhd,mapped_mvhd)||
             !replace_child_bytes(movie,isobmff_box_header{0U,movie.size(),8U},target_mvhd,mapped_mvhd,movie_with_header))return false;
         movie.swap(movie_with_header);
+        std::vector<const track_record*> selected_additional;
+        std::vector<uint32_t> kept_track_ids{sv->track_id};
+        if (sa) kept_track_ids.push_back(sa->track_id);
+        for (const auto& t : input.tracks) {
+            if (&t == sv || &t == sa) continue;
+            if (std::memcmp(t.handler, "vide", 4U) == 0) return false;
+            if (std::memcmp(t.handler, "soun", 4U) == 0) {
+                const auto kind = classify_audio_track(source, input, t);
+                if (kind == audio_track_kind::malformed) return false;
+                if (kind == audio_track_kind::valid_empty_shell) continue;
+            } else if (t.is_mebx || std::memcmp(t.handler, "mdir", 4U) == 0) {
+                continue;
+            } else if (std::memcmp(t.handler, "meta", 4U) == 0) {
+                auto observed = t;
+                if (!copy_opaque_timed_track(source, observed, input.mdats)) continue;
+            } else if (std::memcmp(t.handler, "auxv", 4U) != 0) {
+                // Non-AV track handlers (e.g., QuickTime tmcd/text/sbtl/hint) are
+                // outside the Neutral video handler allowlist (vide/soun/meta/auxv)
+                // and would otherwise be rejected by observe_target_video.
+                continue;
+            }
+            selected_additional.push_back(&t);
+            kept_track_ids.push_back(t.track_id);
+        }
+        const auto is_kept_track_id = [&](uint32_t id) noexcept {
+            return std::find(kept_track_ids.begin(), kept_track_ids.end(), id) != kept_track_ids.end();
+        };
+        const auto build_filtered_tref = [&](std::span<const uint8_t> container, const isobmff_box_header& tref_box, std::vector<uint8_t>& out_tref) -> bool {
+            out_tref.clear();
+            static_boxes ref_children;
+            if (!children_of(container, tref_box.start + tref_box.header_size, tref_box.start + tref_box.size, ref_children))
+                return false;
+            std::vector<uint8_t> kept_children;
+            for (const auto& r : ref_children) {
+                const size_t body_len = r.size - r.header_size;
+                if (body_len == 0U || (body_len % 4U) != 0U) return false;
+                bool all_kept = true;
+                for (size_t pos = r.start + r.header_size; pos < r.start + r.size; pos += 4U) {
+                    if (!is_kept_track_id(read_u32(container.data() + pos))) { all_kept = false; break; }
+                }
+                if (all_kept)
+                    kept_children.insert(kept_children.end(), container.begin() + r.start, container.begin() + r.start + r.size);
+            }
+            if (kept_children.empty()) return true;
+            const uint64_t total = 8U + kept_children.size();
+            if (total > UINT32_MAX) return false;
+            out_tref.resize(8U);
+            write_u32(out_tref.data(), uint32_t(total));
+            std::memcpy(out_tref.data() + 4U, "tref", 4U);
+            out_tref.insert(out_tref.end(), kept_children.begin(), kept_children.end());
+            return true;
+        };
         for (const auto* original : {sv,sa}) {
             if(!original)continue;
             static_boxes source_children,ordinary;
+            std::vector<uint8_t> filtered_tref;
+            bool seen_tref = false;
             if(!children_of(source,original->start+8U,original->end,source_children))return false;
             for(const auto& c:source_children) {
-                if(box_type(source,c.start,"tref"))ordinary.push_back(c);
+                if(box_type(source,c.start,"tref")) {
+                    if(seen_tref||!build_filtered_tref(source,c,filtered_tref))return false;
+                    seen_tref = true;
+                }
                 else if(box_type(source,c.start,"udta")||box_type(source,c.start,"meta")||box_type(source,c.start,"uuid")||box_type(source,c.start,"tapt")) {
                     if(!box_type(source,c.start,"uuid")&&!offset_free_static(source,c,true))return false;
                     ordinary.push_back(c);
@@ -485,6 +639,27 @@ bool preserve_isobmff_additional_tracks(std::span<const uint8_t> source,
                 std::memcpy(mapped_headers.data()+mapped_at+mapped_tkhd.size-44U,current_tkhd.data()+current_tkhd.size()-44U,44U);
                 if(!normalize_mapped_track_handler_names(source,*original,mapped_headers,source_qt,target_qt)||
                     !rewrite_static_parent(source,ordinary,mapped_headers,0U,mapped_headers.size(),nullptr,nullptr,merged_track))return false;
+                // Strip any pre-existing tref from stage before conditionally appending
+                // source's filtered_tref so stage cannot leave stale or duplicate tref boxes.
+                static_boxes merged_children;
+                if (!children_of(merged_track, 8U, merged_track.size(), merged_children)) return false;
+                if (std::any_of(merged_children.begin(), merged_children.end(),
+                        [&](const isobmff_box_header& mc) { return box_type(merged_track, mc.start, "tref"); })) {
+                    std::vector<uint8_t> without_tref(merged_track.begin(), merged_track.begin() + 8U);
+                    for (const auto& mc : merged_children) {
+                        if (!box_type(merged_track, mc.start, "tref"))
+                            without_tref.insert(without_tref.end(), merged_track.begin() + mc.start,
+                                merged_track.begin() + mc.start + mc.size);
+                    }
+                    if (without_tref.size() > UINT32_MAX) return false;
+                    write_u32(without_tref.data(), uint32_t(without_tref.size()));
+                    merged_track.swap(without_tref);
+                }
+                if(!filtered_tref.empty()) {
+                    if(merged_track.size()<8U||merged_track.size()>UINT32_MAX-filtered_tref.size())return false;
+                    merged_track.insert(merged_track.end(),filtered_tref.begin(),filtered_tref.end());
+                    write_u32(merged_track.data(),uint32_t(merged_track.size()));
+                }
                 if(original==sv&&(rotation==90U||rotation==270U)) {
                     isobmff_box_header aperture{};size_t ap=0;
                     if(!unique_child(merged_track,8U,merged_track.size(),"tapt",aperture,ap,false))return false;
@@ -506,15 +681,8 @@ bool preserve_isobmff_additional_tracks(std::span<const uint8_t> source,
         std::vector<std::pair<const track_record*,std::vector<uint8_t>>> copied;
         uint64_t payload_size=0;
         uint32_t max_id=std::max(sv->track_id,sa?sa->track_id:0U);
-        for (const auto& t : input.tracks) {
-            if (&t==sv || &t==sa) continue;
-            if (std::memcmp(t.handler,"vide",4U)==0) return false;
-            if (std::memcmp(t.handler,"soun",4U)==0 && t.sample_table.sample_count==0) continue;
-            if (t.is_mebx || std::memcmp(t.handler, "mdir", 4U) == 0) continue;
-            if (std::memcmp(t.handler, "meta", 4U) == 0) {
-                auto observed = t;
-                if (!copy_opaque_timed_track(source, observed, input.mdats)) continue;
-            }
+        for (const auto* tp : selected_additional) {
+            const auto& t = *tp;
             auto record=t; uint64_t bad=0;
             if (!inspect_isobmff_strict_sample_table(source,t.stbl_box_start,t.stbl_end,input.mdats,0U,record.sample_table,bad)) return false;
             std::vector<uint8_t> bytes(source.begin()+t.start,source.begin()+t.end);
@@ -522,6 +690,33 @@ bool preserve_isobmff_additional_tracks(std::span<const uint8_t> source,
             track_record local{};local.end=bytes.size();auto normalized=bytes;
             if(!normalize_track_handler_names(bytes,local,source_qt,target_qt,normalized))return false;
             bytes.swap(normalized);
+            // Filter any tref inside a kept additional track so it cannot dangle onto a dropped track.
+            isobmff_box_header trak_hdr{};
+            if (!try_read_box_header(bytes.data(), 0U, bytes.size(), trak_hdr) || trak_hdr.size != bytes.size()) return false;
+            static_boxes trak_children;
+            if (!children_of(bytes, trak_hdr.header_size, bytes.size(), trak_children)) return false;
+            bool additional_seen_tref = false;
+            bool rebuilt_additional = false;
+            std::vector<uint8_t> rebuilt_bytes;
+            for (const auto& tc : trak_children) {
+                if (!box_type(bytes, tc.start, "tref")) continue;
+                if (additional_seen_tref) return false;
+                additional_seen_tref = true;
+                std::vector<uint8_t> kept_tref;
+                if (!build_filtered_tref(bytes, tc, kept_tref)) return false;
+                if (kept_tref.size() != tc.size ||
+                    !std::equal(kept_tref.begin(), kept_tref.end(), bytes.begin() + tc.start)) {
+                    const uint64_t new_size = uint64_t(bytes.size()) - tc.size + kept_tref.size();
+                    if (trak_hdr.header_size != 8U || new_size > UINT32_MAX) return false;
+                    rebuilt_bytes.reserve(size_t(new_size));
+                    rebuilt_bytes.insert(rebuilt_bytes.end(), bytes.begin(), bytes.begin() + tc.start);
+                    rebuilt_bytes.insert(rebuilt_bytes.end(), kept_tref.begin(), kept_tref.end());
+                    rebuilt_bytes.insert(rebuilt_bytes.end(), bytes.begin() + tc.start + tc.size, bytes.end());
+                    write_u32(rebuilt_bytes.data(), uint32_t(new_size));
+                    rebuilt_additional = true;
+                }
+            }
+            if (rebuilt_additional) bytes.swap(rebuilt_bytes);
             for (const auto& c:record.sample_table.chunks)
                 if (!safe_add_u64(payload_size,c.size,payload_size)) return false;
             max_id=std::max(max_id,t.track_id);
@@ -543,11 +738,17 @@ bool preserve_isobmff_additional_tracks(std::span<const uint8_t> source,
         if(payload_size>SIZE_MAX || payload_size>payload.max_size())return false;
         payload.reserve(size_t(payload_size));
         for(auto& [t,bytes]:copied) {
+            isobmff_box_header trak_h{},mdia_h{},minf_h{},stbl_h{};
+            size_t mdia_at=0,minf_at=0,stbl_at=0;
+            if(!try_read_box_header(bytes.data(),0U,bytes.size(),trak_h)||trak_h.size!=bytes.size()||
+                !unique_child(bytes,trak_h.header_size,bytes.size(),"mdia",mdia_h,mdia_at)||
+                !unique_child(bytes,mdia_at+mdia_h.header_size,mdia_at+mdia_h.size,"minf",minf_h,minf_at)||
+                !unique_child(bytes,minf_at+minf_h.header_size,minf_at+minf_h.size,"stbl",stbl_h,stbl_at))return false;
             isobmff_sample_table_layout table{}; uint64_t bad=0;
-            if(!inspect_isobmff_strict_sample_table(source,t->stbl_box_start,t->stbl_end,input.mdats,0U,table,bad))return false;
+            if(!inspect_isobmff_strict_sample_table(bytes,stbl_at,stbl_at+stbl_h.size,input.mdats,0U,table,bad))return false;
             for(size_t i=0;i<table.chunks.size();++i) {
                 const auto& c=table.chunks[i];
-                const size_t field=table.chunk_offsets_entries_start+i*table.chunk_offset_width-t->start;
+                const size_t field=table.chunk_offsets_entries_start+i*table.chunk_offset_width;
                 if(field>bytes.size()||bytes.size()-field<table.chunk_offset_width)return false;
                 if(table.chunk_offset_width==4U){if(payload_at>UINT32_MAX)return false;write_u32(bytes.data()+field,uint32_t(payload_at));}
                 else write_u64(bytes.data()+field,payload_at);
@@ -603,11 +804,11 @@ bool preserve_isobmff_additional_tracks(std::span<const uint8_t> source,
             if(!exists)output.insert(output.end(),source.begin()+owner.start,source.begin()+owner.start+owner.size);
         }
         file_record final{};
-        if(!parse_file(output,final)||final.tracks.size()!=input.tracks.size())return false;
+        if(!parse_file(output,final)||final.tracks.size()!=kept_track_ids.size())return false;
         isobmff_track_graph graph{};
         if(!inspect_isobmff_track_graph(std::span<const uint8_t>(output).subspan(final.moov_start,final.moov_end-final.moov_start),graph))return false;
-        for(const auto& t:input.tracks) {
-            if(&t==sv||&t==sa)continue;
+        for(const auto* tp:selected_additional) {
+            const auto& t=*tp;
             const auto found=std::find_if(final.tracks.begin(),final.tracks.end(),[&](const auto& f){return f.track_id==t.track_id;});
             if(found==final.tracks.end())return false;
             auto before=t,after=*found;uint64_t bad=0;

@@ -157,11 +157,11 @@ lpb_result read_software_pcm_audio(
                 set_error(context, "Unable to retain decoded PCM audio samples.");
                 return LPB_RESULT_INTERNAL_ERROR;
             }
+        } else if ((flags & MF_SOURCE_READERF_STREAMTICK) != 0U) {
+            if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0U) reached_end = true;
+            continue;
         } else if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) == 0U) {
             set_error(context, "Audio SourceReader returned no PCM sample before end-of-stream.");
-            return LPB_RESULT_INTERNAL_ERROR;
-        } else if ((flags & MF_SOURCE_READERF_STREAMTICK) != 0U) {
-            set_error(context, "Audio SourceReader reported a stream tick without a PCM sample.");
             return LPB_RESULT_INTERNAL_ERROR;
         }
         if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0U) reached_end = true;
