@@ -43,6 +43,10 @@ internal static class PhotoMetadata
     };
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
+    internal static readonly PhotoField[] GpsFields = [PhotoField.Coordinates, PhotoField.Altitude];
+    internal static readonly PhotoField[] CameraFields =
+        [PhotoField.CameraMake, PhotoField.CameraModel, PhotoField.LensMake, PhotoField.LensModel];
+
     internal sealed record Snapshot(IReadOnlyDictionary<PhotoField, string> Fields,
         DateTime? CaptureTime, string? TimeOffset, int? Orientation);
 
@@ -56,6 +60,77 @@ internal static class PhotoMetadata
         if (value == original) changes.Remove(field);
         else changes[field] = value;
         return changes.Count == 0 ? string.Empty : JsonSerializer.Serialize(changes);
+    }
+
+    internal static string WithPrivacyStrip(string patch, Snapshot? original, bool stripGps, bool stripCamera)
+    {
+        var changes = ReadChanges(patch);
+        if (stripGps)
+        {
+            foreach (var field in GpsFields)
+                changes[field] = null;
+        }
+        else
+        {
+            foreach (var field in GpsFields)
+            {
+                if (changes.TryGetValue(field, out var cur) && cur is null)
+                    changes.Remove(field);
+            }
+        }
+
+        if (stripCamera)
+        {
+            foreach (var field in CameraFields)
+                changes[field] = null;
+        }
+        else
+        {
+            foreach (var field in CameraFields)
+            {
+                if (changes.TryGetValue(field, out var cur) && cur is null)
+                    changes.Remove(field);
+            }
+        }
+
+        _ = original;
+        return changes.Count == 0 ? string.Empty : JsonSerializer.Serialize(changes);
+    }
+
+    internal static (bool StripGps, bool StripCamera) HasPrivacyStripped(string patch, Snapshot? original = null)
+    {
+        var changes = ReadChanges(patch);
+        bool gpsStripped =
+            changes.TryGetValue(PhotoField.Coordinates, out var coord) && coord is null &&
+            (!changes.TryGetValue(PhotoField.Altitude, out var alt) || alt is null);
+
+        bool noCameraFieldSetToValue = CameraFields.All(f => !changes.TryGetValue(f, out var val) || val is null);
+        bool cameraStripped;
+        if (original is not null && CameraFields.Any(f => original.Fields.ContainsKey(f)))
+        {
+            cameraStripped = noCameraFieldSetToValue &&
+                             CameraFields.All(f =>
+                                 !original.Fields.ContainsKey(f) ||
+                                 (changes.TryGetValue(f, out var val) && val is null));
+        }
+        else
+        {
+            cameraStripped = CameraFields.All(f => changes.TryGetValue(f, out var val) && val is null);
+        }
+
+        return (gpsStripped, cameraStripped);
+    }
+
+    internal static bool IsGpsStripped(EditDraftState draft, Snapshot? original = null)
+    {
+        ArgumentNullException.ThrowIfNull(draft);
+        return draft.StripGpsLocation || HasPrivacyStripped(draft.PhotoMetadataChanges, original).StripGps;
+    }
+
+    internal static bool IsCameraStripped(EditDraftState draft, Snapshot? original = null)
+    {
+        ArgumentNullException.ThrowIfNull(draft);
+        return draft.StripCameraModel || HasPrivacyStripped(draft.PhotoMetadataChanges, original).StripCamera;
     }
 
     internal static bool TryCoordinates(string? text, out decimal lat, out decimal lon)
@@ -237,7 +312,11 @@ internal static class PhotoMetadata
     private static string? ReadText(ushort type, byte[] bytes) =>
         type is 2 or 129 ? Encoding.UTF8.GetString(bytes).TrimEnd('\0') : null;
 
-    internal static byte[] EncodePatch(string patch, DateTime? capture)
+    internal static byte[] EncodePatch(
+        string patch,
+        DateTime? capture,
+        bool wipeAllGpsIfd = false,
+        bool stripCameraAndSoftware = false)
     {
         using var buffer = new MemoryStream();
         using var writer = new BinaryWriter(buffer);
@@ -250,15 +329,44 @@ internal static class PhotoMetadata
             writer.Write((uint)(bytes == null ? 0 : count == 0 ? bytes.Length : count));
             if (bytes != null) writer.Write(bytes);
         }
+
+        var changes = ReadChanges(patch);
         if (capture is { } date)
-            Add(1, 0x9003, 2, Encoding.ASCII.GetBytes(date.ToString("yyyy:MM:dd HH:mm:ss", Invariant) + "\0"));
-        foreach (var (field, value) in ReadChanges(patch))
+        {
+            byte[] dateBytes = Encoding.ASCII.GetBytes(date.ToString("yyyy:MM:dd HH:mm:ss", Invariant) + "\0");
+            Add(0, 0x0132, 2, dateBytes); // DateTime (IFD0)
+            Add(1, 0x9003, 2, dateBytes); // DateTimeOriginal (ExifIFD)
+            Add(1, 0x9004, 2, dateBytes); // DateTimeDigitized (ExifIFD)
+        }
+
+        if (wipeAllGpsIfd)
+            Add(2, LivePhotoBox.Interop.NativeMediaService.GpsIfdWipeTag, 0, null);
+
+        if (stripCameraAndSoftware)
+        {
+            // Software (IFD0 0x0131) and HostComputer (IFD0 0x013C) are not PhotoFields so they never collide with changes.
+            Add(0, 0x0131, 0, null);
+            Add(0, 0x013C, 0, null);
+            foreach (var cameraField in CameraFields)
+            {
+                if (!changes.ContainsKey(cameraField))
+                {
+                    var spec = Fields[cameraField];
+                    Add(spec.Directory, spec.Tag, 0, null);
+                }
+            }
+        }
+
+        foreach (var (field, value) in changes)
         {
             if (field == PhotoField.Coordinates)
             {
                 if (value == null)
                 {
-                    for (int tag = 1; tag <= 4; tag++) Add(2, tag, 0, null);
+                    if (!wipeAllGpsIfd)
+                    {
+                        for (int tag = 1; tag <= 4; tag++) Add(2, tag, 0, null);
+                    }
                 }
                 else if (TryCoordinates(value, out var lat, out var lon))
                 {
@@ -272,9 +380,20 @@ internal static class PhotoMetadata
             }
             if (field == PhotoField.Altitude)
             {
-                decimal height = value == null ? 0 : decimal.Parse(value, Invariant);
-                Add(2, 5, 1, value == null ? null : [(byte)(height < 0 ? 1 : 0)]);
-                Add(2, 6, 5, value == null ? null : Fraction((long)Math.Round(Math.Abs(height) * 1000), 1000), 1);
+                if (value == null)
+                {
+                    if (!wipeAllGpsIfd)
+                    {
+                        Add(2, 5, 1, null);
+                        Add(2, 6, 5, null, 1);
+                    }
+                }
+                else
+                {
+                    decimal height = decimal.Parse(value, Invariant);
+                    Add(2, 5, 1, [(byte)(height < 0 ? 1 : 0)]);
+                    Add(2, 6, 5, Fraction((long)Math.Round(Math.Abs(height) * 1000), 1000), 1);
+                }
                 continue;
             }
             FieldTag spec = Fields[field];

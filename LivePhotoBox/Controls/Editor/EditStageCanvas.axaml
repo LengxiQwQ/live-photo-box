@@ -1,0 +1,503 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ic="using:FluentIcons.Avalonia.Fluent"
+             xmlns:loc="using:LivePhotoBox.Services"
+             xmlns:vm="using:LivePhotoBox.ViewModels"
+             xmlns:ctrl="using:LivePhotoBox.Controls"
+             xmlns:ui="using:FluentAvalonia.UI.Controls"
+             x:Class="LivePhotoBox.Controls.Editor.EditStageCanvas"
+             x:DataType="vm:EditViewModel">
+
+  <UserControl.Styles>
+    <Style Selector="Border.preview-status">
+      <Setter Property="Background" Value="#B51A1D23" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="9,4" />
+      <Setter Property="IsHitTestVisible" Value="False" />
+    </Style>
+    <Style Selector="Border.preview-status TextBlock">
+      <Setter Property="Foreground" Value="White" />
+      <Setter Property="FontSize" Value="{x:Static ctrl:LpbTypography.Caption}" />
+    </Style>
+
+    <Style Selector="Border.stage-drop-card">
+      <Setter Property="Background" Value="{DynamicResource LpbSurfaceTranslucentBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource LpbBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1.5" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="14,12" />
+      <Setter Property="BoxShadow" Value="{DynamicResource LpbFloatingShadow}" />
+      <Setter Property="IsHitTestVisible" Value="False" />
+    </Style>
+    <Style Selector="Border.stage-drop-card.drop-active">
+      <Setter Property="Background" Value="{DynamicResource LpbSurfaceBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource LpbAccentBrush}" />
+      <Setter Property="BorderThickness" Value="2" />
+      <Setter Property="BoxShadow" Value="{DynamicResource LpbPopoverShadow}" />
+    </Style>
+    <Style Selector="Border.stage-drop-icon-host">
+      <Setter Property="Width" Value="36" />
+      <Setter Property="Height" Value="36" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Background" Value="{DynamicResource LpbSurfaceSubtleBrush}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.stage-drop-card.drop-active Border.stage-drop-icon-host">
+      <Setter Property="Background" Value="{DynamicResource LpbAccentBrush}" />
+    </Style>
+    <Style Selector="Border.stage-drop-card ic|SymbolIcon.stage-drop-icon">
+      <Setter Property="Foreground" Value="{DynamicResource LpbText2Brush}" />
+    </Style>
+    <Style Selector="Border.stage-drop-card.drop-active ic|SymbolIcon.stage-drop-icon">
+      <Setter Property="Foreground" Value="{DynamicResource LpbAccentFgBrush}" />
+    </Style>
+    <Style Selector="Border#StageSourceSwitcher:disabled">
+      <Setter Property="Opacity" Value="0.45" />
+    </Style>
+    <Style Selector="Border#StageSourceSwitcher:disabled RadioButton.lpb-seg-item:disabled">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+  </UserControl.Styles>
+
+  <Border x:Name="StageCardBorder"
+          DragDrop.AllowDrop="True"
+          Classes="lpb-card"
+          Background="{DynamicResource LpbCanvasBgBrush}"
+          ClipToBounds="True">
+    <Grid>
+      <!-- Active Media Stage (Row 0: 预览舞台与顶/底提示浮层; Row 1: 贴底 40px 固定播控栏) -->
+      <Grid RowDefinitions="*,Auto" IsVisible="{Binding HasDocument}">
+        <Grid Grid.Row="0">
+          <!-- 旋转与镜像变换宿主 -->
+          <Border x:Name="StageTransformHost"
+                  Margin="0"
+                  HorizontalAlignment="Stretch"
+                  VerticalAlignment="Stretch"
+                  ClipToBounds="True"
+                  RenderTransformOrigin="50%,50%">
+            <Border.RenderTransform>
+              <ScaleTransform ScaleX="{Binding CanvasScaleX}" ScaleY="1" />
+            </Border.RenderTransform>
+            <LayoutTransformControl HorizontalAlignment="Stretch"
+                                    VerticalAlignment="Stretch">
+              <LayoutTransformControl.LayoutTransform>
+                <RotateTransform Angle="{Binding CanvasRotationAngle}" />
+              </LayoutTransformControl.LayoutTransform>
+              <Grid x:Name="StageMediaViewport">
+                <!-- VideoHostContainer 置于 PhotoViewer 之下，确保 Photo → Video 零黑屏过渡 -->
+                <Border x:Name="VideoHostContainer"
+                        HorizontalAlignment="Stretch"
+                        VerticalAlignment="Stretch"
+                        Background="Transparent"
+                        IsVisible="False"
+                        IsHitTestVisible="True" />
+                <ctrl:PhotoViewer x:Name="StagePhotoViewer"
+                                  ShowInternalLoadingOverlay="False"
+                                  HorizontalAlignment="Stretch"
+                                  VerticalAlignment="Stretch" />
+              </Grid>
+            </LayoutTransformControl>
+          </Border>
+
+          <!-- 正立加载指示浮层（位于 StageTransformHost 之外，旋转 90°/180°/270° 永不随之旋转） -->
+          <Border x:Name="StageLoadingOverlay"
+                  IsVisible="{Binding IsPreviewLoading}"
+                  IsHitTestVisible="False"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Center"
+                  Padding="14,10"
+                  CornerRadius="8"
+                  Background="#AA181818">
+            <ui:FAProgressRing x:Name="StageLoadingRing"
+                               IsActive="{Binding IsPreviewLoading}"
+                               IsIndeterminate="True"
+                               Width="24"
+                               Height="24"
+                               Foreground="#FFFFFF"
+                               VerticalAlignment="Center" />
+          </Border>
+
+          <!-- 顶部状态徽标 + 右上角 HUD -->
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="10,8,10,0" VerticalAlignment="Top">
+            <Border Classes="preview-status" HorizontalAlignment="Left" VerticalAlignment="Top">
+              <Border.IsVisible>
+                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                  <Binding Path="Cover.ShowCanvasPreviewBadge" />
+                  <Binding Path="!Cover.IsComparingOriginalCover" />
+                </MultiBinding>
+              </Border.IsVisible>
+              <TextBlock Text="{Binding Cover.CanvasPreviewBadgeText}" TextTrimming="CharacterEllipsis" />
+            </Border>
+
+            <Border Grid.Column="1" Classes="lpb-stage-hud" VerticalAlignment="Top"
+                    HorizontalAlignment="Right">
+              <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                <Button x:Name="CompareOriginalButton"
+                        Classes="lpb-btn-ghost"
+                        Height="24" MinHeight="24" Padding="6,0"
+                        ToolTip.Tip="{loc:Loc EditPage_Tip_CompareOriginal}"
+                        AutomationProperties.Name="{loc:Loc EditPage_CompareOriginalShortcutLabel}"
+                        IsVisible="{Binding Cover.CanCompareOriginalCover}">
+                  <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                    <ic:SymbolIcon Symbol="Eye" FontSize="13" />
+                    <TextBlock Text="{loc:Loc EditPage_CompareOriginalShortcutLabel}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </Button>
+
+                <Border Classes="lpb-vdivider" Height="14" Margin="2,0" IsVisible="{Binding Cover.CanCompareOriginalCover}" />
+
+                <Button Classes="lpb-btn-ghost lpb-icon lpb-mini" Click="OnCanvasZoomOutClicked"
+                        ToolTip.Tip="{loc:Loc EditPage_ZoomOutBtn.ToolTipService.ToolTip}"
+                        AutomationProperties.Name="{loc:Loc EditPage_ZoomOutBtn.ToolTipService.ToolTip}">
+                  <ic:SymbolIcon Symbol="Subtract" FontSize="12" />
+                </Button>
+                <TextBlock Width="44" Classes="lpb-tabular lpb-caption" Text="{Binding CanvasZoomPercentText}"
+                           TextAlignment="Center" VerticalAlignment="Center" />
+                <Button Classes="lpb-btn-ghost lpb-icon lpb-mini" Click="OnCanvasZoomInClicked"
+                        ToolTip.Tip="{loc:Loc EditPage_ZoomInBtn.ToolTipService.ToolTip}"
+                        AutomationProperties.Name="{loc:Loc EditPage_ZoomInBtn.ToolTipService.ToolTip}">
+                  <ic:SymbolIcon Symbol="Add" FontSize="12" />
+                </Button>
+                <Button Classes="lpb-btn-ghost" Width="26" Height="24" MinHeight="24" Padding="0"
+                        Click="OnCanvasZoomResetClicked"
+                        ToolTip.Tip="{loc:Loc EditPage_ZoomResetBtn.ToolTipService.ToolTip}"
+                        AutomationProperties.Name="{loc:Loc EditPage_ZoomResetBtn.ToolTipService.ToolTip}">
+                  <ic:SymbolIcon Symbol="ArrowAutofitWidth" FontSize="14" />
+                </Button>
+
+                <Border Classes="lpb-vdivider" Height="14" Margin="2,0" />
+
+                <Button Classes="lpb-btn-ghost lpb-icon lpb-mini"
+                        Command="{Binding ToggleCanvasMaximizeCommand}"
+                        ToolTip.Tip="{loc:Loc EditPage_Tip_MaximizeCanvas}"
+                        AutomationProperties.Name="{loc:Loc EditPage_Tip_MaximizeCanvas}">
+                  <ic:SymbolIcon x:Name="StageMaximizeIcon" Symbol="FullScreenMaximize" FontSize="13" />
+                </Button>
+              </StackPanel>
+            </Border>
+          </Grid>
+
+          <!-- 后台代理同步提示胶囊 -->
+          <Border Classes="preview-status" IsVisible="{Binding Timeline.IsPreviewProxyRendering}"
+                  VerticalAlignment="Bottom" HorizontalAlignment="Right" Margin="10,8">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <ic:SymbolIcon Symbol="ArrowSync" Foreground="White" FontSize="12" VerticalAlignment="Center" />
+              <TextBlock Text="{loc:Loc EditTimeline_SyncingProxy.Text}" />
+            </StackPanel>
+          </Border>
+
+          <!-- 对比原图底部提示胶囊 -->
+          <Border x:Name="ComparingOriginalBanner"
+                  HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12"
+                  CornerRadius="999" Padding="12,5"
+                  Background="{DynamicResource LpbAccentBrush}"
+                  IsVisible="{Binding Cover.IsComparingOriginalCover}"
+                  IsHitTestVisible="False">
+            <TextBlock Classes="lpb-body-compact" Text="{loc:Loc EditPage_ComparingOriginalBanner.Text}" Foreground="{DynamicResource LpbAccentFgBrush}" />
+          </Border>
+
+          <!-- 时间轴胶片悬停缩略图放大镜浮层（与时间轴视口按比例对齐） -->
+          <Border x:Name="HoverLoupeCard"
+                  Classes="lpb-card"
+                  HorizontalAlignment="Left"
+                  VerticalAlignment="Bottom"
+                  Margin="0,0,0,8"
+                  Padding="4"
+                  CornerRadius="6"
+                  IsVisible="False"
+                  IsHitTestVisible="False">
+            <StackPanel Spacing="3">
+              <Border Width="128" Height="82" CornerRadius="4" ClipToBounds="True" Background="{DynamicResource LpbSurfaceSubtleBrush}">
+                <Grid>
+                  <Image x:Name="HoverLoupeImage" Stretch="UniformToFill" />
+                  <Border x:Name="HoverLoupeBadgeBorder"
+                          HorizontalAlignment="Left"
+                          VerticalAlignment="Top"
+                          Margin="4"
+                          Padding="5,1"
+                          CornerRadius="4"
+                          Background="#CC1A1A1A"
+                          IsVisible="False">
+                    <TextBlock Classes="lpb-micro" x:Name="HoverLoupeBadgeText" Foreground="White" />
+                  </Border>
+                </Grid>
+              </Border>
+              <TextBlock x:Name="HoverLoupeCaptionText"
+                         Classes="lpb-tabular lpb-caption lpb-text-primary"
+                         HorizontalAlignment="Center" />
+            </StackPanel>
+          </Border>
+        </Grid>
+
+        <!-- 40px 舞台固定播控栏 -->
+        <Border x:Name="StageTransportBar"
+                Grid.Row="1"
+                Height="40"
+                Padding="14,0"
+                Background="{DynamicResource LpbSurfaceBrush}"
+                BorderBrush="{DynamicResource LpbDividerBrush}"
+                BorderThickness="0,1,0,0"
+                IsVisible="{Binding CanPlayLivePhoto}">
+          <Grid ColumnDefinitions="*,Auto,*">
+            <!-- 左侧时间码与建议时长提示 -->
+            <Grid Grid.Column="0" ColumnDefinitions="Auto,*" VerticalAlignment="Center"
+                  ToolTip.Tip="{Binding Timeline.CurrentFramePositionText}">
+              <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                <TextBlock x:Name="StageCurrentTimecode" Classes="lpb-tabular lpb-body-compact lpb-text-primary"
+                           Text="{Binding Timeline.FormattedCurrentTimecode}"
+                           MinWidth="48"
+                           TextAlignment="Right"
+                           VerticalAlignment="Center" />
+                <TextBlock Classes="lpb-caption lpb-text-tertiary" x:Name="StageTimeSeparator" Text="/"
+                           VerticalAlignment="Center" />
+                <TextBlock x:Name="StageTotalTimecode" Classes="lpb-tabular lpb-body-compact lpb-text-secondary"
+                           Text="{Binding Timeline.FormattedTotalDuration}"
+                           MinWidth="48"
+                           TextAlignment="Left"
+                           VerticalAlignment="Center" />
+                <Border Padding="5,2"
+                        Margin="4,0,0,0"
+                        CornerRadius="4"
+                        Background="{DynamicResource LpbWarnBgBrush}"
+                        BorderBrush="{DynamicResource LpbWarnBorderBrush}"
+                        BorderThickness="1"
+                        VerticalAlignment="Center"
+                        IsVisible="{Binding Timeline.HasLiveDurationAdvisory}"
+                        ToolTip.Tip="{Binding Timeline.LiveDurationAdvisoryTooltip}">
+                  <ic:SymbolIcon Symbol="Info" FontSize="11" Foreground="{DynamicResource LpbWarnTextBrush}" VerticalAlignment="Center" />
+                </Border>
+              </StackPanel>
+
+              <Grid x:Name="StageFrameReadout" Grid.Column="1" ColumnDefinitions="Auto,*" ColumnSpacing="5" Margin="5,0,0,0"
+                    VerticalAlignment="Center">
+                <Border Classes="lpb-vdivider" Height="14" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Classes="lpb-tabular lpb-caption lpb-text-secondary"
+                           IsVisible="{Binding !IsMaximizedFramePositionVisible}"
+                           Text="{Binding Timeline.PlaybackFrameText}"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Classes="lpb-tabular lpb-caption lpb-text-secondary" VerticalAlignment="Center"
+                           IsVisible="{Binding IsMaximizedFramePositionVisible}" Text="{Binding Timeline.CurrentFramePositionText}"
+                           TextTrimming="CharacterEllipsis" />
+              </Grid>
+            </Grid>
+
+            <!-- 中间逐帧、播放、循环与试听静音 -->
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" HorizontalAlignment="Center" VerticalAlignment="Center">
+              <Button Classes="lpb-btn-ghost"
+                      Width="30" Height="28" MinHeight="28" Padding="0"
+                      IsEnabled="{Binding Timeline.CanNavigatePreviousFrame}"
+                      Click="OnStagePrevFrameClicked"
+                      ToolTip.Tip="{loc:Loc EditTimeline_PrevFrame.ToolTip}"
+                      AutomationProperties.Name="{loc:Loc EditTimeline_PrevFrame.ToolTip}">
+                <ic:SymbolIcon Symbol="PreviousFrame" FontSize="14" />
+              </Button>
+              <Button x:Name="StagePlayPauseButton"
+                      Classes="lpb-btn"
+                      Width="40" Height="28" MinHeight="28" Padding="0"
+                      CornerRadius="6"
+                      IsEnabled="{Binding CanPlayLivePhoto}"
+                      Click="OnStagePlayPauseClicked"
+                      ToolTip.Tip="{loc:Loc EditPage_Tip_PlayPause}"
+                      AutomationProperties.Name="{loc:Loc EditPage_Tip_PlayPause}">
+                <ic:SymbolIcon x:Name="StagePlayPauseIcon" Symbol="Play" FontSize="14" />
+              </Button>
+              <Button Classes="lpb-btn-ghost"
+                      Width="30" Height="28" MinHeight="28" Padding="0"
+                      IsEnabled="{Binding Timeline.CanNavigateNextFrame}"
+                      Click="OnStageNextFrameClicked"
+                      ToolTip.Tip="{loc:Loc EditTimeline_NextFrame.ToolTip}"
+                      AutomationProperties.Name="{loc:Loc EditTimeline_NextFrame.ToolTip}">
+                <ic:SymbolIcon Symbol="NextFrame" FontSize="14" />
+              </Button>
+              <ToggleButton x:Name="StageLoopToggle"
+                            Classes="lpb-toggle-ghost lpb-icon lpb-compact"
+                            IsChecked="{Binding Timeline.IsLoopPlaybackEnabled, Mode=TwoWay}"
+                            IsEnabled="{Binding CanPlayLivePhoto}"
+                            Click="OnStageLoopToggled"
+                            ToolTip.Tip="{loc:Loc EditTimeline_Loop.ToolTip}"
+                            AutomationProperties.Name="{loc:Loc EditTimeline_Loop.ToolTip}">
+                <ic:SymbolIcon x:Name="StageLoopIcon" Symbol="ArrowRepeatAll" FontSize="14" />
+              </ToggleButton>
+              <ToggleButton x:Name="StageMuteToggle"
+                            Classes="lpb-toggle-ghost lpb-icon lpb-compact"
+                            IsVisible="{Binding Timeline.HasEditableTimelineAudio}"
+                            IsChecked="{Binding IsMuted, Mode=TwoWay}"
+                            AutomationProperties.Name="{loc:Loc EditPage_Tip_PreviewMute}"
+                            ToolTip.Tip="{loc:Loc EditPage_Tip_PreviewMute}">
+                <ic:SymbolIcon x:Name="StageMuteIcon" Symbol="Speaker2" FontSize="14" />
+              </ToggleButton>
+            </StackPanel>
+
+            <!-- 右侧封面 / 动态帧预览切换（实况照片常驻占位，播放或对比原图时降透明度禁用，避免播控栏跳动） -->
+            <Border Grid.Column="2" x:Name="StageSourceSwitcher" Classes="lpb-segmented lpb-compact"
+                    HorizontalAlignment="Right" VerticalAlignment="Center" Padding="2"
+                    IsEnabled="{Binding Cover.ShowPreviewSwitcher}"
+                    IsHitTestVisible="{Binding Cover.ShowPreviewSwitcher}">
+              <Border.IsVisible>
+                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                  <Binding Path="HasEffectiveLivePhoto" />
+                  <Binding Path="Timeline.HasTimelineFrames" />
+                </MultiBinding>
+              </Border.IsVisible>
+              <Grid ColumnDefinitions="Auto,Auto" ColumnSpacing="2">
+                <RadioButton Classes="lpb-seg-item" GroupName="CanvasSource" MinHeight="24"
+                             IsChecked="{Binding Cover.ShowingCover, Mode=OneWay}" Command="{Binding Cover.PreviewCoverCommand}"
+                             AutomationProperties.Name="{loc:Loc EditPage_InspectorCover.Text}" ToolTip.Tip="{loc:Loc EditPage_ViewCoverHint}">
+                  <StackPanel Orientation="Horizontal" Spacing="4">
+                    <ic:SymbolIcon Symbol="Image" FontSize="13" VerticalAlignment="Center" />
+                    <TextBlock x:Name="StageCoverLabel" Text="{loc:Loc EditPage_InspectorCover.Text}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </RadioButton>
+                <RadioButton Grid.Column="1" Classes="lpb-seg-item" GroupName="CanvasSource" MinHeight="24"
+                             IsChecked="{Binding !Cover.ShowingCover, Mode=OneWay}" Command="{Binding Cover.ShowPlayheadFrameCommand}"
+                             ToolTip.Tip="{loc:Loc EditPage_ViewFrameHint}" AutomationProperties.Name="{Binding Timeline.PlaybackFrameText}">
+                  <StackPanel Orientation="Horizontal" Spacing="4">
+                    <ic:SymbolIcon Symbol="Filmstrip" FontSize="13" VerticalAlignment="Center" />
+                    <TextBlock x:Name="StageFrameLabel" Classes="lpb-tabular" Text="{Binding Timeline.PlaybackFrameText}" VerticalAlignment="Center" />
+                    <TextBlock x:Name="StageFrameNumber" Classes="lpb-tabular" Text="{Binding Timeline.TimelineFrameReadoutCurrentText}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </RadioButton>
+              </Grid>
+            </Border>
+          </Grid>
+        </Border>
+      </Grid>
+
+      <!-- 单文件简洁空状态 -->
+      <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14" MaxWidth="400"
+                  IsVisible="{Binding ShowEmptyState}">
+        <Border Width="56" Height="56" CornerRadius="28" HorizontalAlignment="Center"
+                Background="{DynamicResource LpbAccentSoftBrush}"
+                BorderBrush="{DynamicResource LpbBorderBrush}" BorderThickness="1">
+          <ic:SymbolIcon Symbol="ImageAdd" FontSize="24" Foreground="{DynamicResource LpbAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
+
+        <StackPanel Spacing="4" HorizontalAlignment="Center">
+          <TextBlock Classes="lpb-section-title lpb-text-primary" Text="{loc:Loc EditPage_PreviewEmptyHint_Title.Text}" TextAlignment="Center" TextWrapping="Wrap" />
+          <TextBlock Text="{loc:Loc EditPage_PreviewEmptyHint_Subtitle.Text}" Classes="lpb-body-compact lpb-text-secondary" TextAlignment="Center" TextWrapping="Wrap" />
+          <TextBlock Text="{loc:Loc EditPage_PreviewEmptyHint_Formats.Text}" Classes="lpb-caption lpb-text-tertiary" TextAlignment="Center" TextWrapping="Wrap" />
+        </StackPanel>
+
+        <WrapPanel HorizontalAlignment="Center" ItemSpacing="8" LineSpacing="6">
+          <Button Classes="lpb-btn-accent lpb-command" Command="{Binding PickAndOpenFilesCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <ic:SymbolIcon Symbol="FolderOpen" FontSize="14" />
+              <TextBlock Text="{loc:Loc EditPage_SelectFilesLabel.Text}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Classes="lpb-btn lpb-command" Command="{Binding CreateFromImagesCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <ic:SymbolIcon Symbol="ImageMultiple" FontSize="14" />
+              <TextBlock Text="{loc:Loc EditPage_CreateFromImagesLabel.Text}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Classes="lpb-btn"
+                  IsVisible="{Binding IsDebugSamplesVisible}"
+                  Click="OnLoadFirstSampleClicked"
+                  ContentTemplate="{ctrl:ActionIcon Symbol=Image}" Content="{loc:Loc EditPage_LoadFirstSample.Text}" />
+        </WrapPanel>
+      </StackPanel>
+
+      <!-- 可视化拖放目标卡片浮层（由 BeginStageDrag / UpdateStageDrag / CompleteStageDrag 驱动） -->
+      <Grid x:Name="StageDropZoneOverlay"
+            IsVisible="False"
+            IsHitTestVisible="False"
+            Background="#A8101218">
+        <StackPanel x:Name="DropZoneCardsPanel"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Spacing="10"
+                    Margin="20"
+                    MaxWidth="360"
+                    MinWidth="260"
+                    IsVisible="False">
+          <!-- 替换封面 -->
+          <Border x:Name="DropCardCover" Classes="stage-drop-card" IsVisible="False">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+              <Border Classes="stage-drop-icon-host">
+                <ic:SymbolIcon Classes="stage-drop-icon" Symbol="Image" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                <TextBlock x:Name="DropCardCoverTitle" Classes="lpb-body-compact lpb-strong lpb-text-primary"
+                           Text="{loc:Loc EditPage_DropZone_CoverTitle}" TextWrapping="Wrap" />
+                <TextBlock x:Name="DropCardCoverSubtitle" Classes="lpb-caption lpb-text-secondary"
+                           Text="{loc:Loc EditPage_DropZone_CoverSubtitle}" TextWrapping="Wrap" />
+              </StackPanel>
+            </Grid>
+          </Border>
+
+          <!-- 替换动态 -->
+          <Border x:Name="DropCardMotion" Classes="stage-drop-card" IsVisible="False">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+              <Border Classes="stage-drop-icon-host">
+                <ic:SymbolIcon Classes="stage-drop-icon" Symbol="Filmstrip" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                <TextBlock x:Name="DropCardMotionTitle" Classes="lpb-body-compact lpb-strong lpb-text-primary"
+                           Text="{loc:Loc EditPage_DropZone_MotionTitle}" TextWrapping="Wrap" />
+                <TextBlock x:Name="DropCardMotionSubtitle" Classes="lpb-caption lpb-text-secondary"
+                           Text="{loc:Loc EditPage_DropZone_MotionSubtitle}" TextWrapping="Wrap" />
+              </StackPanel>
+            </Grid>
+          </Border>
+
+          <!-- 在播放头插入 -->
+          <Border x:Name="DropCardInsert" Classes="stage-drop-card" IsVisible="False">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+              <Border Classes="stage-drop-icon-host">
+                <ic:SymbolIcon Classes="stage-drop-icon" Symbol="Add" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                <TextBlock x:Name="DropCardInsertTitle" Classes="lpb-body-compact lpb-strong lpb-text-primary"
+                           Text="{loc:Loc EditPage_DropZone_InsertTitle}" TextWrapping="Wrap" />
+                <TextBlock x:Name="DropCardInsertSubtitle" Classes="lpb-caption lpb-text-secondary"
+                           Text="{loc:Loc EditPage_DropZone_InsertSubtitle}" TextWrapping="Wrap" />
+              </StackPanel>
+            </Grid>
+          </Border>
+
+          <!-- 打开为新作品 / 多图制作 -->
+          <Border x:Name="DropCardOpen" Classes="stage-drop-card" IsVisible="False">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+              <Border Classes="stage-drop-icon-host">
+                <ic:SymbolIcon x:Name="DropCardOpenIcon" Classes="stage-drop-icon" Symbol="FolderOpen" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                <TextBlock x:Name="DropCardOpenTitle" Classes="lpb-body-compact lpb-strong lpb-text-primary"
+                           Text="{loc:Loc EditPage_DropZone_OpenTitle}" TextWrapping="Wrap" />
+                <TextBlock x:Name="DropCardOpenSubtitle" Classes="lpb-caption lpb-text-secondary"
+                           Text="{loc:Loc EditPage_DropZone_OpenSubtitle}" TextWrapping="Wrap" />
+              </StackPanel>
+            </Grid>
+          </Border>
+        </StackPanel>
+
+        <!-- 忙碌或不支持文件的单胶囊状态提示 -->
+        <Border x:Name="DropZoneStatusPill"
+                IsVisible="False"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Padding="16,10"
+                CornerRadius="999"
+                Background="{DynamicResource LpbSurfaceBrush}"
+                BorderBrush="{DynamicResource LpbWarnBorderBrush}"
+                BorderThickness="1.5"
+                BoxShadow="{DynamicResource LpbPopoverShadow}">
+          <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <ic:SymbolIcon x:Name="DropZoneStatusIcon"
+                           Symbol="Warning"
+                           FontSize="15"
+                           Foreground="{DynamicResource LpbWarnTextBrush}"
+                           VerticalAlignment="Center" />
+            <TextBlock x:Name="DropZoneStatusText"
+                       Classes="lpb-body-compact lpb-text-primary"
+                       TextWrapping="Wrap"
+                       MaxWidth="320"
+                       VerticalAlignment="Center" />
+          </StackPanel>
+        </Border>
+      </Grid>
+    </Grid>
+  </Border>
+</UserControl>

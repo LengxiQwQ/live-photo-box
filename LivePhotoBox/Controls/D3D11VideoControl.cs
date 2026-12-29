@@ -95,6 +95,7 @@ public sealed class D3D11VideoControl : Control
     private double _currentScale = 1.0;
     private double _panTx;
     private double _panTy;
+    private (double Scale, double PanX, double PanY)? _pendingZoomPan;
     private bool _isDragging;
     private Point _dragStartPoint;
     private double _dragStartTx;
@@ -110,6 +111,7 @@ public sealed class D3D11VideoControl : Control
     {
         ClipToBounds = true;
         DoubleTapped += OnControlDoubleTapped;
+        LayoutUpdated += OnLayoutUpdated;
     }
 
     private void OnStretchChanged()
@@ -124,10 +126,12 @@ public sealed class D3D11VideoControl : Control
         _consecutivePresentErrors = 0;
     }
 
+    public bool HasPresentedCurrentSource => _hasPresentedFirstFrame;
     public double CurrentScale => _currentScale;
 
     public event Action<double>? ScaleChanged;
     public event EventHandler? FirstFramePresented;
+    public event EventHandler? FramePresented;
     public event EventHandler<string>? InteropError;
     public string? LastError { get; private set; }
     public Task<D3D11SurfaceCapabilities> SurfaceReadyTask => _surfaceReadyTcs.Task;
@@ -182,7 +186,11 @@ public sealed class D3D11VideoControl : Control
         }
     }
 
-    public void ResetToFit() => ApplyTransform(1.0, 0.0, 0.0);
+    public void ResetToFit()
+    {
+        _pendingZoomPan = null;
+        ApplyTransform(1.0, 0.0, 0.0);
+    }
 
     public void ZoomIn() => PerformZoom(_currentScale * 1.5, GetViewportCenter());
 
@@ -192,6 +200,9 @@ public sealed class D3D11VideoControl : Control
 
     public (double Scale, double PanX, double PanY) GetZoomPanState()
     {
+        if (_pendingZoomPan is { } pending)
+            return pending;
+
         var (cl, ct, cw, ch) = GetContentLayout();
         double vw = Bounds.Width;
         double vh = Bounds.Height;
@@ -217,14 +228,40 @@ public sealed class D3D11VideoControl : Control
 
     public void ApplyZoomPanState(double scale, double panX, double panY)
     {
+        double clampedScale = Math.Clamp(scale, 1.0, MaxZoom);
+        double clampedPanX = Math.Clamp(panX, 0.0, 1.0);
+        double clampedPanY = Math.Clamp(panY, 0.0, 1.0);
+
         var (vwPx, vhPx) = GetEffectiveVideoDimensions();
-        if (vwPx <= 0 || vhPx <= 0)
+        if (!IsEffectivelyVisible || Bounds.Width <= 0 || Bounds.Height <= 0 || vwPx <= 0 || vhPx <= 0)
         {
-            ApplyTransform(Math.Clamp(scale, 1.0, MaxZoom), 0.0, 0.0);
+            _pendingZoomPan = (clampedScale, clampedPanX, clampedPanY);
+            if (clampedScale <= 1.001)
+                ApplyTransform(1.0, 0.0, 0.0);
+            InvalidateArrange();
             return;
         }
 
-        scale = Math.Clamp(scale, 1.0, MaxZoom);
+        _pendingZoomPan = null;
+        ApplyZoomPanCore(clampedScale, clampedPanX, clampedPanY);
+    }
+
+    private bool TryFlushPendingZoomPan()
+    {
+        if (_pendingZoomPan is not { } pending)
+            return false;
+
+        var (vwPx, vhPx) = GetEffectiveVideoDimensions();
+        if (!IsEffectivelyVisible || Bounds.Width <= 0 || Bounds.Height <= 0 || vwPx <= 0 || vhPx <= 0)
+            return false;
+
+        _pendingZoomPan = null;
+        ApplyZoomPanCore(pending.Scale, pending.PanX, pending.PanY);
+        return true;
+    }
+
+    private void ApplyZoomPanCore(double scale, double panX, double panY)
+    {
         var (cl, ct, cw, ch) = GetContentLayout();
         double vw = Bounds.Width;
         double vh = Bounds.Height;
@@ -271,6 +308,7 @@ public sealed class D3D11VideoControl : Control
         _attachGeneration++;
         _disposed = true;
         _initializing = false;
+        _pendingZoomPan = null;
         _surfaceReadyTcs.TrySetResult(new D3D11SurfaceCapabilities(false, 0, true, true, "Detached"));
         EndDrag();
         if (_player != null)
@@ -283,8 +321,27 @@ public sealed class D3D11VideoControl : Control
     protected override void OnSizeChanged(SizeChangedEventArgs e)
     {
         base.OnSizeChanged(e);
+        if (TryFlushPendingZoomPan())
+            return;
         var (tx, ty) = ClampTranslation(_currentScale, _panTx, _panTy);
         ApplyTransform(_currentScale, tx, ty);
+    }
+
+    private void OnLayoutUpdated(object? sender, EventArgs e)
+    {
+        if (_pendingZoomPan.HasValue)
+        {
+            TryFlushPendingZoomPan();
+            return;
+        }
+
+        if (_surfaceVisual != null &&
+            (_surfaceVisual.Size.X <= 0 || _surfaceVisual.Size.Y <= 0) &&
+            IsEffectivelyVisible &&
+            Bounds.Width > 0 && Bounds.Height > 0)
+        {
+            UpdateVisualLayout(_importedWidth, _importedHeight);
+        }
     }
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
@@ -428,6 +485,7 @@ public sealed class D3D11VideoControl : Control
         if (!ZoomEnabled)
             return;
 
+        _pendingZoomPan = null;
         var (videoW, videoH) = GetEffectiveVideoDimensions();
         if (videoW <= 0 || videoH <= 0)
             return;
@@ -631,10 +689,13 @@ public sealed class D3D11VideoControl : Control
                         _importedGeneration = snap.SurfaceGeneration;
                         _importedWidth = snap.Width;
                         _importedHeight = snap.Height;
-                        var (clampedX, clampedY) = ClampTranslation(_currentScale, _panTx, _panTy);
-                        _panTx = clampedX;
-                        _panTy = clampedY;
-                        UpdateVisualLayout(snap.Width, snap.Height);
+                        if (!TryFlushPendingZoomPan())
+                        {
+                            var (clampedX, clampedY) = ClampTranslation(_currentScale, _panTx, _panTy);
+                            _panTx = clampedX;
+                            _panTy = clampedY;
+                            UpdateVisualLayout(snap.Width, snap.Height);
+                        }
                     }
 
                     int slot = snap.SlotIndex;
@@ -692,6 +753,7 @@ public sealed class D3D11VideoControl : Control
                             _hasPresentedFirstFrame = true;
                             FirstFramePresented?.Invoke(this, EventArgs.Empty);
                         }
+                        FramePresented?.Invoke(this, EventArgs.Empty);
                     }
                 }
                 catch (Exception ex)

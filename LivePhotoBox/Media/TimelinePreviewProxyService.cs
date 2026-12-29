@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -29,14 +28,20 @@ public sealed class TimelinePreviewProxyService : IDisposable
 
     private string _sessionDir;
     private int _sessionGeneration;
-    private readonly ConcurrentDictionary<string, string> _hashToPath = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _hashToPath = new(StringComparer.Ordinal);
     private readonly LinkedList<string> _proxyLru = new();
+    private readonly Dictionary<string, HashSet<Task>> _activeTasksByDir = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _deferredDeletePaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _deferredDeleteDirs = new(StringComparer.OrdinalIgnoreCase);
+    private string? _pinnedProxyPath;
     private readonly object _gate = new();
     private CancellationTokenSource? _bgCts;
     private string? _inFlightHash;
     private bool _inFlightDebounced;
     private Task<string?>? _inFlightTask;
     private bool _isRendering;
+    private bool _notifiedRendering;
+    private bool _isNotifyingRendering;
     private bool _disposed;
 
     public bool IsRendering
@@ -55,22 +60,50 @@ public sealed class TimelinePreviewProxyService : IDisposable
             Guid.NewGuid().ToString("N")[..12]);
     }
 
+    public void PinActiveProxyPath(string? proxyPath)
+    {
+        string? normalized = NormalizePathOrNull(proxyPath);
+        bool changed;
+        lock (_gate)
+        {
+            changed = !string.Equals(_pinnedProxyPath, normalized, StringComparison.OrdinalIgnoreCase);
+            _pinnedProxyPath = normalized;
+        }
+
+        if (changed)
+            RetryDeferredDeletes();
+    }
+
+    public void ClearPinnedProxyPath()
+    {
+        bool hadPin;
+        lock (_gate)
+        {
+            hadPin = _pinnedProxyPath != null;
+            _pinnedProxyPath = null;
+        }
+
+        if (hadPin)
+            RetryDeferredDeletes();
+    }
+
     public static bool NeedsProxy(EditDraftState draft, EditDocument? document)
     {
-        return draft.HasModifiedTimelineClips(document);
+        if (draft.HasModifiedTimelineClips(document))
+            return true;
+
+        return draft.CanvasFitMode != SequenceCanvasFitMode.ContainLetterbox &&
+               draft.VideoClips.Any(c =>
+                   c.Kind is TimelineClipKind.ExternalImage or TimelineClipKind.ExternalVideo ||
+                   c.DisplayImagePath != null);
     }
 
     public static string ComputeEdlHash(string sourceVideoPath, EditDraftState draft)
     {
         var sb = new StringBuilder(512);
-        sb.Append("v4|src=").Append(sourceVideoPath.ToLowerInvariant());
-        try
-        {
-            var fi = new FileInfo(sourceVideoPath);
-            if (fi.Exists)
-                sb.Append('|').Append(fi.Length).Append('|').Append(fi.LastWriteTimeUtc.Ticks);
-        }
-        catch { }
+        sb.Append("v6|src=");
+        AppendFileStamp(sb, sourceVideoPath);
+        sb.Append("|fit=").Append((uint)draft.CanvasFitMode);
 
         sb.Append("|V[");
         foreach (var vc in draft.VideoClips)
@@ -78,9 +111,11 @@ public sealed class TimelinePreviewProxyService : IDisposable
             sb.Append((int)vc.Kind).Append(',')
               .Append(vc.SourceStartUs).Append(',')
               .Append(vc.SourceEndUs).Append(',')
-              .Append(vc.FreezeSourceFrameIndex).Append(',')
-              .Append(vc.AssetPath?.ToLowerInvariant() ?? string.Empty).Append(',')
-              .Append(vc.DisplayImagePath?.ToLowerInvariant() ?? string.Empty).Append(';');
+              .Append(vc.FreezeSourceFrameIndex).Append(',');
+            AppendFileStamp(sb, vc.AssetPath);
+            sb.Append(',');
+            AppendFileStamp(sb, vc.DisplayImagePath);
+            sb.Append(';');
         }
         sb.Append("]|A[");
         foreach (var audio in TimelineProjection.Build(draft.VideoClips, draft.AudioClips).AudioClips)
@@ -91,13 +126,9 @@ public sealed class TimelinePreviewProxyService : IDisposable
               .Append(ac.SourceEndUs).Append(',')
               .Append(ac.IsMuted ? '1' : '0').Append(',')
               .Append(ac.IsSilenceSpacer ? '1' : '0').Append(',')
-              .Append(ac.VolumePercent).Append(',')
-              .Append(ac.AssetPath?.ToLowerInvariant() ?? string.Empty).Append(';');
-        }
-        sb.Append("]|E[");
-        foreach (var kv in draft.ExternallyEditedFrames.OrderBy(k => k.Key))
-        {
-            sb.Append(kv.Key).Append('=').Append(kv.Value.ToLowerInvariant()).Append(';');
+              .Append(ac.VolumePercent).Append(',');
+            AppendFileStamp(sb, ac.AssetPath);
+            sb.Append(';');
         }
         sb.Append(']');
 
@@ -105,16 +136,33 @@ public sealed class TimelinePreviewProxyService : IDisposable
         return Convert.ToHexString(hashBytes)[..24];
     }
 
+    private static void AppendFileStamp(StringBuilder sb, string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+
+        sb.Append(path.ToLowerInvariant());
+        try
+        {
+            var fi = new FileInfo(path);
+            if (fi.Exists)
+                sb.Append('|').Append(fi.Length).Append('|').Append(fi.LastWriteTimeUtc.Ticks);
+        }
+        catch
+        {
+        }
+    }
+
     public bool TryGetCachedProxy(string sourceVideoPath, EditDraftState draft, out string? proxyPath)
     {
-        string hash = ComputeEdlHash(sourceVideoPath, draft);
-        if (_hashToPath.TryGetValue(hash, out string? path) && File.Exists(path))
+        if (IsDisposed() || string.IsNullOrWhiteSpace(sourceVideoPath))
         {
-            proxyPath = path;
-            return true;
+            proxyPath = null;
+            return false;
         }
-        proxyPath = null;
-        return false;
+
+        string hash = ComputeEdlHash(sourceVideoPath, draft);
+        return TryGetCachedProxyByHash(hash, out proxyPath);
     }
 
     /// <summary>
@@ -122,7 +170,7 @@ public sealed class TimelinePreviewProxyService : IDisposable
     /// </summary>
     public void ScheduleBackgroundRender(string sourceVideoPath, EditDraftState draft, EditDocument? document)
     {
-        if (_disposed || string.IsNullOrWhiteSpace(sourceVideoPath) || !File.Exists(sourceVideoPath))
+        if (IsDisposed() || string.IsNullOrWhiteSpace(sourceVideoPath) || !File.Exists(sourceVideoPath))
             return;
 
         if (!NeedsProxy(draft, document))
@@ -132,7 +180,7 @@ public sealed class TimelinePreviewProxyService : IDisposable
         }
 
         string hash = ComputeEdlHash(sourceVideoPath, draft);
-        if (_hashToPath.TryGetValue(hash, out string? existing) && File.Exists(existing))
+        if (TryGetCachedProxyByHash(hash, out string? existing) && existing != null)
         {
             CancelInFlight();
             ProxyReady?.Invoke(hash, existing);
@@ -145,12 +193,7 @@ public sealed class TimelinePreviewProxyService : IDisposable
             if (_inFlightHash == hash && _inFlightTask != null && !_inFlightTask.IsCompleted)
                 return;
 
-            try { _bgCts?.Cancel(); } catch { }
-            var cts = CancellationTokenSource.CreateLinkedTokenSource(BatchWorkCoordinator.Instance.Work.Token);
-            _bgCts = cts;
-            _inFlightHash = hash;
-            _inFlightDebounced = true;
-            _inFlightTask = RenderCoreAsync(sourceVideoPath, draft, hash, debounce: true, cts, _sessionDir, _sessionGeneration);
+            _ = StartRenderLocked(sourceVideoPath, draft, hash, debounce: true);
         }
     }
 
@@ -163,14 +206,14 @@ public sealed class TimelinePreviewProxyService : IDisposable
         EditDocument? document,
         CancellationToken ct = default)
     {
-        if (_disposed || string.IsNullOrWhiteSpace(sourceVideoPath) || !File.Exists(sourceVideoPath))
+        if (IsDisposed() || string.IsNullOrWhiteSpace(sourceVideoPath) || !File.Exists(sourceVideoPath))
             return null;
 
         if (!NeedsProxy(draft, document))
             return sourceVideoPath;
 
         string hash = ComputeEdlHash(sourceVideoPath, draft);
-        if (_hashToPath.TryGetValue(hash, out string? cached) && File.Exists(cached))
+        if (TryGetCachedProxyByHash(hash, out string? cached) && cached != null)
             return cached;
 
         Task<string?> task;
@@ -184,17 +227,46 @@ public sealed class TimelinePreviewProxyService : IDisposable
             }
             else
             {
-                try { _bgCts?.Cancel(); } catch { }
-                var cts = CancellationTokenSource.CreateLinkedTokenSource(BatchWorkCoordinator.Instance.Work.Token);
-                _bgCts = cts;
-                _inFlightHash = hash;
-                _inFlightDebounced = false;
-                task = RenderCoreAsync(sourceVideoPath, draft, hash, debounce: false, cts, _sessionDir, _sessionGeneration);
-                _inFlightTask = task;
+                task = StartRenderLocked(sourceVideoPath, draft, hash, debounce: false);
             }
         }
 
         return await task.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    private Task<string?> StartRenderLocked(
+        string sourceVideoPath,
+        EditDraftState draft,
+        string hash,
+        bool debounce)
+    {
+        try { _bgCts?.Cancel(); } catch { }
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(BatchWorkCoordinator.Instance.Work.Token);
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string sessionDir = _sessionDir;
+        int sessionGen = _sessionGeneration;
+
+        if (!_activeTasksByDir.TryGetValue(sessionDir, out HashSet<Task>? activeSet))
+        {
+            activeSet = [];
+            _activeTasksByDir[sessionDir] = activeSet;
+        }
+        activeSet.Add(completion.Task);
+
+        _bgCts = cts;
+        _inFlightHash = hash;
+        _inFlightDebounced = debounce;
+        Task<string?> task = Task.Run(() => RenderCoreAsync(
+            sourceVideoPath,
+            draft,
+            hash,
+            debounce,
+            cts,
+            sessionDir,
+            sessionGen,
+            completion));
+        _inFlightTask = task;
+        return task;
     }
 
     private async Task<string?> RenderCoreAsync(
@@ -204,30 +276,46 @@ public sealed class TimelinePreviewProxyService : IDisposable
         bool debounce,
         CancellationTokenSource ownedCts,
         string sessionDir,
-        int sessionGen)
+        int sessionGen,
+        TaskCompletionSource completion)
     {
         CancellationToken ct = ownedCts.Token;
-        using var lease = BatchWorkCoordinator.Instance.Work.TryBegin("TimelinePreview");
         try
         {
+            using var lease = BatchWorkCoordinator.Instance.Work.TryBegin("TimelinePreview");
             if (lease == null) return null;
             if (debounce)
                 await Task.Delay(DebounceMs, ct).ConfigureAwait(false);
 
+            string? cachedCandidate = null;
             lock (_gate)
             {
-                if (!ReferenceEquals(_bgCts, ownedCts) || _sessionGeneration != sessionGen || _disposed)
+                if (!ReferenceEquals(_bgCts, ownedCts) || _sessionGeneration != sessionGen || _disposed || ct.IsCancellationRequested)
                     return null;
                 _inFlightDebounced = false;
+                _hashToPath.TryGetValue(hash, out cachedCandidate);
             }
 
-            if (ct.IsCancellationRequested)
-                return null;
+            if (!string.IsNullOrWhiteSpace(cachedCandidate) && File.Exists(cachedCandidate))
+            {
+                if (TryPromoteCachedProxyForGeneration(hash, cachedCandidate, sessionGen))
+                    return cachedCandidate;
+            }
 
-            if (_hashToPath.TryGetValue(hash, out string? hit) && File.Exists(hit))
-                return hit;
+            bool shouldNotifyStart = false;
+            lock (_gate)
+            {
+                if (!ReferenceEquals(_bgCts, ownedCts) || _sessionGeneration != sessionGen || _disposed || ct.IsCancellationRequested)
+                    return null;
+                if (!_isRendering)
+                {
+                    _isRendering = true;
+                    shouldNotifyStart = TryBeginNotifyLocked();
+                }
+            }
+            if (shouldNotifyStart)
+                DrainRenderingStateNotifications();
 
-            SetRenderingState(true);
             Directory.CreateDirectory(sessionDir);
 
             string finalPath = Path.Combine(sessionDir, $"proxy_{hash}.mp4");
@@ -244,7 +332,8 @@ public sealed class TimelinePreviewProxyService : IDisposable
                 VolumePercent = 100,
                 PreferHardware = HardwareService.ShouldPreferHardwareAcceleration(),
                 TrimStartUs = 0L,
-                TrimEndUs = 0L
+                TrimEndUs = 0L,
+                FitMode = (uint)draft.CanvasFitMode
             };
 
             List<NativeMediaService.EditVideoFrameOp> ops = EditSavePipeline.BuildFrameEditOps(draft with { RemoveAudioTrack = false });
@@ -260,7 +349,7 @@ public sealed class TimelinePreviewProxyService : IDisposable
                 if (!ct.IsCancellationRequested)
                     LogService.Warn($"Timeline preview render did not produce a file: {attempt.Diagnostic ?? attempt.Failure?.Message ?? "missing output"}",
                         source: LogSource.UI);
-                TryDeleteFileQuietly(tempPath);
+                TryDeleteFileOrDefer(tempPath);
                 return null;
             }
 
@@ -272,10 +361,10 @@ public sealed class TimelinePreviewProxyService : IDisposable
             {
                 if (!File.Exists(finalPath))
                 {
-                    TryDeleteFileQuietly(tempPath);
+                    TryDeleteFileOrDefer(tempPath);
                     return null;
                 }
-                TryDeleteFileQuietly(tempPath);
+                TryDeleteFileOrDefer(tempPath);
             }
 
             List<string>? evictedPaths = null;
@@ -285,32 +374,44 @@ public sealed class TimelinePreviewProxyService : IDisposable
                 if (!_disposed && !ct.IsCancellationRequested && _sessionGeneration == sessionGen)
                 {
                     _hashToPath[hash] = finalPath;
-                    _proxyLru.Remove(hash);
-                    _proxyLru.AddFirst(hash);
-                    while (_proxyLru.Count > MaxCachedProxyFiles && _proxyLru.Last is { } oldest)
+                    PromoteLruLocked(hash);
+
+                    LinkedListNode<string>? cursor = _proxyLru.Last;
+                    while (_proxyLru.Count > MaxCachedProxyFiles && cursor != null)
                     {
-                        string oldHash = oldest.Value;
-                        _proxyLru.RemoveLast();
-                        if (!string.Equals(oldHash, hash, StringComparison.Ordinal) &&
-                            _hashToPath.TryRemove(oldHash, out string? oldFile))
+                        LinkedListNode<string>? prev = cursor.Previous;
+                        string oldHash = cursor.Value;
+                        if (!string.Equals(oldHash, hash, StringComparison.Ordinal))
                         {
-                            evictedPaths ??= [];
-                            evictedPaths.Add(oldFile);
+                            bool isPinned = _hashToPath.TryGetValue(oldHash, out string? candidatePath) &&
+                                            IsPinnedPathLocked(candidatePath);
+                            if (!isPinned)
+                            {
+                                _proxyLru.Remove(cursor);
+                                if (_hashToPath.Remove(oldHash, out string? oldFile) &&
+                                    !string.IsNullOrWhiteSpace(oldFile))
+                                {
+                                    evictedPaths ??= [];
+                                    evictedPaths.Add(oldFile);
+                                }
+                            }
                         }
+                        cursor = prev;
                     }
                     published = true;
                 }
             }
             if (!published)
             {
-                TryDeleteFileQuietly(finalPath);
+                TryDeleteFileOrDefer(finalPath);
                 return null;
             }
             if (evictedPaths != null)
             {
                 foreach (string oldFile in evictedPaths)
-                    TryDeleteFileQuietly(oldFile);
+                    TryDeleteFileOrDefer(oldFile);
             }
+            RetryDeferredDeletes();
             ProxyReady?.Invoke(hash, finalPath);
             return finalPath;
         }
@@ -325,9 +426,16 @@ public sealed class TimelinePreviewProxyService : IDisposable
         }
         finally
         {
-            bool notifyStopped = false;
+            bool shouldNotifyStop = false;
             lock (_gate)
             {
+                if (_activeTasksByDir.TryGetValue(sessionDir, out HashSet<Task>? activeSet))
+                {
+                    activeSet.Remove(completion.Task);
+                    if (activeSet.Count == 0)
+                        _activeTasksByDir.Remove(sessionDir);
+                }
+
                 if (ReferenceEquals(_bgCts, ownedCts))
                 {
                     _bgCts = null;
@@ -337,19 +445,20 @@ public sealed class TimelinePreviewProxyService : IDisposable
                     if (_isRendering)
                     {
                         _isRendering = false;
-                        notifyStopped = true;
+                        shouldNotifyStop = TryBeginNotifyLocked();
                     }
                 }
             }
             try { ownedCts.Dispose(); } catch { }
-            if (notifyStopped)
-                RenderingStateChanged?.Invoke(false);
+            completion.TrySetResult();
+            if (shouldNotifyStop)
+                DrainRenderingStateNotifications();
         }
     }
 
     public void CancelInFlight()
     {
-        bool notifyStopped = false;
+        bool shouldNotifyStop = false;
         lock (_gate)
         {
             try { _bgCts?.Cancel(); } catch { }
@@ -360,21 +469,34 @@ public sealed class TimelinePreviewProxyService : IDisposable
             if (_isRendering)
             {
                 _isRendering = false;
-                notifyStopped = true;
+                shouldNotifyStop = TryBeginNotifyLocked();
             }
         }
-        if (notifyStopped)
-            RenderingStateChanged?.Invoke(false);
+        if (shouldNotifyStop)
+            DrainRenderingStateNotifications();
     }
 
-    public void ResetSession()
+    public void ResetSession() => ResetSessionInternal(markDisposed: false);
+
+    public void Dispose() => ResetSessionInternal(markDisposed: true);
+
+    private void ResetSessionInternal(bool markDisposed)
     {
-        Task<string?>? pendingTask;
+        Task[]? pendingTasks = null;
         string retiredDir;
-        bool notifyStopped = false;
+        bool shouldNotifyStop = false;
         lock (_gate)
         {
-            pendingTask = _inFlightTask;
+            if (markDisposed)
+            {
+                if (_disposed) return;
+                _disposed = true;
+            }
+            else if (_disposed)
+            {
+                return;
+            }
+
             try { _bgCts?.Cancel(); } catch { }
             _bgCts = null;
             _inFlightHash = null;
@@ -383,59 +505,347 @@ public sealed class TimelinePreviewProxyService : IDisposable
             if (_isRendering)
             {
                 _isRendering = false;
-                notifyStopped = true;
+                shouldNotifyStop = TryBeginNotifyLocked();
             }
+
+            _pinnedProxyPath = null;
             _proxyLru.Clear();
+            _hashToPath.Clear();
             _sessionGeneration++;
             retiredDir = _sessionDir;
-            _sessionDir = Path.Combine(
-                PreviewTempFiles.CurrentSession,
-                "timeline-preview-cache",
-                Guid.NewGuid().ToString("N")[..12]);
+            if (_activeTasksByDir.TryGetValue(retiredDir, out HashSet<Task>? activeSet) && activeSet.Count > 0)
+            {
+                pendingTasks = new Task[activeSet.Count];
+                activeSet.CopyTo(pendingTasks);
+            }
+            if (!markDisposed)
+            {
+                _sessionDir = Path.Combine(
+                    PreviewTempFiles.CurrentSession,
+                    "timeline-preview-cache",
+                    Guid.NewGuid().ToString("N")[..12]);
+            }
         }
-        _hashToPath.Clear();
-        if (notifyStopped)
-            RenderingStateChanged?.Invoke(false);
 
-        if (pendingTask != null && !pendingTask.IsCompleted)
+        if (shouldNotifyStop)
+            DrainRenderingStateNotifications();
+
+        if (pendingTasks != null && pendingTasks.Length > 0)
         {
-            _ = pendingTask.ContinueWith(_ => TryDeleteDirectoryQuietly(retiredDir), TaskScheduler.Default);
+            _ = Task.WhenAll(pendingTasks).ContinueWith(_ =>
+            {
+                TryDeleteDirectoryOrDefer(retiredDir);
+                RetryDeferredDeletes();
+            }, TaskScheduler.Default);
         }
         else
         {
-            TryDeleteDirectoryQuietly(retiredDir);
+            TryDeleteDirectoryOrDefer(retiredDir);
+            RetryDeferredDeletes();
         }
     }
 
-    private void SetRenderingState(bool rendering)
+    private bool IsDisposed()
     {
-        bool changed = false;
-        lock (_gate)
+        lock (_gate) return _disposed;
+    }
+
+    private bool TryBeginNotifyLocked()
+    {
+        if (_isNotifyingRendering || _notifiedRendering == _isRendering)
+            return false;
+        _isNotifyingRendering = true;
+        return true;
+    }
+
+    private void DrainRenderingStateNotifications()
+    {
+        bool completed = false;
+        try
         {
-            if (_isRendering != rendering)
+            while (true)
             {
-                _isRendering = rendering;
-                changed = true;
+                bool nextValue;
+                lock (_gate)
+                {
+                    if (_notifiedRendering == _isRendering)
+                    {
+                        _isNotifyingRendering = false;
+                        completed = true;
+                        return;
+                    }
+                    nextValue = _isRendering;
+                    _notifiedRendering = nextValue;
+                }
+                RenderingStateChanged?.Invoke(nextValue);
             }
         }
-        if (changed)
-            RenderingStateChanged?.Invoke(rendering);
+        finally
+        {
+            if (!completed)
+            {
+                lock (_gate)
+                {
+                    _isNotifyingRendering = false;
+                }
+            }
+        }
     }
 
-    private static void TryDeleteFileQuietly(string path)
+    private bool TryGetCachedProxyByHash(string hash, out string? proxyPath)
     {
-        try { if (File.Exists(path)) File.Delete(path); } catch { }
+        int gen;
+        string? candidate;
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                proxyPath = null;
+                return false;
+            }
+            gen = _sessionGeneration;
+            if (!_hashToPath.TryGetValue(hash, out candidate))
+            {
+                proxyPath = null;
+                return false;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(candidate) && File.Exists(candidate))
+        {
+            if (TryPromoteCachedProxyForGeneration(hash, candidate, gen))
+            {
+                proxyPath = candidate;
+                return true;
+            }
+        }
+        else
+        {
+            lock (_gate)
+            {
+                if (_sessionGeneration == gen &&
+                    _hashToPath.TryGetValue(hash, out string? current) &&
+                    string.Equals(current, candidate, StringComparison.OrdinalIgnoreCase))
+                {
+                    _hashToPath.Remove(hash);
+                    _proxyLru.Remove(hash);
+                }
+            }
+        }
+
+        proxyPath = null;
+        return false;
     }
 
-    private static void TryDeleteDirectoryQuietly(string dir)
+    private bool TryPromoteCachedProxyForGeneration(string hash, string expectedPath, int expectedGeneration)
     {
-        try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); } catch { }
+        lock (_gate)
+        {
+            if (_disposed || _sessionGeneration != expectedGeneration)
+                return false;
+            if (!_hashToPath.TryGetValue(hash, out string? current) ||
+                !string.Equals(current, expectedPath, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            PromoteLruLocked(hash);
+            return true;
+        }
     }
 
-    public void Dispose()
+    private void PromoteLruLocked(string hash)
     {
-        if (_disposed) return;
-        _disposed = true;
-        ResetSession();
+        LinkedListNode<string>? node = _proxyLru.Find(hash);
+        if (node != null)
+        {
+            if (node != _proxyLru.First)
+            {
+                _proxyLru.Remove(node);
+                _proxyLru.AddFirst(node);
+            }
+        }
+        else
+        {
+            _proxyLru.AddFirst(hash);
+        }
+    }
+
+    private bool IsPinnedPathLocked(string? path)
+    {
+        if (_pinnedProxyPath == null || string.IsNullOrWhiteSpace(path))
+            return false;
+
+        string? normalized = NormalizePathOrNull(path);
+        return normalized != null &&
+               string.Equals(_pinnedProxyPath, normalized, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool IsDirectoryContainingPinnedPathLocked(string dir)
+    {
+        if (_pinnedProxyPath == null || string.IsNullOrWhiteSpace(dir))
+            return false;
+
+        string normalizedDir = NormalizePathOrNull(dir) ?? dir;
+        if (!normalizedDir.EndsWith(Path.DirectorySeparatorChar) &&
+            !normalizedDir.EndsWith(Path.AltDirectorySeparatorChar))
+        {
+            normalizedDir += Path.DirectorySeparatorChar;
+        }
+        return _pinnedProxyPath.StartsWith(normalizedDir, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? NormalizePathOrNull(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return null;
+        try { return Path.GetFullPath(path); }
+        catch { return path; }
+    }
+
+    private void TryDeleteFileOrDefer(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+
+        string normalized = NormalizePathOrNull(path) ?? path;
+        lock (_gate)
+        {
+            if (IsPinnedPathLocked(normalized))
+            {
+                _deferredDeletePaths.Add(normalized);
+                return;
+            }
+        }
+
+        if (!TryDeleteFile(normalized))
+        {
+            lock (_gate)
+            {
+                _deferredDeletePaths.Add(normalized);
+            }
+        }
+    }
+
+    private void TryDeleteDirectoryOrDefer(string? dir)
+    {
+        if (string.IsNullOrWhiteSpace(dir))
+            return;
+
+        string normalized = NormalizePathOrNull(dir) ?? dir;
+        lock (_gate)
+        {
+            if (IsDirectoryContainingPinnedPathLocked(normalized))
+            {
+                _deferredDeleteDirs.Add(normalized);
+                return;
+            }
+        }
+
+        if (!TryDeleteDirectory(normalized))
+        {
+            lock (_gate)
+            {
+                _deferredDeleteDirs.Add(normalized);
+            }
+        }
+    }
+
+    private void RetryDeferredDeletes()
+    {
+        List<string>? fileCandidates = null;
+        List<string>? dirCandidates = null;
+        lock (_gate)
+        {
+            if (_deferredDeletePaths.Count > 0)
+            {
+                fileCandidates = new List<string>(_deferredDeletePaths.Count);
+                foreach (string path in _deferredDeletePaths)
+                {
+                    if (!IsPinnedPathLocked(path))
+                        fileCandidates.Add(path);
+                }
+            }
+            if (_deferredDeleteDirs.Count > 0)
+            {
+                dirCandidates = new List<string>(_deferredDeleteDirs.Count);
+                foreach (string dir in _deferredDeleteDirs)
+                {
+                    if (!IsDirectoryContainingPinnedPathLocked(dir))
+                        dirCandidates.Add(dir);
+                }
+            }
+        }
+
+        List<string>? deletedFiles = null;
+        if (fileCandidates != null)
+        {
+            foreach (string path in fileCandidates)
+            {
+                if (TryDeleteFile(path))
+                {
+                    deletedFiles ??= [];
+                    deletedFiles.Add(path);
+                }
+            }
+        }
+
+        List<string>? deletedDirs = null;
+        if (dirCandidates != null)
+        {
+            foreach (string dir in dirCandidates)
+            {
+                if (TryDeleteDirectory(dir))
+                {
+                    deletedDirs ??= [];
+                    deletedDirs.Add(dir);
+                }
+            }
+        }
+
+        if (deletedFiles != null || deletedDirs != null)
+        {
+            lock (_gate)
+            {
+                if (deletedFiles != null)
+                {
+                    foreach (string path in deletedFiles)
+                        _deferredDeletePaths.Remove(path);
+                }
+                if (deletedDirs != null)
+                {
+                    foreach (string dir in deletedDirs)
+                        _deferredDeleteDirs.Remove(dir);
+                }
+            }
+        }
+    }
+
+    private static bool TryDeleteFile(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+                return true;
+            File.Delete(path);
+            return !File.Exists(path);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool TryDeleteDirectory(string dir)
+    {
+        try
+        {
+            if (!Directory.Exists(dir))
+                return true;
+            Directory.Delete(dir, recursive: true);
+            return !Directory.Exists(dir);
+        }
+        catch
+        {
+            return false;
+        }
     }
 }

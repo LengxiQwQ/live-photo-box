@@ -1,0 +1,543 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ic="using:FluentIcons.Avalonia.Fluent"
+             xmlns:loc="using:LivePhotoBox.Services"
+             xmlns:vm="using:LivePhotoBox.ViewModels"
+             xmlns:ctrl="using:LivePhotoBox.Controls"
+             x:Class="LivePhotoBox.Controls.Editor.InspectorInfoTab"
+             x:DataType="vm:EditViewModel">
+
+  <UserControl.Resources>
+    <ControlTheme x:Key="InfoSectionToggleTheme" TargetType="ToggleButton">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="5" />
+      <Setter Property="Padding" Value="6,4" />
+      <Setter Property="MinHeight" Value="26" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Name="PART_Surface"
+                  Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  Padding="{TemplateBinding Padding}">
+            <Border.Transitions>
+              <Transitions>
+                <BrushTransition Property="Background" Duration="0:0:0.085" />
+                <BrushTransition Property="BorderBrush" Duration="0:0:0.085" />
+              </Transitions>
+            </Border.Transitions>
+            <ContentPresenter Name="PART_Label"
+                              Background="Transparent"
+                              BorderThickness="0"
+                              Content="{TemplateBinding Content}"
+                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                              Foreground="{TemplateBinding Foreground}"
+                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                              RecognizesAccessKey="True" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </ControlTheme>
+
+    <DataTemplate x:Key="PhotoInfoFieldTemplate" x:DataType="vm:EditPhotoInfoRow">
+      <StackPanel Spacing="4" Margin="0,2">
+        <Grid ColumnDefinitions="64,*,Auto" ColumnSpacing="6">
+          <TextBlock Text="{Binding Label}"
+                     Classes="lpb-caption lpb-text-tertiary"
+                     TextWrapping="Wrap"
+                     VerticalAlignment="Center" />
+          <SelectableTextBlock Classes="lpb-body-compact"
+                               Grid.Column="1"
+                               Text="{Binding Display}"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center" />
+          <Button Grid.Column="2"
+                  Classes="lpb-btn-ghost lpb-icon lpb-compact"
+                  IsVisible="{Binding CanEdit}"
+                  Command="{Binding BeginCommand}"
+                  Click="OnPhotoInfoEditClicked"
+                  ToolTip.Tip="{Binding EditLabel}"
+                  AutomationProperties.Name="{Binding EditLabel}">
+            <ic:SymbolIcon Symbol="Edit" FontSize="14" />
+          </Button>
+        </Grid>
+        <StackPanel Spacing="6" IsVisible="{Binding IsEditing}" KeyDown="OnPhotoInfoEditorKeyDown">
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="6" IsVisible="{Binding IsCoordinate}">
+            <TextBox Text="{Binding Input, Mode=TwoWay}"
+                     PlaceholderText="{loc:Loc PhotoField_Latitude}"
+                     AutomationProperties.Name="{loc:Loc PhotoField_Latitude}" />
+            <TextBox Grid.Column="1"
+                     Text="{Binding SecondInput, Mode=TwoWay}"
+                     PlaceholderText="{loc:Loc PhotoField_Longitude}"
+                     AutomationProperties.Name="{loc:Loc PhotoField_Longitude}" />
+          </Grid>
+          <TextBox Text="{Binding Input, Mode=TwoWay}"
+                   IsVisible="{Binding IsTextInput}"
+                   AcceptsReturn="{Binding IsMultiline}"
+                   TextWrapping="Wrap"
+                   PlaceholderText="{Binding InputLabel}"
+                   AutomationProperties.Name="{Binding InputLabel}" />
+          <ComboBox IsVisible="{Binding IsChoice}"
+                    ItemsSource="{Binding Choices}"
+                    SelectedItem="{Binding SelectedChoice, Mode=TwoWay}"
+                    HorizontalAlignment="Stretch"
+                    AutomationProperties.Name="{Binding Label}">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:EditPhotoInfoRow+Choice">
+                <TextBlock Text="{Binding Text}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <TextBlock Classes="lpb-body-compact"
+                     Text="{Binding Error}"
+                     IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                     Foreground="{DynamicResource LpbDangerBrush}"
+                     TextWrapping="Wrap"
+                     AutomationProperties.LiveSetting="Polite" />
+          <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+            <Button Classes="lpb-btn lpb-compact"
+                    ContentTemplate="{ctrl:ActionIcon Symbol=Dismiss}"
+                    Content="{loc:Loc EditPage_InfoCancel}"
+                    Command="{Binding CancelCommand}" />
+            <Button Classes="lpb-btn-accent lpb-compact"
+                    ContentTemplate="{ctrl:ActionIcon Symbol=Checkmark}"
+                    Content="{loc:Loc EditPage_InfoApply}"
+                    Command="{Binding ApplyCommand}" />
+          </StackPanel>
+        </StackPanel>
+      </StackPanel>
+    </DataTemplate>
+  </UserControl.Resources>
+
+  <UserControl.Styles>
+    <Style Selector="ToggleButton.info-section-toggle">
+      <Setter Property="Theme" Value="{StaticResource InfoSectionToggleTheme}" />
+    </Style>
+    <Style Selector="ToggleButton.info-section-toggle:pointerover /template/ Border#PART_Surface">
+      <Setter Property="Background" Value="{DynamicResource LpbSubtleHoverBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.info-section-toggle:pressed /template/ Border#PART_Surface">
+      <Setter Property="Background" Value="{DynamicResource LpbSubtlePressBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.info-section-toggle:focus-visible /template/ Border#PART_Surface">
+      <Setter Property="BorderBrush" Value="{DynamicResource LpbAccentBrush}" />
+    </Style>
+  </UserControl.Styles>
+
+  <!-- 信息面板：协议位置、无损隐私清理入口、静态照片/动态视频规格与可折叠拍摄/描述字段 -->
+  <ScrollViewer Padding="14,0,16,0">
+    <StackPanel Margin="0,10,0,14" Spacing="10" IsVisible="{Binding HasDocument}">
+
+      <!-- 协议与文件定位头部 -->
+      <StackPanel Spacing="8">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+          <Border Grid.Column="0"
+                  Width="34"
+                  Height="34"
+                  CornerRadius="7"
+                  Background="{DynamicResource LpbAccentSoftBrush}"
+                  VerticalAlignment="Center">
+            <ic:SymbolIcon Symbol="Live"
+                           FontSize="17"
+                           Foreground="{DynamicResource LpbAccentBrush}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center" />
+          </Border>
+          <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+            <TextBlock Classes="lpb-caption" Text="{Binding ProtocolLine}" TextWrapping="Wrap" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <TextBlock Text="{Binding ProtocolMorphologyBadgeText}"
+                         Classes="lpb-caption lpb-text-tertiary"
+                         IsVisible="{Binding ProtocolMorphologyBadgeText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              <TextBlock Text="·"
+                         Classes="lpb-caption lpb-text-tertiary"
+                         IsVisible="{Binding TotalFileSizeDisplay, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              <TextBlock Text="{Binding TotalFileSizeDisplay}"
+                         Classes="lpb-tabular lpb-caption lpb-text-tertiary"
+                         IsVisible="{Binding TotalFileSizeDisplay, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            </StackPanel>
+          </StackPanel>
+        </Grid>
+
+        <!-- 单文件定位按钮 -->
+        <Button Classes="lpb-btn lpb-compact lpb-stretch"
+                Command="{Binding Output.LocateCurrentFileInExplorerCommand}"
+                IsVisible="{Binding !IsDualFileDocument}">
+          <StackPanel Orientation="Horizontal" Spacing="5">
+            <ic:SymbolIcon Symbol="FolderOpen" FontSize="14" VerticalAlignment="Center" />
+            <TextBlock Text="{loc:Loc EditPage_InspectorLocateInExplorerLabel.Text}" />
+          </StackPanel>
+        </Button>
+
+        <!-- 双文件独立定位双按钮 -->
+        <Grid ColumnDefinitions="*,*" ColumnSpacing="8" IsVisible="{Binding IsDualFileDocument}">
+          <Button Grid.Column="0"
+                  Classes="lpb-btn lpb-compact lpb-stretch"
+                  Command="{Binding Output.LocateCurrentFileInExplorerCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <ic:SymbolIcon Symbol="Image" FontSize="13" />
+              <TextBlock Text="{loc:Loc EditPage_InspectorLocatePhotoLabel.Text}" />
+            </StackPanel>
+          </Button>
+          <Button Grid.Column="1"
+                  Classes="lpb-btn lpb-compact lpb-stretch"
+                  Command="{Binding Output.LocateVideoInExplorerCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <ic:SymbolIcon Symbol="VideoClip" FontSize="13" />
+              <TextBlock Text="{loc:Loc EditPage_InspectorLocateVideoLabel.Text}" />
+            </StackPanel>
+          </Button>
+        </Grid>
+
+        <Grid ColumnDefinitions="64,*"
+              ColumnSpacing="6"
+              IsVisible="{Binding ContainerStructureDetail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+          <TextBlock Text="{loc:Loc EditPage_InfoPairing}" Classes="lpb-caption lpb-text-tertiary" />
+          <TextBlock Classes="lpb-caption" Grid.Column="1" Text="{Binding ContainerStructureDetail}" TextWrapping="Wrap" />
+        </Grid>
+
+        <StackPanel Spacing="6" IsVisible="{Binding HasEffectiveLivePhoto}">
+          <Grid ColumnDefinitions="64,*" ColumnSpacing="6">
+            <TextBlock Text="{loc:Loc EditPage_InfoMotion}" Classes="lpb-caption lpb-text-tertiary" TextWrapping="Wrap" />
+            <SelectableTextBlock Classes="lpb-caption" Grid.Column="1" Text="{Binding PhotoInfo.MotionDurationDetail}" TextWrapping="Wrap" />
+          </Grid>
+          <Grid ColumnDefinitions="64,*" ColumnSpacing="6">
+            <TextBlock Text="{loc:Loc EditPage_InfoMotionAudio}" Classes="lpb-caption lpb-text-tertiary" TextWrapping="Wrap" />
+            <SelectableTextBlock Classes="lpb-caption" Grid.Column="1" Text="{Binding PhotoInfo.MotionAudioTrackDetail}" TextWrapping="Wrap" />
+          </Grid>
+          <Grid ColumnDefinitions="64,*" ColumnSpacing="6">
+            <TextBlock Text="{loc:Loc EditPage_InfoCurrentCover}" Classes="lpb-caption lpb-text-tertiary" TextWrapping="Wrap" />
+            <SelectableTextBlock Classes="lpb-caption" Grid.Column="1" Text="{Binding PhotoInfo.CoverTimingDetail}" TextWrapping="Wrap" />
+          </Grid>
+          <Grid ColumnDefinitions="64,*"
+                ColumnSpacing="6"
+                IsVisible="{Binding PhotoInfo.OriginalCoverDetail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+            <TextBlock Text="{loc:Loc EditPage_InfoOriginalCover}" Classes="lpb-caption lpb-text-tertiary" TextWrapping="Wrap" />
+            <SelectableTextBlock Classes="lpb-caption" Grid.Column="1" Text="{Binding PhotoInfo.OriginalCoverDetail}" TextWrapping="Wrap" />
+          </Grid>
+        </StackPanel>
+      </StackPanel>
+
+      <Border Classes="lpb-divider" />
+
+      <!-- 媒体规格与克制无感隐私清理触发器（零额外垂直行占用） -->
+      <StackPanel Spacing="6">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+          <TextBlock Classes="lpb-card-title lpb-text-secondary"
+                     Text="{loc:Loc EditPage_InfoMediaSpecs}"
+                     VerticalAlignment="Center" />
+          <Button x:Name="PrivacyStripButton"
+                  Grid.Column="1"
+                  Classes="lpb-btn-ghost lpb-compact"
+                  Classes.lpb-selected="{Binding PhotoInfo.IsAnyPrivacyStripped}"
+                  Padding="7,0"
+                  IsVisible="{Binding HasDocument}"
+                  ToolTip.Tip="{loc:Loc EditPage_PrivacyFlyoutTitle}"
+                  AutomationProperties.Name="{loc:Loc EditPage_PrivacyStripBtn}">
+            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+              <ic:SymbolIcon Symbol="Shield"
+                             FontSize="13"
+                             VerticalAlignment="Center"
+                             IsVisible="{Binding !PhotoInfo.IsAnyPrivacyStripped}" />
+              <ic:SymbolIcon Symbol="ShieldCheckmark"
+                             FontSize="13"
+                             VerticalAlignment="Center"
+                             IsVisible="{Binding PhotoInfo.IsAnyPrivacyStripped}" />
+              <TextBlock Text="{loc:Loc EditPage_PrivacyStripBtn}"
+                         IsVisible="{Binding !PhotoInfo.IsAnyPrivacyStripped}"
+                         VerticalAlignment="Center" />
+              <TextBlock Text="{Binding PhotoInfo.PrivacyStatusBadgeText}"
+                         IsVisible="{Binding PhotoInfo.IsAnyPrivacyStripped}"
+                         VerticalAlignment="Center" />
+            </StackPanel>
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedRight">
+                <StackPanel Width="264" Spacing="10">
+                  <StackPanel Spacing="3">
+                    <TextBlock Classes="lpb-card-title lpb-text-primary"
+                               Text="{loc:Loc EditPage_PrivacyFlyoutTitle}" />
+                    <TextBlock Classes="lpb-caption lpb-text-secondary"
+                               Text="{loc:Loc EditPage_PrivacyFlyoutSubtitle}"
+                               TextWrapping="Wrap" />
+                  </StackPanel>
+                  <Button Classes="lpb-btn-accent lpb-compact lpb-stretch"
+                          ContentTemplate="{ctrl:ActionIcon Symbol=ShieldCheckmark}"
+                          Content="{loc:Loc EditPage_PrivacyStripAllBtn}"
+                          Command="{Binding PhotoInfo.StripAllPrivacyCommand}"
+                          IsEnabled="{Binding !Output.IsExportInProgress}"
+                          Click="OnPrivacyStripAllClicked" />
+                  <Border Classes="lpb-divider" />
+                  <StackPanel Spacing="6">
+                    <CheckBox IsChecked="{Binding PhotoInfo.IsGpsPrivacyStripped, Mode=OneWay}"
+                              Command="{Binding PhotoInfo.ToggleStripGpsPrivacyCommand}"
+                              IsEnabled="{Binding !Output.IsExportInProgress}"
+                              Content="{loc:Loc EditPage_PrivacyToggleGps}" />
+                    <CheckBox IsChecked="{Binding PhotoInfo.IsCameraPrivacyStripped, Mode=OneWay}"
+                              Command="{Binding PhotoInfo.ToggleStripCameraPrivacyCommand}"
+                              IsEnabled="{Binding !Output.IsExportInProgress}"
+                              Content="{loc:Loc EditPage_PrivacyToggleCamera}" />
+                  </StackPanel>
+                  <Button Classes="lpb-btn-ghost lpb-compact lpb-stretch"
+                          ContentTemplate="{ctrl:ActionIcon Symbol=ArrowCounterclockwise}"
+                          Content="{loc:Loc EditPage_PrivacyRestoreBtn}"
+                          Command="{Binding PhotoInfo.RestorePrivacyCommand}"
+                          IsEnabled="{Binding !Output.IsExportInProgress}"
+                          IsVisible="{Binding PhotoInfo.IsAnyPrivacyStripped}" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+        </Grid>
+
+        <!-- 静态照片 -->
+        <StackPanel Spacing="8" IsVisible="{Binding IsPhotoRowVisible}">
+          <TextBlock Text="{loc:Loc EditPage_InspectorPhotoSectionTitle.Text}"
+                     Classes="lpb-body-compact lpb-text-secondary lpb-strong" />
+          <Grid ColumnDefinitions="64,*" ColumnSpacing="6">
+            <TextBlock Text="{loc:Loc EditPage_InspectorPhotoResLabel.Text}" Classes="lpb-caption lpb-text-tertiary" />
+            <SelectableTextBlock Classes="lpb-body-compact" Grid.Column="1" Text="{Binding PhotoResolutionDetail}" TextWrapping="Wrap" />
+          </Grid>
+          <Grid ColumnDefinitions="64,*"
+                ColumnSpacing="6"
+                IsVisible="{Binding PhotoPixelCountDetail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+            <TextBlock Text="{loc:Loc EditPage_InfoPhotoPixelLabel}" Classes="lpb-caption lpb-text-tertiary" />
+            <SelectableTextBlock Classes="lpb-body-compact" Grid.Column="1" Text="{Binding PhotoPixelCountDetail}" TextWrapping="Wrap" />
+          </Grid>
+          <Grid ColumnDefinitions="64,*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="6">
+            <TextBlock Grid.Row="0" Text="{loc:Loc EditPage_InspectorPhotoFmtLabel.Text}" Classes="lpb-caption lpb-text-tertiary" />
+            <SelectableTextBlock Classes="lpb-body-compact" Grid.Row="0" Grid.Column="1" Text="{Binding PhotoFormatAndSizeDetail}" TextWrapping="Wrap" />
+            <TextBlock Grid.Row="1" Text="{loc:Loc EditPage_InfoColor}" Classes="lpb-caption lpb-text-tertiary" />
+            <SelectableTextBlock Classes="lpb-body-compact" Grid.Row="1" Grid.Column="1" Text="{Binding PhotoInfo.PhotoColorDetail}" TextWrapping="Wrap" />
+          </Grid>
+          <Grid ColumnDefinitions="64,*,Auto" ColumnSpacing="6">
+            <TextBlock Text="{loc:Loc EditPage_InspectorExifTimeLabel.Text}"
+                       Classes="lpb-caption lpb-text-tertiary"
+                       VerticalAlignment="Center" />
+            <SelectableTextBlock Grid.Column="1"
+                                 Text="{Binding PhotoInfo.EditCaptureDateTimeSummaryText}"
+                                 Classes="lpb-tabular lpb-body-compact"
+                                 VerticalAlignment="Center"
+                                 TextWrapping="Wrap" />
+            <Button Grid.Column="2"
+                    x:Name="EditCaptureTimeButton"
+                    Classes="lpb-btn-ghost lpb-icon lpb-compact"
+                    Click="OnEditCaptureTime"
+                    IsVisible="{Binding HasEffectiveCoverPhoto}"
+                    ToolTip.Tip="{loc:Loc EditPage_InfoEditTime}"
+                    AutomationProperties.Name="{loc:Loc EditPage_InfoEditTime}">
+              <ic:SymbolIcon Symbol="Edit" FontSize="14" />
+            </Button>
+          </Grid>
+          <TextBlock Text="{Binding PhotoInfo.InfoTimeDifference}"
+                     Classes="lpb-caption lpb-text-tertiary"
+                     TextWrapping="Wrap"
+                     IsVisible="{Binding PhotoInfo.InfoTimeDifference, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+          <!-- 6 段内联拍摄时间编辑器 -->
+          <StackPanel x:Name="CaptureTimeEditor" IsVisible="False" Spacing="6" KeyDown="OnCaptureEditorKeyDown">
+            <Grid ColumnDefinitions="1.35*,Auto,*,Auto,*" ColumnSpacing="4">
+              <TextBox Grid.Column="0"
+                       x:Name="CaptureYearBox"
+                       MaxLength="4"
+                       MinWidth="0"
+                       Padding="4,3"
+                       HorizontalContentAlignment="Center"
+                       Classes="lpb-tabular"
+                       PlaceholderText="{loc:Loc EditPage_InfoYear}"
+                       AutomationProperties.Name="{loc:Loc EditPage_InfoYear}" />
+              <TextBlock Grid.Column="1" Text="−" Classes="lpb-caption lpb-text-tertiary" VerticalAlignment="Center" />
+              <TextBox Grid.Column="2"
+                       x:Name="CaptureMonthBox"
+                       MaxLength="2"
+                       MinWidth="0"
+                       Padding="4,3"
+                       HorizontalContentAlignment="Center"
+                       Classes="lpb-tabular"
+                       PlaceholderText="{loc:Loc EditPage_InfoMonth}"
+                       AutomationProperties.Name="{loc:Loc EditPage_InfoMonth}" />
+              <TextBlock Grid.Column="3" Text="−" Classes="lpb-caption lpb-text-tertiary" VerticalAlignment="Center" />
+              <TextBox Grid.Column="4"
+                       x:Name="CaptureDayBox"
+                       MaxLength="2"
+                       MinWidth="0"
+                       Padding="4,3"
+                       HorizontalContentAlignment="Center"
+                       Classes="lpb-tabular"
+                       PlaceholderText="{loc:Loc EditPage_InfoDay}"
+                       AutomationProperties.Name="{loc:Loc EditPage_InfoDay}" />
+            </Grid>
+            <Grid ColumnDefinitions="1.35*,Auto,*,Auto,*" ColumnSpacing="4">
+              <TextBox Grid.Column="0"
+                       x:Name="CaptureHourBox"
+                       MaxLength="2"
+                       MinWidth="0"
+                       Padding="4,3"
+                       HorizontalContentAlignment="Center"
+                       Classes="lpb-tabular"
+                       PlaceholderText="{loc:Loc EditPage_InfoHour}"
+                       AutomationProperties.Name="{loc:Loc EditPage_InfoHour}" />
+              <TextBlock Grid.Column="1" Text=":" Classes="lpb-caption lpb-text-tertiary" VerticalAlignment="Center" />
+              <TextBox Grid.Column="2"
+                       x:Name="CaptureMinuteBox"
+                       MaxLength="2"
+                       MinWidth="0"
+                       Padding="4,3"
+                       HorizontalContentAlignment="Center"
+                       Classes="lpb-tabular"
+                       PlaceholderText="{loc:Loc EditPage_InfoMinute}"
+                       AutomationProperties.Name="{loc:Loc EditPage_InfoMinute}" />
+              <TextBlock Grid.Column="3" Text=":" Classes="lpb-caption lpb-text-tertiary" VerticalAlignment="Center" />
+              <TextBox Grid.Column="4"
+                       x:Name="CaptureSecondBox"
+                       MaxLength="2"
+                       MinWidth="0"
+                       Padding="4,3"
+                       HorizontalContentAlignment="Center"
+                       Classes="lpb-tabular"
+                       PlaceholderText="{loc:Loc EditPage_InfoSecond}"
+                       AutomationProperties.Name="{loc:Loc EditPage_InfoSecond}" />
+            </Grid>
+            <TextBlock Classes="lpb-body-compact"
+                       x:Name="CaptureTimeError"
+                       IsVisible="False"
+                       Foreground="{DynamicResource LpbDangerBrush}"
+                       TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite" />
+            <WrapPanel Orientation="Horizontal">
+              <Button Classes="lpb-btn lpb-compact"
+                      Margin="0,0,4,4"
+                      ContentTemplate="{ctrl:ActionIcon Symbol=Clock}"
+                      Content="{loc:Loc EditPage_InspectorTimeNowBtn.Content}"
+                      Click="OnCaptureTimeNow" />
+              <Button Classes="lpb-btn lpb-compact"
+                      Margin="0,0,4,4"
+                      ContentTemplate="{ctrl:ActionIcon Symbol=ArrowCounterclockwise}"
+                      Content="{loc:Loc EditPage_InspectorTimeResetBtn.Content}"
+                      Command="{Binding PhotoInfo.ResetCaptureDateTimeCommand}"
+                      Click="OnCloseCaptureTimeEditor"
+                      IsVisible="{Binding PhotoInfo.HasCaptureDateTimeDraft}" />
+              <Button Classes="lpb-btn lpb-compact"
+                      Margin="0,0,4,4"
+                      ContentTemplate="{ctrl:ActionIcon Symbol=Dismiss}"
+                      Content="{loc:Loc EditPage_InfoCancel}"
+                      Click="OnCloseCaptureTimeEditor" />
+              <Button Classes="lpb-btn-accent lpb-compact"
+                      Margin="0,0,0,4"
+                      ContentTemplate="{ctrl:ActionIcon Symbol=Checkmark}"
+                      Content="{loc:Loc EditPage_InfoApply}"
+                      Click="OnApplyCaptureTime" />
+            </WrapPanel>
+          </StackPanel>
+
+          <!-- 具名设备与位置元数据字段（消除位置索引绑定） -->
+          <ContentControl Content="{Binding PhotoInfo.CameraMakeField}" ContentTemplate="{StaticResource PhotoInfoFieldTemplate}" />
+          <ContentControl Content="{Binding PhotoInfo.CameraModelField}" ContentTemplate="{StaticResource PhotoInfoFieldTemplate}" />
+          <ContentControl Content="{Binding PhotoInfo.CoordinatesField}" ContentTemplate="{StaticResource PhotoInfoFieldTemplate}" />
+          <Grid ColumnDefinitions="64,*" ColumnSpacing="6">
+            <TextBlock Text="{loc:Loc EditPage_InfoPlace}" Classes="lpb-caption lpb-text-tertiary" TextWrapping="Wrap" />
+            <SelectableTextBlock Classes="lpb-body-compact" Grid.Column="1" Text="{Binding PhotoInfo.PhotoAddress}" TextWrapping="Wrap" />
+          </Grid>
+          <ContentControl Content="{Binding PhotoInfo.AltitudeField}" ContentTemplate="{StaticResource PhotoInfoFieldTemplate}" />
+          <TextBlock Text="{Binding PhotoInfo.InfoLocationDifference}"
+                     Classes="lpb-caption lpb-text-tertiary"
+                     TextWrapping="Wrap"
+                     IsVisible="{Binding PhotoInfo.InfoLocationDifference, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        </StackPanel>
+
+        <!-- 动态视频 -->
+        <StackPanel Spacing="8" IsVisible="{Binding IsVideoRowVisible}">
+          <TextBlock Text="{loc:Loc EditPage_InspectorVideoSectionTitle.Text}"
+                     Classes="lpb-body-compact lpb-text-secondary lpb-strong" />
+          <Grid ColumnDefinitions="64,*" ColumnSpacing="6" IsVisible="{Binding !HasEffectiveLivePhoto}">
+            <TextBlock Text="{loc:Loc EditPage_InspectorVideoTimingLabel.Text}" Classes="lpb-caption lpb-text-tertiary" />
+            <SelectableTextBlock Classes="lpb-body-compact" Grid.Column="1" Text="{Binding PhotoInfo.MotionDurationDetail}" />
+          </Grid>
+          <Grid ColumnDefinitions="64,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="6" RowSpacing="6">
+            <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Loc EditPage_InspectorVideoSpecLabel.Text}" Classes="lpb-caption lpb-text-tertiary" />
+            <SelectableTextBlock Classes="lpb-body-compact" Grid.Row="0" Grid.Column="1" Text="{Binding VideoResolutionAndCodecDetail}" TextWrapping="Wrap" />
+            <TextBlock Grid.Row="1" Grid.Column="0" Text="{loc:Loc EditPage_InfoVideoFrameRate}" Classes="lpb-caption lpb-text-tertiary" />
+            <SelectableTextBlock Classes="lpb-body-compact" Grid.Row="1" Grid.Column="1" Text="{Binding VideoTimingAndRateDetail}" TextWrapping="Wrap" />
+            <TextBlock Grid.Row="2" Grid.Column="0" Text="{loc:Loc EditPage_InspectorVideoSizeLabel.Text}" Classes="lpb-caption lpb-text-tertiary" />
+            <SelectableTextBlock Classes="lpb-body-compact" Grid.Row="2" Grid.Column="1" Text="{Binding VideoSizeAndBitrateDetail}" />
+            <TextBlock Grid.Row="3" Grid.Column="0" Text="{loc:Loc EditPage_InfoColor}" Classes="lpb-caption lpb-text-tertiary" />
+            <SelectableTextBlock Classes="lpb-body-compact" Grid.Row="3" Grid.Column="1" Text="{Binding PhotoInfo.VideoColorDetail}" TextWrapping="Wrap" />
+          </Grid>
+          <Grid ColumnDefinitions="64,*"
+                ColumnSpacing="6"
+                IsVisible="{Binding PhotoInfo.VideoAudioFormatDetail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+            <TextBlock Text="{loc:Loc EditPage_InspectorVideoAudioLabel.Text}" Classes="lpb-caption lpb-text-tertiary" />
+            <SelectableTextBlock Classes="lpb-body-compact" Grid.Column="1" Text="{Binding PhotoInfo.VideoAudioFormatDetail}" TextWrapping="Wrap" />
+          </Grid>
+          <TextBlock Text="{Binding PhotoInfo.InfoDirectionDifference}"
+                     Classes="lpb-caption lpb-text-tertiary"
+                     TextWrapping="Wrap"
+                     IsVisible="{Binding PhotoInfo.InfoDirectionDifference, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        </StackPanel>
+      </StackPanel>
+
+      <!-- 可折叠：拍摄参数（默认收起，一键展开全部 11 项可编辑 EXIF 字段） -->
+      <Border Classes="lpb-divider" IsVisible="{Binding HasEffectiveCoverPhoto}" />
+      <StackPanel Spacing="6" IsVisible="{Binding HasEffectiveCoverPhoto}">
+        <ToggleButton x:Name="ShootingSectionToggle"
+                      Classes="info-section-toggle"
+                      IsChecked="False"
+                      IsCheckedChanged="OnShootingSectionToggled"
+                      AutomationProperties.Name="{loc:Loc EditPage_InfoShooting}">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+            <TextBlock Classes="lpb-body-compact lpb-strong lpb-text-secondary"
+                       Text="{loc:Loc EditPage_InfoShooting}"
+                       VerticalAlignment="Center" />
+            <ic:SymbolIcon x:Name="ShootingSectionChevron"
+                           Grid.Column="1"
+                           Symbol="ChevronRight"
+                           FontSize="12"
+                           Foreground="{DynamicResource LpbText3Brush}"
+                           VerticalAlignment="Center" />
+          </Grid>
+        </ToggleButton>
+        <ItemsControl x:Name="ShootingFieldsList"
+                      IsVisible="False"
+                      ItemsSource="{Binding PhotoInfo.ShootingPhotoFields}"
+                      ItemTemplate="{StaticResource PhotoInfoFieldTemplate}" />
+      </StackPanel>
+
+      <!-- 可折叠：照片描述（默认收起，一键展开全部 5 项描述字段） -->
+      <Border Classes="lpb-divider" IsVisible="{Binding HasEffectiveCoverPhoto}" />
+      <StackPanel Spacing="6" IsVisible="{Binding HasEffectiveCoverPhoto}">
+        <ToggleButton x:Name="DescriptionSectionToggle"
+                      Classes="info-section-toggle"
+                      IsChecked="False"
+                      IsCheckedChanged="OnDescriptionSectionToggled"
+                      AutomationProperties.Name="{loc:Loc EditPage_InfoDescription}">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+            <TextBlock Classes="lpb-body-compact lpb-strong lpb-text-secondary"
+                       Text="{loc:Loc EditPage_InfoDescription}"
+                       VerticalAlignment="Center" />
+            <ic:SymbolIcon x:Name="DescriptionSectionChevron"
+                           Grid.Column="1"
+                           Symbol="ChevronRight"
+                           FontSize="12"
+                           Foreground="{DynamicResource LpbText3Brush}"
+                           VerticalAlignment="Center" />
+          </Grid>
+        </ToggleButton>
+        <ItemsControl x:Name="DescriptionFieldsList"
+                      IsVisible="False"
+                      ItemsSource="{Binding PhotoInfo.DescriptionPhotoFields}"
+                      ItemTemplate="{StaticResource PhotoInfoFieldTemplate}" />
+        <TextBlock Text="{Binding PhotoInfo.InfoPhotoEditScope}"
+                   IsVisible="{Binding DraftStore.Evaluation.HasMetadataChange}"
+                   TextWrapping="Wrap"
+                   Classes="lpb-caption lpb-text-tertiary" />
+      </StackPanel>
+
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

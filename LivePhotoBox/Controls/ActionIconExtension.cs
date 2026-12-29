@@ -13,6 +13,7 @@ namespace LivePhotoBox.Controls;
 public sealed class ActionIconExtension : MarkupExtension
 {
     public Symbol Symbol { get; set; }
+    public double Spacing { get; set; } = 6;
 
     public override object ProvideValue(IServiceProvider serviceProvider) =>
         new FuncDataTemplate<string>((label, _) =>
@@ -27,7 +28,7 @@ public sealed class ActionIconExtension : MarkupExtension
             return new Grid
             {
                 ColumnDefinitions = new ColumnDefinitions("Auto,*"),
-                ColumnSpacing = 4,
+                ColumnSpacing = Spacing,
                 Children =
                 {
                     new SymbolIcon { Symbol = Symbol, FontSize = 13, VerticalAlignment = VerticalAlignment.Center },

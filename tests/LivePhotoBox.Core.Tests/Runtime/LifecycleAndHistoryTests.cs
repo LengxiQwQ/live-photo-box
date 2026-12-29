@@ -104,29 +104,6 @@ public sealed class ShutdownLifecycleTests
 
 public sealed class P0MaintenanceTests
 {
-    [Fact]
-    public void ExifCopyRequest_IsExplicitlyRejected_AndCancellationIsNotSwallowed()
-    {
-        Assert.Throws<NotSupportedException>(() => EditExportMetadataPolicy.ValidateRequest(true));
-        EditExportMetadataPolicy.ValidateRequest(false);
-        using var cancelled = new CancellationTokenSource();
-        cancelled.Cancel();
-        Assert.Throws<OperationCanceledException>(() => EditExportMetadataPolicy.ValidateRequest(true, cancelled.Token));
-        Assert.Throws<OperationCanceledException>(() => EditExportMetadataPolicy.ValidateRequest(false, cancelled.Token));
-    }
-
-    [Theory]
-    [InlineData(3, 0, 3)]
-    [InlineData(3, 2, 1)]
-    [InlineData(3, 2, 0)]
-    public void IncompleteBatch_CannotReportSuccess(int expected, int succeeded, int failed)
-    {
-        Assert.Throws<InvalidOperationException>(() => EditExportMetadataPolicy.EnsureAllFramesSucceeded(expected, succeeded, failed));
-    }
-
-    [Fact]
-    public void CompleteBatch_CanReportSuccess() => EditExportMetadataPolicy.EnsureAllFramesSucceeded(3, 3, 0);
-
     [Theory]
     [InlineData(0, LogLevel.Trace)]
     [InlineData(1, LogLevel.Debug)]

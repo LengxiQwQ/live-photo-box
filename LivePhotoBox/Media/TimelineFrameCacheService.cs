@@ -30,6 +30,7 @@ public sealed class TimelineFrameCacheService : IDisposable
     internal sealed class LruBitmapEntry
     {
         private int _references = 1; // The cache owns the initial reference.
+        private int _disposed;
 
         public int FrameIndex { get; }
         public WriteableBitmap Bitmap { get; }
@@ -44,16 +45,35 @@ public sealed class TimelineFrameCacheService : IDisposable
         }
 
         // Called with the cache lock held, while the cache still owns a reference.
-        public FilmstripBitmapLease Acquire()
+        public FilmstripBitmapLease? TryAcquire()
         {
-            Interlocked.Increment(ref _references);
-            return new FilmstripBitmapLease(this);
+            while (true)
+            {
+                int current = Volatile.Read(ref _references);
+                if (current <= 0)
+                    return null;
+                if (Interlocked.CompareExchange(ref _references, current + 1, current) == current)
+                    return new FilmstripBitmapLease(this);
+            }
         }
 
         public void Release()
         {
-            if (Interlocked.Decrement(ref _references) == 0)
-                Bitmap.Dispose();
+            while (true)
+            {
+                int current = Volatile.Read(ref _references);
+                if (current <= 0)
+                    return;
+                int next = current - 1;
+                if (Interlocked.CompareExchange(ref _references, next, current) == current)
+                {
+                    if (next == 0 && Interlocked.Exchange(ref _disposed, 1) == 0)
+                    {
+                        try { Bitmap.Dispose(); } catch { }
+                    }
+                    return;
+                }
+            }
         }
     }
 
@@ -63,9 +83,65 @@ public sealed class TimelineFrameCacheService : IDisposable
 
         internal FilmstripBitmapLease(LruBitmapEntry entry) => _entry = entry;
 
-        public Bitmap Bitmap => (_entry ?? throw new ObjectDisposedException(nameof(FilmstripBitmapLease))).Bitmap;
+        public Bitmap Bitmap
+        {
+            get
+            {
+                LruBitmapEntry? entry = Volatile.Read(ref _entry);
+                if (entry == null)
+                    throw new ObjectDisposedException(nameof(FilmstripBitmapLease));
+                return entry.Bitmap;
+            }
+        }
 
         public void Dispose() => Interlocked.Exchange(ref _entry, null)?.Release();
+    }
+
+    private sealed class SessionCtsHolder
+    {
+        private readonly CancellationTokenSource _cts = new();
+        // Starts at 1 for the active session owner; each background task adds +1 before start and releases in finally.
+        private int _refCount = 1;
+        private int _disposed;
+
+        public CancellationToken Token => _cts.Token;
+
+        public bool TryAddRef()
+        {
+            while (true)
+            {
+                int current = Volatile.Read(ref _refCount);
+                if (current <= 0)
+                    return false;
+                if (Interlocked.CompareExchange(ref _refCount, current + 1, current) == current)
+                    return true;
+            }
+        }
+
+        public void CancelAndReleaseOwner()
+        {
+            try { _cts.Cancel(); } catch { }
+            Release();
+        }
+
+        public void Release()
+        {
+            while (true)
+            {
+                int current = Volatile.Read(ref _refCount);
+                if (current <= 0)
+                    return;
+                int next = current - 1;
+                if (Interlocked.CompareExchange(ref _refCount, next, current) == current)
+                {
+                    if (next == 0 && Interlocked.Exchange(ref _disposed, 1) == 0)
+                    {
+                        try { _cts.Dispose(); } catch { }
+                    }
+                    return;
+                }
+            }
+        }
     }
 
     private readonly object _lock = new();
@@ -83,7 +159,7 @@ public sealed class TimelineFrameCacheService : IDisposable
     private long[] _framePtsUs = Array.Empty<long>();
     private bool[] _keyframeFlags = Array.Empty<bool>();
     private int _generation;
-    private CancellationTokenSource? _sessionCts;
+    private SessionCtsHolder? _sessionCts;
     private float[] _waveformPeaks = Array.Empty<float>();
     private TimelineWaveformState _waveformState = TimelineWaveformState.None;
     private bool _disposed;
@@ -137,7 +213,7 @@ public sealed class TimelineFrameCacheService : IDisposable
     /// </summary>
     public VideoFrameIndexProbeResult? OpenAndBeginVideoSession(string videoPath, bool loadWaveform = true, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(videoPath) || !File.Exists(videoPath))
+        if (string.IsNullOrWhiteSpace(videoPath) || !File.Exists(videoPath) || cancellationToken.IsCancellationRequested)
             return null;
 
         NativeVideoFrameSession? filmSession = NativeVideoFrameSession.TryOpen(videoPath);
@@ -173,15 +249,16 @@ public sealed class TimelineFrameCacheService : IDisposable
         bool loadWaveform,
         CancellationToken cancellationToken = default)
     {
-        CancellationTokenSource? oldCts;
+        SessionCtsHolder? oldCts;
+        SessionCtsHolder? warmupCts = null;
         NativeVideoFrameSession? oldFilmSession;
         List<LruBitmapEntry> toRelease;
         int gen;
-        CancellationToken token;
         long[] ptsCopy = framePtsUs.ToArray();
         bool[] keysCopy = keyframeFlags != null && keyframeFlags.Length == ptsCopy.Length
             ? keyframeFlags.ToArray()
             : new bool[ptsCopy.Length];
+        bool shouldWarmup = !string.IsNullOrWhiteSpace(videoPath) && ptsCopy.Length > 0 && File.Exists(videoPath);
 
         lock (_lock)
         {
@@ -193,8 +270,10 @@ public sealed class TimelineFrameCacheService : IDisposable
 
             gen = ++_generation;
             oldCts = _sessionCts;
-            _sessionCts = new CancellationTokenSource();
-            token = _sessionCts.Token;
+            var newCts = new SessionCtsHolder();
+            _sessionCts = newCts;
+            if (shouldWarmup && newCts.TryAddRef())
+                warmupCts = newCts;
 
             oldFilmSession = _filmstripSession;
             _filmstripSession = preOpenedFilmstripSession;
@@ -209,17 +288,27 @@ public sealed class TimelineFrameCacheService : IDisposable
             toRelease = DrainAllLocked();
         }
 
-        CancelAndDisposeCts(oldCts);
-        DisposeSessionInBackground(oldFilmSession);
-        ReleaseEntries(toRelease);
-        FilmstripUpdated?.Invoke();
-        WaveformUpdated?.Invoke(Array.Empty<float>());
-
-        if (!string.IsNullOrWhiteSpace(videoPath) && File.Exists(videoPath) && ptsCopy.Length > 0)
+        bool warmupStarted = false;
+        try
         {
-            // T1 -> T2 严格分级流水线：优先用 D3D11VA 硬解首屏胶片关键骨架瓦片，完成后再低优解析音频频谱，杜绝首屏磁盘/CPU 竞争。
-            int[] skeleton = BuildSkeletonIndices(ptsCopy.Length, keysCopy, maxAnchors: 10);
-            _ = WarmupSkeletonThenWaveformAsync(videoPath, skeleton, loadWaveform, gen, token);
+            oldCts?.CancelAndReleaseOwner();
+            DisposeSessionInBackground(oldFilmSession);
+            ReleaseEntries(toRelease);
+            FilmstripUpdated?.Invoke();
+            WaveformUpdated?.Invoke(Array.Empty<float>());
+
+            if (warmupCts != null)
+            {
+                // T1 -> T2 严格分级流水线：优先用 D3D11VA 硬解首屏胶片关键骨架瓦片，完成后再低优解析音频频谱，杜绝首屏磁盘/CPU 竞争。
+                int[] skeleton = BuildSkeletonIndices(ptsCopy.Length, keysCopy, maxAnchors: 10);
+                _ = WarmupSkeletonThenWaveformAsync(videoPath, skeleton, loadWaveform, gen, warmupCts);
+                warmupStarted = true;
+            }
+        }
+        finally
+        {
+            if (!warmupStarted)
+                warmupCts?.Release();
         }
 
         return gen;
@@ -230,12 +319,13 @@ public sealed class TimelineFrameCacheService : IDisposable
         int[] skeletonIndices,
         bool loadWaveform,
         int gen,
-        CancellationToken ct)
+        SessionCtsHolder ctsHolder)
     {
         try
         {
+            CancellationToken ct = ctsHolder.Token;
             // Complete first-screen skeleton thumbnails strictly BEFORE starting waveform decode to avoid CPU/disk contention.
-            await EnqueueFilmstripIndicesCoreAsync(skeletonIndices).ConfigureAwait(false);
+            await EnqueueFilmstripIndicesCoreAsync(skeletonIndices, expectedGeneration: gen).ConfigureAwait(false);
             if (loadWaveform && !ct.IsCancellationRequested && gen == CurrentGeneration)
             {
                 await LoadWaveformAsync(videoPath, gen, ct).ConfigureAwait(false);
@@ -248,6 +338,10 @@ public sealed class TimelineFrameCacheService : IDisposable
         {
             LivePhotoBox.Services.LogService.Debug($"Timeline warmup skipped: {ex.Message}", LivePhotoBox.Models.LogSource.UI);
         }
+        finally
+        {
+            ctsHolder.Release();
+        }
     }
 
     /// <summary>
@@ -255,7 +349,7 @@ public sealed class TimelineFrameCacheService : IDisposable
     /// </summary>
     public void ResetSession()
     {
-        CancellationTokenSource? oldCts;
+        SessionCtsHolder? oldCts;
         NativeVideoFrameSession? oldFilmSession;
         List<LruBitmapEntry> toRelease;
 
@@ -276,7 +370,7 @@ public sealed class TimelineFrameCacheService : IDisposable
             toRelease = DrainAllLocked();
         }
 
-        CancelAndDisposeCts(oldCts);
+        oldCts?.CancelAndReleaseOwner();
         DisposeSessionInBackground(oldFilmSession);
         ReleaseEntries(toRelease);
         FilmstripUpdated?.Invoke();
@@ -294,7 +388,7 @@ public sealed class TimelineFrameCacheService : IDisposable
             if (_filmstripCache.TryGetValue(frameIndex, out LruBitmapEntry? entry))
             {
                 TouchLruLocked(_filmstripLru, entry);
-                return entry.Acquire();
+                return entry.TryAcquire();
             }
             return null;
         }
@@ -313,18 +407,30 @@ public sealed class TimelineFrameCacheService : IDisposable
 
             if (_filmstripCache.TryGetValue(frameIndex, out LruBitmapEntry? exact))
             {
-                isExactHit = true;
-                TouchLruLocked(_filmstripLru, exact);
-                return exact.Acquire();
+                FilmstripBitmapLease? exactLease = exact.TryAcquire();
+                if (exactLease != null)
+                {
+                    isExactHit = true;
+                    TouchLruLocked(_filmstripLru, exact);
+                    return exactLease;
+                }
             }
 
             int maxDist = Math.Max(1, maxFallbackDistance);
             for (int d = 1; d <= maxDist; d++)
             {
                 if (_filmstripCache.TryGetValue(frameIndex - d, out LruBitmapEntry? left))
-                    return left.Acquire();
+                {
+                    FilmstripBitmapLease? leftLease = left.TryAcquire();
+                    if (leftLease != null)
+                        return leftLease;
+                }
                 if (_filmstripCache.TryGetValue(frameIndex + d, out LruBitmapEntry? right))
-                    return right.Acquire();
+                {
+                    FilmstripBitmapLease? rightLease = right.TryAcquire();
+                    if (rightLease != null)
+                        return rightLease;
+                }
             }
             return null;
         }
@@ -338,25 +444,32 @@ public sealed class TimelineFrameCacheService : IDisposable
         _ = EnqueueFilmstripIndicesCoreAsync(desiredIndices);
     }
 
-    private Task EnqueueFilmstripIndicesCoreAsync(IReadOnlyList<int> desiredIndices)
+    private Task EnqueueFilmstripIndicesCoreAsync(IReadOnlyList<int> desiredIndices, int? expectedGeneration = null)
     {
         if (desiredIndices == null || desiredIndices.Count == 0)
             return Task.CompletedTask;
 
-        string? videoPath;
+        string videoPath;
         int gen;
-        CancellationToken token;
+        SessionCtsHolder ctsHolder;
         NativeVideoFrameSession? session;
         var missing = new List<int>(desiredIndices.Count);
 
         lock (_lock)
         {
-            if (_disposed || string.IsNullOrWhiteSpace(_videoPath) || _framePtsUs.Length == 0 || _sessionCts == null)
+            if (_disposed ||
+                _videoPath is not { Length: > 0 } activePath ||
+                string.IsNullOrWhiteSpace(activePath) ||
+                _framePtsUs.Length == 0 ||
+                _sessionCts is not { } activeCts)
+            {
+                return Task.CompletedTask;
+            }
+            if (expectedGeneration.HasValue && _generation != expectedGeneration.Value)
                 return Task.CompletedTask;
 
-            videoPath = _videoPath;
+            videoPath = activePath;
             gen = _generation;
-            token = _sessionCts.Token;
             session = _filmstripSession;
             int maxIdx = _framePtsUs.Length - 1;
 
@@ -369,13 +482,21 @@ public sealed class TimelineFrameCacheService : IDisposable
                     missing.Add(idx);
                 }
             }
+
+            if (missing.Count == 0)
+                return Task.CompletedTask;
+
+            if (!activeCts.TryAddRef())
+            {
+                foreach (int idx in missing)
+                    _filmstripInFlight.Remove(idx);
+                return Task.CompletedTask;
+            }
+            ctsHolder = activeCts;
         }
 
-        if (missing.Count == 0 || string.IsNullOrWhiteSpace(videoPath))
-            return Task.CompletedTask;
-
         missing.Sort();
-        return FetchFilmstripIndicesAsync(videoPath, session, missing, gen, token);
+        return FetchFilmstripIndicesAsync(videoPath, session, missing, gen, ctsHolder);
     }
 
     /// <summary>
@@ -421,11 +542,12 @@ public sealed class TimelineFrameCacheService : IDisposable
         NativeVideoFrameSession? session,
         List<int> sortedIndices,
         int gen,
-        CancellationToken ct)
+        SessionCtsHolder ctsHolder)
     {
         bool acquired = false;
         try
         {
+            CancellationToken ct = ctsHolder.Token;
             await _filmstripSemaphore.WaitAsync(ct).ConfigureAwait(false);
             acquired = true;
 
@@ -465,12 +587,13 @@ public sealed class TimelineFrameCacheService : IDisposable
                                 return false;
                             }
 
-                            List<LruBitmapEntry> toRelease;
+                            List<LruBitmapEntry>? toRelease = null;
+                            bool discarded = false;
                             lock (_lock)
                             {
                                 if (_disposed || gen != _generation)
                                 {
-                                    toRelease = [new LruBitmapEntry(frameIdx, item.Bitmap)];
+                                    discarded = true;
                                 }
                                 else
                                 {
@@ -483,7 +606,13 @@ public sealed class TimelineFrameCacheService : IDisposable
                                         item.Bitmap);
                                 }
                             }
-                            ReleaseEntries(toRelease);
+                            if (discarded)
+                            {
+                                try { item.Bitmap.Dispose(); } catch { }
+                                return false;
+                            }
+                            if (toRelease != null)
+                                ReleaseEntries(toRelease);
 
                             unnotifiedCount++;
                             long now = Stopwatch.GetTimestamp();
@@ -514,12 +643,13 @@ public sealed class TimelineFrameCacheService : IDisposable
                     if (single == null)
                         continue;
 
-                    List<LruBitmapEntry> toRelease;
+                    List<LruBitmapEntry>? toRelease = null;
+                    bool discarded = false;
                     lock (_lock)
                     {
                         if (_disposed || gen != _generation)
                         {
-                            toRelease = [new LruBitmapEntry(idx, single.Bitmap)];
+                            discarded = true;
                         }
                         else
                         {
@@ -532,7 +662,13 @@ public sealed class TimelineFrameCacheService : IDisposable
                                 single.Bitmap);
                         }
                     }
-                    ReleaseEntries(toRelease);
+                    if (discarded)
+                    {
+                        try { single.Bitmap.Dispose(); } catch { }
+                        break;
+                    }
+                    if (toRelease != null)
+                        ReleaseEntries(toRelease);
                     unnotifiedCount++;
                 }
             }, CancellationToken.None).ConfigureAwait(false);
@@ -558,6 +694,7 @@ public sealed class TimelineFrameCacheService : IDisposable
             }
             if (acquired)
                 _filmstripSemaphore.Release();
+            ctsHolder.Release();
         }
     }
 
@@ -587,12 +724,17 @@ public sealed class TimelineFrameCacheService : IDisposable
         }
         catch
         {
+            bool shouldNotify = false;
             lock (_lock)
             {
                 if (!_disposed && gen == _generation)
+                {
                     _waveformState = TimelineWaveformState.Unavailable;
+                    shouldNotify = true;
+                }
             }
-            WaveformUpdated?.Invoke(Array.Empty<float>());
+            if (shouldNotify)
+                WaveformUpdated?.Invoke(Array.Empty<float>());
         }
     }
 
@@ -647,7 +789,8 @@ public sealed class TimelineFrameCacheService : IDisposable
         {
             if (existing.LruNode != null)
                 lru.Remove(existing.LruNode);
-            currentBytes -= existing.EstimatedBytes;
+            existing.LruNode = null;
+            currentBytes = Math.Max(0L, currentBytes - existing.EstimatedBytes);
             toRelease.Add(existing);
             map.Remove(frameIndex);
         }
@@ -683,18 +826,13 @@ public sealed class TimelineFrameCacheService : IDisposable
     private List<LruBitmapEntry> DrainAllLocked()
     {
         var list = new List<LruBitmapEntry>(_filmstripCache.Values);
+        foreach (LruBitmapEntry entry in list)
+            entry.LruNode = null;
 
         _filmstripCache.Clear();
         _filmstripLru.Clear();
         _filmstripBytes = 0;
         return list;
-    }
-
-    private static void CancelAndDisposeCts(CancellationTokenSource? cts)
-    {
-        if (cts == null) return;
-        try { cts.Cancel(); } catch { }
-        try { cts.Dispose(); } catch { }
     }
 
     private static void DisposeSessionInBackground(NativeVideoFrameSession? session)
@@ -716,7 +854,7 @@ public sealed class TimelineFrameCacheService : IDisposable
 
     public void Dispose()
     {
-        CancellationTokenSource? oldCts;
+        SessionCtsHolder? oldCts;
         NativeVideoFrameSession? oldFilm;
         List<LruBitmapEntry> toRelease;
 
@@ -733,7 +871,7 @@ public sealed class TimelineFrameCacheService : IDisposable
             toRelease = DrainAllLocked();
         }
 
-        CancelAndDisposeCts(oldCts);
+        oldCts?.CancelAndReleaseOwner();
         DisposeSessionInBackground(oldFilm);
         ReleaseEntries(toRelease);
         // Do not dispose _filmstripSemaphore while in-flight fetches may still Release() in finally.

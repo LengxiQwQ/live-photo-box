@@ -43,6 +43,11 @@ internal static partial class NativeMethods
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial NativeResult WriteEditorMovie(nint context, string source, string target, string? time, string? location);
 
+    [LibraryImport(LibraryName, EntryPoint = "lpb_write_editor_movie_v2", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeResult WriteEditorMovieV2(nint context, string source, string target, string? time, string? location, uint stripCameraModel);
+
     [LibraryImport(LibraryName, EntryPoint = "lpb_read_editor_movie_tags_v1")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static unsafe partial NativeResult ReadEditorMovieTags(nint context, byte* movie, uint length, byte* output, uint capacity);
@@ -50,6 +55,13 @@ internal static partial class NativeMethods
 
 public static partial class NativeMediaService
 {
+    /// <summary>
+    /// Sentinel tag in EXIF GPS directory (<c>dir = 2, tag = 0xFFFF, type = 0, count = 0</c>)
+    /// for <c>lpb_write_photo_tags_v1</c> to losslessly strip the entire IFD0 GPS pointer (0x8825)
+    /// and wipe all GPS IFD entries on JPEG (updating MPF) and HEIC (preserving GainMap &amp; aux items)
+    /// without re-encoding pixels.
+    /// </summary>
+    internal const ushort GpsIfdWipeTag = 0xFFFF;
     internal static async Task<EditorPhotoColor?> ReadEditorPhotoColorAsync(string path, SourceProtocol protocol,
         ImageContainer container, bool gainMap, CancellationToken token)
     {
@@ -113,15 +125,38 @@ public static partial class NativeMediaService
     }
 
     internal static Task WriteEditorVideoAsync(string source, string destination, string? time, string? position, CancellationToken token) =>
+        WriteEditorVideoMetadataAsync(source, destination, time, position, token, stripCameraModel: false);
+
+    internal static Task WriteEditorVideoMetadataAsync(
+        string source,
+        string destination,
+        string? time,
+        string? position,
+        CancellationToken token,
+        bool stripCameraModel = false) =>
         Task.Run(() =>
         {
             using var context = NativeContext.Create(token);
-            var result = NativeMethods.WriteEditorMovie(context.Handle, source, destination, time, position);
+            NativeResult result;
+            try
+            {
+                result = NativeMethods.WriteEditorMovieV2(
+                    context.Handle, source, destination, time, position, stripCameraModel ? 1u : 0u);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                if (time is null && position is null)
+                {
+                    throw new NotSupportedException(
+                        "The loaded Native runtime does not export lpb_write_editor_movie_v2 required for camera metadata stripping.");
+                }
+                result = NativeMethods.WriteEditorMovie(context.Handle, source, destination, time, position);
+            }
             RegisterEditorOutputs(context);
             token.ThrowIfCancellationRequested();
             if (result != NativeResult.Ok) throw context.CreateFailure(result);
             var observed = ReadEditorVideo(destination, 0, 0, token);
-            if (observed == null || time != null && observed.Time != time || position != null && observed.Location != position)
+            if (observed == null || (time != null && observed.Time != time) || (position != null && observed.Location != position))
                 throw new InvalidDataException("The edited motion video did not retain the requested metadata.");
         }, token);
 
@@ -171,6 +206,23 @@ public static partial class NativeMediaService
             return result;
         }
     }
+
+    internal static Task WritePhotoTagPatchAsync(string source, string destination, byte[] patch, CancellationToken token) =>
+        Task.Run(() =>
+        {
+            ArgumentNullException.ThrowIfNull(patch);
+            using var context = NativeContext.Create(token);
+            unsafe
+            {
+                fixed (byte* bytes = patch)
+                {
+                    var result = NativeMethods.WritePhotoTags(context.Handle, source, destination, bytes, (uint)patch.Length);
+                    RegisterEditorOutputs(context);
+                    token.ThrowIfCancellationRequested();
+                    if (result != NativeResult.Ok) throw context.CreateFailure(result);
+                }
+            }
+        }, token);
 
     internal static Task WritePhotoMetadataAsync(string source, string destination, string changes, DateTime? time,
         CancellationToken token) => Task.Run(() =>

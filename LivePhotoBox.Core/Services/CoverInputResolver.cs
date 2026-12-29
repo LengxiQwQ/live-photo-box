@@ -4,7 +4,6 @@ using LivePhotoBox.Media.Models;
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -52,7 +51,15 @@ namespace LivePhotoBox.Services
             string[] files,
             CancellationToken token)
         {
+            ArgumentNullException.ThrowIfNull(files);
+            if (files.Length == 0)
+                throw new ArgumentException("At least one input file path is required.", nameof(files));
+            if (files.Length > 2)
+                throw new ArgumentException($"Expected 1 or 2 input file paths, but received {files.Length}.", nameof(files));
+
             LogService.Info($"[Cover] Resolve input: files=['{string.Join("', '", files)}']", LogSource.System);
+
+            var inspector = new SourceInspector();
 
             if (files.Length == 2)
             {
@@ -69,9 +76,9 @@ namespace LivePhotoBox.Services
                     return null;
                 }
 
-                var pairFacts = await new SourceInspector().InspectAsync(
+                var pairFacts = await inspector.InspectAsync(
                     pair.Value.Image, pair.Value.Video, token).ConfigureAwait(false);
-                var protocol = MapSourceProtocol(pairFacts.Protocol);
+                var protocol = EditDocumentMapper.MapSourceProtocol(pairFacts.Protocol);
                 if (pairFacts.PrimaryImage is not { IsPresent: true } ||
                     pairFacts.MotionVideo is not { IsPresent: true, SourceIndex: 1 } ||
                     protocol == LivePhotoProtocolType.Unknown)
@@ -90,7 +97,7 @@ namespace LivePhotoBox.Services
             }
 
             string imagePath = files[0];
-            if (!File.Exists(imagePath))
+            if (string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath))
             {
                 LogService.Info($"[Cover] Resolve failed: image file not found '{imagePath}'", LogSource.System);
                 return null;
@@ -107,7 +114,7 @@ namespace LivePhotoBox.Services
             SourceMediaFacts? singleFacts = null;
             try
             {
-                singleFacts = await new SourceInspector().InspectAsync(imagePath, null, token).ConfigureAwait(false);
+                singleFacts = await inspector.InspectAsync(imagePath, null, token).ConfigureAwait(false);
             }
             catch (SourceInspectionException ex) when (
                 ex.Category == SourceInspectionFailureCategory.Ambiguous &&
@@ -117,7 +124,9 @@ namespace LivePhotoBox.Services
                 // reports Pairing ambiguity until its companion video is supplied below.
             }
 
-            var singleProtocol = singleFacts is not null ? MapSourceProtocol(singleFacts.Protocol) : LivePhotoProtocolType.Unknown;
+            var singleProtocol = singleFacts is not null
+                ? EditDocumentMapper.MapSourceProtocol(singleFacts.Protocol)
+                : LivePhotoProtocolType.Unknown;
             if (singleFacts is { PrimaryImage.IsPresent: true, MotionVideo: { IsPresent: true, SourceIndex: 0 } } &&
                 singleProtocol != LivePhotoProtocolType.Unknown)
             {
@@ -131,18 +140,17 @@ namespace LivePhotoBox.Services
                 };
             }
 
-            // 2. 单文件检测未命中时，按双文件实况尝试配对。
-            string? pairedVideo = await FindPairedVideoAsync(imagePath, token).ConfigureAwait(false);
-            if (pairedVideo == null)
+            // 2. 单文件检测未命中时，复用统一协议伴随发现逻辑查找双文件配对视频。
+            var companion = await EditOpenPipeline.FindProtocolCompanionAsync(imagePath, inspector, token).ConfigureAwait(false);
+            if (companion is not { } matched)
             {
                 LogService.Info($"[Cover] Resolve failed: Native single-file facts missed, no paired video found for '{imagePath}'", LogSource.System);
                 return null;
             }
 
-            var dualFacts = await new SourceInspector().InspectAsync(imagePath, pairedVideo, token).ConfigureAwait(false);
-            var dualProtocol = MapSourceProtocol(dualFacts.Protocol);
-            if (dualFacts.PrimaryImage is not { IsPresent: true } ||
-                dualFacts.MotionVideo is not { IsPresent: true, SourceIndex: 1 } ||
+            var dualProtocol = EditDocumentMapper.MapSourceProtocol(matched.Protocol);
+            if (matched.Facts.PrimaryImage is not { IsPresent: true } ||
+                matched.Facts.MotionVideo is not { IsPresent: true, SourceIndex: 1 } ||
                 dualProtocol == LivePhotoProtocolType.Unknown)
             {
                 LogService.Info($"[Cover] Resolve failed: Native facts did not confirm a paired live photo for '{imagePath}'", LogSource.System);
@@ -151,8 +159,8 @@ namespace LivePhotoBox.Services
 
             return new CoverInputResolution
             {
-                ImagePath = imagePath,
-                VideoPath = pairedVideo,
+                ImagePath = matched.ImagePath,
+                VideoPath = matched.VideoPath,
                 LivePhotoType = LivePhotoType.DualFile,
                 Protocol = dualProtocol
             };
@@ -175,52 +183,5 @@ namespace LivePhotoBox.Services
                 return (path2, path1);
             return null;
         }
-
-        private static async Task<string?> FindPairedVideoAsync(string imagePath, CancellationToken token)
-        {
-            string? dir = Path.GetDirectoryName(Path.GetFullPath(imagePath));
-            if (string.IsNullOrEmpty(dir))
-                return null;
-            // Protocol pairing is metadata-authoritative. Scope candidate files strictly
-            // to the target image + videos in the same directory so unrelated duplicate
-            // or malformed sibling images cannot block pairing for this photo.
-            var videoPaths = Directory
-                .EnumerateFiles(dir, "*.*")
-                .Where(f => VideoExtensions.Contains(Path.GetExtension(f)))
-                .ToList();
-
-            if (videoPaths.Count == 0)
-                return null;
-
-            string fullImage = Path.GetFullPath(imagePath);
-            string[] scopedFiles = new[] { fullImage }.Concat(videoPaths).ToArray();
-            using var session = new DiscoveryInspectionSession();
-            foreach (var mode in new[] { PairingMode.Cid, PairingMode.Vivo })
-            {
-                var scan = await LivePhotoMergeScanService.ScanAsync(
-                    new MergeScanOptions { ExplicitFiles = scopedFiles, Mode = mode },
-                    token,
-                    progress: null,
-                    inspector: session).ConfigureAwait(false);
-                var matched = scan.Pairs.FirstOrDefault(p =>
-                    string.Equals(Path.GetFullPath(p.ImagePath), fullImage, StringComparison.OrdinalIgnoreCase));
-                if (matched != null && !string.IsNullOrEmpty(matched.VideoPath))
-                    return matched.VideoPath;
-            }
-
-            return null;
-        }
-
-        private static LivePhotoProtocolType MapSourceProtocol(SourceProtocol protocol) => protocol switch
-        {
-            SourceProtocol.AppleLivePhoto => LivePhotoProtocolType.Apple,
-            SourceProtocol.GoogleMicroVideoV1 => LivePhotoProtocolType.GoogleV1,
-            SourceProtocol.GoogleMotionPhotoV2 => LivePhotoProtocolType.GoogleV2,
-            SourceProtocol.OppoLivePhoto => LivePhotoProtocolType.OPPO,
-            SourceProtocol.VivoLivePhoto or SourceProtocol.VivoLegacyDualFile => LivePhotoProtocolType.Vivo,
-            SourceProtocol.SamsungMotionPhotoJpeg or SourceProtocol.SamsungMotionPhotoHeic => LivePhotoProtocolType.Samsung,
-            SourceProtocol.HuaweiMovingPhoto or SourceProtocol.HonorMovingPhoto => LivePhotoProtocolType.Huawei,
-            _ => LivePhotoProtocolType.Unknown
-        };
     }
 }

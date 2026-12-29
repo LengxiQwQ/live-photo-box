@@ -215,7 +215,11 @@ public partial class MainWindow : FAAppWindow
             LpbSystemMotion.InvalidateCache();
             AppTitleBar.Opacity = 1.0;
         };
-        Deactivated += (_, _) => AppTitleBar.Opacity = 0.56;
+        Deactivated += (_, _) =>
+        {
+            AppTitleBar.Opacity = 0.56;
+            _editPage?.ReleaseHeldShortcuts();
+        };
         InAppNotificationBar.Closed += OnInAppBannerClosed;
         InAppNotificationBar.PointerEntered += (_, _) => _bannerDismissTimer?.Stop();
         InAppNotificationBar.PointerExited += (_, _) =>
@@ -387,32 +391,29 @@ public partial class MainWindow : FAAppWindow
         _isCloseConfirmationOpen = true;
         try
         {
-            bool isZh = LocalizationService.Instance.IsChineseUi;
-            string title = isZh
-                ? (_pendingRestartOnClose ? "确认重启应用" : "确认关闭应用")
-                : (_pendingRestartOnClose ? "Confirm Restart" : "Confirm Exit");
+            string title = ResourceService.GetString(_pendingRestartOnClose
+                ? "MainWindow_RestartUnsavedTitle"
+                : "MainWindow_CloseUnsavedTitle");
 
             string message;
             if (hasDirtyDraft && hasActiveWork)
             {
-                message = isZh
-                    ? "当前编辑页有未保存的更改，且后台仍有任务正在运行。确定要停止任务并放弃更改吗？"
-                    : "You have unsaved edits and active background tasks. Stop active work and discard unsaved changes?";
+                message = ResourceService.GetString("MainWindow_CloseUnsavedAndBusyBody");
             }
             else if (hasDirtyDraft)
             {
-                message = isZh
-                    ? "当前编辑页有未保存的草稿更改。确定要放弃这些更改并退出吗？"
-                    : "You have unsaved draft changes in the editor. Discard changes and exit?";
+                message = ResourceService.GetString("MainWindow_CloseUnsavedBody");
             }
             else
             {
-                message = isZh
-                    ? "当前仍有导出或批处理任务正在进行。确定要中止任务并退出吗？"
-                    : "An export or batch job is currently in progress. Stop active work and exit?";
+                message = ResourceService.GetString("MainWindow_CloseActiveWorkBody");
             }
 
-            bool confirmed = await DialogService.Instance.ShowConfirmAsync(title, message);
+            bool confirmed = await DialogService.Instance.ShowConfirmAsync(
+                title,
+                message,
+                primaryText: ResourceService.GetString("MainWindow_CloseUnsavedConfirm"),
+                closeText: ResourceService.GetString("MainWindow_CloseUnsavedCancel"));
             if (!confirmed)
             {
                 _pendingRestartOnClose = false;
@@ -590,10 +591,11 @@ public partial class MainWindow : FAAppWindow
 
     private void ShowPageForTag(string tag)
     {
-        // Pause EditPage video when navigating away so audio doesn't continue in background.
+        // Pause EditPage video and release held shortcuts when navigating away so audio/compare state never sticks.
         if (string.Equals(_activeTag, "Edit", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(tag, "Edit", StringComparison.OrdinalIgnoreCase))
         {
+            _editPage?.ReleaseHeldShortcuts();
             _editPage?.PauseIfPlaying();
         }
 
@@ -742,8 +744,11 @@ public partial class MainWindow : FAAppWindow
         return _repairPage;
     }
 
-    public Task OpenLightboxAsync(IReadOnlyList<LightboxItem> items, int startIndex = 0) =>
-        GlobalLightbox.ShowAsync(items, startIndex);
+    public Task OpenLightboxAsync(IReadOnlyList<LightboxItem> items, int startIndex = 0)
+    {
+        _editPage?.ReleaseHeldShortcuts();
+        return GlobalLightbox.ShowAsync(items, startIndex);
+    }
 
     /// <summary>
     /// Prepares this window instance for offscreen --ui-audit rendering without stealing focus,
@@ -887,10 +892,7 @@ public partial class MainWindow : FAAppWindow
 
     private void UpdateLocalizedShellChrome()
     {
-        bool isChinese = LocalizationService.Instance.IsChineseUi;
-        DragDropOverlayText.Text = isChinese
-            ? "松开即可打开实况照片或扫描文件夹"
-            : "Drop Live Photo files or folders here";
+        DragDropOverlayText.Text = ResourceService.GetString("MainWindow_DropOverlayHint");
         UpdateSettingsItemLabel();
         UpdateTitleBarDocumentState();
         UpdateNavPaneVisibilityForEditMaximize();
@@ -940,8 +942,29 @@ public partial class MainWindow : FAAppWindow
 
     // ── Drag & Drop Entry ─────────────────────────────────────────
 
+    private bool IsEditPageActive => string.Equals(_activeTag, "Edit", StringComparison.OrdinalIgnoreCase);
+
+    private void HideDragDropOverlay()
+    {
+        DragDropOverlay.Opacity = 0.0;
+        DragDropOverlay.IsVisible = false;
+    }
+
     private void OnWindowDragEnter(object? sender, DragEventArgs e)
     {
+        if (IsEditPageActive)
+        {
+            // EditPage owns its own stage/slot/timeline visuals; never flash the full-window overlay here.
+            HideDragDropOverlay();
+            if (!e.Handled)
+            {
+                e.DragEffects = (_editPage?.ViewModel.HasDocument != true && HasFileDrop(e))
+                    ? DragDropEffects.Copy
+                    : DragDropEffects.None;
+            }
+            return;
+        }
+
         if (HasFileDrop(e))
         {
             e.DragEffects = DragDropEffects.Copy;
@@ -950,31 +973,53 @@ public partial class MainWindow : FAAppWindow
         }
         else
         {
+            HideDragDropOverlay();
             e.DragEffects = DragDropEffects.None;
         }
     }
 
     private void OnWindowDragOver(object? sender, DragEventArgs e)
     {
-        if (e.Handled)
+        if (e.Handled || IsEditPageActive)
         {
-            DragDropOverlay.Opacity = 0.0;
-            DragDropOverlay.IsVisible = false;
+            HideDragDropOverlay();
+            if (!e.Handled)
+            {
+                e.DragEffects = (_editPage?.ViewModel.HasDocument != true && HasFileDrop(e))
+                    ? DragDropEffects.Copy
+                    : DragDropEffects.None;
+            }
             return;
         }
-        e.DragEffects = HasFileDrop(e) ? DragDropEffects.Copy : DragDropEffects.None;
+
+        if (HasFileDrop(e))
+        {
+            e.DragEffects = DragDropEffects.Copy;
+            DragDropOverlay.IsVisible = true;
+            DragDropOverlay.Opacity = 1.0;
+        }
+        else
+        {
+            HideDragDropOverlay();
+            e.DragEffects = DragDropEffects.None;
+        }
     }
 
     private void OnWindowDragLeave(object? sender, DragEventArgs e)
     {
-        DragDropOverlay.Opacity = 0.0;
-        DragDropOverlay.IsVisible = false;
+        HideDragDropOverlay();
     }
 
     private void OnWindowDrop(object? sender, DragEventArgs e)
     {
-        DragDropOverlay.Opacity = 0.0;
-        DragDropOverlay.IsVisible = false;
+        HideDragDropOverlay();
+        if (e.Handled)
+            return;
+
+        // When EditPage has an open document, non-target window chrome must never hijack or replace it.
+        if (IsEditPageActive && _editPage?.ViewModel.HasDocument == true)
+            return;
+
         IStorageItem[]? items = e.DataTransfer.TryGetFiles();
         if (items == null || items.Length == 0) return;
 
@@ -991,7 +1036,19 @@ public partial class MainWindow : FAAppWindow
     private static bool HasFileDrop(DragEventArgs e)
     {
         IStorageItem[]? files = e.DataTransfer.TryGetFiles();
-        return files is { Length: > 0 };
+        if (files is not { Length: > 0 })
+            return false;
+
+        foreach (IStorageItem item in files)
+        {
+            string? path = item.TryGetLocalPath();
+            if (string.IsNullOrWhiteSpace(path))
+                continue;
+            if (Directory.Exists(path) || EditOpenPipeline.IsSupportedMedia(Path.GetExtension(path)))
+                return true;
+        }
+
+        return false;
     }
 
     private void RouteDroppedPaths(string[] paths)
@@ -1029,7 +1086,7 @@ public partial class MainWindow : FAAppWindow
 
             // Probe directory off the UI thread so large/inaccessible/network folders never freeze the window
             if (string.Equals(_activeTag, "Edit", StringComparison.OrdinalIgnoreCase))
-                _ = GetOrCreateEditPage().OpenExternalFilesAsync(paths);
+                ObserveDropOpenAsync(GetOrCreateEditPage().OpenExternalFilesAsync(paths));
             else _ = RouteDroppedFolderAsync(first);
             return;
         }
@@ -1038,22 +1095,44 @@ public partial class MainWindow : FAAppWindow
         if (mediaFiles.Length > 0)
         {
             NavigateToTag("Edit");
-            _ = GetOrCreateEditPage().OpenExternalFilesAsync(mediaFiles);
             string summary = mediaFiles.Length == 1
                 ? Path.GetFileName(mediaFiles[0])
                 : $"{Path.GetFileName(mediaFiles[0])} (+{mediaFiles.Length - 1})";
+            _ = OpenDroppedMediaInEditPageAsync(mediaFiles, summary);
+        }
+    }
+
+    private async Task OpenDroppedMediaInEditPageAsync(string[] mediaFiles, string summary)
+    {
+        try
+        {
+            bool opened = await GetOrCreateEditPage().OpenExternalFilesAsync(mediaFiles);
+            if (!opened || ApplicationShutdown.IsShuttingDown)
+                return;
+
             ShowInAppBanner(new InAppBannerMessage(
                 ResourceService.GetString("Nav_KeyPhoto.Content"),
                 summary,
                 InAppBannerSeverity.Informational));
         }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            LogService.Warn($"Dropped media open failed: {ex.Message}", source: LogSource.UI);
+            if (!ApplicationShutdown.IsShuttingDown)
+            {
+                ShowInAppBanner(new InAppBannerMessage(
+                    ResourceService.GetString("MainWindow_DropOpenFailedTitle"),
+                    ex.Message,
+                    InAppBannerSeverity.Error));
+            }
+        }
     }
 
-    private static bool IsSupportedMediaFile(string path)
-    {
-        string ext = Path.GetExtension(path).ToLowerInvariant();
-        return ext is ".jpg" or ".jpeg" or ".heic" or ".heif" or ".png" or ".webp" or ".bmp" or ".mov" or ".mp4";
-    }
+    private static bool IsSupportedMediaFile(string path) =>
+        EditOpenPipeline.IsSupportedMedia(Path.GetExtension(path));
 
     private async Task RouteDroppedFolderAsync(string folderPath)
     {
@@ -1063,23 +1142,23 @@ public partial class MainWindow : FAAppWindow
         _dropScanCts = cts;
         CancellationToken ct = cts.Token;
 
-        string? firstMedia = null;
+        IReadOnlyList<EditOpenCandidate>? candidates = null;
         string? errorMessage = null;
 
         try
         {
-            firstMedia = await Task.Run(() =>
+            candidates = await Task.Run(async () =>
             {
                 if (!Directory.Exists(folderPath))
-                    return null;
+                    return Array.Empty<EditOpenCandidate>();
 
-                foreach (string candidate in Directory.EnumerateFiles(folderPath))
-                {
-                    ct.ThrowIfCancellationRequested();
-                    if (IsSupportedMediaFile(candidate))
-                        return candidate;
-                }
-                return null;
+                // Surface folder access errors explicitly before EditOpenPipeline swallows enumeration errors.
+                using var probeEnum = Directory.EnumerateFileSystemEntries(folderPath).GetEnumerator();
+                _ = probeEnum.MoveNext();
+                ct.ThrowIfCancellationRequested();
+
+                using var pipeline = new EditOpenPipeline();
+                return await pipeline.DiscoverCandidatesAsync([folderPath], ct).ConfigureAwait(false);
             }, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -1102,18 +1181,18 @@ public partial class MainWindow : FAAppWindow
 
             if (!string.IsNullOrWhiteSpace(errorMessage))
             {
-                bool isZh = LocalizationService.Instance.IsChineseUi;
                 ShowInAppBanner(new InAppBannerMessage(
-                    isZh ? "无法读取拖入文件夹" : "Cannot Read Dropped Folder",
+                    ResourceService.GetString("MainWindow_DropFolderReadFailedTitle"),
                     errorMessage,
                     InAppBannerSeverity.Warning));
                 return;
             }
 
-            if (!string.IsNullOrWhiteSpace(firstMedia))
+            if (candidates is { Count: > 0 })
             {
+                IReadOnlyList<string> pathsToOpen = ResolveDroppedFolderPaths(folderPath, candidates);
                 NavigateToTag("Edit");
-                _ = GetOrCreateEditPage().OpenExternalFileAsync(firstMedia);
+                ObserveDropOpenAsync(GetOrCreateEditPage().OpenExternalFilesAsync(pathsToOpen));
                 return;
             }
 
@@ -1122,6 +1201,41 @@ public partial class MainWindow : FAAppWindow
             history.ViewModel.SelectedFolder = folderPath;
             _ = history.ViewModel.ScanFolderAsync();
         });
+    }
+
+    private static IReadOnlyList<string> ResolveDroppedFolderPaths(
+        string folderPath,
+        IReadOnlyList<EditOpenCandidate> candidates)
+    {
+        if (candidates.Count > 1)
+            return [folderPath];
+
+        EditOpenCandidate single = candidates[0];
+        if (single.SequenceImagePaths is { Count: >= 2 } sequence)
+            return sequence;
+
+        if (!string.IsNullOrWhiteSpace(single.MotionPath))
+            return [single.PrimaryPath, single.MotionPath];
+
+        if (!string.IsNullOrWhiteSpace(single.ComposedVideoPath))
+            return [single.PrimaryPath, single.ComposedVideoPath];
+
+        return [single.PrimaryPath];
+    }
+
+    private static async void ObserveDropOpenAsync(Task task)
+    {
+        try
+        {
+            await task;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            LogService.Warn($"Dropped folder open failed: {ex.Message}", source: LogSource.UI);
+        }
     }
 
     // ── In-App Notification Banner ────────────────────────────────

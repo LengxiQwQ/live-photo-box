@@ -28,6 +28,9 @@ public sealed record EditOpenRequest
     /// <summary>动态视频完整路径（若外部已知，例如双文件实况照片；可选）</summary>
     public string? MotionPath { get; init; }
 
+    /// <summary>非协议组合视频路径（用户显式提供 1 图 + 1 未配对视频时携带，避免丢弃视频）</summary>
+    public string? ComposedVideoPath { get; init; }
+
     /// <summary>纯多图帧序列路径列表（≥2 张图片时创建 ImageSequence 文档）</summary>
     public IReadOnlyList<string>? SequenceImagePaths { get; init; }
 

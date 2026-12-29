@@ -91,9 +91,9 @@ public sealed class EditImageSequenceTests
         Assert.Equal(500_000L, res.VideoClips[0].DurationUs);
         Assert.Equal(150_000L, res.VideoClips[1].DurationUs);
 
-        var clamped = TimelineProjection.SetStaticClipsDuration(res.VideoClips, res.AudioClips, new HashSet<Guid> { c1.ClipId }, 5_000L);
+        var clamped = TimelineProjection.SetStaticClipsDuration(res.VideoClips, res.AudioClips, new HashSet<Guid> { c1.ClipId }, 500L);
         Assert.True(clamped.Changed);
-        Assert.Equal(20_000L, clamped.VideoClips[0].DurationUs);
+        Assert.Equal(TimelineVideoClip.MinPictureUs, clamped.VideoClips[0].DurationUs);
     }
 
     [Fact]
@@ -113,7 +113,7 @@ public sealed class EditImageSequenceTests
         Assert.Equal(clips.Select(c => c.ClipId), scaled.Select(c => c.ClipId));
         var shortClips = TimelineProjection.ScaleImageDurations(clips, 0.09);
         Assert.Equal(90_000L, shortClips.Sum(c => c.DurationUs));
-        Assert.All(shortClips, c => Assert.True(c.DurationUs >= 20_000L));
+        Assert.All(shortClips, c => Assert.True(c.DurationUs >= TimelineVideoClip.MinPictureUs));
         Assert.All(TimelineProjection.ScaleImageDurations(clips, 80), c => Assert.Equal(10_000_000L, c.DurationUs));
     }
 
@@ -131,14 +131,13 @@ public sealed class EditImageSequenceTests
             Document = doc, Draft = draft, OutputImagePath = FileIn("cover.jpg")
         });
         Assert.Equal(100_000L, result.AppliedKeyPhotoTimestampUs);
-        var edited = draft.WithTrimRange(30_000, 90_000).WithReplacedCover(green)
+        var edited = draft.WithReplacedCover(green)
             .WithRotationDelta(90).WithAudio(50, false)
             .WithTimelineClips(ImmutableList.Create(TimelineVideoClip.CreateExternalImage(red)), []);
         var replaced = edited.WithReplacedVideo("edited.mov");
         Assert.False(replaced.UsesImageSequence(doc));
         Assert.Equal(green, replaced.ReplacedCoverPath);
         Assert.Empty(replaced.VideoClips);
-        Assert.Null(replaced.TrimStartUs);
         Assert.Equal(100, replaced.VolumePercent);
         Assert.Equal(0, replaced.RotationDegrees);
         Assert.Throws<FileNotFoundException>(() => replaced.ValidateAssets(doc));

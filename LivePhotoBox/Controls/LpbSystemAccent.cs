@@ -17,6 +17,18 @@ namespace LivePhotoBox.Controls;
 public static class LpbSystemAccent
 {
     private static readonly Color FallbackAccent = Color.FromRgb(0x00, 0x78, 0xD4);
+    private static readonly Color LightCardSurface = Color.FromRgb(0xFF, 0xFF, 0xFF);
+    private static readonly Color DarkCardSurface = Color.FromRgb(0x26, 0x27, 0x2B);
+    private static readonly Color DarkMicaSurface = Color.FromRgb(0x1C, 0x1D, 0x20);
+    private static readonly Color LightForeground = Color.FromRgb(0xFF, 0xFF, 0xFF);
+    private static readonly Color DarkForeground = Color.FromRgb(0x0B, 0x0E, 0x14);
+    private static readonly Color DarkNeutralAccentBase = Color.FromRgb(0xE5, 0xE7, 0xEB);
+    private static readonly Color DarkNeutralHover = Color.FromRgb(0xFF, 0xFF, 0xFF);
+    private static readonly Color DarkNeutralPress = Color.FromRgb(0xD1, 0xD5, 0xDB);
+    private static readonly Color DarkNeutralText = Color.FromRgb(0xE5, 0xE7, 0xEB);
+    private static readonly Color LightNeutralAccentBase = Color.FromRgb(0x2B, 0x2F, 0x36);
+    private const double NeutralSaturationThreshold = 0.16;
+    private const double NeutralChromaThreshold = 0.04;
     private static bool _attached;
 
     public static event EventHandler? AccentChanged;
@@ -127,25 +139,47 @@ public static class LpbSystemAccent
     private static AccentPalette BuildLightPalette(Application app, Color baseAccent)
     {
         Color accent = TryGetBrushOrColor(app, "AccentFillColorDefaultBrush", "SystemAccentColorDark1", ThemeVariant.Light, out Color c)
-            ? FlattenAlpha(c, Color.FromRgb(0xFF, 0xFF, 0xFF))
+            ? FlattenAlpha(c, LightCardSurface)
             : AdjustLightness(baseAccent, -0.06);
 
         Color hover = TryGetBrushOrColor(app, "AccentFillColorSecondaryBrush", "SystemAccentColor", ThemeVariant.Light, out Color h)
-            ? FlattenAlpha(h, Color.FromRgb(0xFF, 0xFF, 0xFF))
-            : Blend(accent, Color.FromRgb(0xFF, 0xFF, 0xFF), 0.10);
+            ? FlattenAlpha(h, LightCardSurface)
+            : Blend(accent, LightCardSurface, 0.10);
 
         Color press = TryGetBrushOrColor(app, "AccentFillColorTertiaryBrush", "SystemAccentColorDark2", ThemeVariant.Light, out Color p)
-            ? FlattenAlpha(p, Color.FromRgb(0xFF, 0xFF, 0xFF))
+            ? FlattenAlpha(p, LightCardSurface)
             : Blend(accent, Color.FromRgb(0x00, 0x00, 0x00), 0.14);
 
         Color text = TryGetBrushOrColor(app, "AccentTextFillColorPrimaryBrush", "SystemAccentColorDark2", ThemeVariant.Light, out Color t)
-            ? FlattenAlpha(t, Color.FromRgb(0xFF, 0xFF, 0xFF))
+            ? FlattenAlpha(t, LightCardSurface)
             : AdjustLightness(baseAccent, -0.14);
 
-        // Enforce WCAG AA (>= 4.5:1) for accent text on Light card surface (#FFFFFF).
-        text = EnsureContrast(text, Color.FromRgb(0xFF, 0xFF, 0xFF), targetRatio: 4.5, darken: true);
+        bool isNeutral = IsNearAchromatic(baseAccent) || IsNearAchromatic(accent);
+        Color fg;
 
-        Color fg = PickReadableForeground(accent);
+        if (isNeutral)
+        {
+            // Keep near-achromatic Light accents crisp dark charcoal with white foreground (>= 7:1 fill-to-fg).
+            accent = EnsureContrast(Blend(accent, LightNeutralAccentBase, 0.50), LightForeground, targetRatio: 9.0, darken: true);
+            hover = EnsureContrast(Blend(accent, LightForeground, 0.10), LightForeground, targetRatio: 7.0, darken: true);
+            press = EnsureContrast(Blend(accent, Color.FromRgb(0x00, 0x00, 0x00), 0.16), LightForeground, targetRatio: 9.0, darken: true);
+            text = EnsureContrast(text, LightCardSurface, targetRatio: 7.0, darken: true);
+            fg = LightForeground;
+        }
+        else
+        {
+            // Enforce WCAG AA (>= 4.5:1) for accent text on Light card surface (#FFFFFF).
+            text = EnsureContrast(text, LightCardSurface, targetRatio: 4.5, darken: true);
+
+            fg = PickReadableForeground(accent);
+            if (ContrastRatio(accent, fg) < 4.5)
+            {
+                accent = EnsureContrast(accent, LightForeground, targetRatio: 4.5, darken: true);
+                fg = LightForeground;
+                hover = EnsureContrast(Blend(accent, LightForeground, 0.08), LightForeground, targetRatio: 4.0, darken: true);
+                press = EnsureContrast(Blend(accent, Color.FromRgb(0x00, 0x00, 0x00), 0.14), LightForeground, targetRatio: 4.5, darken: true);
+            }
+        }
 
         return new AccentPalette(
             Accent: accent,
@@ -162,29 +196,60 @@ public static class LpbSystemAccent
     private static AccentPalette BuildDarkPalette(Application app, Color baseAccent)
     {
         Color accent = TryGetBrushOrColor(app, "AccentFillColorDefaultBrush", "SystemAccentColorLight2", ThemeVariant.Dark, out Color c)
-            ? FlattenAlpha(c, Color.FromRgb(0x26, 0x27, 0x2B))
+            ? FlattenAlpha(c, DarkCardSurface)
             : AdjustLightness(baseAccent, +0.20);
 
-        // Keep dark-mode accent vibrant/visible even if user picked a very dark Windows accent color.
-        accent = EnsureContrast(accent, Color.FromRgb(0x26, 0x27, 0x2B), targetRatio: 3.6, darken: false);
+        bool isNeutral = IsNearAchromatic(baseAccent) || IsNearAchromatic(accent);
+
+        if (isNeutral)
+        {
+            // Near-achromatic neutral accents (graphite/slate/charcoal) must never settle into
+            // washed-out mid-grey in Dark mode: lift cleanly to crisp platinum (>= 11:1 vs #26272B,
+            // >= 14:1 fill-to-foreground) with pure white hover and tactile pressed tone.
+            accent = EnsureContrast(Blend(accent, DarkNeutralAccentBase, 0.75), DarkCardSurface, targetRatio: 12.0, darken: false);
+            accent = EnsureContrast(accent, DarkForeground, targetRatio: 14.5, darken: false);
+
+            return new AccentPalette(
+                Accent: accent,
+                Hover: DarkNeutralHover,
+                Press: DarkNeutralPress,
+                Text: DarkNeutralText,
+                Soft: Color.FromArgb(0x24, accent.R, accent.G, accent.B),
+                SoftHover: Color.FromArgb(0x36, accent.R, accent.G, accent.B),
+                BorderSoft: Color.FromArgb(0x5C, accent.R, accent.G, accent.B),
+                Foreground: DarkForeground,
+                TourGlow: Color.FromArgb(0x34, accent.R, accent.G, accent.B));
+        }
+
+        // Chromatic dark-mode accents: satisfy both >= 4.5:1 against Dark card surface (#26272B)
+        // and >= 7.0:1 fill-to-foreground contrast against #0B0E14 (avoiding the mid-luminance dead zone).
+        accent = EnsureContrast(accent, DarkCardSurface, targetRatio: 4.5, darken: false);
+        accent = EnsureContrast(accent, DarkForeground, targetRatio: 7.0, darken: false);
+        Color fg = DarkForeground;
 
         Color hover = TryGetBrushOrColor(app, "AccentFillColorSecondaryBrush", "SystemAccentColorLight3", ThemeVariant.Dark, out Color h)
-            ? FlattenAlpha(h, Color.FromRgb(0x26, 0x27, 0x2B))
-            : Blend(accent, Color.FromRgb(0xFF, 0xFF, 0xFF), 0.12);
-        hover = EnsureContrast(hover, Color.FromRgb(0x26, 0x27, 0x2B), targetRatio: 3.8, darken: false);
+            ? FlattenAlpha(h, DarkCardSurface)
+            : Blend(accent, LightForeground, 0.12);
+        hover = EnsureContrast(hover, DarkCardSurface, targetRatio: 4.5, darken: false);
+        hover = EnsureContrast(hover, fg, targetRatio: 7.0, darken: false);
+        if (RelativeLuminance(hover) <= RelativeLuminance(accent) + 0.02)
+            hover = Blend(accent, LightForeground, 0.14);
 
         Color press = TryGetBrushOrColor(app, "AccentFillColorTertiaryBrush", "SystemAccentColorLight1", ThemeVariant.Dark, out Color p)
-            ? FlattenAlpha(p, Color.FromRgb(0x26, 0x27, 0x2B))
+            ? FlattenAlpha(p, DarkCardSurface)
             : Blend(accent, Color.FromRgb(0x00, 0x00, 0x00), 0.12);
+        if (RelativeLuminance(press) >= RelativeLuminance(accent) - 0.02)
+            press = Blend(accent, Color.FromRgb(0x00, 0x00, 0x00), 0.12);
+        press = EnsureContrast(press, DarkCardSurface, targetRatio: 4.0, darken: false);
+        press = EnsureContrast(press, fg, targetRatio: 5.5, darken: false);
 
         Color text = TryGetBrushOrColor(app, "AccentTextFillColorPrimaryBrush", "SystemAccentColorLight3", ThemeVariant.Dark, out Color t)
-            ? FlattenAlpha(t, Color.FromRgb(0x26, 0x27, 0x2B))
+            ? FlattenAlpha(t, DarkCardSurface)
             : AdjustLightness(baseAccent, +0.26);
 
-        // Enforce WCAG AA (>= 4.5:1) for accent text on Dark card surface (#26272B).
-        text = EnsureContrast(text, Color.FromRgb(0x26, 0x27, 0x2B), targetRatio: 4.5, darken: false);
-
-        Color fg = PickReadableForeground(accent);
+        // Enforce WCAG AA >= 5.0:1 for accent text on Dark Mica (#1C1D20) and Dark card (#26272B).
+        text = EnsureContrast(text, DarkMicaSurface, targetRatio: 5.0, darken: false);
+        text = EnsureContrast(text, DarkCardSurface, targetRatio: 5.0, darken: false);
 
         return new AccentPalette(
             Accent: accent,
@@ -303,11 +368,28 @@ public static class LpbSystemAccent
             : Blend(c, Color.FromRgb(0x00, 0x00, 0x00), -delta);
     }
 
+    private static bool IsNearAchromatic(Color c)
+    {
+        double r = c.R / 255.0;
+        double g = c.G / 255.0;
+        double b = c.B / 255.0;
+        double max = Math.Max(r, Math.Max(g, b));
+        double min = Math.Min(r, Math.Min(g, b));
+        double delta = max - min;
+        if (delta < NeutralChromaThreshold)
+            return true;
+
+        double lightness = (max + min) * 0.5;
+        double denom = 1.0 - Math.Abs(2.0 * lightness - 1.0);
+        double hslSat = denom <= 1e-6 ? 0.0 : delta / denom;
+        return hslSat < NeutralSaturationThreshold;
+    }
+
     private static Color PickReadableForeground(Color background)
     {
-        Color white = Color.FromRgb(0xFF, 0xFF, 0xFF);
-        Color dark = Color.FromRgb(0x0A, 0x0D, 0x14);
-        return ContrastRatio(white, background) >= ContrastRatio(dark, background) ? white : dark;
+        return ContrastRatio(LightForeground, background) >= ContrastRatio(DarkForeground, background)
+            ? LightForeground
+            : DarkForeground;
     }
 
     private static Color EnsureContrast(Color fg, Color bg, double targetRatio, bool darken)
@@ -318,7 +400,7 @@ public static class LpbSystemAccent
         Color target = darken ? Color.FromRgb(0x00, 0x00, 0x00) : Color.FromRgb(0xFF, 0xFF, 0xFF);
         double lo = 0.0, hi = 1.0;
         Color best = target;
-        for (int i = 0; i < 10; i++)
+        for (int i = 0; i < 12; i++)
         {
             double mid = (lo + hi) * 0.5;
             Color candidate = Blend(fg, target, mid);

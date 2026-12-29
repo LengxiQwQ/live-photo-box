@@ -1,0 +1,687 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ic="using:FluentIcons.Avalonia.Fluent"
+             xmlns:loc="using:LivePhotoBox.Services"
+             xmlns:vm="using:LivePhotoBox.ViewModels"
+             xmlns:ctrl="using:LivePhotoBox.Controls"
+             xmlns:ui="using:FluentAvalonia.UI.Controls"
+             x:Class="LivePhotoBox.Controls.Editor.InspectorEditTab"
+             x:DataType="vm:EditViewModel">
+
+  <UserControl.Styles>
+    <Style Selector="Border.asset-thumbnail">
+      <Setter Property="Width" Value="56" />
+      <Setter Property="Height" Value="56" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="{DynamicResource LpbBorderBrush}" />
+    </Style>
+  </UserControl.Styles>
+
+  <!-- 编辑：封面与动态素材、画面方向、多图节奏/适配和片段裁剪 -->
+  <ScrollViewer Padding="12,0,14,0">
+    <StackPanel Spacing="10" Margin="0,8,0,14">
+      <StackPanel Spacing="6">
+
+        <!-- 封面照片槽位（支持直接拖入图片替换；封面图操作与动态帧对齐布局始终稳定） -->
+        <Border x:Name="CoverSlotDropBorder"
+                CornerRadius="6"
+                Padding="6"
+                Margin="-6"
+                BorderThickness="1"
+                BorderBrush="Transparent"
+                Background="Transparent"
+                DragDrop.AllowDrop="True">
+          <Grid>
+            <!-- 已装入封面态 -->
+            <StackPanel IsVisible="{Binding HasEffectiveCoverPhoto}" Spacing="6">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                <Border Classes="asset-thumbnail">
+                  <Border.Background>
+                    <ImageBrush Source="{Binding Cover.CurrentCoverThumbnail}" Stretch="UniformToFill" />
+                  </Border.Background>
+                  <ic:SymbolIcon Symbol="Image"
+                                 FontSize="18"
+                                 Foreground="{DynamicResource LpbText3Brush}"
+                                 IsVisible="{Binding !Cover.HasCurrentCoverThumbnail}" />
+                </Border>
+                <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="3">
+                    <TextBlock Classes="lpb-card-title lpb-text-primary"
+                               Text="{loc:Loc EditPage_CoverSectionTitle}"
+                               VerticalAlignment="Center"
+                               TextWrapping="Wrap" />
+                    <Button Grid.Column="1"
+                            Classes="lpb-btn-ghost lpb-compact"
+                            ContentTemplate="{ctrl:ActionIcon Symbol=ArrowCounterclockwise}"
+                            Content="{Binding Cover.CoverSlotResetLabel}"
+                            Command="{Binding Cover.ClearOrRestoreCoverSlotCommand}"
+                            IsVisible="{Binding Cover.ShowCoverSlotResetButton}" />
+                  </Grid>
+                  <TextBlock Text="{Binding Cover.CurrentCoverStatusText}"
+                             Classes="lpb-body-compact lpb-text-secondary"
+                             TextWrapping="Wrap" />
+                </StackPanel>
+              </Grid>
+
+              <!-- 主封面照片操作（更换照片 / 导出封面） -->
+              <Grid ColumnDefinitions="1.18*,*" ColumnSpacing="6">
+                <Button Grid.Column="0"
+                        Classes="lpb-btn lpb-compact lpb-stretch"
+                        Padding="6,0"
+                        Command="{Binding Cover.SelectCoverPhotoSlotCommand}"
+                        ToolTip.Tip="{loc:Loc EditPage_ReplaceCover.ToolTip}"
+                        ContentTemplate="{ctrl:ActionIcon Symbol=ImageEdit}"
+                        Content="{loc:Loc EditPage_CoverReplacePhoto}" />
+                <Button Grid.Column="1"
+                        Classes="lpb-btn lpb-compact lpb-stretch"
+                        Padding="6,0"
+                        Command="{Binding Output.ExportCoverPhotoCommand}"
+                        IsEnabled="{Binding Output.CanExportCoverPhotoSlot}"
+                        ContentTemplate="{ctrl:ActionIcon Symbol=ArrowExportUp}"
+                        Content="{Binding Output.ExportCoverSlotLabel}" />
+              </Grid>
+
+              <!-- 对应动态帧子块（始终稳定展示，不受当前画布查看封面或视频帧影响） -->
+              <Border Classes="lpb-card-subtle"
+                      Padding="8,7"
+                      IsVisible="{Binding HasEffectiveMotionVideo}">
+                <StackPanel Spacing="6">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                    <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
+                      <TextBlock Text="{loc:Loc EditPage_CoverCurrentAnchorLabel}"
+                                 Classes="lpb-caption lpb-text-tertiary" />
+                      <TextBlock Text="{Binding Cover.CoverLocationLabel}"
+                                 Classes="lpb-tabular lpb-body-compact lpb-text-primary"
+                                 TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Button Grid.Column="1"
+                            Classes="lpb-btn-ghost lpb-icon lpb-compact"
+                            VerticalAlignment="Center"
+                            Command="{Binding Cover.JumpToMatchedCoverFrameCommand}"
+                            IsEnabled="{Binding Cover.CanJumpToMatchedCoverFrame}"
+                            ToolTip.Tip="{loc:Loc EditPage_CoverJumpToMatchedFrame}"
+                            ToolTip.ShowOnDisabled="True"
+                            AutomationProperties.Name="{loc:Loc EditPage_CoverJumpToMatchedFrame}">
+                      <ic:SymbolIcon Symbol="MyLocation" FontSize="14" />
+                    </Button>
+                  </Grid>
+
+                  <Border Classes="lpb-divider" Opacity="0.45" />
+
+                  <StackPanel Spacing="5">
+                    <TextBlock Text="{Binding Cover.PlayheadTargetCaption}"
+                               IsVisible="{Binding Cover.ShowPlayheadTargetCaption}"
+                               Classes="lpb-caption lpb-text-tertiary lpb-tabular"
+                               TextWrapping="Wrap" />
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                      <Button x:Name="InspectorExtractCoverButton"
+                              Grid.Column="0"
+                              Classes="lpb-btn-accent lpb-compact lpb-stretch"
+                              Classes.lpb-cover-current="{Binding Cover.IsCurrentCoverFrame}"
+                              Padding="5,0"
+                              Command="{Binding Cover.ExtractCurrentFrameAsCoverCommand}"
+                              IsEnabled="{Binding Cover.CanMarkSelectedFrameAsCover}"
+                              AutomationProperties.Name="{Binding Cover.InspectorExtractCoverLabel}"
+                              ToolTip.ShowOnDisabled="True"
+                              ToolTip.Tip="{Binding Cover.SetCoverButtonTooltip}"
+                              ContentTemplate="{ctrl:ActionIcon Symbol=Star}"
+                              Content="{Binding Cover.InspectorExtractCoverLabel}" />
+                      <Button Grid.Column="1"
+                              Classes="lpb-btn lpb-compact lpb-stretch"
+                              Padding="5,0"
+                              Command="{Binding Cover.MatchCoverToPlayheadCommand}"
+                              IsEnabled="{Binding Cover.CanSetCoverPosition}"
+                              AutomationProperties.Name="{loc:Loc EditPage_CoverMatchToPlayheadKeepPhoto}"
+                              ToolTip.ShowOnDisabled="True"
+                              ToolTip.Tip="{loc:Loc EditPage_CoverMatchToPlayheadKeepPhoto}"
+                              ContentTemplate="{ctrl:ActionIcon Symbol=MyLocation}"
+                              Content="{loc:Loc EditPage_CoverMatchFrameOnly}" />
+                    </Grid>
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+
+            <!-- 封面照片空槽（制作态） -->
+            <StackPanel Spacing="6" IsVisible="{Binding !HasEffectiveCoverPhoto}">
+              <Button Classes="lpb-btn"
+                      HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Stretch"
+                      Padding="10,8"
+                      Command="{Binding Cover.SelectCoverPhotoSlotCommand}">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                  <ic:SymbolIcon Grid.Column="0"
+                                 Symbol="ImageAdd"
+                                 FontSize="16"
+                                 Foreground="{DynamicResource LpbAccentBrush}"
+                                 VerticalAlignment="Center" />
+                  <StackPanel Grid.Column="1" Spacing="2">
+                    <TextBlock Classes="lpb-card-title" Text="{loc:Loc EditPage_SlotEmptyCoverTitle.Text}" />
+                    <TextBlock Text="{loc:Loc EditPage_SlotEmptyCoverHint.Text}"
+                               Classes="lpb-caption lpb-text-tertiary"
+                               TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ic:SymbolIcon Grid.Column="2" Symbol="Add" FontSize="12" VerticalAlignment="Center" />
+                </Grid>
+              </Button>
+              <Button Classes="lpb-btn-accent lpb-compact lpb-stretch"
+                      IsVisible="{Binding HasEffectiveMotionVideo}"
+                      IsEnabled="{Binding Cover.CanMarkSelectedFrameAsCover}"
+                      ToolTip.Tip="{Binding Cover.SetCoverButtonTooltip}"
+                      ToolTip.ShowOnDisabled="True"
+                      Command="{Binding Cover.ExtractCurrentFrameAsCoverCommand}">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <ic:SymbolIcon Symbol="Star" FontSize="12" />
+                  <TextBlock Text="{loc:Loc EditPage_UseVideoFrameAsCoverLabel.Text}" />
+                </StackPanel>
+              </Button>
+              <Border Classes="lpb-badge-accent"
+                      Padding="8,5"
+                      IsVisible="{Binding Diagnostics.HasSuggestedPhotoCompanion}">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                  <TextBlock Classes="lpb-caption"
+                             Grid.Column="0"
+                             Text="{Binding Diagnostics.SuggestedCompanionBannerText}"
+                             TextTrimming="CharacterEllipsis"
+                             VerticalAlignment="Center" />
+                  <Button Grid.Column="1"
+                          Classes="lpb-btn lpb-compact"
+                          ContentTemplate="{ctrl:ActionIcon Symbol=Link}"
+                          Content="{loc:Loc EditPage_SuggestedCompanionLinkLabel.Text}"
+                          Command="{Binding Diagnostics.AttachSuggestedCompanionCommand}" />
+                  <Button Grid.Column="2"
+                          Classes="lpb-btn-ghost"
+                          Width="22"
+                          Height="22"
+                          MinHeight="22"
+                          Padding="0"
+                          Command="{Binding Diagnostics.DismissSuggestedCompanionCommand}"
+                          ToolTip.Tip="{loc:Loc EditPage_SuggestedCompanionDismissBtn.ToolTipService.ToolTip}"
+                          AutomationProperties.Name="{loc:Loc EditPage_SuggestedCompanionDismissBtn.AutomationProperties.Name}">
+                    <ic:SymbolIcon Symbol="Dismiss" FontSize="10" />
+                  </Button>
+                </Grid>
+              </Border>
+            </StackPanel>
+          </Grid>
+        </Border>
+
+        <!-- OPPO 原始封面基准行（仅 OPPO 协议展示） -->
+        <StackPanel Spacing="8" IsVisible="{Binding IsOriginalCoverAvailable}">
+          <Border Classes="lpb-divider" Opacity="0.6" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <TextBlock Classes="lpb-body-compact" Text="{loc:Loc EditPage_InspectorOriginalCoverLabel.Text}" />
+                <Border Classes="lpb-badge-accent" Padding="5,1">
+                  <TextBlock Classes="lpb-micro"
+                             Text="{loc:Loc EditPage_InspectorOriginalCoverTag.Text}"
+                             Foreground="{DynamicResource LpbAccentBrush}" />
+                </Border>
+              </StackPanel>
+              <Button Classes="lpb-btn lpb-compact"
+                      HorizontalAlignment="Left"
+                      ContentTemplate="{ctrl:ActionIcon Symbol=MyLocation}"
+                      Content="{loc:Loc EditPage_InspectorJumpOriginalBtn.Content}"
+                      Command="{Binding Timeline.GoToOriginalPhotoCommand}"
+                      IsEnabled="{Binding Timeline.IsGoToOriginalPhotoEnabled}"
+                      ToolTip.Tip="{loc:Loc EditPage_Tip_JumpOriginalCover}" />
+            </StackPanel>
+            <Button Grid.Column="1"
+                    Classes="lpb-btn"
+                    Width="48"
+                    Height="48"
+                    Padding="0"
+                    Command="{Binding Timeline.GoToOriginalPhotoCommand}"
+                    IsEnabled="{Binding Timeline.IsGoToOriginalPhotoEnabled}"
+                    ToolTip.Tip="{loc:Loc EditPage_Tip_JumpOriginalCover}"
+                    AutomationProperties.Name="{loc:Loc EditPage_InspectorOriginalCover.AutomationProperties.Name}">
+              <Grid Width="46" Height="46">
+                <Image Source="{Binding Cover.OriginalCoverThumbnail}"
+                       Stretch="UniformToFill"
+                       IsVisible="{Binding Cover.HasOriginalCoverThumbnail}" />
+                <ic:SymbolIcon Symbol="Image"
+                               FontSize="16"
+                               Foreground="{DynamicResource LpbText3Brush}"
+                               IsVisible="{Binding !Cover.HasOriginalCoverThumbnail}" />
+              </Grid>
+            </Button>
+          </Grid>
+        </StackPanel>
+
+        <Border Classes="lpb-divider" Opacity="0.55" />
+
+        <!-- 动态视频槽位（支持直接拖入视频替换） -->
+        <Border x:Name="VideoSlotDropBorder"
+                CornerRadius="6"
+                Padding="6"
+                Margin="-6"
+                BorderThickness="1"
+                BorderBrush="Transparent"
+                Background="Transparent"
+                DragDrop.AllowDrop="True">
+          <Grid>
+            <!-- 已装入视频态 -->
+            <StackPanel IsVisible="{Binding HasEffectiveMotionVideo}" Spacing="5">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                <Border Classes="asset-thumbnail">
+                  <Border.Background>
+                    <ImageBrush Source="{Binding Timeline.CurrentVideoThumbnail}" Stretch="UniformToFill" />
+                  </Border.Background>
+                  <ic:SymbolIcon Symbol="VideoClip"
+                                 FontSize="18"
+                                 Foreground="{DynamicResource LpbText3Brush}"
+                                 IsVisible="{Binding !Timeline.HasCurrentVideoThumbnail}" />
+                </Border>
+                <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="3">
+                    <TextBlock Classes="lpb-card-title lpb-text-primary"
+                               Text="{loc:Loc EditPage_InspectorReplaceVideo.Text}"
+                               VerticalAlignment="Center"
+                               TextWrapping="Wrap" />
+                    <Button Grid.Column="1"
+                            Classes="lpb-btn-ghost lpb-compact"
+                            ContentTemplate="{ctrl:ActionIcon Symbol=ArrowCounterclockwise}"
+                            Content="{Binding Cover.VideoSlotResetLabel}"
+                            Command="{Binding Cover.ClearOrRestoreVideoSlotCommand}"
+                            IsVisible="{Binding Cover.ShowVideoSlotResetButton}" />
+                  </Grid>
+                  <TextBlock Text="{Binding CurrentVideoStatusText}"
+                             Classes="lpb-body-compact lpb-text-secondary"
+                             TextWrapping="Wrap" />
+                  <TextBlock Text="{Binding Timing.PlaybackLengthText}"
+                             Classes="lpb-tabular lpb-body-compact lpb-text-secondary"
+                             IsVisible="{Binding Timing.ShowPlaybackRate}"
+                             TextWrapping="Wrap" />
+                </StackPanel>
+              </Grid>
+
+              <!-- 帧率调整浮层触发按钮 -->
+              <Button x:Name="PlaybackRateButton"
+                      Classes="lpb-btn lpb-compact lpb-stretch"
+                      Padding="9,3"
+                      HorizontalContentAlignment="Stretch"
+                      IsVisible="{Binding Timing.ShowPlaybackRate}"
+                      AutomationProperties.Name="{loc:Loc EditPage_PlaybackRate}">
+                <Button.IsEnabled>
+                  <MultiBinding Converter="{x:Static BoolConverters.And}">
+                    <Binding Path="!Output.IsExportInProgress" />
+                    <Binding Path="!Timing.SetPlaybackRateCommand.IsRunning" />
+                  </MultiBinding>
+                </Button.IsEnabled>
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
+                  <ic:SymbolIcon Symbol="Gauge" FontSize="13" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="1"
+                             Text="{loc:Loc EditPage_PlaybackRate}"
+                             VerticalAlignment="Center"
+                             TextWrapping="Wrap"
+                             IsVisible="{Binding !Timing.SetPlaybackRateCommand.IsRunning}" />
+                  <TextBlock Grid.Column="1"
+                             Text="{loc:Loc EditPage_ApplyingRate}"
+                             VerticalAlignment="Center"
+                             TextWrapping="Wrap"
+                             IsVisible="{Binding Timing.SetPlaybackRateCommand.IsRunning}"
+                             AutomationProperties.LiveSetting="Polite" />
+                  <TextBlock Grid.Column="2"
+                             Classes="lpb-tabular"
+                             VerticalAlignment="Center"
+                             Text="{Binding Timing.PlaybackRateText}"
+                             Foreground="{DynamicResource LpbAccentTextBrush}" />
+                  <ic:SymbolIcon Grid.Column="3"
+                                 Symbol="ChevronDown"
+                                 FontSize="10"
+                                 VerticalAlignment="Center"
+                                 IsVisible="{Binding !Timing.SetPlaybackRateCommand.IsRunning}" />
+                  <ui:FAProgressRing Grid.Column="3"
+                                     Width="14"
+                                     Height="14"
+                                     IsIndeterminate="True"
+                                     IsActive="{Binding Timing.SetPlaybackRateCommand.IsRunning}"
+                                     IsVisible="{Binding Timing.SetPlaybackRateCommand.IsRunning}" />
+                </Grid>
+                <Button.Flyout>
+                  <Flyout Placement="Bottom" Opened="OnPlaybackRateOpened" Closed="OnPlaybackRateClosed">
+                    <StackPanel Spacing="10">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                        <TextBlock Classes="lpb-card-title lpb-text-primary"
+                                   Text="{loc:Loc EditPage_RateTitle}"
+                                   VerticalAlignment="Center"
+                                   TextWrapping="Wrap" />
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding Timing.PlaybackLengthText}"
+                                   Classes="lpb-body-compact lpb-text-secondary"
+                                   VerticalAlignment="Center" />
+                      </Grid>
+                      <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="4">
+                        <TextBlock Classes="lpb-caption" Text="{loc:Loc EditPage_RateField}" />
+                        <TextBlock Classes="lpb-caption" Grid.Column="1" Text="{loc:Loc EditPage_SecondsField}" />
+                        <TextBox x:Name="PlaybackFpsBox"
+                                 Grid.Row="1"
+                                 TextChanging="OnRateInput"
+                                 KeyDown="OnRateKey"
+                                 AutomationProperties.Name="{loc:Loc EditPage_RateField}" />
+                        <TextBox x:Name="PlaybackSecondsBox"
+                                 Grid.Row="1"
+                                 Grid.Column="1"
+                                 TextChanging="OnRateInput"
+                                 KeyDown="OnRateKey"
+                                 AutomationProperties.Name="{loc:Loc EditPage_SecondsField}" />
+                      </Grid>
+                      <StackPanel Spacing="4">
+                        <TextBlock Text="{loc:Loc EditPage_QuickFps}" Classes="lpb-caption" />
+                        <Grid ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="6" IsVisible="{Binding Timing.CanSortFrameSequence}">
+                          <Button Grid.Column="0" Classes="lpb-btn lpb-compact lpb-stretch" Padding="0" Content="1" Click="OnRatePreset" />
+                          <Button Grid.Column="1" Classes="lpb-btn lpb-compact lpb-stretch" Padding="0" Content="2" Click="OnRatePreset" />
+                          <Button Grid.Column="2" Classes="lpb-btn lpb-compact lpb-stretch" Padding="0" Content="4" Click="OnRatePreset" />
+                          <Button Grid.Column="3" Classes="lpb-btn lpb-compact lpb-stretch" Padding="0" Content="5" Click="OnRatePreset" />
+                          <Button Grid.Column="4" Classes="lpb-btn lpb-compact lpb-stretch" Padding="0" Content="8" Click="OnRatePreset" />
+                          <Button Grid.Column="5" Classes="lpb-btn lpb-compact lpb-stretch" Padding="0" Content="10" Click="OnRatePreset" />
+                        </Grid>
+                        <Grid ColumnDefinitions="*,*,*,*,*,*" ColumnSpacing="6">
+                          <Button Grid.Column="0" Classes="lpb-btn lpb-compact lpb-stretch" Padding="0" Content="12" Click="OnRatePreset" />
+                          <Button Grid.Column="1" Classes="lpb-btn lpb-compact lpb-stretch" Padding="0" Content="15" Click="OnRatePreset" />
+                          <Button Grid.Column="2" Classes="lpb-btn lpb-compact lpb-stretch" Padding="0" Content="24" Click="OnRatePreset" />
+                          <Button Grid.Column="3" Classes="lpb-btn lpb-compact lpb-stretch" Padding="0" Content="25" Click="OnRatePreset" />
+                          <Button Grid.Column="4" Classes="lpb-btn lpb-compact lpb-stretch" Padding="0" Content="30" Click="OnRatePreset" />
+                          <Button Grid.Column="5" Classes="lpb-btn lpb-compact lpb-stretch" Padding="0" Content="60" Click="OnRatePreset" />
+                        </Grid>
+                      </StackPanel>
+                      <TextBlock Classes="lpb-body-compact"
+                                 x:Name="RateImpact"
+                                 IsVisible="False"
+                                 TextWrapping="Wrap"
+                                 AutomationProperties.LiveSetting="Polite" />
+                      <TextBlock Text="{loc:Loc EditPage_RateHint}"
+                                 Classes="lpb-caption lpb-text-secondary"
+                                 TextWrapping="Wrap" />
+                      <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                        <Button Classes="lpb-btn lpb-compact"
+                                ContentTemplate="{ctrl:ActionIcon Symbol=Dismiss}"
+                                Content="{loc:Loc EditPage_InfoCancel}"
+                                Click="OnRateCancel" />
+                        <Button x:Name="RateApply"
+                                Classes="lpb-btn-accent lpb-compact"
+                                ContentTemplate="{ctrl:ActionIcon Symbol=Checkmark}"
+                                Content="{loc:Loc EditPage_RateApply}"
+                                Click="OnRateApply" />
+                      </StackPanel>
+                    </StackPanel>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
+
+              <Button Classes="lpb-btn lpb-compact lpb-stretch"
+                      IsVisible="{Binding Timing.CanResetVideoTime}"
+                      Command="{Binding Timing.ResetVideoTimeCommand}"
+                      IsEnabled="{Binding !Output.IsExportInProgress}"
+                      ContentTemplate="{ctrl:ActionIcon Symbol=ArrowCounterclockwise}"
+                      Content="{Binding Timing.ResetVideoTimeLabel}" />
+
+              <Grid ColumnDefinitions="1.18*,*" ColumnSpacing="6">
+                <Button Classes="lpb-btn lpb-compact lpb-stretch"
+                        Padding="6,0"
+                        ToolTip.Tip="{loc:Loc EditPage_ChangeMotion}">
+                  <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4" VerticalAlignment="Center">
+                    <ic:SymbolIcon Symbol="VideoClip" FontSize="13" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1"
+                               Text="{loc:Loc EditPage_ChangeMotion}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                    <ic:SymbolIcon Grid.Column="2" Symbol="ChevronDown" FontSize="10" VerticalAlignment="Center" />
+                  </Grid>
+                  <Button.Flyout>
+                    <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                      <MenuItem Header="{loc:Loc EditPage_PickVideo}"
+                                Command="{Binding Cover.SelectMotionVideoSlotCommand}" />
+                      <MenuItem Header="{loc:Loc EditPage_PickSequence}"
+                                Command="{Binding Timeline.ReplaceMotionWithImagesCommand}" />
+                    </MenuFlyout>
+                  </Button.Flyout>
+                </Button>
+                <Button Grid.Column="1"
+                        Classes="lpb-btn lpb-compact lpb-stretch"
+                        Padding="6,0"
+                        Command="{Binding Output.ExportVideoCommand}"
+                        IsEnabled="{Binding Output.CanExtractMotionVideoSlot}"
+                        ContentTemplate="{ctrl:ActionIcon Symbol=ArrowExportUp}"
+                        Content="{Binding Output.ExtractVideoSlotLabel}" />
+              </Grid>
+            </StackPanel>
+
+            <!-- 动态视频空槽 -->
+            <StackPanel Spacing="6" IsVisible="{Binding !HasEffectiveMotionVideo}">
+              <Button Classes="lpb-btn"
+                      HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Stretch"
+                      Padding="10,8"
+                      Command="{Binding Cover.SelectMotionVideoSlotCommand}">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                  <ic:SymbolIcon Grid.Column="0"
+                                 Symbol="VideoClip"
+                                 FontSize="16"
+                                 Foreground="{DynamicResource LpbAccentBrush}"
+                                 VerticalAlignment="Center" />
+                  <StackPanel Grid.Column="1" Spacing="2">
+                    <TextBlock Classes="lpb-card-title" Text="{loc:Loc EditPage_SlotEmptyVideoTitle.Text}" />
+                    <TextBlock Text="{loc:Loc EditPage_SlotEmptyVideoHint.Text}"
+                               Classes="lpb-caption lpb-text-tertiary"
+                               TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ic:SymbolIcon Grid.Column="2" Symbol="Add" FontSize="12" VerticalAlignment="Center" />
+                </Grid>
+              </Button>
+              <Button Classes="lpb-btn lpb-compact lpb-stretch"
+                      Command="{Binding Timeline.ReplaceMotionWithImagesCommand}">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <ic:SymbolIcon Symbol="ImageMultiple" FontSize="12" />
+                  <TextBlock Text="{loc:Loc EditPage_AddImageSequenceAsMotion.Text}" />
+                </StackPanel>
+              </Button>
+              <Border Classes="lpb-badge-accent"
+                      Padding="8,5"
+                      IsVisible="{Binding Diagnostics.HasSuggestedVideoCompanion}">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                  <TextBlock Classes="lpb-caption"
+                             Grid.Column="0"
+                             Text="{Binding Diagnostics.SuggestedCompanionBannerText}"
+                             TextTrimming="CharacterEllipsis"
+                             VerticalAlignment="Center" />
+                  <Button Grid.Column="1"
+                          Classes="lpb-btn lpb-compact"
+                          ContentTemplate="{ctrl:ActionIcon Symbol=Link}"
+                          Content="{loc:Loc EditPage_SuggestedCompanionLinkLabel.Text}"
+                          Command="{Binding Diagnostics.AttachSuggestedCompanionCommand}" />
+                  <Button Grid.Column="2"
+                          Classes="lpb-btn-ghost"
+                          Width="22"
+                          Height="22"
+                          MinHeight="22"
+                          Padding="0"
+                          Command="{Binding Diagnostics.DismissSuggestedCompanionCommand}"
+                          ToolTip.Tip="{loc:Loc EditPage_SuggestedCompanionDismissBtn.ToolTipService.ToolTip}"
+                          AutomationProperties.Name="{loc:Loc EditPage_SuggestedCompanionDismissBtn.AutomationProperties.Name}">
+                    <ic:SymbolIcon Symbol="Dismiss" FontSize="10" />
+                  </Button>
+                </Grid>
+              </Border>
+            </StackPanel>
+          </Grid>
+        </Border>
+      </StackPanel>
+
+      <Border Classes="lpb-divider" IsVisible="{Binding HasDocument}" />
+
+      <!-- 分组 2：画面方向 -->
+      <StackPanel Spacing="8" IsVisible="{Binding HasDocument}" IsEnabled="{Binding CanEditTransform}">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+          <TextBlock Classes="lpb-card-title lpb-text-secondary"
+                     Text="{loc:Loc EditPage_InspectorTransformTitle.Text}"
+                     VerticalAlignment="Center" />
+          <Grid Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="5" IsVisible="{Binding HasTransformDraft}">
+            <TextBlock Classes="lpb-caption"
+                       Text="{Binding DraftTransformSummaryText}"
+                       TextWrapping="Wrap"
+                       TextAlignment="Right"
+                       Foreground="{DynamicResource LpbAccentTextBrush}"
+                       VerticalAlignment="Center" />
+            <Button Grid.Column="1"
+                    Classes="lpb-btn-ghost lpb-compact"
+                    ContentTemplate="{ctrl:ActionIcon Symbol=ArrowCounterclockwise}"
+                    Content="{loc:Loc EditPage_InspectorResetRange.Content}"
+                    Command="{Binding ResetTransformCommand}" />
+          </Grid>
+        </Grid>
+
+        <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
+          <Button Grid.Column="0"
+                  Classes="lpb-btn"
+                  Height="30"
+                  MinHeight="30"
+                  HorizontalAlignment="Stretch"
+                  Padding="0"
+                  Command="{Binding RotateLeftCommand}"
+                  ToolTip.Tip="{loc:Loc EditPage_RotateLeft.ToolTip}">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <ic:SymbolIcon Symbol="ArrowRotateCounterclockwise" FontSize="14" VerticalAlignment="Center" />
+              <TextBlock Text="{loc:Loc EditPage_RotateLeft}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Grid.Column="1"
+                  Classes="lpb-btn"
+                  Height="30"
+                  MinHeight="30"
+                  HorizontalAlignment="Stretch"
+                  Padding="0"
+                  Command="{Binding RotateRightCommand}"
+                  ToolTip.Tip="{loc:Loc EditPage_RotateRight.ToolTip}">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <ic:SymbolIcon Symbol="ArrowRotateClockwise" FontSize="14" VerticalAlignment="Center" />
+              <TextBlock Text="{loc:Loc EditPage_RotateRight}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Grid.Column="2"
+                  Classes="lpb-btn"
+                  Height="30"
+                  MinHeight="30"
+                  HorizontalAlignment="Stretch"
+                  Padding="0"
+                  Classes.lpb-selected="{Binding DraftFlipHorizontal}"
+                  Command="{Binding ToggleFlipHorizontalCommand}"
+                  ToolTip.Tip="{loc:Loc EditPage_FlipHorizontal.ToolTip}">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <ic:SymbolIcon Symbol="FlipHorizontal" FontSize="14" VerticalAlignment="Center" />
+              <TextBlock Text="{loc:Loc EditPage_Mirror}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </Grid>
+      </StackPanel>
+
+      <Border Classes="lpb-divider" IsVisible="{Binding Timing.ShowCanvasFitModeOption}" />
+
+      <!-- 分组 3：多图序列 / 图片组节奏 -->
+      <StackPanel Spacing="7"
+                  IsVisible="{Binding Timing.ShowTimingSequence}"
+                  IsEnabled="{Binding !Output.IsExportInProgress}">
+        <TextBlock Classes="lpb-card-title lpb-text-primary" Text="{Binding Timing.RhythmLabel}" />
+        <TextBlock Text="{Binding Timing.SequenceTimingSummary}"
+                   Classes="lpb-body-compact lpb-text-secondary"
+                   TextWrapping="Wrap" />
+        <Grid ColumnDefinitions="*,118" ColumnSpacing="6">
+          <TextBlock Classes="lpb-caption"
+                     Text="{Binding Timing.BaseFpsLabel}"
+                     VerticalAlignment="Center"
+                     TextWrapping="Wrap" />
+          <NumericUpDown Grid.Column="1"
+                         Increment="1"
+                         Minimum="0.1"
+                         Maximum="1000"
+                         FormatString="0.###"
+                         Value="{Binding Timing.SequenceFps, Mode=TwoWay}"
+                         AutomationProperties.Name="{Binding Timing.BaseFpsLabel}" />
+        </Grid>
+        <Grid ColumnDefinitions="*,118" ColumnSpacing="6">
+          <TextBlock Classes="lpb-caption"
+                     Text="{Binding Timing.DefaultTimeLabel}"
+                     VerticalAlignment="Center"
+                     TextWrapping="Wrap" />
+          <NumericUpDown Grid.Column="1"
+                         Increment="1"
+                         Minimum="1"
+                         Maximum="10000"
+                         FormatString="0.###"
+                         Value="{Binding Timing.DefaultMilliseconds, Mode=TwoWay}"
+                         AutomationProperties.Name="{Binding Timing.DefaultTimeLabel}" />
+        </Grid>
+        <Grid ColumnDefinitions="*,118" ColumnSpacing="6">
+          <TextBlock Classes="lpb-caption"
+                     Text="{Binding Timing.TotalTimeLabel}"
+                     VerticalAlignment="Center"
+                     TextWrapping="Wrap" />
+          <NumericUpDown Grid.Column="1"
+                         Increment="0.1"
+                         FormatString="0.000"
+                         Minimum="0.001"
+                         Value="{Binding Timing.SequenceSeconds, Mode=TwoWay}"
+                         AutomationProperties.Name="{Binding Timing.TotalTimeLabel}" />
+        </Grid>
+        <Button Classes="lpb-btn lpb-compact lpb-stretch"
+                IsVisible="{Binding Timing.HasTimingOverrides}"
+                Command="{Binding Timing.UnifySequenceCommand}"
+                ContentTemplate="{ctrl:ActionIcon Symbol=ArrowCounterclockwise}"
+                Content="{Binding Timing.UnifyLabel}" />
+        <Button Classes="lpb-btn lpb-compact lpb-stretch"
+                IsVisible="{Binding Timing.CanSortFrameSequence}"
+                Command="{Binding Output.ReplaceNumberedFramesCommand}"
+                ContentTemplate="{ctrl:ActionIcon Symbol=ImageMultiple}"
+                Content="{Binding Output.ReplaceNumberedLabel}" />
+        <Button Classes="lpb-btn lpb-compact lpb-stretch"
+                Command="{Binding Output.ExportGifCommand}"
+                IsEnabled="{Binding Output.CanExportMultiFrame}"
+                ContentTemplate="{ctrl:ActionIcon Symbol=Gif}"
+                Content="{loc:Loc EditPage_ExportGif.Text}" />
+      </StackPanel>
+
+      <!-- 画布适配模式 -->
+      <StackPanel Spacing="6" IsVisible="{Binding Timing.ShowCanvasFitModeOption}">
+        <TextBlock Classes="lpb-card-title lpb-text-secondary"
+                   Text="{loc:Loc EditPage_InspectorCanvasFitTitle.Text}" />
+        <ComboBox HorizontalAlignment="Stretch"
+                  SelectedIndex="{Binding Timing.SelectedCanvasFitModeIndex, Mode=TwoWay}"
+                  AutomationProperties.Name="{loc:Loc EditPage_InspectorCanvasFitTitle.Text}">
+          <ComboBoxItem Content="{loc:Loc EditPage_CanvasFitContain.Content}" />
+          <ComboBoxItem Content="{loc:Loc EditPage_CanvasFitCoverCrop.Content}" />
+        </ComboBox>
+      </StackPanel>
+
+      <Border Classes="lpb-divider" IsVisible="{Binding Timeline.ShowClipTrimInspector}" />
+
+      <!-- 分组 4：片段裁剪区间 -->
+      <StackPanel Spacing="6" IsVisible="{Binding Timeline.ShowClipTrimInspector}">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Classes="lpb-card-title lpb-text-secondary"
+                     Text="{loc:Loc EditPage_InspectorTrimSectionTitle.Text}"
+                     VerticalAlignment="Center" />
+          <Button Grid.Column="1"
+                  Classes="lpb-btn-ghost lpb-compact"
+                  ContentTemplate="{ctrl:ActionIcon Symbol=ArrowCounterclockwise}"
+                  Content="{loc:Loc EditPage_InspectorResetRange.Content}"
+                  Command="{Binding Timeline.ResetTrimRangeCommand}"
+                  IsVisible="{Binding Timeline.CanResetTrimRange}" />
+        </Grid>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+          <TextBlock Grid.Column="0"
+                     Classes="lpb-tabular lpb-body-compact lpb-text-primary"
+                     Text="{Binding Timeline.TrimSummaryText}"
+                     VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1"
+                     Classes="lpb-tabular lpb-body-compact lpb-strong"
+                     Text="{Binding Timeline.TrimDurationText}"
+                     VerticalAlignment="Center" />
+        </Grid>
+      </StackPanel>
+
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

@@ -22,6 +22,8 @@ bool read_editor_video_metadata(std::span<const uint8_t> video, editor_video_met
 // Null means leave the field unchanged. Empty means remove it.
 bool write_editor_video_metadata(std::span<const uint8_t> video, const char* time, const char* location,
     std::vector<uint8_t>& result) noexcept;
+bool write_editor_video_metadata_v2(std::span<const uint8_t> video, const char* time, const char* location,
+    bool strip_camera_model, std::vector<uint8_t>& result) noexcept;
 
 struct isobmff_mebx_track_facts {
     uint32_t track_id{};

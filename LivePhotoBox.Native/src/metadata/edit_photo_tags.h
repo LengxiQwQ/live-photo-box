@@ -19,6 +19,7 @@ struct tag_value {
 };
 
 inline constexpr size_t max_wire = 64 * 1024;
+inline constexpr uint16_t gps_ifd_wipe_tag = 0xFFFFU;
 inline constexpr std::array<uint16_t, 3> pointers{0, 0x8769, 0x8825};
 
 inline bool supported(uint16_t directory, uint16_t tag)
@@ -27,12 +28,12 @@ inline bool supported(uint16_t directory, uint16_t tag)
     case 0:
         switch (tag) {
         case 0x010d: case 0x010e: case 0x010f: case 0x0110: case 0x0112:
-        case 0x013b: case 0x9c9b: case 0x9c9c: case 0x9c9e: return true;
+        case 0x0131: case 0x0132: case 0x013b: case 0x013c: case 0x9c9b: case 0x9c9c: case 0x9c9e: return true;
         default: return false;
         }
     case 1:
         switch (tag) {
-        case 0x829a: case 0x829d: case 0x8827: case 0x9003: case 0x9011:
+        case 0x829a: case 0x829d: case 0x8827: case 0x9003: case 0x9004: case 0x9011:
         case 0x9204: case 0x9207: case 0x9209: case 0x920a:
         case 0xa403: case 0xa405: case 0xa433: case 0xa434: case 0xa436: case 0xa437: return true;
         default: return false;
@@ -40,6 +41,20 @@ inline bool supported(uint16_t directory, uint16_t tag)
     case 2: return tag >= 1 && tag <= 6;
     default: return false;
     }
+}
+
+inline size_t tiff_any_value_size(uint16_t type, uint32_t count)
+{
+    size_t unit = 0U;
+    switch (type) {
+    case 1: case 2: case 6: case 7: case 129: unit = 1U; break;
+    case 3: case 8: unit = 2U; break;
+    case 4: case 9: case 11: unit = 4U; break;
+    case 5: case 10: case 12: unit = 8U; break;
+    default: return 0U;
+    }
+    if (count > (static_cast<size_t>(UINT32_MAX) / unit)) return 0U;
+    return unit * static_cast<size_t>(count);
 }
 
 inline size_t component_size(uint16_t type)
@@ -138,7 +153,8 @@ inline bool read_patch(std::span<const uint8_t> wire, std::vector<tag_value>& pa
         tag.type = static_cast<uint16_t>(number(wire, 4, 2, false));
         tag.count = number(wire, 8, 4, false);
         const auto size = value_size(tag.type, tag.count);
-        if (!supported(tag.directory, tag.tag) || (tag.directory == 0 && tag.tag == 0x0112) ||
+        const bool is_gps_wipe = (tag.directory == 2 && tag.tag == gps_ifd_wipe_tag && tag.type == 0 && tag.count == 0);
+        if ((!is_gps_wipe && !supported(tag.directory, tag.tag)) || (tag.directory == 0 && tag.tag == 0x0112) ||
             size > wire.size() - 12 || (!size && (tag.type || tag.count)) ||
             std::any_of(patch.begin(), patch.end(), [&](const auto& prev) {
                 return prev.directory == tag.directory && prev.tag == tag.tag;
@@ -156,29 +172,218 @@ inline bool rewrite(std::vector<uint8_t>& tiff, const std::vector<tag_value>& pa
     std::array<tiff_ifd, 3> ifds{};
     bool big{};
     if (!directories(tiff, ifds, big)) return false;
+
+    const bool wipe_gps_ifd = std::any_of(patch.begin(), patch.end(), [](const auto& change) {
+        return change.directory == 2 && change.tag == gps_ifd_wipe_tag && change.type == 0 && change.count == 0;
+    });
+    const auto is_edited = [&](uint16_t directory, uint16_t tag) {
+        if (directory == 2 && wipe_gps_ifd) return true;
+        return std::any_of(patch.begin(), patch.end(), [&](const auto& change) {
+            return change.directory == directory && change.tag == tag;
+        });
+    };
+
+    // Compute a safe compaction boundary (pinned_end) so repeated metadata edits
+    // never bloat the TIFF payload unboundedly while leaving MakerNote (0x927C),
+    // InteropIFD (0xA005), IFD1 thumbnails, and all unknown/non-supported tags at
+    // their exact original byte offsets.
+    struct byte_span { size_t start; size_t end; };
+    std::vector<byte_span> kept_spans;
+    size_t pinned_end = 8U;
+    bool pin_all = false;
+
+    const auto pin_range = [&](size_t off, size_t len) {
+        if (off > tiff.size() || len > tiff.size() - off) {
+            pin_all = true;
+            return;
+        }
+        pinned_end = std::max(pinned_end, off + len);
+    };
+
+    const auto pin_ifd_chain = [&](uint32_t start_off, int max_hops) {
+        uint32_t cur = start_off;
+        std::vector<uint32_t> visited;
+        for (int hop = 0; cur != 0U && hop < max_hops; ++hop) {
+            if (cur < 8U || std::find(visited.begin(), visited.end(), cur) != visited.end()) {
+                pin_all = true;
+                return;
+            }
+            visited.push_back(cur);
+            tiff_ifd sub{};
+            if (!parse_ifd(tiff.data(), tiff.size(), 0, cur, big, &sub)) {
+                pin_all = true;
+                return;
+            }
+            const size_t table_len = 6U + sub.entries.size() * 12U;
+            pin_range(cur, table_len);
+            kept_spans.push_back({cur, std::min(tiff.size(), static_cast<size_t>(cur) + table_len)});
+
+            uint32_t thumb_off = 0U, thumb_len = 0U;
+            for (const auto& e : sub.entries) {
+                if (e.tag == 0x0201U && e.count == 1U && (e.type == 3U || e.type == 4U))
+                    thumb_off = e.value_offset;
+                else if (e.tag == 0x0202U && e.count == 1U && (e.type == 3U || e.type == 4U))
+                    thumb_len = e.value_offset;
+                else if (e.tag == 0x0111U || e.tag == 0x0144U || e.tag == 0x014AU)
+                    pin_all = true;
+
+                const size_t sz = tiff_any_value_size(e.type, e.count);
+                if (sz == 0U && e.count > 0U) {
+                    pin_all = true;
+                } else if (sz > 4U) {
+                    pin_range(e.value_offset, sz);
+                    if (e.value_offset <= tiff.size() && sz <= tiff.size() - e.value_offset)
+                        kept_spans.push_back({e.value_offset, e.value_offset + sz});
+                }
+            }
+            if (thumb_off != 0U) {
+                if (thumb_len != 0U) {
+                    pin_range(thumb_off, thumb_len);
+                    if (thumb_off <= tiff.size() && thumb_len <= tiff.size() - thumb_off)
+                        kept_spans.push_back({thumb_off, thumb_off + thumb_len});
+                } else {
+                    pin_all = true;
+                }
+            }
+            cur = sub.next_ifd_offset;
+        }
+        if (cur != 0U) pin_all = true;
+    };
+
+    if (ifds[0].next_ifd_offset != 0U)
+        pin_ifd_chain(ifds[0].next_ifd_offset, 8);
+
+    for (uint16_t dir = 0; dir < 3; ++dir) {
+        if (!ifds[dir].absolute_pos) continue;
+        for (const auto& entry : ifds[dir].entries) {
+            if (dir == 0 && (entry.tag == pointers[1] || entry.tag == pointers[2])) continue;
+            if (is_edited(dir, entry.tag)) continue;
+
+            if (dir == 0 && (entry.tag == 0x014AU || entry.tag == 0x0111U || entry.tag == 0x0144U || entry.tag == 0x0201U))
+                pin_all = true;
+            if (dir == 1 && entry.tag == 0xA005U) {
+                if (entry.type == 4U && entry.count == 1U && entry.value_offset >= 8U)
+                    pin_ifd_chain(entry.value_offset, 1);
+                else
+                    pin_all = true;
+            }
+
+            const size_t sz = tiff_any_value_size(entry.type, entry.count);
+            if (sz == 0U && entry.count > 0U) {
+                pin_all = true;
+            } else if (sz > 4U) {
+                if (entry.value_offset < 8U || entry.value_offset > tiff.size() || sz > tiff.size() - entry.value_offset) {
+                    pin_all = true;
+                } else {
+                    kept_spans.push_back({entry.value_offset, entry.value_offset + sz});
+                    if (!supported(dir, entry.tag))
+                        pin_range(entry.value_offset, sz);
+                }
+            }
+        }
+    }
+
+    if (pin_all) pinned_end = tiff.size();
+
+    std::array<bool, 3> rewrite_dir{true, false, false};
+    for (uint16_t dir = 1; dir < 3; ++dir) {
+        const bool patched = (dir == 2 && wipe_gps_ifd) ||
+            std::any_of(patch.begin(), patch.end(), [&](const auto& tag) { return tag.directory == dir; });
+        if (patched) {
+            rewrite_dir[dir] = true;
+            continue;
+        }
+        if (!ifds[dir].absolute_pos) continue;
+        const size_t table_end = ifds[dir].absolute_pos + 6U + ifds[dir].entries.size() * 12U;
+        if (table_end > pinned_end) {
+            rewrite_dir[dir] = true;
+            continue;
+        }
+        for (const auto& entry : ifds[dir].entries) {
+            const size_t sz = tiff_any_value_size(entry.type, entry.count);
+            if (sz > 4U && entry.value_offset + sz > pinned_end) {
+                rewrite_dir[dir] = true;
+                break;
+            }
+        }
+        if (!rewrite_dir[dir]) {
+            kept_spans.push_back({ifds[dir].absolute_pos, table_end});
+        }
+    }
+
+    // Preserve any kept supported external values that sit past pinned_end before truncating.
+    struct preserved_row {
+        std::array<uint8_t, 12> raw{};
+        std::vector<uint8_t> relocated_data;
+    };
+    std::array<std::vector<preserved_row>, 3> preserved_rows;
+    for (uint16_t dir = 0; dir < 3; ++dir) {
+        if (!rewrite_dir[dir] || !ifds[dir].absolute_pos) continue;
+        if (dir == 2 && wipe_gps_ifd) continue;
+        for (const auto& entry : ifds[dir].entries) {
+            if (is_edited(dir, entry.tag)) continue;
+            if (dir == 0 && (entry.tag == pointers[1] || entry.tag == pointers[2])) continue;
+            preserved_row row{};
+            std::memcpy(row.raw.data(), tiff.data() + entry.absolute_pos, 12U);
+            const size_t sz = tiff_any_value_size(entry.type, entry.count);
+            if (sz > 4U && entry.value_offset >= 8U && entry.value_offset <= tiff.size() &&
+                sz <= tiff.size() - entry.value_offset && entry.value_offset + sz > pinned_end) {
+                row.relocated_data.assign(
+                    tiff.begin() + static_cast<ptrdiff_t>(entry.value_offset),
+                    tiff.begin() + static_cast<ptrdiff_t>(entry.value_offset + sz));
+            }
+            preserved_rows[dir].push_back(std::move(row));
+        }
+    }
+
+    // Zero removed/wiped external payloads (and old GPS IFD table on wipe) below pinned_end
+    // when they do not overlap any kept span, so stripped GPS/PII leaves no residual bytes.
+    const auto overlaps_kept = [&](size_t start, size_t end) noexcept {
+        for (const auto& s : kept_spans) {
+            if (start < s.end && s.start < end) return true;
+        }
+        return false;
+    };
+    for (uint16_t dir = 0; dir < 3; ++dir) {
+        if (!ifds[dir].absolute_pos) continue;
+        for (const auto& entry : ifds[dir].entries) {
+            if (!is_edited(dir, entry.tag)) continue;
+            const size_t sz = tiff_any_value_size(entry.type, entry.count);
+            if (sz > 4U && entry.value_offset >= 8U && entry.value_offset <= pinned_end &&
+                sz <= pinned_end - entry.value_offset && !overlaps_kept(entry.value_offset, entry.value_offset + sz)) {
+                std::fill_n(tiff.data() + entry.value_offset, sz, uint8_t{0});
+            }
+        }
+        if (dir == 2 && wipe_gps_ifd) {
+            const size_t gps_start = ifds[2].absolute_pos;
+            const size_t gps_len = 6U + ifds[2].entries.size() * 12U;
+            if (gps_start >= 8U && gps_start <= pinned_end && gps_len <= pinned_end - gps_start &&
+                !overlaps_kept(gps_start, gps_start + gps_len)) {
+                std::fill_n(tiff.data() + gps_start, gps_len, uint8_t{0});
+            }
+        }
+    }
+
+    tiff.resize(pinned_end);
+
     std::array<uint32_t, 3> starts{
         static_cast<uint32_t>(ifds[0].absolute_pos), static_cast<uint32_t>(ifds[1].absolute_pos),
         static_cast<uint32_t>(ifds[2].absolute_pos)};
-    const auto original_starts = starts;
+
     for (int directory = 2; directory >= 0; --directory) {
+        if (!rewrite_dir[directory]) continue;
         const auto& ifd = ifds[directory];
-        const auto edited = [&, directory](uint16_t tag) {
-            return std::any_of(patch.begin(), patch.end(), [&](const auto& change) {
-                return change.directory == directory && change.tag == tag;
-            });
-        };
-        if (directory != 0 && std::none_of(patch.begin(), patch.end(), [&](const auto& tag) {
-            return tag.directory == directory;
-        })) continue;
         std::vector<std::array<uint8_t, 12>> rows;
-        for (const auto& entry : ifd.entries) {
-            if (edited(entry.tag)) continue;
-            if (directory == 0 && ((entry.tag == pointers[1] && starts[1] != original_starts[1]) ||
-                (entry.tag == pointers[2] && starts[2] != original_starts[2]))) continue;
-            auto& row = rows.emplace_back();
-            std::memcpy(row.data(), tiff.data() + entry.absolute_pos, row.size());
+        for (auto& kept : preserved_rows[directory]) {
+            if (!kept.relocated_data.empty()) {
+                if (tiff.size() % 2) tiff.push_back(0);
+                if (tiff.size() > UINT32_MAX - kept.relocated_data.size()) return false;
+                put(kept.raw, 8, 4, static_cast<uint32_t>(tiff.size()), big);
+                tiff.insert(tiff.end(), kept.relocated_data.begin(), kept.relocated_data.end());
+            }
+            rows.push_back(kept.raw);
         }
-        const auto append_value = [&](const tag_value& tag) {
+        const auto append_value = [&](const tag_value& tag) -> bool {
             auto data = tag.value;
             convert_endian(data, tag.type, big);
             auto& row = rows.emplace_back();
@@ -189,18 +394,23 @@ inline bool rewrite(std::vector<uint8_t>& tiff, const std::vector<tag_value>& pa
                 std::memcpy(row.data() + 8, data.data(), data.size());
             } else {
                 if (tiff.size() % 2) tiff.push_back(0);
+                if (tiff.size() > UINT32_MAX - data.size()) return false;
                 put(row, 8, 4, static_cast<uint32_t>(tiff.size()), big);
                 tiff.insert(tiff.end(), data.begin(), data.end());
             }
+            return true;
         };
-        for (const auto& tag : patch)
-            if (tag.directory == directory && tag.type) append_value(tag);
+        for (const auto& tag : patch) {
+            if (tag.directory == directory && tag.type) {
+                if (!append_value(tag)) return false;
+            }
+        }
         if (directory == 0) {
             for (size_t i = 1; i < starts.size(); ++i) {
-                if (!starts[i] || starts[i] == original_starts[i]) continue;
+                if (!starts[i]) continue;
                 tag_value pointer{0, pointers[i], 4, 1, std::vector<uint8_t>(4)};
                 put(pointer.value, 0, 4, starts[i], false);
-                append_value(pointer);
+                if (!append_value(pointer)) return false;
             }
         }
         if (rows.size() > UINT16_MAX) return false;
@@ -213,8 +423,10 @@ inline bool rewrite(std::vector<uint8_t>& tiff, const std::vector<tag_value>& pa
         });
         if (tiff.size() % 2) tiff.push_back(0);
         const size_t start = tiff.size();
+        const size_t table_bytes = 6U + rows.size() * 12U;
+        if (start > UINT32_MAX - table_bytes) return false;
         starts[directory] = static_cast<uint32_t>(start);
-        tiff.resize(start + 6 + rows.size() * 12);
+        tiff.resize(start + table_bytes);
         put(tiff, start, 2, static_cast<uint32_t>(rows.size()), big);
         for (size_t i = 0; i < rows.size(); ++i)
             std::memcpy(tiff.data() + start + 2 + i * 12, rows[i].data(), 12);

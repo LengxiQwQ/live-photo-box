@@ -351,15 +351,17 @@ internal static class Phase6ReleaseBench
                 await Task.Delay(25);
 
             var scrubSw = Stopwatch.StartNew();
-            int n = Math.Max(1, vm.TimelineFrames.Count);
+            int n = Math.Max(1, vm.Timeline.TimelineFrames.Count);
             for (int i = 0; i < 100; i++)
             {
-                vm.SelectTimelineFrameProgrammatically(vm.TimelineFrames[i % n]);
-                if (i % 4 == 0 && vm.TotalDurationUs > 200_000)
+                vm.Timeline.SeekEffectiveTimelineUs(vm.Timeline.TimelineFrames[i % n].TimestampUs);
+                if (i % 4 == 0 && vm.Timeline.EffectiveVideoClips.Count > 0 && vm.Timeline.TotalDurationUs > 200_000)
                 {
-                    long sUs = (vm.TotalDurationUs * (i % 20)) / 100;
-                    long eUs = Math.Max(sUs + 100_000, vm.TotalDurationUs - (vm.TotalDurationUs * (i % 15)) / 100);
-                    vm.PreviewTrimRangeUs(sUs, eUs);
+                    Guid clipId = vm.Timeline.EffectiveVideoClips[0].ClipId;
+                    long deltaUs = (vm.Timeline.TotalDurationUs * ((i % 15) + 1)) / 100;
+                    vm.Timeline.BeginClipEdgeTrim();
+                    vm.Timeline.PreviewVideoClipEdgeTrim(clipId, isStartEdge: true, deltaUs);
+                    vm.Timeline.CancelClipEdgeTrim();
                 }
             }
             scrubSw.Stop();

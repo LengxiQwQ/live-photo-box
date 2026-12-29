@@ -275,16 +275,16 @@ internal static class UiVisualAuditor
                             AppendPageSection(report, $"Light / Edit Active Tab {tab} (1222x731)", tabPng, tabFindings);
                         }
 
-                        // Exercise timeline zoom + trim + frame delete visual overlays
+                        // Exercise V2 EDL clip trim visual overlays
                         editPage.ViewModel.SelectedInspectorTabIndex = 0;
-                        if (editPage.ViewModel.TimelineFrames.Count >= 6)
+                        if (editPage.ViewModel.Timeline.TimelineFrames.Count >= 6 &&
+                            editPage.ViewModel.Timeline.EffectiveTimelineDurationUs > 500_000L)
                         {
-                            editPage.ViewModel.SelectTimelineFrameProgrammatically(editPage.ViewModel.TimelineFrames[2]);
-                            editPage.ViewModel.SetTrimStartAtCurrentFrame();
-                            editPage.ViewModel.SelectTimelineFrameProgrammatically(editPage.ViewModel.TimelineFrames[^2]);
-                            editPage.ViewModel.SetTrimEndAtCurrentFrame();
-                            editPage.ViewModel.SelectTimelineFrameProgrammatically(editPage.ViewModel.TimelineFrames[4]);
-                            editPage.ViewModel.ToggleDeleteFrame();
+                            long durUs = editPage.ViewModel.Timeline.EffectiveTimelineDurationUs;
+                            editPage.ViewModel.Timeline.SeekEffectiveTimelineUs(durUs / 6);
+                            editPage.ViewModel.Timeline.TrimClipStartToPlayhead();
+                            editPage.ViewModel.Timeline.SeekEffectiveTimelineUs((editPage.ViewModel.Timeline.EffectiveTimelineDurationUs * 5) / 6);
+                            editPage.ViewModel.Timeline.TrimClipEndToPlayhead();
                         }
                         WaitAndPump(800);
                         LayoutWindow(win, 1222, 731);
@@ -295,15 +295,15 @@ internal static class UiVisualAuditor
                         totalOverlaps += editedFindings.Overlaps.Count;
                         totalClipped += editedFindings.Clipped.Count;
                         totalHoverBleeds += editedFindings.HoverBleeds.Count;
-                        AppendPageSection(report, "Light / Edit Timeline Trim+Delete (1222x731)", editedPng, editedFindings);
+                        AppendPageSection(report, "Light / Edit Timeline EDL Trim (1222x731)", editedPng, editedFindings);
 
                         // Also audit Clip-Split + Active Selection Pill state (both 1222x731 and 900x600 narrow)
-                        if (editPage.ViewModel.EffectiveTimelineDurationUs > 400_000L)
+                        if (editPage.ViewModel.Timeline.EffectiveTimelineDurationUs > 400_000L)
                         {
-                            editPage.ViewModel.SeekEffectiveTimelineUs(editPage.ViewModel.EffectiveTimelineDurationUs / 2);
-                            if (editPage.ViewModel.CanSplitAtPlayhead)
+                            editPage.ViewModel.Timeline.SeekEffectiveTimelineUs(editPage.ViewModel.Timeline.EffectiveTimelineDurationUs / 2);
+                            if (editPage.ViewModel.Timeline.CanSplitAtPlayhead)
                             {
-                                editPage.ViewModel.SplitAtPlayhead();
+                                editPage.ViewModel.Timeline.SplitAtPlayhead();
                                 WaitAndPump(300);
                                 LayoutWindow(win, 1222, 731);
                                 string clipSelPng = Path.Combine(outDir, "light_edit_timeline_clip_selected.png");

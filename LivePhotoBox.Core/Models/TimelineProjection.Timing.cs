@@ -115,17 +115,26 @@ public sealed partial class TimelineProjection
         IReadOnlyDictionary<int, long> targets, int focus, bool restore,
         IReadOnlyDictionary<int, string>? snapshots = null)
     {
+        if (slices.Count == 0 || targets.Count == 0)
+            return new(video, audio, null, null, 0, false);
+
+        int safeFocus = Math.Clamp(focus, 0, slices.Count - 1);
         var projection = Build(video, audio);
         var pieces = ImmutableList.CreateBuilder<TimelineVideoClip>();
         int cursor = 0;
         long start = 0;
+        long focusShiftUs = 0L;
+
         for (int i = 0; i < slices.Count; i++)
         {
             var slice = slices[i];
             if (!targets.TryGetValue(i, out long target)) continue;
+            if (slice.ClipIndex < 0 || slice.ClipIndex >= projection.VideoClips.Count) continue;
             var owner = projection.VideoClips[slice.ClipIndex];
             var source = owner.Clip;
-            if (restore ? !source.HasCustomTime : target == slice.TimelineEndUs - slice.TimelineStartUs) continue;
+            long oldDurationUs = slice.TimelineEndUs - slice.TimelineStartUs;
+            long clampedTarget = Math.Clamp(target, MinTime, MaxTime);
+            if (restore ? !source.HasCustomTime : clampedTarget == oldDurationUs) continue;
             if (cursor < owner.Index)
             {
                 if (start != 0)
@@ -140,10 +149,12 @@ public sealed partial class TimelineProjection
             long begin = start == 0 ? owner.TimelineStartUs : start;
             if (begin < slice.TimelineStartUs) pieces.Add(Slice(owner, begin, slice.TimelineStartUs));
             var isolated = Slice(owner, slice.TimelineStartUs, slice.TimelineEndUs);
-            var next = WithPictureDuration(isolated, target, slice.SourceFrameIndex, snapshots?.GetValueOrDefault(i), restore);
+            var next = WithPictureDuration(isolated, clampedTarget, slice.SourceFrameIndex, snapshots?.GetValueOrDefault(i), restore);
             if (restore && next.Kind == TimelineClipKind.ExternalImage)
-                next = next with { SourceEndUs = target };
+                next = next with { SourceStartUs = 0L, SourceEndUs = clampedTarget };
             pieces.Add(next);
+            if (i < safeFocus)
+                focusShiftUs += next.DurationUs - oldDurationUs;
             start = slice.TimelineEndUs;
             if (start == owner.TimelineEndUs) { cursor++; start = 0; }
         }
@@ -154,14 +165,24 @@ public sealed partial class TimelineProjection
             pieces.Add(Slice(tail, start, tail.TimelineEndUs));
         }
         while (cursor < video.Count) pieces.Add(video[cursor++]);
-        long time = slices[focus].TimelineStartUs;
-        foreach (var (index, duration) in targets)
-            if (index < focus) time += duration - (slices[index].TimelineEndUs - slices[index].TimelineStartUs);
+        long time = Math.Max(0L, slices[safeFocus].TimelineStartUs + focusShiftUs);
         return new(pieces.ToImmutable(), audio, null, null, time, true);
 
         static TimelineVideoClip Slice(ProjectedVideoClip owner, long first, long end)
         {
             if (first == owner.TimelineStartUs && end == owner.TimelineEndUs) return owner.Clip;
+            if (owner.Clip.IsStatic)
+            {
+                return owner.Clip with
+                {
+                    ClipId = Guid.NewGuid(),
+                    EditGroupId = owner.Clip.LogicalClipId,
+                    OccurrenceId = first == owner.TimelineStartUs ? owner.Clip.OccurrenceId : Guid.NewGuid(),
+                    Original = null,
+                    SourceStartUs = 0L,
+                    SourceEndUs = Math.Max(0L, end - first)
+                };
+            }
             return owner.Clip with
             {
                 ClipId = Guid.NewGuid(), EditGroupId = owner.Clip.LogicalClipId,

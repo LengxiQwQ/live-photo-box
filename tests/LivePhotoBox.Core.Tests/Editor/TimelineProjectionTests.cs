@@ -485,10 +485,22 @@ public sealed class TimelineProjectionTests
     public void DeletingAllAudio_EmitsSilenceInsteadOfRestoringTheSourceTrack()
     {
         var (video, _) = TimelineProjection.CreateDefaultClips(1_200_000, true);
-        var document = EditDocument.FromVideo("source.mp4");
-        var draft = EditDraftState.CreateInitial(document).WithTimelineClips(video, []);
-        Assert.True(draft.Evaluate(document).RequiresVideoReencode);
-        var audio = Assert.Single(EditSavePipeline.BuildFrameEditOps(draft),
+        var silentDoc = EditDocument.FromVideo("source.mp4", durationSeconds: 1.2, hasAudio: false);
+        var unmodifiedSilentDraft = EditDraftState.CreateInitial(silentDoc).WithTimelineClips(video, []);
+        Assert.False(unmodifiedSilentDraft.HasModifiedTimelineClips(silentDoc));
+        Assert.False(unmodifiedSilentDraft.Evaluate(silentDoc).RequiresVideoReencode);
+
+        var explicitlyClearedDraft = EditDraftState.CreateInitial(silentDoc)
+            .WithTimelineClips(video, [], audioTrackExplicitlyCleared: true);
+        Assert.True(explicitlyClearedDraft.HasModifiedTimelineClips(silentDoc));
+        Assert.True(explicitlyClearedDraft.Evaluate(silentDoc).RequiresVideoReencode);
+
+        var audioDoc = EditDocument.FromVideo("source.mp4", durationSeconds: 1.2, hasAudio: true);
+        var deletedAudioDraft = EditDraftState.CreateInitial(audioDoc).WithTimelineClips(video, []);
+        Assert.True(deletedAudioDraft.HasModifiedTimelineClips(audioDoc));
+        Assert.True(deletedAudioDraft.Evaluate(audioDoc).RequiresVideoReencode);
+
+        var audio = Assert.Single(EditSavePipeline.BuildFrameEditOps(deletedAudioDraft),
             op => op.Kind == NativeMediaService.EditVideoFrameOpKind.TimelineAudioSegment);
         Assert.True(audio.IsSilenceOrMuted);
         Assert.Equal(1_200_000, audio.DurationUs);

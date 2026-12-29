@@ -16,7 +16,9 @@ public sealed partial class TimelineProjection
         if (!edit.Changed) return edit;
         var before = Build(video, audio);
         var after = Build(edit.VideoClips, null);
-        var positions = after.VideoClips.ToDictionary(p => p.Clip.ClipId);
+        var positions = new Dictionary<Guid, ProjectedVideoClip>(after.VideoClips.Count);
+        for (int i = 0; i < after.VideoClips.Count; i++)
+            positions.TryAdd(after.VideoClips[i].Clip.ClipId, after.VideoClips[i]);
         var affected = before.VideoClips.Where(old =>
             !positions.TryGetValue(old.Clip.ClipId, out var now) ||
             now.TimelineStartUs != old.TimelineStartUs || now.Clip != old.Clip)
@@ -263,11 +265,20 @@ public sealed partial class TimelineProjection
 
     internal bool HasConflictingAudioPlacement()
     {
-        long end = 0;
-        foreach (var audio in AudioClips.Where(clip => !clip.Clip.IsSilenceSpacer).OrderBy(clip => clip.TimelineStartUs))
+        long videoEnd = EffectiveVideoDurationUs;
+        if (videoEnd <= 0L)
+            return false;
+
+        long end = 0L;
+        foreach (var audio in AudioClips
+            .Where(clip => !clip.Clip.IsSilenceSpacer && clip.TimelineStartUs < videoEnd && clip.TimelineEndUs > 0L)
+            .OrderBy(clip => clip.TimelineStartUs))
         {
-            if (audio.TimelineStartUs < end) return true;
-            end = audio.TimelineEndUs;
+            long clippedStart = Math.Max(0L, audio.TimelineStartUs);
+            long clippedEnd = Math.Min(videoEnd, audio.TimelineEndUs);
+            if (clippedEnd <= clippedStart) continue;
+            if (clippedStart < end) return true;
+            end = clippedEnd;
         }
         return false;
     }

@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.IO;
 using LivePhotoBox.Media.Models;
+using LivePhotoBox.Services;
 
 namespace LivePhotoBox.Models;
 
@@ -17,22 +18,18 @@ public enum EditDraftChangeKind
     ReplacedVideo = 3,
     Rotation = 5,
     FlipHorizontal = 6,
-    TrimRange = 7,
+    Trim = 7,
     AudioVolume = 8,
     RemoveAudio = 9,
-    DeletedFrames = 10,
-    InsertedFrames = 11,
-    ExternalFrameEdits = 12,
     TargetProtocol = 13,
     TargetFormat = 14,
     CaptureDateTime = 15,
     StripGps = 16,
     StripCameraModel = 17,
-    AutoFixDiagnostics = 18,
-    MutedAudioRanges = 19,
     TimelineClips = 20,
     PhotoMetadata = 21,
-    CanvasFitMode = 22
+    CanvasFitMode = 22,
+    ClipAudio = 23
 }
 
 /// <summary>
@@ -47,39 +44,68 @@ public enum SequenceCanvasFitMode
 }
 
 /// <summary>
-/// 草稿中待插入的视频帧指令。
+/// 封面图片来源语义类别（统一替代分散的 V1 封面字段）。
 /// </summary>
-public sealed record EditInsertedFrame
+public enum EditCoverSourceKind
 {
-    /// <summary>插入在该源帧索引之后（-1 表示插入到开头）</summary>
-    public required int AfterFrameIndex { get; init; }
+    /// <summary>保持原静态照片作为封面</summary>
+    OriginalStill = 0,
+    /// <summary>用户替换为外部静态图片</summary>
+    ExternalImage = 1,
+    /// <summary>从时间轴上的某个帧/片段选取作为封面</summary>
+    TimelineFrame = 2
+}
 
-    /// <summary>待插入图片路径</summary>
-    public required string ImagePath { get; init; }
+/// <summary>
+/// 统一的不可变封面选择事实模型（单一权威源，Wave 5 后完全取代分散的封面字段）。
+/// </summary>
+public sealed record EditCoverSelection
+{
+    public EditCoverSourceKind Kind { get; init; } = EditCoverSourceKind.OriginalStill;
+    public string? ImagePath { get; init; }
+    public Guid? OccurrenceId { get; init; }
+    public Guid? ClipId { get; init; }
+    public long? SourceUs { get; init; }
+    public int? SourceFrameIndex { get; init; }
+    public string? ExternalVideoPath { get; init; }
+    public long? LinkedTimelineUs { get; init; }
+    public bool FollowsClip { get; init; } = true;
+    /// <summary>
+    /// 指示该封面状态是否源于用户显式操作（选帧、换图或手动重对齐）；
+    /// 自动跟随裁剪/剪辑而更新的锚点时间戳为 <c>false</c>，不触发“封面已修改”标记。
+    /// </summary>
+    public bool IsUserOverride { get; init; } = true;
 
-    /// <summary>该插帧在视频中的持续时长（微秒，默认 33.33ms ≈ 30fps 一帧）</summary>
-    public long DurationUs { get; init; } = 33_333;
-
-    /// <summary>是否由时间轴当前帧复制而来的定格帧</summary>
-    public bool IsFreezeCopy { get; init; }
-
-    public bool Equals(EditInsertedFrame? other)
+    public bool Equals(EditCoverSelection? other)
     {
         if (ReferenceEquals(this, other)) return true;
         if (other is null) return false;
-        return AfterFrameIndex == other.AfterFrameIndex &&
+        return Kind == other.Kind &&
                StringComparer.OrdinalIgnoreCase.Equals(ImagePath, other.ImagePath) &&
-               DurationUs == other.DurationUs &&
-               IsFreezeCopy == other.IsFreezeCopy;
+               OccurrenceId == other.OccurrenceId &&
+               ClipId == other.ClipId &&
+               SourceUs == other.SourceUs &&
+               SourceFrameIndex == other.SourceFrameIndex &&
+               StringComparer.OrdinalIgnoreCase.Equals(ExternalVideoPath, other.ExternalVideoPath) &&
+               LinkedTimelineUs == other.LinkedTimelineUs &&
+               FollowsClip == other.FollowsClip &&
+               IsUserOverride == other.IsUserOverride;
     }
 
     public override int GetHashCode()
     {
-        return HashCode.Combine(
-            AfterFrameIndex,
-            StringComparer.OrdinalIgnoreCase.GetHashCode(ImagePath ?? string.Empty),
-            DurationUs,
-            IsFreezeCopy);
+        var hc = new HashCode();
+        hc.Add(Kind);
+        hc.Add(ImagePath, StringComparer.OrdinalIgnoreCase);
+        hc.Add(OccurrenceId);
+        hc.Add(ClipId);
+        hc.Add(SourceUs);
+        hc.Add(SourceFrameIndex);
+        hc.Add(ExternalVideoPath, StringComparer.OrdinalIgnoreCase);
+        hc.Add(LinkedTimelineUs);
+        hc.Add(FollowsClip);
+        hc.Add(IsUserOverride);
+        return hc.ToHashCode();
     }
 }
 
@@ -98,6 +124,9 @@ public sealed record EditDraftEvaluation
     public bool HasProtocolOrFormatChange { get; init; }
     public bool HasMetadataChange { get; init; }
 
+    /// <summary>目标协议或封装格式要求视频转码（编解码器转换或 Apple All-Intra 转码）</summary>
+    public bool RequiresFormatTranscode { get; init; }
+
     /// <summary>是否必须触发视频轨重新编码（否则可走无损 Copy Remux）</summary>
     public bool RequiresVideoReencode { get; init; }
 
@@ -114,6 +143,10 @@ public sealed record EditDraftEvaluation
 /// </summary>
 public sealed record EditDraftState
 {
+    /// <summary>统一封面选择事实模型（优先于分散的 V1 封面字段）。</summary>
+    public EditCoverSelection? CoverSelection { get; init; }
+
+    // [LEGACY V1 - WAVE 5 REMOVAL]
     // null = use the imported association. A position with no time explicitly
     // unlinks the still. Extraction coordinates below stay in source time.
     internal readonly record struct CoverPosition(long? TimelineUs, bool FollowsFrame);
@@ -128,22 +161,17 @@ public sealed record EditDraftState
     public int RotationDegrees { get; init; }
     public bool FlipHorizontal { get; init; }
 
-    public long? TrimStartUs { get; init; }
-    public long? TrimEndUs { get; init; }
-
     public int VolumePercent { get; init; } = 100;
     public bool RemoveAudioTrack { get; init; }
-    public ImmutableList<TimelineAudioRange> MutedAudioRanges { get; init; } = ImmutableList<TimelineAudioRange>.Empty;
-
-    public ImmutableHashSet<int> DeletedFrameIndices { get; init; } = ImmutableHashSet<int>.Empty;
-    public ImmutableList<EditInsertedFrame> InsertedFrames { get; init; } = ImmutableList<EditInsertedFrame>.Empty;
-    public ImmutableDictionary<int, string> ExternallyEditedFrames { get; init; } = ImmutableDictionary<int, string>.Empty;
 
     /// <summary>片段式波纹时间轴的视频片段序列（为空时表示尚未做片段级改写）</summary>
     public ImmutableList<TimelineVideoClip> VideoClips { get; init; } = ImmutableList<TimelineVideoClip>.Empty;
 
     /// <summary>片段式波纹时间轴的音频片段序列</summary>
     public ImmutableList<TimelineAudioClip> AudioClips { get; init; } = ImmutableList<TimelineAudioClip>.Empty;
+
+    /// <summary>用户是否显式清空了时间轴上的所有音频片段（用于区分原本无音轨视频与主动清空音频）</summary>
+    public bool AudioTrackExplicitlyCleared { get; init; }
 
     /// <summary>默认音画联动（分割/删段/拖边/换序时音视频同步）</summary>
     public bool IsAudioLinked { get; init; } = true;
@@ -159,16 +187,153 @@ public sealed record EditDraftState
 
     public DateTime? CaptureDateTimeOverride { get; init; }
     internal string PhotoMetadataChanges { get; init; } = string.Empty;
-    public bool StripGpsLocation { get; init; }
-    public bool StripCameraModel { get; init; }
 
-    public bool AutoFixDiagnostics { get; init; }
+    /// <summary>
+    /// 显式无损清除 GPS IFD 与动态视频位置信息的隐私意图标志（与 <see cref="PhotoMetadataChanges"/> 统一生效，零像素重编码）。
+    /// </summary>
+    public bool StripGpsLocation { get; init; }
+
+    /// <summary>
+    /// 显式无损清除相机/镜头型号及 QuickTime 机型键的隐私意图标志（与 <see cref="PhotoMetadataChanges"/> 统一生效，零像素重编码）。
+    /// </summary>
+    public bool StripCameraModel { get; init; }
 
     /// <summary>为指定文档创建干净初始草稿。</summary>
     public static EditDraftState CreateInitial(EditDocument? document = null)
     {
         _ = document;
         return new EditDraftState();
+    }
+
+    /// <summary>通过统一 <see cref="EditCoverSelection"/> 模型更新封面状态，并同步兼容 V1 字段。</summary>
+    public EditDraftState WithCoverSelection(EditCoverSelection? selection)
+    {
+        if (selection is null)
+            return WithOriginalCover();
+
+        if (selection.Kind == EditCoverSourceKind.ExternalImage)
+        {
+            if (string.IsNullOrWhiteSpace(selection.ImagePath))
+                throw new ArgumentException("ExternalImage cover selection requires a non-empty ImagePath.", nameof(selection));
+
+            return this with
+            {
+                CoverSelection = selection,
+                ReplacedCoverPath = selection.ImagePath,
+                SelectedCoverFrameIndex = null,
+                SelectedCoverTimestampUs = null,
+                SelectedCoverClipId = null,
+                Position = selection.LinkedTimelineUs.HasValue || !selection.FollowsClip
+                    ? new CoverPosition(selection.LinkedTimelineUs, selection.FollowsClip)
+                    : null
+            };
+        }
+
+        if (selection.Kind == EditCoverSourceKind.TimelineFrame)
+        {
+            if (selection.SourceFrameIndex is < 0)
+                throw new ArgumentOutOfRangeException(nameof(selection), "SourceFrameIndex must be >= 0.");
+            if (selection.SourceUs is < 0)
+                throw new ArgumentOutOfRangeException(nameof(selection), "SourceUs must be >= 0.");
+
+            return this with
+            {
+                CoverSelection = selection,
+                ReplacedCoverPath = null,
+                SelectedCoverClipId = selection.ClipId,
+                SelectedCoverFrameIndex = selection.SourceFrameIndex,
+                SelectedCoverTimestampUs = selection.SourceUs,
+                Position = selection.LinkedTimelineUs.HasValue || !selection.FollowsClip
+                    ? new CoverPosition(selection.LinkedTimelineUs, selection.FollowsClip)
+                    : null
+            };
+        }
+
+        // OriginalStill
+        return this with
+        {
+            CoverSelection = selection,
+            ReplacedCoverPath = null,
+            SelectedCoverClipId = null,
+            SelectedCoverFrameIndex = null,
+            SelectedCoverTimestampUs = null,
+            Position = selection.IsUserOverride && (selection.LinkedTimelineUs.HasValue || !selection.FollowsClip)
+                ? new CoverPosition(selection.LinkedTimelineUs, selection.FollowsClip)
+                : null
+        };
+    }
+
+    /// <summary>
+    /// 在时间轴裁剪或剪辑后自动重新锚定封面对应时间戳：
+    /// 若用户尚未主动修改封面（原静态照片未被覆盖），保持 <see cref="EditCoverSelection.IsUserOverride"/> 为 <c>false</c>
+    /// 以避免误报“封面已修改”；若用户此前已显式换图/选帧/手动重对齐，则保留原有来源与 <c>IsUserOverride = true</c>。
+    /// </summary>
+    public EditDraftState WithReanchoredCover(long? linkedTimelineUs, bool preserveFollowsClip = false)
+    {
+        bool hasExplicitUserCover =
+            CoverSelection is { IsUserOverride: true } ||
+            (CoverSelection is null &&
+             (!string.IsNullOrWhiteSpace(ReplacedCoverPath) ||
+              SelectedCoverClipId.HasValue ||
+              SelectedCoverFrameIndex.HasValue ||
+              SelectedCoverTimestampUs.HasValue ||
+              Position.HasValue));
+
+        EditCoverSelection existing = ResolveEffectiveCoverSelection();
+        EditCoverSelection reanchored = existing with
+        {
+            ClipId = preserveFollowsClip ? existing.ClipId : null,
+            LinkedTimelineUs = linkedTimelineUs,
+            FollowsClip = preserveFollowsClip && existing.FollowsClip,
+            IsUserOverride = hasExplicitUserCover
+        };
+        return WithCoverSelection(reanchored);
+    }
+
+    /// <summary>解析当前生效的统一封面选择模型（自动桥接 V1 分散封面字段）。</summary>
+    public EditCoverSelection ResolveEffectiveCoverSelection()
+    {
+        if (CoverSelection is not null)
+            return CoverSelection;
+
+        if (!string.IsNullOrWhiteSpace(ReplacedCoverPath))
+        {
+            return new EditCoverSelection
+            {
+                Kind = EditCoverSourceKind.ExternalImage,
+                ImagePath = ReplacedCoverPath,
+                LinkedTimelineUs = Position?.TimelineUs,
+                FollowsClip = Position?.FollowsFrame ?? false
+            };
+        }
+
+        if (SelectedCoverClipId.HasValue || SelectedCoverFrameIndex.HasValue || SelectedCoverTimestampUs.HasValue)
+        {
+            TimelineVideoClip? clip = SelectedCoverClipId is Guid cid
+                ? VideoClips.FirstOrDefault(c => c.ClipId == cid)
+                : null;
+            return new EditCoverSelection
+            {
+                Kind = EditCoverSourceKind.TimelineFrame,
+                ImagePath = clip?.DisplayImagePath,
+                OccurrenceId = clip?.OccurrenceId,
+                ClipId = SelectedCoverClipId,
+                SourceUs = SelectedCoverTimestampUs,
+                SourceFrameIndex = SelectedCoverFrameIndex,
+                ExternalVideoPath = clip is { Kind: TimelineClipKind.ExternalVideo, AssetPath.Length: > 0 }
+                    ? clip.AssetPath
+                    : null,
+                LinkedTimelineUs = Position?.TimelineUs,
+                FollowsClip = Position?.FollowsFrame ?? true
+            };
+        }
+
+        return new EditCoverSelection
+        {
+            Kind = EditCoverSourceKind.OriginalStill,
+            LinkedTimelineUs = Position?.TimelineUs,
+            FollowsClip = Position?.FollowsFrame ?? true
+        };
     }
 
     public EditDraftState WithCoverFrame(int frameIndex, long timestampUs)
@@ -180,6 +345,7 @@ public sealed record EditDraftState
 
         return this with
         {
+            CoverSelection = null,
             Position = null,
             SelectedCoverClipId = null,
             SelectedCoverFrameIndex = frameIndex,
@@ -195,6 +361,7 @@ public sealed record EditDraftState
 
         return this with
         {
+            CoverSelection = null,
             SelectedCoverFrameIndex = null,
             Position = null,
             SelectedCoverTimestampUs = timestampUs,
@@ -207,6 +374,7 @@ public sealed record EditDraftState
     {
         return this with
         {
+            CoverSelection = null,
             SelectedCoverFrameIndex = null,
             SelectedCoverTimestampUs = null,
             SelectedCoverClipId = null,
@@ -222,6 +390,7 @@ public sealed record EditDraftState
 
         return this with
         {
+            CoverSelection = null,
             SelectedCoverFrameIndex = null,
             SelectedCoverTimestampUs = null,
             SelectedCoverClipId = null,
@@ -240,38 +409,87 @@ public sealed record EditDraftState
 
     public EditDraftState WithOriginalVideo() => ResetMotion();
 
-    private EditDraftState ResetMotion() =>
-        WithResetTimelineClips().WithClearAllFrameEdits().WithClearMutedAudioRanges() with
+    private EditDraftState ResetMotion()
+    {
+        EditCoverSelection? keptCoverSelection = CoverSelection is { Kind: EditCoverSourceKind.ExternalImage } ext
+            ? ext with { LinkedTimelineUs = null, FollowsClip = false }
+            : null;
+        return WithResetTimelineClips() with
         {
-            ReplacedVideoPath = null, Position = null, SelectedCoverTimestampUs = null, SelectedCoverFrameIndex = null,
-            TrimStartUs = null, TrimEndUs = null, RotationDegrees = 0, FlipHorizontal = false,
-            VolumePercent = 100, RemoveAudioTrack = false, IsAudioLinked = true,
+            CoverSelection = keptCoverSelection,
+            ReplacedVideoPath = null,
+            Position = null,
+            SelectedCoverTimestampUs = null,
+            SelectedCoverFrameIndex = null,
+            RotationDegrees = 0,
+            FlipHorizontal = false,
+            VolumePercent = 100,
+            RemoveAudioTrack = false,
+            AudioTrackExplicitlyCleared = false,
+            IsAudioLinked = true,
             CanvasFitMode = SequenceCanvasFitMode.ContainLetterbox
         };
+    }
 
-    public bool UsesImageSequence(EditDocument doc) => VideoClips.Count == 0
-        ? doc.MediaKind == EditMediaKind.ImageSequence && ReplacedVideoPath is null
-        : VideoClips.All(c => c.Kind == TimelineClipKind.ExternalImage && c.DisplayImagePath != null);
+    public bool UsesImageSequence(EditDocument doc)
+    {
+        if (!RemoveAudioTrack && AudioClips.Any(a => !a.IsSilenceSpacer && !a.IsMuted))
+            return false;
+
+        return VideoClips.Count == 0
+            ? doc.MediaKind == EditMediaKind.ImageSequence && ReplacedVideoPath is null
+            : VideoClips.All(c => c.Kind == TimelineClipKind.ExternalImage && c.DisplayImagePath != null);
+    }
 
     public string? ExternalVideoSource => VideoClips.FirstOrDefault(c => c.Kind == TimelineClipKind.ExternalVideo || c.Original?.Kind == TimelineClipKind.ExternalVideo)?.AssetPath;
 
-    public void ValidateAssets(EditDocument doc)
+    /// <summary>
+    /// 统一枚举草稿与可选文档引用的所有外部素材文件路径（自动去重并跳过定格占位符）。
+    /// 供 <see cref="ValidateAssets"/> 与 <see cref="LivePhotoBox.Services.SourceFileOverwriteGuard"/> 共享。
+    /// </summary>
+    public IEnumerable<string> EnumerateExternalAssetPaths(EditDocument? doc = null)
     {
-        if (VideoClips.Count == 0 && UsesImageSequence(doc))
-            foreach (string path in doc.SequenceImagePaths) Require(path);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        static bool Accept(string? path, HashSet<string> visited) =>
+            !string.IsNullOrWhiteSpace(path) && visited.Add(path);
+
+        if (Accept(ReplacedCoverPath, seen)) yield return ReplacedCoverPath!;
+        if (Accept(ReplacedVideoPath, seen)) yield return ReplacedVideoPath!;
+
+        if (CoverSelection is { } cover)
+        {
+            if (Accept(cover.ImagePath, seen)) yield return cover.ImagePath!;
+            if (Accept(cover.ExternalVideoPath, seen)) yield return cover.ExternalVideoPath!;
+        }
+
         foreach (var clip in VideoClips)
         {
-            if (clip.DisplayImagePath is string image) Require(image);
-            else if (clip.Kind == TimelineClipKind.ExternalVideo) Require(clip.AssetPath);
+            if (Accept(clip.AssetPath, seen)) yield return clip.AssetPath!;
+            if (Accept(clip.FrameImagePath, seen)) yield return clip.FrameImagePath!;
+            if (Accept(clip.HeldImagePath, seen)) yield return clip.HeldImagePath!;
         }
-        foreach (var frame in InsertedFrames) Require(frame.ImagePath);
-        foreach (string path in ExternallyEditedFrames.Values) Require(path);
-        if (ReplacedVideoPath != null) Require(ReplacedVideoPath);
-        if (ReplacedCoverPath != null) Require(ReplacedCoverPath);
 
-        static void Require(string? path)
+        foreach (var audio in AudioClips)
         {
-            if (!File.Exists(path)) throw new FileNotFoundException($"找不到素材 {Path.GetFileName(path)} / Missing file", path);
+            if (Accept(audio.AssetPath, seen)) yield return audio.AssetPath!;
+        }
+
+        if (doc != null && VideoClips.Count == 0 && UsesImageSequence(doc))
+        {
+            foreach (string path in doc.SequenceImagePaths)
+            {
+                if (Accept(path, seen)) yield return path;
+            }
+        }
+    }
+
+    public void ValidateAssets(EditDocument doc)
+    {
+        foreach (string path in EnumerateExternalAssetPaths(doc))
+        {
+            if (!File.Exists(path))
+                throw new FileNotFoundException($"找不到素材 {Path.GetFileName(path)} / Missing file", path);
         }
     }
 
@@ -283,16 +501,22 @@ public sealed record EditDraftState
         string? ReplacePath(string? path) => Match(path) ? replacement : path;
         return this with
         {
+            CoverSelection = CoverSelection is null
+                ? null
+                : CoverSelection with
+                {
+                    ImagePath = ReplacePath(CoverSelection.ImagePath),
+                    ExternalVideoPath = ReplacePath(CoverSelection.ExternalVideoPath)
+                },
             ReplacedCoverPath = ReplacePath(ReplacedCoverPath),
             ReplacedVideoPath = ReplacePath(ReplacedVideoPath),
             VideoClips = VideoClips.ConvertAll(c => c with
             {
-                AssetPath = ReplacePath(c.AssetPath), FrameImagePath = ReplacePath(c.FrameImagePath)
+                AssetPath = ReplacePath(c.AssetPath),
+                FrameImagePath = ReplacePath(c.FrameImagePath),
+                HeldImagePath = ReplacePath(c.HeldImagePath)
             }),
-            AudioClips = AudioClips.ConvertAll(c => c with { AssetPath = ReplacePath(c.AssetPath) }),
-            InsertedFrames = InsertedFrames.ConvertAll(f => Match(f.ImagePath) ? f with { ImagePath = replacement } : f),
-            ExternallyEditedFrames = ExternallyEditedFrames.SetItems(ExternallyEditedFrames
-                .Where(kv => Match(kv.Value)).Select(kv => KeyValuePair.Create(kv.Key, replacement)))
+            AudioClips = AudioClips.ConvertAll(c => c with { AssetPath = ReplacePath(c.AssetPath) })
         };
     }
 
@@ -310,22 +534,6 @@ public sealed record EditDraftState
         return this with { FlipHorizontal = !FlipHorizontal };
     }
 
-    public EditDraftState WithTrimRange(long? startUs, long? endUs)
-    {
-        if (startUs is < 0)
-            throw new ArgumentOutOfRangeException(nameof(startUs), "Trim start must be >= 0.");
-        if (endUs is < 0)
-            throw new ArgumentOutOfRangeException(nameof(endUs), "Trim end must be >= 0.");
-        if (startUs.HasValue && endUs.HasValue && endUs.Value <= startUs.Value)
-            throw new ArgumentException("Trim end must be greater than trim start.");
-
-        return this with
-        {
-            TrimStartUs = startUs,
-            TrimEndUs = endUs
-        };
-    }
-
     public EditDraftState WithAudio(int volumePercent, bool removeAudioTrack)
     {
         int clamped = Math.Clamp(volumePercent, 0, 200);
@@ -334,26 +542,6 @@ public sealed record EditDraftState
             VolumePercent = clamped,
             RemoveAudioTrack = removeAudioTrack
         };
-    }
-
-    public EditDraftState WithMutedAudioRanges(IEnumerable<TimelineAudioRange> mutedRanges, long totalDurationUs = 0L)
-    {
-        ArgumentNullException.ThrowIfNull(mutedRanges);
-        IReadOnlyList<TimelineAudioRange> normalized = DesktopTimelineMath.NormalizeAudioRanges(mutedRanges, totalDurationUs);
-        var nextList = normalized.Count == 0
-            ? ImmutableList<TimelineAudioRange>.Empty
-            : normalized.ToImmutableList();
-
-        return MutedAudioRanges.SequenceEqual(nextList)
-            ? this
-            : this with { MutedAudioRanges = nextList };
-    }
-
-    public EditDraftState WithClearMutedAudioRanges()
-    {
-        return MutedAudioRanges.Count == 0
-            ? this
-            : this with { MutedAudioRanges = ImmutableList<TimelineAudioRange>.Empty };
     }
 
     public EditDraftState WithTargetOutput(TargetProtocol? protocol, OutputMediaFormat? format)
@@ -375,101 +563,25 @@ public sealed record EditDraftState
         };
     }
 
-    public EditDraftState WithToggleDeleteFrame(int frameIndex)
-    {
-        if (frameIndex < 0)
-            throw new ArgumentOutOfRangeException(nameof(frameIndex), "Frame index must be >= 0.");
-
-        var updated = DeletedFrameIndices.Contains(frameIndex)
-            ? DeletedFrameIndices.Remove(frameIndex)
-            : DeletedFrameIndices.Add(frameIndex);
-
-        return this with { DeletedFrameIndices = updated };
-    }
-
-    public EditDraftState WithDeletedFrameSet(ImmutableHashSet<int> deletedIndices)
-    {
-        ArgumentNullException.ThrowIfNull(deletedIndices);
-        foreach (int idx in deletedIndices)
-        {
-            if (idx < 0)
-                throw new ArgumentOutOfRangeException(nameof(deletedIndices), "Deleted frame index must be >= 0.");
-        }
-
-        return DeletedFrameIndices.SetEquals(deletedIndices)
-            ? this
-            : this with { DeletedFrameIndices = deletedIndices };
-    }
-
-    public EditDraftState WithInsertedFrame(EditInsertedFrame frame)
-    {
-        ArgumentNullException.ThrowIfNull(frame);
-        if (frame.AfterFrameIndex < -1)
-            throw new ArgumentOutOfRangeException(nameof(frame), "AfterFrameIndex must be >= -1.");
-        if (string.IsNullOrWhiteSpace(frame.ImagePath))
-            throw new ArgumentException("Inserted frame image path cannot be empty.", nameof(frame));
-        if (frame.DurationUs <= 0)
-            throw new ArgumentOutOfRangeException(nameof(frame), "DurationUs must be > 0.");
-
-        return this with { InsertedFrames = InsertedFrames.Add(frame) };
-    }
-
-    public EditDraftState WithExternallyEditedFrame(int frameIndex, string editedImagePath)
-    {
-        if (frameIndex < 0)
-            throw new ArgumentOutOfRangeException(nameof(frameIndex), "Frame index must be >= 0.");
-        if (string.IsNullOrWhiteSpace(editedImagePath))
-            throw new ArgumentException("Edited image path cannot be empty.", nameof(editedImagePath));
-
-        return this with
-        {
-            ExternallyEditedFrames = ExternallyEditedFrames.SetItem(frameIndex, editedImagePath)
-        };
-    }
-
-    public EditDraftState WithRemovedExternallyEditedFrame(int frameIndex)
-    {
-        if (!ExternallyEditedFrames.ContainsKey(frameIndex))
-            return this;
-        return this with { ExternallyEditedFrames = ExternallyEditedFrames.Remove(frameIndex) };
-    }
-
-    public EditDraftState WithRemovedInsertedFramesAfter(int afterFrameIndex)
-    {
-        var remaining = InsertedFrames.RemoveAll(f => f.AfterFrameIndex == afterFrameIndex);
-        return ReferenceEquals(remaining, InsertedFrames)
-            ? this
-            : this with { InsertedFrames = remaining };
-    }
-
-    public EditDraftState WithClearAllFrameEdits()
-    {
-        return this with
-        {
-            DeletedFrameIndices = ImmutableHashSet<int>.Empty,
-            InsertedFrames = ImmutableList<EditInsertedFrame>.Empty,
-            ExternallyEditedFrames = ImmutableDictionary<int, string>.Empty
-        };
-    }
-
-    public EditDraftState WithAutoFixDiagnostics(bool enabled)
-    {
-        return this with { AutoFixDiagnostics = enabled };
-    }
-
     public EditDraftState WithTimelineClips(
         ImmutableList<TimelineVideoClip> videoClips,
         ImmutableList<TimelineAudioClip> audioClips,
         bool? isAudioLinked = null,
         Guid? selectedCoverClipId = null,
-        bool updateCoverClipId = false)
+        bool updateCoverClipId = false,
+        bool? audioTrackExplicitlyCleared = null)
     {
         ArgumentNullException.ThrowIfNull(videoClips);
         ArgumentNullException.ThrowIfNull(audioClips);
+        bool nextAudioCleared = audioTrackExplicitlyCleared
+            ?? (audioClips.Count > 0
+                ? false
+                : (AudioTrackExplicitlyCleared || AudioClips.Count > 0));
         return this with
         {
             VideoClips = videoClips,
             AudioClips = audioClips,
+            AudioTrackExplicitlyCleared = nextAudioCleared,
             IsAudioLinked = isAudioLinked ?? IsAudioLinked,
             SelectedCoverClipId = updateCoverClipId ? selectedCoverClipId : SelectedCoverClipId
         };
@@ -496,14 +608,19 @@ public sealed record EditDraftState
 
     public EditDraftState WithResetTimelineClips()
     {
-        if (VideoClips.Count == 0 && AudioClips.Count == 0 && SelectedCoverClipId is null && Position is null)
+        bool resetCoverSelection = CoverSelection is { Kind: EditCoverSourceKind.TimelineFrame } or
+                                                     { Kind: EditCoverSourceKind.OriginalStill, IsUserOverride: false };
+        if (VideoClips.Count == 0 && AudioClips.Count == 0 && !AudioTrackExplicitlyCleared &&
+            SelectedCoverClipId is null && Position is null && !resetCoverSelection)
             return this;
         return this with
         {
             VideoClips = ImmutableList<TimelineVideoClip>.Empty,
             AudioClips = ImmutableList<TimelineAudioClip>.Empty,
+            AudioTrackExplicitlyCleared = false,
             Position = null,
-            SelectedCoverClipId = null
+            SelectedCoverClipId = null,
+            CoverSelection = resetCoverSelection ? null : CoverSelection
         };
     }
 
@@ -512,10 +629,11 @@ public sealed record EditDraftState
         if (VideoClips.Count == 0 && AudioClips.Count == 0)
             return false;
 
-        // An explicit timeline with no audio must stay silent even if the original document
-        // had no audio metadata until the editor probed the video.
-        if (VideoClips.Count > 0 && AudioClips.Count == 0)
+        if (VideoClips.Count > 0 && AudioClips.Count == 0 &&
+            (AudioTrackExplicitlyCleared || (document?.HasAudio ?? false)))
+        {
             return true;
+        }
 
         long sourceDur = document?.DurationUs ?? (VideoClips.Count > 0 ? VideoClips[0].SourceDurationUs : 0L);
         bool sourceHasAudio = document?.HasAudio ?? AudioClips.Count > 0;
@@ -527,9 +645,16 @@ public sealed record EditDraftState
     {
         var changes = new List<EditDraftChangeKind>();
 
-        bool hasReplacedCover = !string.IsNullOrWhiteSpace(ReplacedCoverPath);
+        bool hasReplacedCover = !string.IsNullOrWhiteSpace(ReplacedCoverPath) ||
+                                CoverSelection is { Kind: EditCoverSourceKind.ExternalImage, ImagePath.Length: > 0 };
         bool hasSelectedFrameCover = !hasReplacedCover && IsCoverFrameDifferentFromDocument(document);
-        bool hasCoverChange = hasReplacedCover || hasSelectedFrameCover || Position.HasValue;
+        bool hasCoverPositionOverride = CoverSelection is not null
+            ? CoverSelection.IsUserOverride &&
+              (CoverSelection.Kind == EditCoverSourceKind.OriginalStill ||
+               CoverSelection.LinkedTimelineUs.HasValue ||
+               !CoverSelection.FollowsClip)
+            : Position.HasValue;
+        bool hasCoverChange = hasReplacedCover || hasSelectedFrameCover || hasCoverPositionOverride;
 
         if (hasReplacedCover)
             changes.Add(EditDraftChangeKind.ReplacedCover);
@@ -546,32 +671,67 @@ public sealed record EditDraftState
         if (hasRotation) changes.Add(EditDraftChangeKind.Rotation);
         if (hasFlip) changes.Add(EditDraftChangeKind.FlipHorizontal);
 
-        bool hasTrimStart = TrimStartUs.HasValue && TrimStartUs.Value > 0;
-        bool hasTrimEnd = TrimEndUs.HasValue && (document == null || document.DurationUs <= 0 || TrimEndUs.Value < document.DurationUs);
-        bool hasTrimChange = hasTrimStart || hasTrimEnd;
-        if (hasTrimChange) changes.Add(EditDraftChangeKind.TrimRange);
+        long sourceDur = document?.DurationUs is > 0
+            ? document.DurationUs
+            : (VideoClips.Count > 0 ? VideoClips[0].SourceDurationUs : 0L);
 
-        bool hasMutedRanges = !RemoveAudioTrack && MutedAudioRanges.Count > 0;
-        bool hasAudioChange = RemoveAudioTrack || VolumePercent != 100 || hasMutedRanges;
-        if (RemoveAudioTrack)
+        bool isSingleSourceVideo = VideoClips.Count == 1 &&
+                                   VideoClips[0].Kind == TimelineClipKind.VideoSource &&
+                                   string.IsNullOrWhiteSpace(VideoClips[0].AssetPath) &&
+                                   string.IsNullOrWhiteSpace(VideoClips[0].DisplayImagePath) &&
+                                   !VideoClips[0].HasCustomTime;
+
+        bool hasSingleClipTrim = isSingleSourceVideo &&
+                                 (VideoClips[0].SourceStartUs > 0 ||
+                                  (sourceDur > 0 && (sourceDur - VideoClips[0].SourceEndUs) > 1_000L));
+
+        bool hasStructuralAudioChange = false;
+        if (AudioClips.Count > 1)
+        {
+            hasStructuralAudioChange = true;
+        }
+        else if (AudioClips.Count == 1)
+        {
+            var ac = AudioClips[0];
+            if (ac.IsSilenceSpacer ||
+                !string.IsNullOrWhiteSpace(ac.AssetPath) ||
+                !isSingleSourceVideo ||
+                ac.SourceStartUs != VideoClips[0].SourceStartUs ||
+                ac.SourceEndUs != VideoClips[0].SourceEndUs ||
+                ac.FixedStartUs.GetValueOrDefault() != 0L ||
+                ac.LinkedOffsetUs.GetValueOrDefault() != 0L)
+            {
+                hasStructuralAudioChange = true;
+            }
+        }
+
+        bool hasAudioTrackRemovedInClips = AudioTrackExplicitlyCleared ||
+                                           (VideoClips.Count > 0 && AudioClips.Count == 0 && (document?.HasAudio ?? false));
+        bool hasClipAudioMutation = AudioClips.Any(ac =>
+            !ac.IsSilenceSpacer &&
+            (ac.IsMuted || ac.VolumePercent != 100 || !string.IsNullOrWhiteSpace(ac.AssetPath)));
+        bool hasStructuralTimelineEdits = (VideoClips.Count > 0 && !isSingleSourceVideo) || hasStructuralAudioChange;
+
+        bool hasTrimChange = hasSingleClipTrim;
+        if (hasTrimChange && !hasStructuralTimelineEdits)
+            changes.Add(EditDraftChangeKind.Trim);
+
+        bool hasAudioChange = RemoveAudioTrack || hasAudioTrackRemovedInClips || VolumePercent != 100 || hasClipAudioMutation;
+        if (RemoveAudioTrack || hasAudioTrackRemovedInClips)
+        {
             changes.Add(EditDraftChangeKind.RemoveAudio);
+        }
         else
         {
             if (VolumePercent != 100)
                 changes.Add(EditDraftChangeKind.AudioVolume);
-            if (hasMutedRanges)
-                changes.Add(EditDraftChangeKind.MutedAudioRanges);
+            if (hasClipAudioMutation)
+                changes.Add(EditDraftChangeKind.ClipAudio);
         }
 
-        bool hasDeletedFrames = DeletedFrameIndices.Count > 0;
-        bool hasInsertedFrames = InsertedFrames.Count > 0;
-        bool hasExternalFrames = ExternallyEditedFrames.Count > 0;
-        bool hasTimelineClips = HasModifiedTimelineClips(document);
-        bool hasFrameEdits = hasDeletedFrames || hasInsertedFrames || hasExternalFrames || hasTimelineClips;
-        if (hasDeletedFrames) changes.Add(EditDraftChangeKind.DeletedFrames);
-        if (hasInsertedFrames) changes.Add(EditDraftChangeKind.InsertedFrames);
-        if (hasExternalFrames) changes.Add(EditDraftChangeKind.ExternalFrameEdits);
-        if (hasTimelineClips) changes.Add(EditDraftChangeKind.TimelineClips);
+        bool hasFrameEdits = hasStructuralTimelineEdits;
+        if (hasFrameEdits)
+            changes.Add(EditDraftChangeKind.TimelineClips);
 
         bool hasProtocolChange = TargetProtocol.HasValue;
         bool hasFormatChange = TargetMediaFormat.HasValue;
@@ -588,13 +748,27 @@ public sealed record EditDraftState
         if (StripGpsLocation) changes.Add(EditDraftChangeKind.StripGps);
         if (StripCameraModel) changes.Add(EditDraftChangeKind.StripCameraModel);
 
-        if (AutoFixDiagnostics) changes.Add(EditDraftChangeKind.AutoFixDiagnostics);
-
         bool hasCanvasFitChange = CanvasFitMode != SequenceCanvasFitMode.ContainLetterbox;
         if (hasCanvasFitChange) changes.Add(EditDraftChangeKind.CanvasFitMode);
 
+        bool requiresFormatTranscode = false;
+        if (document != null &&
+            (hasProtocolChange || hasFormatChange) &&
+            (document.IsLivePhoto || document.MediaKind == EditMediaKind.Video || !string.IsNullOrWhiteSpace(ReplacedVideoPath)) &&
+            (!TargetProtocol.HasValue || OutputProfileResolver.GetSupportedFormatsForProtocol(TargetProtocol.Value).Count > 0))
+        {
+            var profile = OutputProfileResolver.ResolveEffective(document, this);
+            var req = profile.MediaRequirement;
+            bool codecMismatch = req.VideoCodec is not (VideoCodec.Copy or VideoCodec.Unknown) &&
+                                 document.VideoCodec != VideoCodec.Unknown &&
+                                 req.VideoCodec != document.VideoCodec;
+            bool requiresAllIntra = req.RequireAllIntra && document.SourceProtocol != SourceProtocol.AppleLivePhoto;
+            requiresFormatTranscode = codecMismatch || requiresAllIntra;
+        }
+
         bool requiresVideoReencode = hasTransformChange || hasTrimChange || hasAudioChange || hasFrameEdits ||
-                                     hasCanvasFitChange || (document != null && UsesImageSequence(document));
+                                     hasCanvasFitChange || requiresFormatTranscode ||
+                                     (document != null && UsesImageSequence(document));
         bool willDegradeHdrCoverToSdr = document?.HasGainMap == true && hasSelectedFrameCover;
 
         return new EditDraftEvaluation
@@ -608,6 +782,7 @@ public sealed record EditDraftState
             HasFrameEdits = hasFrameEdits,
             HasProtocolOrFormatChange = hasProtocolOrFormatChange,
             HasMetadataChange = hasMetadataChange,
+            RequiresFormatTranscode = requiresFormatTranscode,
             RequiresVideoReencode = requiresVideoReencode,
             WillDegradeHdrCoverToSdr = willDegradeHdrCoverToSdr,
             ChangeKinds = changes
@@ -616,6 +791,23 @@ public sealed record EditDraftState
 
     private bool IsCoverFrameDifferentFromDocument(EditDocument? document)
     {
+        if (CoverSelection is { Kind: EditCoverSourceKind.TimelineFrame } sel)
+        {
+            if (sel.ClipId.HasValue || sel.OccurrenceId.HasValue || !string.IsNullOrWhiteSpace(sel.ImagePath) ||
+                !string.IsNullOrWhiteSpace(sel.ExternalVideoPath))
+            {
+                return true;
+            }
+            var existingSel = document?.CurrentKeyPhoto;
+            if (existingSel is null)
+                return sel.SourceFrameIndex.HasValue || sel.SourceUs.HasValue;
+            if (sel.SourceFrameIndex.HasValue && existingSel.FrameIndex >= 0)
+                return sel.SourceFrameIndex.Value != existingSel.FrameIndex;
+            if (sel.SourceUs.HasValue)
+                return sel.SourceUs.Value != existingSel.TimestampUs;
+            return false;
+        }
+
         if (SelectedCoverClipId.HasValue || (Position.HasValue && SelectedCoverFrameIndex.HasValue))
             return true;
 
@@ -640,23 +832,19 @@ public sealed record EditDraftState
         if (ReferenceEquals(this, other)) return true;
         if (other is null) return false;
 
-        return Position == other.Position &&
+        return Equals(CoverSelection, other.CoverSelection) &&
+               Position == other.Position &&
                SelectedCoverFrameIndex == other.SelectedCoverFrameIndex &&
                SelectedCoverTimestampUs == other.SelectedCoverTimestampUs &&
                StringComparer.OrdinalIgnoreCase.Equals(ReplacedCoverPath, other.ReplacedCoverPath) &&
                StringComparer.OrdinalIgnoreCase.Equals(ReplacedVideoPath, other.ReplacedVideoPath) &&
                RotationDegrees == other.RotationDegrees &&
                FlipHorizontal == other.FlipHorizontal &&
-               TrimStartUs == other.TrimStartUs &&
-               TrimEndUs == other.TrimEndUs &&
                VolumePercent == other.VolumePercent &&
                RemoveAudioTrack == other.RemoveAudioTrack &&
-               MutedAudioRanges.SequenceEqual(other.MutedAudioRanges) &&
-               DeletedFrameIndices.SetEquals(other.DeletedFrameIndices) &&
-               InsertedFrames.SequenceEqual(other.InsertedFrames) &&
-               DictionaryEquals(ExternallyEditedFrames, other.ExternallyEditedFrames) &&
                VideoClips.SequenceEqual(other.VideoClips) &&
                AudioClips.SequenceEqual(other.AudioClips) &&
+               AudioTrackExplicitlyCleared == other.AudioTrackExplicitlyCleared &&
                IsAudioLinked == other.IsAudioLinked &&
                SelectedCoverClipId == other.SelectedCoverClipId &&
                CanvasFitMode == other.CanvasFitMode &&
@@ -665,13 +853,13 @@ public sealed record EditDraftState
                CaptureDateTimeOverride == other.CaptureDateTimeOverride &&
                PhotoMetadataChanges == other.PhotoMetadataChanges &&
                StripGpsLocation == other.StripGpsLocation &&
-               StripCameraModel == other.StripCameraModel &&
-               AutoFixDiagnostics == other.AutoFixDiagnostics;
+               StripCameraModel == other.StripCameraModel;
     }
 
     public override int GetHashCode()
     {
         var hc = new HashCode();
+        hc.Add(CoverSelection);
         hc.Add(Position);
         hc.Add(SelectedCoverFrameIndex);
         hc.Add(SelectedCoverTimestampUs);
@@ -679,31 +867,15 @@ public sealed record EditDraftState
         hc.Add(ReplacedVideoPath, StringComparer.OrdinalIgnoreCase);
         hc.Add(RotationDegrees);
         hc.Add(FlipHorizontal);
-        hc.Add(TrimStartUs);
-        hc.Add(TrimEndUs);
         hc.Add(VolumePercent);
         hc.Add(RemoveAudioTrack);
-        hc.Add(MutedAudioRanges.Count);
-        foreach (var mr in MutedAudioRanges)
-            hc.Add(mr);
-        hc.Add(DeletedFrameIndices.Count);
-        foreach (int idx in DeletedFrameIndices)
-            hc.Add(idx);
-        hc.Add(InsertedFrames.Count);
-        foreach (var item in InsertedFrames)
-            hc.Add(item);
-        hc.Add(ExternallyEditedFrames.Count);
-        foreach (var kv in ExternallyEditedFrames)
-        {
-            hc.Add(kv.Key);
-            hc.Add(kv.Value, StringComparer.OrdinalIgnoreCase);
-        }
         hc.Add(VideoClips.Count);
         foreach (var vc in VideoClips)
             hc.Add(vc);
         hc.Add(AudioClips.Count);
         foreach (var ac in AudioClips)
             hc.Add(ac);
+        hc.Add(AudioTrackExplicitlyCleared);
         hc.Add(IsAudioLinked);
         hc.Add(SelectedCoverClipId);
         hc.Add(CanvasFitMode);
@@ -713,23 +885,6 @@ public sealed record EditDraftState
         hc.Add(PhotoMetadataChanges);
         hc.Add(StripGpsLocation);
         hc.Add(StripCameraModel);
-        hc.Add(AutoFixDiagnostics);
         return hc.ToHashCode();
-    }
-
-    private static bool DictionaryEquals(
-        ImmutableDictionary<int, string> left,
-        ImmutableDictionary<int, string> right)
-    {
-        if (ReferenceEquals(left, right)) return true;
-        if (left.Count != right.Count) return false;
-        foreach (var kv in left)
-        {
-            if (!right.TryGetValue(kv.Key, out var rhsVal))
-                return false;
-            if (!StringComparer.OrdinalIgnoreCase.Equals(kv.Value, rhsVal))
-                return false;
-        }
-        return true;
     }
 }

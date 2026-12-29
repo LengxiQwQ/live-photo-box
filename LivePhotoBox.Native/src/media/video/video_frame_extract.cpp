@@ -110,6 +110,14 @@ bool extract_heic_exif_payload(std::span<const uint8_t> bytes, std::vector<uint8
         {
             break;
         }
+        else if (std::memcmp(type, "mpvd", 4U) == 0 ||
+                 std::memcmp(type, "sefd", 4U) == 0 ||
+                 std::memcmp(type, "moov", 4U) == 0 ||
+                 std::memcmp(type, "moof", 4U) == 0)
+        {
+            // Stop before Google Motion Photo V2 / Samsung HEIC appended motion-video or trailer boxes.
+            break;
+        }
         pos += static_cast<size_t>(box_size);
     }
     if (!saw_ftyp || pos < 12U)
@@ -1224,7 +1232,10 @@ bool apply_exif_edits_to_payload(
     // Locate ExifIFD pointer (0x8769)
     uint32_t exif_ifd_off = 0U;
     size_t exif_ptr_entry_at = 0U;
-    {
+    const auto refresh_exif_ptr = [&]() noexcept {
+        exif_ifd_off = 0U;
+        exif_ptr_entry_at = 0U;
+        if (ifd0_off < 8U || ifd0_off + 6U > tiff.size()) return;
         const uint16_t count = read_u16_end(tiff, ifd0_off, be);
         const size_t entries_start = static_cast<size_t>(ifd0_off) + 2U;
         if (entries_start + static_cast<size_t>(count) * 12U + 4U <= tiff.size())
@@ -1241,11 +1252,12 @@ bool apply_exif_edits_to_payload(
                 }
             }
         }
-    }
+    };
+    refresh_exif_ptr();
 
     if (strip_gps || strip_camera_model)
     {
-        constexpr uint16_t kIfd0CameraTags[] = {0x010FU, 0x0110U};
+        constexpr uint16_t kIfd0CameraTags[] = {0x010FU, 0x0110U, 0x0131U, 0x013CU};
         remove_ifd_tags_in_place(
             std::span<uint8_t>(tiff.data(), tiff.size()),
             ifd0_off,
@@ -1253,6 +1265,8 @@ bool apply_exif_edits_to_payload(
             strip_camera_model ? kIfd0CameraTags : nullptr,
             strip_camera_model ? std::size(kIfd0CameraTags) : 0U,
             strip_gps);
+        // Removing tags earlier than 0x8769 shifts IFD0 entries in-place; refresh before writing ExifIFD pointer.
+        refresh_exif_ptr();
 
         if (strip_camera_model && exif_ifd_off >= 8U && exif_ifd_off + 6U <= tiff.size())
         {
@@ -1288,17 +1302,7 @@ bool apply_exif_edits_to_payload(
             if (append_datetime_tag_to_ifd_out_of_place(tiff, ifd0_off, be, 0x0132U, dt_str, new_ifd0))
             {
                 write_u32_end(std::span<uint8_t>(tiff.data(), tiff.size()), 4U, be, new_ifd0);
-                // Re-locate exif_ptr_entry_at in new_ifd0
-                const uint16_t cnt = read_u16_end(tiff, new_ifd0, be);
-                for (uint16_t i = 0U; i < cnt; ++i)
-                {
-                    const size_t at = static_cast<size_t>(new_ifd0) + 2U + static_cast<size_t>(i) * 12U;
-                    if (read_u16_end(tiff, at, be) == 0x8769U)
-                    {
-                        exif_ptr_entry_at = at;
-                        break;
-                    }
-                }
+                refresh_exif_ptr();
             }
         }
         if (exif_ifd_off >= 8U && exif_ifd_off + 6U <= tiff.size() && (!patched_orig || !patched_dig))
@@ -1389,6 +1393,59 @@ bool replace_or_insert_jpeg_exif(
     segment.push_back(static_cast<uint8_t>(seg_len & 0xFFU));
     segment.insert(segment.end(), new_exif_payload.begin(), new_exif_payload.end());
     jpeg_bytes.insert(jpeg_bytes.begin() + 2, segment.begin(), segment.end());
+    return true;
+}
+
+bool replace_jpeg_exif_and_update_mpf(
+    std::vector<uint8_t>& jpeg_bytes,
+    std::span<const uint8_t> new_exif_payload,
+    const char*& out_error)
+{
+    out_error = nullptr;
+    jpeg_gainmap_mpf::jpeg_info before{};
+    if (!jpeg_gainmap_mpf::parse_jpeg(jpeg_bytes, before) || before.mpf_status == jpeg_gainmap_mpf::status::malformed)
+    {
+        out_error = "Edited JPEG has an invalid primary image or MPF index.";
+        return false;
+    }
+    const size_t source_size = jpeg_bytes.size();
+    if (!replace_or_insert_jpeg_exif(jpeg_bytes, new_exif_payload))
+    {
+        out_error = "Edited EXIF exceeds the JPEG metadata capacity.";
+        return false;
+    }
+    if (before.mpf_status == jpeg_gainmap_mpf::status::present)
+    {
+        jpeg_gainmap_mpf::jpeg_info after{};
+        if (!jpeg_gainmap_mpf::parse_jpeg(jpeg_bytes, after) ||
+            after.mpf.image_count != before.mpf.image_count ||
+            after.eoi_end > UINT32_MAX)
+        {
+            out_error = "Failed to recalculate JPEG MPF offsets after EXIF update.";
+            return false;
+        }
+        jpeg_gainmap_mpf::write_u32(jpeg_bytes, after.mpf.entries[0].size_field_offset,
+            static_cast<uint32_t>(after.eoi_end), after.mpf.little_endian);
+        for (size_t i = 1; i < before.mpf.image_count; ++i)
+        {
+            const auto& old = before.mpf.entries[i];
+            if (old.absolute_offset < before.eoi_end || old.absolute_offset > source_size ||
+                old.size > source_size - old.absolute_offset)
+            {
+                out_error = "JPEG MPF secondary image offset is out of bounds.";
+                return false;
+            }
+            const uint64_t offset = after.eoi_end + (old.absolute_offset - before.eoi_end);
+            if (offset < after.mpf.tiff_header_offset || offset - after.mpf.tiff_header_offset > UINT32_MAX ||
+                offset > jpeg_bytes.size() || old.size > jpeg_bytes.size() - offset)
+            {
+                out_error = "Recalculated JPEG MPF secondary image offset is out of bounds.";
+                return false;
+            }
+            jpeg_gainmap_mpf::write_u32(jpeg_bytes, after.mpf.entries[i].offset_field_offset,
+                static_cast<uint32_t>(offset - after.mpf.tiff_header_offset), after.mpf.little_endian);
+        }
+    }
     return true;
 }
 
@@ -1566,6 +1623,18 @@ lpb_result edit_video_common(
         return LPB_RESULT_INVALID_ARGUMENT;
     }
 
+    uint32_t fit_mode = 0U;
+    if (request->struct_size >= sizeof(lpb_edit_video_request_v2))
+    {
+        const auto* req_v2 = reinterpret_cast<const lpb_edit_video_request_v2*>(request);
+        if (req_v2->fit_mode > 1U || req_v2->reserved != 0U)
+        {
+            set_error(context, "Invalid fit_mode or reserved field in lpb_edit_video_request_v2.");
+            return LPB_RESULT_INVALID_ARGUMENT;
+        }
+        fit_mode = req_v2->fit_mode;
+    }
+
     const lpb_result cancel = lpb_context_check_cancelled(context);
     if (cancel != LPB_RESULT_OK) return cancel;
 
@@ -1683,6 +1752,8 @@ lpb_result edit_video_common(
     sidecar_req.flip_horizontal = request->flip_horizontal;
     sidecar_req.remove_audio = request->remove_audio;
     sidecar_req.volume_percent = request->volume_percent;
+    if (fit_mode == 1U)
+        sidecar_req.reserved |= LPB_VIDEO_SIDECAR_EDIT_FLAG_FIT_COVER_CROP;
     sidecar_req.trim_start_us = request->trim_start_us;
     sidecar_req.trim_end_us = request->trim_end_us;
 
@@ -1930,11 +2001,14 @@ lpb_result edit_image(
                     set_error(context, "Failed to update JPEG EXIF metadata.");
                     return LPB_RESULT_INVALID_ARGUMENT;
                 }
-                if ((had_exif || !exif_payload.empty()) &&
-                    !replace_or_insert_jpeg_exif(working_jpeg, exif_payload))
+                if (had_exif || !exif_payload.empty())
                 {
-                    set_error(context, "Failed to write JPEG APP1 EXIF segment.");
-                    return LPB_RESULT_INTERNAL_ERROR;
+                    const char* mpf_error = nullptr;
+                    if (!replace_jpeg_exif_and_update_mpf(working_jpeg, exif_payload, mpf_error))
+                    {
+                        set_error(context, mpf_error ? mpf_error : "Failed to write JPEG APP1 EXIF segment.");
+                        return LPB_RESULT_INTERNAL_ERROR;
+                    }
                 }
             }
 
@@ -2197,34 +2271,12 @@ try {
         return LPB_RESULT_INVALID_ARGUMENT;
     }
     if (jpeg) {
-        jpeg_gainmap_mpf::jpeg_info before{};
-        if (!jpeg_gainmap_mpf::parse_jpeg(bytes, before) || before.mpf_status == jpeg_gainmap_mpf::status::malformed) {
-            set_error(context, "Edited JPEG has an invalid primary image or MPF index.");
-            return LPB_RESULT_INVALID_ARGUMENT;
-        }
-        const size_t source_size = bytes.size();
         exif = {'E','x','i','f',0,0};
         exif.insert(exif.end(), tiff.begin(), tiff.end());
-        if (!replace_or_insert_jpeg_exif(bytes, exif)) {
-            set_error(context, "Edited EXIF exceeds the JPEG metadata capacity.");
+        const char* mpf_error = nullptr;
+        if (!replace_jpeg_exif_and_update_mpf(bytes, exif, mpf_error)) {
+            set_error(context, mpf_error ? mpf_error : "Failed to write JPEG EXIF or update MPF.");
             return LPB_RESULT_INVALID_ARGUMENT;
-        }
-        if (before.mpf_status == jpeg_gainmap_mpf::status::present) {
-            jpeg_gainmap_mpf::jpeg_info after{};
-            if (!jpeg_gainmap_mpf::parse_jpeg(bytes, after) || after.mpf.image_count != before.mpf.image_count ||
-                after.eoi_end > UINT32_MAX) return LPB_RESULT_INVALID_ARGUMENT;
-            jpeg_gainmap_mpf::write_u32(bytes, after.mpf.entries[0].size_field_offset,
-                static_cast<uint32_t>(after.eoi_end), after.mpf.little_endian);
-            for (size_t i = 1; i < before.mpf.image_count; ++i) {
-                const auto& old = before.mpf.entries[i];
-                if (old.absolute_offset < before.eoi_end || old.absolute_offset > source_size ||
-                    old.size > source_size - old.absolute_offset) return LPB_RESULT_INVALID_ARGUMENT;
-                const uint64_t offset = after.eoi_end + (old.absolute_offset - before.eoi_end);
-                if (offset < after.mpf.tiff_header_offset || offset - after.mpf.tiff_header_offset > UINT32_MAX ||
-                    offset > bytes.size() || old.size > bytes.size() - offset) return LPB_RESULT_INVALID_ARGUMENT;
-                jpeg_gainmap_mpf::write_u32(bytes, after.mpf.entries[i].offset_field_offset,
-                    static_cast<uint32_t>(offset - after.mpf.tiff_header_offset), after.mpf.little_endian);
-            }
         }
     } else {
         std::vector<uint8_t> item(4, 0), rewritten;
@@ -2341,6 +2393,40 @@ try {
     windows_owned_output output;
     const auto dest = utf8_to_path(output_path);
     if (!output.create(dest, L"lpb-edit-movie-tags") || !output.write_all(edited) || !output.flush() ||
+        !output.ready_to_consume() ||
+        !output.publish_registered_no_replace(context, LPB_ARTIFACT_MOTION_VIDEO, dest)) {
+        static_cast<void>(abort_owned_output_and_report(context, output, "Failed to publish edited video metadata."));
+        return LPB_RESULT_INTERNAL_ERROR;
+    }
+    return LPB_RESULT_OK;
+} catch (...) {
+    set_error(context, "Writing video metadata failed.");
+    return LPB_RESULT_INTERNAL_ERROR;
+}
+
+extern "C" LPB_API lpb_result LPB_CALL lpb_write_editor_movie_v2(
+    lpb_context* context, const char* source_path, const char* output_path,
+    const char* time, const char* location, uint32_t strip_camera_model)
+try {
+    if (!context || !source_path || !output_path ||
+        strip_camera_model > 1U ||
+        (!time && !location && strip_camera_model == 0U) ||
+        (time && std::strlen(time) > 64) || (location && std::strlen(location) > 128) ||
+        paths_alias(source_path, output_path)) return LPB_RESULT_INVALID_ARGUMENT;
+    auto cancelled = lpb_context_check_cancelled(context);
+    if (cancelled != LPB_RESULT_OK) return cancelled;
+    windows_readonly_source source;
+    std::vector<uint8_t> video, edited;
+    if (!source.open(utf8_to_path(source_path)) || !source.read_all_bounded(8, kMaxVideoReadBytes, video) ||
+        !write_editor_video_metadata_v2(video, time, location, strip_camera_model != 0U, edited)) {
+        set_error(context, "The motion video metadata cannot be rewritten with its sample layout intact.");
+        return LPB_RESULT_UNSUPPORTED;
+    }
+    cancelled = lpb_context_check_cancelled(context);
+    if (cancelled != LPB_RESULT_OK) return cancelled;
+    windows_owned_output output;
+    const auto dest = utf8_to_path(output_path);
+    if (!output.create(dest, L"lpb-edit-movie-tags-v2") || !output.write_all(edited) || !output.flush() ||
         !output.ready_to_consume() ||
         !output.publish_registered_no_replace(context, LPB_ARTIFACT_MOTION_VIDEO, dest)) {
         static_cast<void>(abort_owned_output_and_report(context, output, "Failed to publish edited video metadata."));
@@ -2571,7 +2657,7 @@ lpb_result encode_image_sequence(
         sidecar_req.remove_audio = 1U;
         sidecar_req.volume_percent = 100U;
 
-        const video_encoder_attempts attempts(context, false);
+        const video_encoder_attempts attempts(context, request->prefer_hardware != 0U);
         std::array<char, 256> hardware_failure{};
         if (attempts.uses_adapter_policy() && attempts.count() == 1U)
             strncpy_s(hardware_failure.data(), hardware_failure.size(), "Preferred GPU unavailable.", _TRUNCATE);

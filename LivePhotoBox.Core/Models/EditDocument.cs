@@ -172,8 +172,10 @@ public sealed record EditDocument
     /// <summary>单文件内嵌视频长度别名（兼容旧代码）</summary>
     public long AppendedVideoLength => MotionVideoByteLength;
 
-    /// <summary>是否具有内嵌视频段</summary>
-    public bool HasEmbeddedMotionVideo => MotionVideoByteLength > 0;
+    /// <summary>是否具有内嵌视频段（仅单文件实况为 true，双文件实况的视频位于独立伴随文件）</summary>
+    public bool HasEmbeddedMotionVideo =>
+        LivePhotoType is LivePhotoType.SingleFileJpeg or LivePhotoType.SingleFileHeic &&
+        MotionVideoByteLength > 0;
 
     // ══════════════════════════════════════════════════════════════
     //  Media facts
@@ -384,7 +386,8 @@ public sealed record EditDocument
         EditMetadataFacts? metadata = null,
         bool hasGainMap = false,
         string? pairingIdentifier = null,
-        int totalFrames = 0)
+        int totalFrames = 0,
+        int rotationDegrees = 0)
     {
         return new EditDocument
         {
@@ -407,6 +410,7 @@ public sealed record EditDocument
             VideoContainer = videoContainer,
             VideoCodec = videoCodec,
             HasAudio = hasAudio,
+            RotationDegrees = rotationDegrees,
             HasGainMap = hasGainMap,
             PairingIdentifier = pairingIdentifier,
             TotalFrames = totalFrames,

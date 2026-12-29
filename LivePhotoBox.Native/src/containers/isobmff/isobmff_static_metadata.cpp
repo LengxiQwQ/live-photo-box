@@ -829,6 +829,108 @@ bool preserve_isobmff_static_metadata(std::span<const uint8_t> source,
 namespace {
 constexpr std::string_view capture_key = "com.apple.quicktime.creationdate";
 constexpr std::string_view gps_key = "com.apple.quicktime.location.ISO6709";
+constexpr std::string_view location_key_prefix = "com.apple.quicktime.location.";
+constexpr std::string_view make_key = "com.apple.quicktime.make";
+constexpr std::string_view model_key = "com.apple.quicktime.model";
+constexpr std::string_view software_key = "com.apple.quicktime.software";
+constexpr std::string_view lens_model_key = "com.apple.quicktime.camera.lens_model";
+constexpr std::string_view camera_key_prefix = "com.apple.quicktime.camera.";
+
+bool is_location_key(std::string_view key) noexcept
+{
+    return key == gps_key || key.starts_with(location_key_prefix);
+}
+
+bool is_camera_identity_key(std::string_view key) noexcept
+{
+    return key == make_key || key == model_key || key == software_key ||
+        key == lens_model_key || key.starts_with(camera_key_prefix);
+}
+
+bool try_parse_iso8601_to_quicktime_epoch(std::string_view text, uint64_t& out_qt_seconds) noexcept
+{
+    out_qt_seconds = 0U;
+    if (text.size() < 19U) return false;
+    auto parse_digits = [&](size_t pos, size_t count, int& out_val) noexcept -> bool {
+        if (pos + count > text.size()) return false;
+        int val = 0;
+        for (size_t i = 0U; i < count; ++i) {
+            const char ch = text[pos + i];
+            if (ch < '0' || ch > '9') return false;
+            val = val * 10 + (ch - '0');
+        }
+        out_val = val;
+        return true;
+    };
+
+    int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
+    if (!parse_digits(0U, 4U, year) || text[4] != '-' ||
+        !parse_digits(5U, 2U, month) || text[7] != '-' ||
+        !parse_digits(8U, 2U, day) || (text[10] != 'T' && text[10] != 't' && text[10] != ' ') ||
+        !parse_digits(11U, 2U, hour) || text[13] != ':' ||
+        !parse_digits(14U, 2U, minute) || text[16] != ':' ||
+        !parse_digits(17U, 2U, second))
+        return false;
+
+    if (year < 1904 || year > 9999 || month < 1 || month > 12 ||
+        hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59)
+        return false;
+
+    const bool leap = (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0));
+    constexpr int kDaysInMonth[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    const int max_day = (month == 2 && leap) ? 29 : kDaysInMonth[month - 1];
+    if (day < 1 || day > max_day) return false;
+
+    size_t pos = 19U;
+    if (pos < text.size() && text[pos] == '.') {
+        ++pos;
+        const size_t frac_start = pos;
+        while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') ++pos;
+        if (pos == frac_start) return false;
+    }
+
+    int64_t tz_offset_sec = 0;
+    if (pos < text.size()) {
+        const char tz = text[pos];
+        if (tz == 'Z' || tz == 'z') {
+            ++pos;
+        } else if (tz == '+' || tz == '-') {
+            const int64_t sign = (tz == '+') ? 1 : -1;
+            ++pos;
+            int tz_h = 0, tz_m = 0;
+            if (!parse_digits(pos, 2U, tz_h)) return false;
+            pos += 2U;
+            if (pos < text.size() && text[pos] == ':') ++pos;
+            if (!parse_digits(pos, 2U, tz_m)) return false;
+            pos += 2U;
+            if (tz_h > 14 || tz_m > 59 || (tz_h == 14 && tz_m > 0)) return false;
+            tz_offset_sec = sign * (static_cast<int64_t>(tz_h) * 3600LL + static_cast<int64_t>(tz_m) * 60LL);
+        } else {
+            return false;
+        }
+    }
+    if (pos != text.size()) return false;
+
+    // Howard Hinnant civil-to-days since 1970-01-01
+    const int64_t y_adj = static_cast<int64_t>(year) - (month <= 2 ? 1 : 0);
+    const int64_t era = (y_adj >= 0 ? y_adj : y_adj - 399) / 400;
+    const int64_t yoe = y_adj - era * 400;
+    const int64_t doy = (153 * (static_cast<int64_t>(month) + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
+    const int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    const int64_t unix_days = era * 146097 + doe - 719468;
+
+    const int64_t utc_unix_sec =
+        unix_days * 86400LL +
+        static_cast<int64_t>(hour) * 3600LL +
+        static_cast<int64_t>(minute) * 60LL +
+        static_cast<int64_t>(second) -
+        tz_offset_sec;
+    constexpr int64_t kQuickTimeToUnixEpochSeconds = 2082844800LL; // 1904-01-01 to 1970-01-01
+    const int64_t qt_sec = utc_unix_sec + kQuickTimeToUnixEpochSeconds;
+    if (qt_sec < 0) return false;
+    out_qt_seconds = static_cast<uint64_t>(qt_sec);
+    return true;
+}
 
 std::span<const uint8_t> body_of(std::span<const uint8_t> bytes, const isobmff_box_header& box)
 {
@@ -882,14 +984,24 @@ bool editor_keyed_meta(std::span<const uint8_t> video, const isobmff_box_header&
 
 std::vector<uint8_t> editor_keyed_box(std::span<const uint8_t> video, std::vector<std::string> keys,
     std::span<const uint8_t> handler, const static_boxes& items, bool full_box,
-    const char* time, const char* location)
+    const char* time, const char* location, bool strip_camera_model, bool omit_if_empty = false)
 {
     std::vector<uint8_t> key_data(8, 0), item_data, children(full_box ? 4u : 0u, 0), result;
+    std::vector<std::string> rebuilt_keys;
+    rebuilt_keys.reserve(keys.size() + 2U);
     for (const auto& item : items) {
         const auto index = read_u32(video.data() + item.start + 4);
-        if ((time && keys[index - 1] == capture_key) || (location && keys[index - 1] == gps_key)) continue;
-        item_data.insert(item_data.end(), video.begin() + item.start, video.begin() + item.start + item.size);
+        const auto& key_name = keys[index - 1];
+        if ((time && key_name == capture_key) ||
+            (location && is_location_key(key_name)) ||
+            (strip_camera_model && is_camera_identity_key(key_name)))
+            continue;
+        rebuilt_keys.push_back(key_name);
+        const uint32_t new_index = static_cast<uint32_t>(rebuilt_keys.size());
+        auto payload = body_of(video, item);
+        append_editor_box(item_data, new_index, payload);
     }
+    keys = std::move(rebuilt_keys);
     const auto add = [&](std::string_view name, const char* value) {
         if (!value || !*value) return;
         auto key = std::find(keys.begin(), keys.end(), name);
@@ -903,6 +1015,8 @@ std::vector<uint8_t> editor_keyed_box(std::span<const uint8_t> video, std::vecto
     };
     add(capture_key, time);
     add(gps_key, location);
+    if (omit_if_empty && keys.empty())
+        return result;
     for (auto& key : keys)
         append_editor_box(key_data, 0x6d647461,
             {reinterpret_cast<const uint8_t*>(key.data()), key.size()}); // mdta
@@ -914,17 +1028,79 @@ std::vector<uint8_t> editor_keyed_box(std::span<const uint8_t> video, std::vecto
     return result;
 }
 
+bool process_editor_track(std::span<const uint8_t> video, const isobmff_box_header& trak,
+    const char* location, bool strip_camera_model, std::vector<uint8_t>& result)
+{
+    static_boxes children;
+    if (!children_of(video, trak.start + trak.header_size, trak.start + trak.size, children))
+        return false;
+    const char* strip_only_location = (location && !*location) ? "" : nullptr;
+    bool modified = false;
+    std::vector<uint8_t> rebuilt;
+    for (const auto& box : children) {
+        if (box_type(video, box.start, "meta")) {
+            std::vector<std::string> keys;
+            std::vector<uint8_t> handler;
+            static_boxes items;
+            bool keyed = false, full_box = false;
+            if (!editor_keyed_meta(video, box, keys, handler, items, keyed, full_box))
+                return false;
+            if (keyed) {
+                bool has_target_key = false;
+                for (const auto& item : items) {
+                    const auto index = read_u32(video.data() + item.start + 4);
+                    const auto& key_name = keys[index - 1];
+                    if ((strip_camera_model && is_camera_identity_key(key_name)) ||
+                        (strip_only_location && is_location_key(key_name))) {
+                        has_target_key = true;
+                        break;
+                    }
+                }
+                if (has_target_key) {
+                    modified = true;
+                    auto updated = editor_keyed_box(
+                        video, std::move(keys), handler, items, full_box,
+                        nullptr, strip_only_location, strip_camera_model, true);
+                    rebuilt.insert(rebuilt.end(), updated.begin(), updated.end());
+                    continue;
+                }
+            }
+        }
+        rebuilt.insert(rebuilt.end(), video.begin() + box.start, video.begin() + box.start + box.size);
+    }
+    if (!modified) {
+        result.insert(result.end(), video.begin() + trak.start, video.begin() + trak.start + trak.size);
+        return true;
+    }
+    if (rebuilt.size() > UINT32_MAX - 8U)
+        return false;
+    append_editor_box(result, 0x7472616bU, rebuilt); // trak
+    return true;
+}
+
 bool process_editor_movie(std::span<const uint8_t> video, const isobmff_box_header& parent,
-    const char* time, const char* location, editor_video_metadata* observed,
-    std::vector<uint8_t>& result, size_t& keyed_count, bool movie)
+    const char* time, const char* location, bool strip_camera_model, bool update_mvhd_time,
+    editor_video_metadata* observed, std::vector<uint8_t>& result, size_t& keyed_count, bool movie)
 {
     static_boxes children;
     if (!children_of(video, parent.start + parent.header_size, parent.start + parent.size, children)) return false;
+    uint64_t mvhd_qt_seconds = 0U;
+    const bool has_mvhd_qt_seconds = !observed && movie && update_mvhd_time &&
+        time != nullptr && time[0] != '\0' &&
+        try_parse_iso8601_to_quicktime_epoch(time, mvhd_qt_seconds);
+
     std::vector<uint8_t> rebuilt;
     for (const auto& box : children) {
         auto content = body_of(video, box);
         if (movie && box_type(video, box.start, "udta")) {
-            if (!process_editor_movie(video, box, time, location, observed, rebuilt, keyed_count, false)) return false;
+            if (!process_editor_movie(video, box, time, location, strip_camera_model, update_mvhd_time,
+                    observed, rebuilt, keyed_count, false)) return false;
+            continue;
+        }
+        if (!observed && movie && box_type(video, box.start, "trak") &&
+            (strip_camera_model || (location && !*location))) {
+            if (!process_editor_track(video, box, location, strip_camera_model, rebuilt))
+                return false;
             continue;
         }
         if (box_type(video, box.start, "meta")) {
@@ -949,7 +1125,8 @@ bool process_editor_movie(std::span<const uint8_t> video, const isobmff_box_head
                         field.assign(reinterpret_cast<const char*>(data.data() + 8), data.size() - 8);
                     }
                 } else {
-                    auto updated = editor_keyed_box(video, std::move(keys), handler, items, full_box, time, location);
+                    auto updated = editor_keyed_box(
+                        video, std::move(keys), handler, items, full_box, time, location, strip_camera_model);
                     rebuilt.insert(rebuilt.end(), updated.begin(), updated.end());
                     continue;
                 }
@@ -960,9 +1137,28 @@ bool process_editor_movie(std::span<const uint8_t> video, const isobmff_box_head
                 if (length <= content.size() - 4)
                     observed->location.assign(reinterpret_cast<const char*>(content.data() + 4), length);
             } else if (location) continue;
-        } else if (observed && movie && box_type(video, box.start, "mvhd") && content.size() >= 12) {
-            if (content[0] == 0) observed->movie_creation = read_u32(content.data() + 4);
-            else if (content[0] == 1) observed->movie_creation = read_u64(content.data() + 4);
+        } else if (!observed && !movie && strip_camera_model &&
+            (read_u32(video.data() + box.start + 4) == 0xa96d616bU || // ©mak
+             read_u32(video.data() + box.start + 4) == 0xa96d6f64U || // ©mod
+             read_u32(video.data() + box.start + 4) == 0xa9737772U)) { // ©swr
+            continue;
+        } else if (movie && box_type(video, box.start, "mvhd") && content.size() >= 12) {
+            if (observed != nullptr) {
+                if (content[0] == 0) observed->movie_creation = read_u32(content.data() + 4);
+                else if (content[0] == 1) observed->movie_creation = read_u64(content.data() + 4);
+            } else if (has_mvhd_qt_seconds) {
+                const size_t start_pos = rebuilt.size();
+                rebuilt.insert(rebuilt.end(), video.begin() + box.start, video.begin() + box.start + box.size);
+                uint8_t* mvhd_body = rebuilt.data() + start_pos + box.header_size;
+                if (content[0] == 0 && content.size() >= 12U && mvhd_qt_seconds <= UINT32_MAX) {
+                    write_u32(mvhd_body + 4U, static_cast<uint32_t>(mvhd_qt_seconds));
+                    write_u32(mvhd_body + 8U, static_cast<uint32_t>(mvhd_qt_seconds));
+                } else if (content[0] == 1 && content.size() >= 20U) {
+                    write_u64(mvhd_body + 4U, mvhd_qt_seconds);
+                    write_u64(mvhd_body + 12U, mvhd_qt_seconds);
+                }
+                continue;
+            }
         }
         if (!observed)
             rebuilt.insert(rebuilt.end(), video.begin() + box.start, video.begin() + box.start + box.size);
@@ -971,12 +1167,36 @@ bool process_editor_movie(std::span<const uint8_t> video, const isobmff_box_head
     if (movie && !keyed_count && ((time && *time) || (location && *location))) {
         std::array<uint8_t, 24> handler{};
         std::memcpy(handler.data() + 8, "mdta", 4);
-        auto added = editor_keyed_box({}, {}, handler, {}, true, time, location);
+        auto added = editor_keyed_box({}, {}, handler, {}, true, time, location, strip_camera_model);
         rebuilt.insert(rebuilt.end(), added.begin(), added.end());
     }
     append_editor_box(result, movie ? 0x6d6f6f76 : 0x75647461, rebuilt); // moov or udta
     return true;
 }
+
+bool write_editor_video_metadata_impl(std::span<const uint8_t> video, const char* time, const char* location,
+    bool strip_camera_model, bool update_mvhd_time, std::vector<uint8_t>& result) noexcept
+try {
+    file_record file{};
+    if (!parse_file(video, file) || file.moov_header_size != 8) return false;
+    isobmff_box_header movie{};
+    if (!try_read_box_header(video.data(), file.moov_start, file.moov_end, movie)) return false;
+    size_t keyed_count = 0;
+    std::vector<uint8_t> updated;
+    if (!process_editor_movie(video, movie, time, location, strip_camera_model, update_mvhd_time,
+            nullptr, updated, keyed_count, true)) return false;
+    const auto delta = static_cast<int64_t>(updated.size()) - static_cast<int64_t>(movie.size);
+    if (delta && !shift_chunk_offsets(updated, 0, file.moov_end, delta)) return false;
+    std::vector<uint8_t> staged(video.begin(), video.begin() + file.moov_start);
+    staged.insert(staged.end(), updated.begin(), updated.end());
+    staged.insert(staged.end(), video.begin() + file.moov_end, video.end());
+    file_record after{};
+    if (!parse_file(staged, after) || file.tracks.size() != after.tracks.size()) return false;
+    for (size_t i = 0; i < file.tracks.size(); ++i)
+        if (!compare_payloads(video, file.tracks[i], staged, after.tracks[i])) return false;
+    result = std::move(staged);
+    return true;
+} catch (...) { return false; }
 }
 
 static bool count_editor_audio_tracks(std::span<const uint8_t> video,
@@ -1032,30 +1252,19 @@ try {
     result.audio_track_count = 0;
     result.audio_formats.clear();
     result.audio_tracks_known = count_editor_audio_tracks(video, *movie, result);
-    return process_editor_movie(video, *movie, nullptr, nullptr, &result, unused, keyed_count, true);
+    return process_editor_movie(video, *movie, nullptr, nullptr, false, false, &result, unused, keyed_count, true);
 } catch (...) { return false; }
 
 bool write_editor_video_metadata(std::span<const uint8_t> video, const char* time, const char* location,
     std::vector<uint8_t>& result) noexcept
-try {
-    file_record file{};
-    if (!parse_file(video, file) || file.moov_header_size != 8) return false;
-    isobmff_box_header movie{};
-    if (!try_read_box_header(video.data(), file.moov_start, file.moov_end, movie)) return false;
-    size_t keyed_count = 0;
-    std::vector<uint8_t> updated;
-    if (!process_editor_movie(video, movie, time, location, nullptr, updated, keyed_count, true)) return false;
-    const auto delta = static_cast<int64_t>(updated.size()) - static_cast<int64_t>(movie.size);
-    if (delta && !shift_chunk_offsets(updated, 0, file.moov_end, delta)) return false;
-    std::vector<uint8_t> staged(video.begin(), video.begin() + file.moov_start);
-    staged.insert(staged.end(), updated.begin(), updated.end());
-    staged.insert(staged.end(), video.begin() + file.moov_end, video.end());
-    file_record after{};
-    if (!parse_file(staged, after) || file.tracks.size() != after.tracks.size()) return false;
-    for (size_t i = 0; i < file.tracks.size(); ++i)
-        if (!compare_payloads(video, file.tracks[i], staged, after.tracks[i])) return false;
-    result = std::move(staged);
-    return true;
-} catch (...) { return false; }
+{
+    return write_editor_video_metadata_impl(video, time, location, false, false, result);
+}
+
+bool write_editor_video_metadata_v2(std::span<const uint8_t> video, const char* time, const char* location,
+    bool strip_camera_model, std::vector<uint8_t>& result) noexcept
+{
+    return write_editor_video_metadata_impl(video, time, location, strip_camera_model, true, result);
+}
 
 } // namespace lpb::media

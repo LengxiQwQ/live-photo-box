@@ -64,8 +64,29 @@ namespace LivePhotoBox.Services
         private static string Text(string key, string fallback, params object[] values)
         {
             string format = ResourceService.GetString(key);
-            if (format == key) format = fallback;
-            return string.Format(System.Globalization.CultureInfo.CurrentCulture, format, values);
+            if (string.IsNullOrEmpty(format) || format == key) format = fallback;
+            return values.Length == 0
+                ? format
+                : string.Format(System.Globalization.CultureInfo.CurrentCulture, format, values);
+        }
+
+        internal static string FormatImageIssueDescription(RepairAnalysisResult analysis)
+        {
+            var clauses = new System.Collections.Generic.List<string>(4);
+            if (analysis.NeedsImageOrientationRepair)
+                clauses.Add(Text("Repair_Issue_OrientationMismatch", "Image orientation metadata needs normalization"));
+            if (analysis.HasHeicOrientationConflict)
+                clauses.Add(Text("Repair_Issue_HeifOrientationConflict", "HEIF container and EXIF orientation metadata conflict"));
+            if (analysis.HasThumbnail)
+                clauses.Add(Text("Repair_Issue_EmbeddedThumbnail", "Contains embedded EXIF preview thumbnail"));
+            if (analysis.NeedsEmbeddedVideoTransform || analysis.VideoRotationAngle != 0 || analysis.VideoTrackTransform.Length != 0)
+                clauses.Add(Text("Repair_Issue_VideoRotation", "Embedded motion video carries rotation metadata"));
+
+            if (clauses.Count == 0)
+                return "No image repair needed.";
+
+            string separator = Text("Repair_Issue_Separator", "; ");
+            return string.Join(separator, clauses);
         }
 
         // Native has recognized a legacy vivo image, but single-file inspection
@@ -1106,7 +1127,7 @@ namespace LivePhotoBox.Services
                 : analysis.HasThumbnail ? RepairIssueType.NeedsStrip
                 : associationWarning != null ? RepairIssueType.Limited : RepairIssueType.Perfect;
             analysis.IssueDescription = analysis.NeedsRepair
-                ? $"Orientation={observedImage.Orientation}; embedded thumbnail/preview={analysis.HasThumbnail}; HEIF orientation conflict={(metadata & 2) != 0}."
+                ? FormatImageIssueDescription(analysis)
                 : "No image repair needed.";
             if (associationWarning != null) analysis.IssueDescription += " " + associationWarning;
             return analysis;

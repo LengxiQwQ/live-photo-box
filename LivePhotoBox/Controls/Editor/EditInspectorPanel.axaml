@@ -1,0 +1,48 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:LivePhotoBox.Services"
+             xmlns:vm="using:LivePhotoBox.ViewModels"
+             xmlns:ctrl="using:LivePhotoBox.Controls"
+             xmlns:ed="using:LivePhotoBox.Controls.Editor"
+             x:Class="LivePhotoBox.Controls.Editor.EditInspectorPanel"
+             x:DataType="vm:EditViewModel">
+
+  <Border Classes="lpb-card" MinWidth="260">
+    <Grid RowDefinitions="Auto,1,*">
+
+      <!-- 3-Tab 分段切换栏：编辑 / 信息 / 输出 -->
+      <Border Grid.Row="0" Margin="12,8" Classes="lpb-segmented">
+        <Grid ColumnDefinitions="*,*,*" ColumnSpacing="2">
+          <RadioButton Grid.Column="0"
+                       GroupName="StudioInspectorTabs"
+                       Padding="3,0"
+                       Classes="lpb-seg-item"
+                       ContentTemplate="{ctrl:ActionIcon Symbol=Edit}"
+                       Content="{loc:Loc EditPage_InspectorTab_Edit.Content}"
+                       IsChecked="{Binding IsEditTabVisible, Mode=TwoWay}" />
+          <RadioButton Grid.Column="1"
+                       GroupName="StudioInspectorTabs"
+                       Padding="3,0"
+                       Classes="lpb-seg-item"
+                       ContentTemplate="{ctrl:ActionIcon Symbol=Info}"
+                       Content="{loc:Loc EditPage_InspectorTab_Info.Content}"
+                       IsChecked="{Binding IsInfoTabVisible, Mode=TwoWay}" />
+          <RadioButton Grid.Column="2"
+                       GroupName="StudioInspectorTabs"
+                       Padding="3,0"
+                       Classes="lpb-seg-item"
+                       ContentTemplate="{ctrl:ActionIcon Symbol=ArrowExportUp}"
+                       Content="{loc:Loc EditPage_InspectorTab_Output.Content}"
+                       IsChecked="{Binding IsOutputTabVisible, Mode=TwoWay}" />
+        </Grid>
+      </Border>
+
+      <Border Grid.Row="1" Classes="lpb-divider" />
+
+      <ed:InspectorEditTab x:Name="EditTab" Grid.Row="2" IsVisible="{Binding IsEditTabVisible}" />
+      <ed:InspectorInfoTab x:Name="InfoTab" Grid.Row="2" IsVisible="{Binding IsInfoTabVisible}" />
+      <ed:InspectorOutputTab x:Name="OutputTab" Grid.Row="2" IsVisible="{Binding IsOutputTabVisible}" />
+
+    </Grid>
+  </Border>
+</UserControl>

@@ -13,6 +13,7 @@
  */
 
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -152,8 +153,8 @@ public sealed class EditOpenPipeline : IDisposable
             if (validSeq.Length >= 2)
             {
                 var placeholder = EditDocument.FromImageSequence(validSeq);
-                CurrentDocument = placeholder;
-                DocumentChanged?.Invoke(CurrentDocument);
+                if (!TryCommitInitialDocument(myGen, placeholder))
+                    return false;
 
                 try
                 {
@@ -191,6 +192,11 @@ public sealed class EditOpenPipeline : IDisposable
                         {
                             LogService.Debug($"[EditOpenPipeline] Sequence first-image inspect skipped: {ex.Message}", LogSource.System);
                         }
+                    }
+                    else if (TryReadStandardImageDimensions(validSeq[0], out uint probedW, out uint probedH))
+                    {
+                        w = probedW;
+                        h = probedH;
                     }
 
                     token.ThrowIfCancellationRequested();
@@ -304,7 +310,8 @@ public sealed class EditOpenPipeline : IDisposable
                                         ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase);
                 if (isNonNativeStill)
                 {
-                    var photoDoc = EditDocument.FromPhoto(primaryPath);
+                    TryReadStandardImageDimensions(primaryPath, out uint probedW, out uint probedH);
+                    var photoDoc = EditDocument.FromPhoto(primaryPath, width: probedW, height: probedH);
                     return TryCommitReady(myGen, photoDoc);
                 }
 
@@ -761,66 +768,22 @@ public sealed class EditOpenPipeline : IDisposable
             }
         }
 
-        // 2. 检索同目录异性媒体文件（只限同层目录）
-        string? directory = Path.GetDirectoryName(singlePath);
-        string? firstSameStemPartner = null;
-
-        if (!string.IsNullOrEmpty(directory) && Directory.Exists(directory))
+        // 2. 检索同目录异性媒体文件（只限同层目录），复用统一协议伴随发现逻辑
+        var companion = await FindProtocolCompanionCoreAsync(singlePath, _inspector, cancellationToken).ConfigureAwait(false);
+        if (companion.Match is { } matched)
         {
-            List<string> siblings;
-            try
+            var (pairSize, pairDate) = ReadFileStats(matched.ImagePath, matched.VideoPath);
+            return new EditOpenCandidate
             {
-                siblings = Directory.EnumerateFiles(directory, "*.*", SearchOption.TopDirectoryOnly)
-                    .Where(f => !string.Equals(f, singlePath, StringComparison.OrdinalIgnoreCase) &&
-                                (singleIsImage ? IsSupportedVideo(Path.GetExtension(f)) : IsSupportedImage(Path.GetExtension(f))))
-                    .ToList();
-            }
-            catch (Exception ex)
-            {
-                LogService.Debug($"[EditOpenPipeline] Directory scan failed for '{directory}': {ex.Message}", LogSource.System);
-                siblings = new List<string>();
-            }
-
-            if (siblings.Count > 0)
-            {
-                string targetStem = Path.GetFileNameWithoutExtension(singlePath);
-                var sameStemSiblings = siblings
-                    .Where(s => string.Equals(Path.GetFileNameWithoutExtension(s), targetStem, StringComparison.OrdinalIgnoreCase))
-                    .ToList();
-                firstSameStemPartner = sameStemSiblings.FirstOrDefault();
-
-                // Pass 1：同文件名协议校验
-                foreach (var sibling in sameStemSiblings)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    string imgPath = singleIsImage ? singlePath : sibling;
-                    string vidPath = singleIsImage ? sibling : singlePath;
-                    if (await TryVerifyDualFilePairAsync(imgPath, vidPath, cancellationToken).ConfigureAwait(false) is { } matchedPair)
-                    {
-                        var (pairSize, pairDate) = ReadFileStats(imgPath, vidPath);
-                        return new EditOpenCandidate
-                        {
-                            PrimaryPath = imgPath,
-                            MotionPath = vidPath,
-                            LivePhotoType = LivePhotoType.DualFile,
-                            Protocol = matchedPair.Protocol,
-                            AppendedVideoLength = 0,
-                            TotalByteSize = pairSize,
-                            DateModified = pairDate,
-                            PreInspectedFacts = matchedPair.Facts
-                        };
-                    }
-                }
-
-                // Pass 2：跨文件名协议标识匹配（Apple CID / vivo ID），仅在真实 SourceInspector 下启用快读
-                if (_inspector is SourceInspector)
-                {
-                    var crossMatch = await TryFindCrossNameProtocolCompanionAsync(
-                        singlePath, singleIsImage, siblings, cancellationToken).ConfigureAwait(false);
-                    if (crossMatch != null)
-                        return crossMatch;
-                }
-            }
+                PrimaryPath = matched.ImagePath,
+                MotionPath = matched.VideoPath,
+                LivePhotoType = LivePhotoType.DualFile,
+                Protocol = matched.Protocol,
+                AppendedVideoLength = 0,
+                TotalByteSize = pairSize,
+                DateModified = pairDate,
+                PreInspectedFacts = matched.Facts
+            };
         }
 
         // 3. 未找到认证搭档：回退单文件（若有同名异性文件，附带非阻塞关联建议，绝不静默强绑）
@@ -829,7 +792,7 @@ public sealed class EditOpenPipeline : IDisposable
         {
             PrimaryPath = singlePath,
             MotionPath = null,
-            SuggestedCompanionPath = firstSameStemPartner,
+            SuggestedCompanionPath = companion.SameStemSuggestion,
             LivePhotoType = LivePhotoType.None,
             Protocol = singleProtocol,
             AppendedVideoLength = 0,
@@ -839,14 +802,94 @@ public sealed class EditOpenPipeline : IDisposable
         };
     }
 
-    private async Task<(SourceProtocol Protocol, SourceMediaFacts Facts)?> TryVerifyDualFilePairAsync(
+    internal readonly record struct ProtocolCompanionMatch(
+        string ImagePath,
+        string VideoPath,
+        SourceProtocol Protocol,
+        SourceMediaFacts Facts);
+
+    /// <summary>
+    /// 在同目录内执行协议认证的双文件搭档发现（同文件名优先 + Apple CID / vivo ID 跨文件名匹配）。
+    /// 供 <see cref="EditOpenPipeline"/> 与 <see cref="CoverInputResolver"/> 共同复用。
+    /// </summary>
+    internal static async Task<ProtocolCompanionMatch?> FindProtocolCompanionAsync(
+        string singlePath,
+        ISourceInspector inspector,
+        CancellationToken cancellationToken)
+    {
+        var result = await FindProtocolCompanionCoreAsync(singlePath, inspector, cancellationToken).ConfigureAwait(false);
+        return result.Match;
+    }
+
+    private static async Task<(ProtocolCompanionMatch? Match, string? SameStemSuggestion)> FindProtocolCompanionCoreAsync(
+        string singlePath,
+        ISourceInspector inspector,
+        CancellationToken cancellationToken)
+    {
+        string ext = Path.GetExtension(singlePath);
+        bool singleIsImage = IsSupportedImage(ext);
+        string? directory = Path.GetDirectoryName(Path.GetFullPath(singlePath));
+        string? firstSameStemPartner = null;
+
+        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+            return (null, null);
+
+        List<string> siblings;
+        try
+        {
+            siblings = Directory.EnumerateFiles(directory, "*.*", SearchOption.TopDirectoryOnly)
+                .Where(f => !string.Equals(f, singlePath, StringComparison.OrdinalIgnoreCase) &&
+                            (singleIsImage ? IsSupportedVideo(Path.GetExtension(f)) : IsSupportedImage(Path.GetExtension(f))))
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            LogService.Debug($"[EditOpenPipeline] Directory scan failed for '{directory}': {ex.Message}", LogSource.System);
+            return (null, null);
+        }
+
+        if (siblings.Count == 0)
+            return (null, null);
+
+        string targetStem = Path.GetFileNameWithoutExtension(singlePath);
+        var sameStemSiblings = siblings
+            .Where(s => string.Equals(Path.GetFileNameWithoutExtension(s), targetStem, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        firstSameStemPartner = sameStemSiblings.FirstOrDefault();
+
+        // Pass 1：同文件名协议校验
+        foreach (var sibling in sameStemSiblings)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string imgPath = singleIsImage ? singlePath : sibling;
+            string vidPath = singleIsImage ? sibling : singlePath;
+            if (await TryVerifyDualFilePairAsync(inspector, imgPath, vidPath, cancellationToken).ConfigureAwait(false) is { } matchedPair)
+            {
+                return (new ProtocolCompanionMatch(imgPath, vidPath, matchedPair.Protocol, matchedPair.Facts), firstSameStemPartner);
+            }
+        }
+
+        // Pass 2：跨文件名协议标识匹配（Apple CID / vivo ID），仅在真实 SourceInspector 下启用快读
+        if (inspector is SourceInspector)
+        {
+            var crossMatch = await TryFindCrossNameProtocolCompanionAsync(
+                inspector, singlePath, singleIsImage, siblings, cancellationToken).ConfigureAwait(false);
+            if (crossMatch.HasValue)
+                return (crossMatch, firstSameStemPartner);
+        }
+
+        return (null, firstSameStemPartner);
+    }
+
+    private static async Task<(SourceProtocol Protocol, SourceMediaFacts Facts)?> TryVerifyDualFilePairAsync(
+        ISourceInspector inspector,
         string imagePath,
         string videoPath,
         CancellationToken cancellationToken)
     {
         try
         {
-            var facts = await _inspector.InspectAsync(imagePath, videoPath, cancellationToken).ConfigureAwait(false);
+            var facts = await inspector.InspectAsync(imagePath, videoPath, cancellationToken).ConfigureAwait(false);
             if (facts.Protocol is SourceProtocol.AppleLivePhoto or SourceProtocol.VivoLegacyDualFile &&
                 facts.MotionVideo is { IsPresent: true, SourceIndex: 1 })
             {
@@ -865,7 +908,8 @@ public sealed class EditOpenPipeline : IDisposable
         return null;
     }
 
-    private async Task<EditOpenCandidate?> TryFindCrossNameProtocolCompanionAsync(
+    private static async Task<ProtocolCompanionMatch?> TryFindCrossNameProtocolCompanionAsync(
+        ISourceInspector inspector,
         string singlePath,
         bool singleIsImage,
         IReadOnlyList<string> siblings,
@@ -895,20 +939,9 @@ public sealed class EditOpenPipeline : IDisposable
 
                     string imgPath = singleIsImage ? singlePath : sibling;
                     string vidPath = singleIsImage ? sibling : singlePath;
-                    if (await TryVerifyDualFilePairAsync(imgPath, vidPath, cancellationToken).ConfigureAwait(false) is { } matchedPair)
+                    if (await TryVerifyDualFilePairAsync(inspector, imgPath, vidPath, cancellationToken).ConfigureAwait(false) is { } matchedPair)
                     {
-                        var (pairSize, pairDate) = ReadFileStats(imgPath, vidPath);
-                        return new EditOpenCandidate
-                        {
-                            PrimaryPath = imgPath,
-                            MotionPath = vidPath,
-                            LivePhotoType = LivePhotoType.DualFile,
-                            Protocol = matchedPair.Protocol,
-                            AppendedVideoLength = 0,
-                            TotalByteSize = pairSize,
-                            DateModified = pairDate,
-                            PreInspectedFacts = matchedPair.Facts
-                        };
+                        return new ProtocolCompanionMatch(imgPath, vidPath, matchedPair.Protocol, matchedPair.Facts);
                     }
                 }
             }
@@ -937,6 +970,133 @@ public sealed class EditOpenPipeline : IDisposable
             return Guid.TryParse(pairing.Identifier, out var uuid) ? uuid.ToString("D") : null;
 
         return pairing.Identifier.Trim();
+    }
+
+    /// <summary>
+    /// 零外部依赖的轻量化二进制头尺寸探测（PNG / BMP / WebP: VP8X, VP8L, VP8）。
+    /// </summary>
+    internal static bool TryReadStandardImageDimensions(string path, out uint width, out uint height)
+    {
+        width = 0;
+        height = 0;
+        if (string.IsNullOrWhiteSpace(path))
+            return false;
+
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            Span<byte> buf = stackalloc byte[32];
+            int totalRead = 0;
+            while (totalRead < buf.Length)
+            {
+                int n = fs.Read(buf.Slice(totalRead));
+                if (n <= 0) break;
+                totalRead += n;
+            }
+
+            if (totalRead < 22)
+                return false;
+
+            // 1. PNG: 89 50 4E 47 0D 0A 1A 0A + length(4) + "IHDR"(4) + width(BE32) + height(BE32)
+            if (totalRead >= 24 &&
+                buf[0] == 0x89 && buf[1] == 0x50 && buf[2] == 0x4E && buf[3] == 0x47 &&
+                buf[4] == 0x0D && buf[5] == 0x0A && buf[6] == 0x1A && buf[7] == 0x0A &&
+                buf[12] == (byte)'I' && buf[13] == (byte)'H' && buf[14] == (byte)'D' && buf[15] == (byte)'R')
+            {
+                uint w = BinaryPrimitives.ReadUInt32BigEndian(buf.Slice(16, 4));
+                uint h = BinaryPrimitives.ReadUInt32BigEndian(buf.Slice(20, 4));
+                if (w > 0 && h > 0)
+                {
+                    width = w;
+                    height = h;
+                    return true;
+                }
+                return false;
+            }
+
+            // 2. BMP: "BM" (42 4D) + DIB header size at offset 14
+            if (buf[0] == (byte)'B' && buf[1] == (byte)'M')
+            {
+                uint dibSize = BinaryPrimitives.ReadUInt32LittleEndian(buf.Slice(14, 4));
+                if (dibSize >= 40 && totalRead >= 26)
+                {
+                    int rawW = BinaryPrimitives.ReadInt32LittleEndian(buf.Slice(18, 4));
+                    int rawH = BinaryPrimitives.ReadInt32LittleEndian(buf.Slice(22, 4));
+                    long absH = Math.Abs((long)rawH);
+                    if (rawW > 0 && absH > 0 && absH <= uint.MaxValue)
+                    {
+                        width = (uint)rawW;
+                        height = (uint)absH;
+                        return true;
+                    }
+                    return false;
+                }
+                if (dibSize == 12 && totalRead >= 22)
+                {
+                    ushort w16 = BinaryPrimitives.ReadUInt16LittleEndian(buf.Slice(18, 2));
+                    ushort h16 = BinaryPrimitives.ReadUInt16LittleEndian(buf.Slice(20, 2));
+                    if (w16 > 0 && h16 > 0)
+                    {
+                        width = w16;
+                        height = h16;
+                        return true;
+                    }
+                    return false;
+                }
+                return false;
+            }
+
+            // 3. WebP: "RIFF" (0..4) + size (4..8) + "WEBP" (8..12) + FourCC (12..16)
+            if (totalRead >= 25 &&
+                buf[0] == (byte)'R' && buf[1] == (byte)'I' && buf[2] == (byte)'F' && buf[3] == (byte)'F' &&
+                buf[8] == (byte)'W' && buf[9] == (byte)'E' && buf[10] == (byte)'B' && buf[11] == (byte)'P')
+            {
+                // VP8X (Extended): 24-bit LE width-1 at 24..26, height-1 at 27..29
+                if (totalRead >= 30 &&
+                    buf[12] == (byte)'V' && buf[13] == (byte)'P' && buf[14] == (byte)'8' && buf[15] == (byte)'X')
+                {
+                    width = ((uint)buf[24] | ((uint)buf[25] << 8) | ((uint)buf[26] << 16)) + 1u;
+                    height = ((uint)buf[27] | ((uint)buf[28] << 8) | ((uint)buf[29] << 16)) + 1u;
+                    return true;
+                }
+
+                // VP8L (Lossless): signature 0x2F at 20, packed 14-bit (width-1) and 14-bit (height-1) at 21..24
+                if (buf[12] == (byte)'V' && buf[13] == (byte)'P' && buf[14] == (byte)'8' && buf[15] == (byte)'L' &&
+                    buf[20] == 0x2F)
+                {
+                    uint bits = BinaryPrimitives.ReadUInt32LittleEndian(buf.Slice(21, 4));
+                    width = (bits & 0x3FFFu) + 1u;
+                    height = ((bits >> 14) & 0x3FFFu) + 1u;
+                    return true;
+                }
+
+                // VP8  (Lossy key frame): 3-byte frame tag at 20..22 (bit 0 == 0), start code 9D 01 2A at 23..25,
+                // 14-bit LE width at 26..27 and height at 28..29
+                if (totalRead >= 30 &&
+                    buf[12] == (byte)'V' && buf[13] == (byte)'P' && buf[14] == (byte)'8' && buf[15] == (byte)' ' &&
+                    (buf[20] & 0x01) == 0 &&
+                    buf[23] == 0x9D && buf[24] == 0x01 && buf[25] == 0x2A)
+                {
+                    uint w = BinaryPrimitives.ReadUInt16LittleEndian(buf.Slice(26, 2)) & 0x3FFFu;
+                    uint h = BinaryPrimitives.ReadUInt16LittleEndian(buf.Slice(28, 2)) & 0x3FFFu;
+                    if (w > 0 && h > 0)
+                    {
+                        width = w;
+                        height = h;
+                        return true;
+                    }
+                    return false;
+                }
+            }
+
+            return false;
+        }
+        catch
+        {
+            width = 0;
+            height = 0;
+            return false;
+        }
     }
 
     private static (long Size, DateTime Date) ReadFileStats(string primaryPath, string? companionPath)
@@ -980,6 +1140,7 @@ public sealed class EditOpenPipeline : IDisposable
         var first = candidates[0];
         var request = new EditOpenRequest(first.PrimaryPath, first.MotionPath)
         {
+            ComposedVideoPath = first.ComposedVideoPath,
             SequenceImagePaths = first.SequenceImagePaths,
             PreInspectedFacts = first.PreInspectedFacts
         };

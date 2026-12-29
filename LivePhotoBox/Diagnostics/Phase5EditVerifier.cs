@@ -130,12 +130,16 @@ internal static class Phase5EditVerifier
 
             // ── 1b. Mipmap Pyramid Downsample Reuse + Unified D3D11 GOP Ring Cache Scrub Benchmark ──
             ThumbnailCacheService.Instance.Clear();
+            bool largeHeicAcquired;
             using (BitmapLease? largeHeic = await ThumbnailCacheService.Instance.AcquireAsync(appleHeic, ThumbnailBuckets.PreviewLarge))
+            {
+                largeHeicAcquired = largeHeic != null;
+            }
             {
                 var mipSw = Stopwatch.StartNew();
                 using BitmapLease? thumbHeic = await ThumbnailCacheService.Instance.AcquireAsync(appleHeic, ThumbnailBuckets.ListThumb);
                 mipSw.Stop();
-                if (largeHeic == null || thumbHeic == null || !thumbHeic.DecodeBackend.EndsWith("+Mipmap", StringComparison.Ordinal))
+                if (!largeHeicAcquired || thumbHeic == null || !thumbHeic.DecodeBackend.EndsWith("+Mipmap", StringComparison.Ordinal))
                 {
                     Console.Error.WriteLine($"[Phase5 Verify] FAIL: Expected Mipmap downsample reuse on 256px HEIC thumb, got backend='{thumbHeic?.DecodeBackend}'.");
                     return 3;
@@ -268,12 +272,12 @@ internal static class Phase5EditVerifier
             await WaitUntilAsync(() => vm.HasTimelineFrames && vm.TimelineFrames.Count >= 6, timeoutMs: 6000);
 
             int newCoverIdx = Math.Min(vm.TimelineFrames.Count - 2, Math.Max(1, vm.TimelineFrames.Count / 3));
-            vm.SelectTimelineFrameProgrammatically(vm.TimelineFrames[newCoverIdx]);
-            vm.MarkSelectedFrameAsCover();
+            vm.Timeline.SeekEffectiveTimelineUs(vm.TimelineFrames[newCoverIdx].TimestampUs);
+            vm.Cover.ExtractCurrentFrameAsCoverCommand.Execute(null);
 
             if (!vm.DraftEvaluation.HasCoverChange || !vm.CanUndo || !vm.IsDraftDirty)
             {
-                Console.Error.WriteLine("[Phase5 Verify] FAIL: MarkSelectedFrameAsCover did not mark draft dirty / undoable.");
+                Console.Error.WriteLine("[Phase5 Verify] FAIL: ExtractCurrentFrameAsCover did not mark draft dirty / undoable.");
                 return 5;
             }
 
@@ -307,7 +311,7 @@ internal static class Phase5EditVerifier
             exportRows.Add($"| Save Copy (OPPO Cover Change) | PASS | `{Path.GetFileName(oppoSaveRes.OutputImagePath)}` | `{oppoInspected.Protocol}` | {new FileInfo(oppoSaveRes.OutputImagePath).Length / 1024.0:F1} KB |");
             Console.WriteLine($"[Phase5 Verify] OPPO SaveCopy PASS -> {oppoSaveRes.OutputImagePath} ({oppoInspected.Protocol})");
 
-            // ── 4. Trim + Rotate + Flip + Delete Frame + Mute + Privacy Scrub + Save Copy (Huawei HEIC) ──
+            // ── 4. EDL Split + Ripple Delete + Clip Trim + Rotate + Flip + Mute + Lossless Privacy Strip + Save Copy (Huawei HEIC) ──
             await vm.OpenFilesAsync([huaweiHeic]);
             await WaitUntilAsync(() => vm.HasTimelineFrames && vm.TimelineFrames.Count >= 8, timeoutMs: 6000);
             await WaitUntilAsync(() => vm.FrameCache.WaveformState != TimelineWaveformState.Loading, timeoutMs: 3000);
@@ -317,68 +321,56 @@ internal static class Phase5EditVerifier
                 return 6;
             }
 
-            // Verify Strict Playhead (CTI) vs. Selection Orthogonality + Multi-Frame Batch Delete & Single-Step Undo
-            int previewEmissionCount = 0;
-            void CountPreview(CanvasPreviewRequest _) => previewEmissionCount++;
-            vm.CanvasPreviewRequested += CountPreview;
-            try
+            // Verify V2 EDL Split + Ripple Delete + Single-Step Undo
+            long origEffDurUs = vm.Timeline.EffectiveTimelineDurationUs;
+            if (origEffDurUs < 450_000L)
             {
-                vm.ScrubPlayheadToFrame(1);
-                string timecodeAtPlayhead1 = vm.FormattedCurrentTimecode;
-                int emissionsAfterPlayheadMove = previewEmissionCount;
-
-                vm.SelectSingleTimelineFrame(4);
-                vm.ToggleTimelineFrameSelection(6);
-                vm.SelectTimelineFrameRange(3, 5);
-
-                if (vm.PlayheadFrameIndex != 1 ||
-                    vm.SelectedFrameCount != 3 ||
-                    previewEmissionCount != emissionsAfterPlayheadMove ||
-                    !string.Equals(vm.FormattedCurrentTimecode, timecodeAtPlayhead1, StringComparison.Ordinal))
-                {
-                    Console.Error.WriteLine($"[Phase5 Verify] FAIL: Frame selection mutated Playhead or stage monitor (playhead={vm.PlayheadFrameIndex}, selCount={vm.SelectedFrameCount}, extraPreviews={previewEmissionCount - emissionsAfterPlayheadMove}, tc='{vm.FormattedCurrentTimecode}' vs '{timecodeAtPlayhead1}').");
-                    return 6;
-                }
-            }
-            finally
-            {
-                vm.CanvasPreviewRequested -= CountPreview;
-            }
-            vm.ToggleDeleteFrame();
-            if (vm.CurrentDraft.DeletedFrameIndices.Count != 3)
-            {
-                Console.Error.WriteLine($"[Phase5 Verify] FAIL: Batch delete expected 3 deleted frames, got {vm.CurrentDraft.DeletedFrameIndices.Count}.");
+                Console.Error.WriteLine($"[Phase5 Verify] FAIL: Unexpectedly short Huawei sample duration ({origEffDurUs} us).");
                 return 6;
             }
+
+            vm.Timeline.SeekEffectiveTimelineUs(origEffDurUs / 3);
+            vm.Timeline.SplitAtPlayhead();
+            vm.Timeline.SeekEffectiveTimelineUs((origEffDurUs * 2) / 3);
+            vm.Timeline.SplitAtPlayhead();
+            if (vm.Timeline.EffectiveVideoClips.Count != 3)
+            {
+                Console.Error.WriteLine($"[Phase5 Verify] FAIL: Expected 3 clips after two splits, got {vm.Timeline.EffectiveVideoClips.Count}.");
+                return 6;
+            }
+
+            vm.Timeline.SelectVideoClip(vm.Timeline.EffectiveVideoClips[1].ClipId);
+            vm.Timeline.DeleteSelectedClip();
+            if (vm.Timeline.EffectiveVideoClips.Count != 2 || vm.Timeline.EffectiveTimelineDurationUs >= origEffDurUs)
+            {
+                Console.Error.WriteLine($"[Phase5 Verify] FAIL: Ripple delete middle clip did not reduce clips/duration (clips={vm.Timeline.EffectiveVideoClips.Count}, dur={vm.Timeline.EffectiveTimelineDurationUs}/{origEffDurUs}).");
+                return 6;
+            }
+
             vm.Undo();
-            if (vm.CurrentDraft.DeletedFrameIndices.Count != 0)
+            if (vm.Timeline.EffectiveVideoClips.Count != 3 || vm.Timeline.EffectiveTimelineDurationUs != origEffDurUs)
             {
-                Console.Error.WriteLine("[Phase5 Verify] FAIL: Single-step Undo did not restore batch-deleted frames.");
-                return 6;
-            }
-            vm.ClearExplicitFrameSelection();
-            if (vm.HasExplicitFrameSelection || vm.SelectedTimelineFrame?.FrameIndex != 1)
-            {
-                Console.Error.WriteLine("[Phase5 Verify] FAIL: ClearExplicitFrameSelection did not return target to Playhead.");
+                Console.Error.WriteLine("[Phase5 Verify] FAIL: Single-step Undo did not restore ripple-deleted clip.");
                 return 6;
             }
 
-            vm.SelectTimelineFrameProgrammatically(vm.TimelineFrames[2]);
-            vm.SetTrimStartAtCurrentFrame();
-            vm.SelectTimelineFrameProgrammatically(vm.TimelineFrames[^2]);
-            vm.SetTrimEndAtCurrentFrame();
-            vm.SelectTimelineFrameProgrammatically(vm.TimelineFrames[4]);
-            vm.ToggleDeleteFrame();
+            // Reset to clean clip, then apply TrimClipStart/End + Rotate + Flip + Mute + Unified Lossless Privacy Strip
+            vm.Timeline.ResetTrimRange();
+            vm.Timeline.SeekEffectiveTimelineUs(vm.TimelineFrames[2].TimestampUs);
+            vm.Timeline.TrimClipStartToPlayhead();
+            long trimmedEndTargetUs = Math.Max(150_000L, vm.Timeline.EffectiveTimelineDurationUs - 150_000L);
+            vm.Timeline.SeekEffectiveTimelineUs(trimmedEndTargetUs);
+            vm.Timeline.TrimClipEndToPlayhead();
             vm.RotateRight();
             vm.ToggleFlipHorizontal();
-            vm.DraftRemoveAudio = true;
-            vm.StripGpsLocation = true;
-            vm.StripCameraModel = true;
+            vm.Timeline.DraftRemoveAudio = true;
+            vm.PhotoInfo.StripAllPrivacyCommand.Execute(null);
 
-            if (!vm.HasTrimDraft || !vm.IsSelectedFrameDeleted || vm.DraftRotationDegrees != 90 ||
-                !vm.DraftFlipHorizontal || !vm.DraftEvaluation.RequiresVideoReencode)
+            if (!vm.Timeline.HasModifiedTimelineClips || vm.DraftRotationDegrees != 90 ||
+                !vm.DraftFlipHorizontal || !vm.PhotoInfo.IsGpsPrivacyStripped ||
+                !vm.PhotoInfo.IsCameraPrivacyStripped || !vm.DraftEvaluation.RequiresVideoReencode)
             {
-                Console.Error.WriteLine("[Phase5 Verify] FAIL: Trim/Rotate/Flip/Delete/Mute draft state mismatch.");
+                Console.Error.WriteLine("[Phase5 Verify] FAIL: EDL Trim/Rotate/Flip/Mute/Privacy draft state mismatch.");
                 return 6;
             }
 
@@ -453,7 +445,7 @@ internal static class Phase5EditVerifier
                 for (int s = 0; s < scrubSteps; s++)
                 {
                     int idx = (s * 3) % vm.TimelineFrames.Count;
-                    vm.ScrubPlayheadToFrame(idx);
+                    vm.Timeline.SeekEffectiveTimelineUs(vm.TimelineFrames[idx].TimestampUs);
                 }
 
                 TimelineCacheStats curStats = vm.FrameCache.GetStats();
@@ -508,7 +500,7 @@ internal static class Phase5EditVerifier
             sb.AppendLine();
             foreach (string line in logLines)
                 sb.AppendLine(line);
-            sb.AppendLine($"- **Undo/Redo + Draft Pipeline**: PASS (cover switch, In/Out trim, 90° rotation, horizontal flip, delete frame, mute audio, strip GPS/camera).");
+            sb.AppendLine($"- **Undo/Redo + Draft Pipeline**: PASS (cover extract, EDL split & ripple delete, clip trim, 90° rotation, horizontal flip, mute audio, lossless GPS/camera privacy strip).");
             sb.AppendLine($"- **Stress Stability (15 Sample Switches + 124 Scrubs, `{stressSw.ElapsedMilliseconds} ms`)**: PrivateMem `{baselineRes.MemMb:F1}` → peak `{peakMemMb:F1}` → post-close `{afterCloseRes.MemMb:F1}` MB | Handles `{baselineRes.Handles}` → `{afterCloseRes.Handles}` | GDI `{baselineRes.Gdi}` → `{afterCloseRes.Gdi}` | USER `{baselineRes.User}` → `{afterCloseRes.User}` | Peak Filmstrip `{peakFilmstripBytes / (1024.0 * 1024.0):F2} MB` (`<= 44 MB`).");
             sb.AppendLine();
             sb.AppendLine("## 2. Real-Device Sample Open & D3D11VA Filmstrip Cache Matrix");

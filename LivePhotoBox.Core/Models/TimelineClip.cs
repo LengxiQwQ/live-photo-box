@@ -23,6 +23,12 @@ public enum TimelineClipKind
 /// </summary>
 public sealed record TimelineVideoClip
 {
+    /// <summary>单张静态画面（定格帧 / 外部图片）允许的最小时长（1ms）</summary>
+    public const long MinPictureUs = 1_000L;
+
+    /// <summary>视频片段默认最小分割/裁剪时长（33.33ms ≈ 1 帧 @30fps）</summary>
+    public const long MinClipDurationUs = 33_333L;
+
     /// <summary>静态片段（定格帧 / 外部图片）允许无损拉伸的最大时长（10 秒）</summary>
     public const long MaxStaticClipDurationUs = 10_000_000L;
 
@@ -31,7 +37,6 @@ public sealed record TimelineVideoClip
 
     internal Guid? EditGroupId { get; init; }
 
-    public const long MinPictureUs = 1_000L;
     // Original source bounds never change when the presentation time changes.
     internal readonly record struct OriginalPicture(TimelineClipKind Kind, long Start, long End, int Index);
     internal OriginalPicture? Original { get; init; }
@@ -126,7 +131,7 @@ public sealed record TimelineVideoClip
     {
         if (string.IsNullOrWhiteSpace(videoPath))
             throw new ArgumentException("Video path cannot be empty.", nameof(videoPath));
-        long dur = Math.Max(33_333L, sourceDurationUs);
+        long dur = Math.Max(MinClipDurationUs, sourceDurationUs);
         long s = Math.Clamp(sourceStartUs, 0L, dur);
         long e = Math.Clamp(sourceEndUs ?? dur, s, dur);
         return new TimelineVideoClip
@@ -145,12 +150,16 @@ public sealed record TimelineVideoClip
         if (ReferenceEquals(this, other)) return true;
         if (other is null) return false;
         return ClipId == other.ClipId &&
-               EditGroupId == other.EditGroupId && FrameOrigin == other.FrameOrigin &&
-               Original == other.Original && BasePeriodUs == other.BasePeriodUs &&
+               EditGroupId == other.EditGroupId &&
+               OccurrenceId == other.OccurrenceId &&
+               FrameOrigin == other.FrameOrigin &&
+               Original == other.Original &&
+               BasePeriodUs == other.BasePeriodUs &&
                StringComparer.OrdinalIgnoreCase.Equals(HeldImagePath, other.HeldImagePath) &&
                Kind == other.Kind &&
                StringComparer.OrdinalIgnoreCase.Equals(AssetPath, other.AssetPath) &&
                StringComparer.OrdinalIgnoreCase.Equals(FrameImagePath, other.FrameImagePath) &&
+               ImmutableLongArrayEquals(ExternalFrameStartUs, other.ExternalFrameStartUs) &&
                SourceStartUs == other.SourceStartUs &&
                SourceEndUs == other.SourceEndUs &&
                SourceDurationUs == other.SourceDurationUs &&
@@ -159,16 +168,35 @@ public sealed record TimelineVideoClip
 
     public override int GetHashCode()
     {
-        return HashCode.Combine(
-            HashCode.Combine(ClipId, EditGroupId, FrameOrigin, Original, BasePeriodUs,
-                HeldImagePath is null ? 0 : StringComparer.OrdinalIgnoreCase.GetHashCode(HeldImagePath)),
-            Kind,
-            AssetPath is null ? 0 : StringComparer.OrdinalIgnoreCase.GetHashCode(AssetPath),
-            FrameImagePath is null ? 0 : StringComparer.OrdinalIgnoreCase.GetHashCode(FrameImagePath),
-            SourceStartUs,
-            SourceEndUs,
-            SourceDurationUs,
-            FreezeSourceFrameIndex);
+        var hc = new HashCode();
+        hc.Add(ClipId);
+        hc.Add(EditGroupId);
+        hc.Add(OccurrenceId);
+        hc.Add(FrameOrigin);
+        hc.Add(Original);
+        hc.Add(BasePeriodUs);
+        hc.Add(HeldImagePath, StringComparer.OrdinalIgnoreCase);
+        hc.Add(Kind);
+        hc.Add(AssetPath, StringComparer.OrdinalIgnoreCase);
+        hc.Add(FrameImagePath, StringComparer.OrdinalIgnoreCase);
+        if (!ExternalFrameStartUs.IsDefault)
+        {
+            hc.Add(ExternalFrameStartUs.Length);
+            for (int i = 0; i < ExternalFrameStartUs.Length; i++)
+                hc.Add(ExternalFrameStartUs[i]);
+        }
+        hc.Add(SourceStartUs);
+        hc.Add(SourceEndUs);
+        hc.Add(SourceDurationUs);
+        hc.Add(FreezeSourceFrameIndex);
+        return hc.ToHashCode();
+    }
+
+    private static bool ImmutableLongArrayEquals(ImmutableArray<long> left, ImmutableArray<long> right)
+    {
+        if (left.IsDefault && right.IsDefault) return true;
+        if (left.IsDefault || right.IsDefault) return false;
+        return left.AsSpan().SequenceEqual(right.AsSpan());
     }
 }
 

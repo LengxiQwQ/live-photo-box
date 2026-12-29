@@ -101,8 +101,9 @@ public sealed class EditStep3TransformsAndMetadataTests
         long trimEndUs = Math.Min(originalDurationUs - 150_000, trimStartUs + 700_000);
         Assert.True(trimEndUs > trimStartUs + 200_000);
 
+        var trimmedClip = TimelineVideoClip.CreateSource(trimStartUs, trimEndUs, originalDurationUs);
         var draft = EditDraftState.CreateInitial(doc)
-            .WithTrimRange(trimStartUs, trimEndUs)
+            .WithTimelineClips([trimmedClip], [])
             .WithAudio(100, removeAudioTrack: true);
 
         string outPath = Path.Combine(ws.RootDirectory, "oppo_trimmed_muted.jpg");

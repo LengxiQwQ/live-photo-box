@@ -15,7 +15,7 @@ namespace LivePhotoBox.Models;
 public sealed partial class TimelineProjection
 {
     /// <summary>默认最小片段时长（33.33ms ≈ 1 帧 @30fps）</summary>
-    public const long DefaultMinClipDurationUs = 33_333L;
+    public const long DefaultMinClipDurationUs = TimelineVideoClip.MinClipDurationUs;
 
     public IReadOnlyList<ProjectedVideoClip> VideoClips { get; }
     public IReadOnlyList<ProjectedAudioClip> AudioClips { get; }
@@ -82,7 +82,9 @@ public sealed partial class TimelineProjection
         }
 
         var projAudios = new List<ProjectedAudioClip>(audioClips?.Count ?? 0);
-        var videoStarts = projVideos.ToDictionary(clip => clip.Clip.ClipId, clip => clip.TimelineStartUs);
+        var videoStarts = new Dictionary<Guid, long>(projVideos.Count);
+        for (int i = 0; i < projVideos.Count; i++)
+            videoStarts.TryAdd(projVideos[i].Clip.ClipId, projVideos[i].TimelineStartUs);
         long aCursor = 0L;
         if (audioClips != null)
         {
@@ -271,10 +273,20 @@ public sealed partial class TimelineProjection
         }
 
         long frameStart = sourceFrameStartUs[sourceFrameIndex];
-        long frameEnd = sourceFrameIndex + 1 < sourceFrameStartUs.Count
+        bool isLastFrame = sourceFrameIndex + 1 >= sourceFrameStartUs.Count;
+        long frameEnd = !isLastFrame
             ? sourceFrameStartUs[sourceFrameIndex + 1]
             : Math.Max(frameStart + DefaultMinClipDurationUs, sourceTotalDurationUs);
         long frameMid = frameStart + (frameEnd - frameStart) / 2L;
+
+        static bool ContainsFrameHalfOpen(TimelineVideoClip clip, long fStart, long fMid, bool lastFrame)
+        {
+            if (fMid >= clip.SourceStartUs && fMid < clip.SourceEndUs)
+                return true;
+            if (lastFrame && fStart >= clip.SourceStartUs && fStart < clip.SourceEndUs)
+                return true;
+            return false;
+        }
 
         // 优先在指定的 ClipId 中查找（解决切分/复制后优先跟随原片段）
         if (preferredClipId.HasValue)
@@ -283,9 +295,9 @@ public sealed partial class TimelineProjection
             if (pref is { } held && held.Clip.Kind == TimelineClipKind.FreezeFrame && held.Clip.FreezeSourceFrameIndex == sourceFrameIndex)
                 return new(held.Clip.ClipId, held.Index, sourceFrameIndex, held.TimelineStartUs, frameStart);
             if (pref.HasValue && pref.Value.Clip.Kind == TimelineClipKind.VideoSource &&
-                frameMid >= pref.Value.Clip.SourceStartUs && frameMid <= pref.Value.Clip.SourceEndUs)
+                ContainsFrameHalfOpen(pref.Value.Clip, frameStart, frameMid, isLastFrame))
             {
-                long offset = Math.Clamp(frameStart - pref.Value.Clip.SourceStartUs, 0L, pref.Value.DurationUs);
+                long offset = Math.Clamp(frameStart - pref.Value.Clip.SourceStartUs, 0L, Math.Max(0L, pref.Value.DurationUs - 1L));
                 return new TimelineCoverMapping(
                     pref.Value.Clip.ClipId, pref.Value.Index, sourceFrameIndex,
                     pref.Value.TimelineStartUs + offset, frameStart);
@@ -299,9 +311,9 @@ public sealed partial class TimelineProjection
                 return new(p.Clip.ClipId, p.Index, sourceFrameIndex, p.TimelineStartUs, frameStart);
             if (p.Clip.Kind != TimelineClipKind.VideoSource)
                 continue;
-            if (frameMid >= p.Clip.SourceStartUs && frameMid <= p.Clip.SourceEndUs)
+            if (ContainsFrameHalfOpen(p.Clip, frameStart, frameMid, isLastFrame))
             {
-                long offset = Math.Clamp(frameStart - p.Clip.SourceStartUs, 0L, p.DurationUs);
+                long offset = Math.Clamp(frameStart - p.Clip.SourceStartUs, 0L, Math.Max(0L, p.DurationUs - 1L));
                 return new TimelineCoverMapping(
                     p.Clip.ClipId, p.Index, sourceFrameIndex,
                     p.TimelineStartUs + offset, frameStart);
@@ -335,8 +347,11 @@ public sealed partial class TimelineProjection
             {
                 long begin = clip.Original?.Start ?? clip.SourceStartUs;
                 long end = clip.Original?.End ?? clip.SourceEndUs;
-                if (source < begin || source >= end) continue;
-                if (!clip.IsStatic) offset = source - begin;
+                bool inSpan = (source >= begin && source < end) ||
+                              (duration > 0 && source == end && begin < end && source >= duration);
+                if (!inSpan) continue;
+                if (!clip.IsStatic)
+                    offset = Math.Clamp(source - begin, 0L, Math.Max(0L, current.DurationUs - 1L));
             }
             return PictureAt(current.TimelineStartUs + offset, pts, duration, fps);
         }
@@ -556,16 +571,21 @@ public sealed partial class TimelineProjection
 
         long localOffsetUs = timelineUs - hit.Value.TimelineStartUs;
         var origV = hit.Value.Clip;
+        bool isStaticOrRetimed = origV.IsStatic || origV.HasCustomTime;
         var leftV = origV with
         {
             ClipId = Guid.NewGuid(),
             EditGroupId = origV.LogicalClipId,
+            Original = isStaticOrRetimed ? null : origV.Original,
+            SourceStartUs = origV.IsStatic ? 0L : origV.SourceStartUs,
             SourceEndUs = origV.IsStatic ? localOffsetUs : origV.SourceStartUs + localOffsetUs
         };
         var rightV = origV with
         {
             ClipId = Guid.NewGuid(),
             EditGroupId = origV.LogicalClipId,
+            OccurrenceId = isStaticOrRetimed ? Guid.NewGuid() : origV.OccurrenceId,
+            Original = isStaticOrRetimed ? null : origV.Original,
             SourceStartUs = origV.IsStatic ? 0L : origV.SourceStartUs + localOffsetUs,
             SourceEndUs = origV.IsStatic ? (origV.DurationUs - localOffsetUs) : origV.SourceEndUs
         };
@@ -574,9 +594,33 @@ public sealed partial class TimelineProjection
         if (!preserveGroup)
             nextVideos = SplitLogicalGroupAt(nextVideos, hit.Value.Index + 1, origV.LogicalClipId);
 
-        var nextAudioList = isAudioLinked
-            ? ReplaceOwnedAudio(proj, hit.Value, (leftV, 0L), (rightV, localOffsetUs))
-            : audioClips;
+        ImmutableList<TimelineAudioClip> nextAudioList;
+        if (isAudioLinked)
+        {
+            nextAudioList = ReplaceOwnedAudio(proj, hit.Value, (leftV, 0L), (rightV, localOffsetUs));
+        }
+        else if (proj.AudioClips.Any(a => a.Clip.LinkedVideoClipId == origV.ClipId))
+        {
+            var positioned = CaptureAudioPlacement(proj);
+            var builder = positioned.ToBuilder();
+            for (int i = 0; i < builder.Count; i++)
+            {
+                if (builder[i].LinkedVideoClipId == origV.ClipId)
+                {
+                    builder[i] = builder[i] with
+                    {
+                        LinkedVideoClipId = null,
+                        LinkedOffsetUs = null,
+                        FixedStartUs = proj.AudioClips[i].TimelineStartUs
+                    };
+                }
+            }
+            nextAudioList = builder.ToImmutable();
+        }
+        else
+        {
+            nextAudioList = audioClips;
+        }
         Guid? nextSelectedAudio = nextAudioList.FirstOrDefault(audio => audio.LinkedVideoClipId == rightV.ClipId)?.ClipId;
         return new TimelineEditResult(nextVideos, nextAudioList, rightV.ClipId, nextSelectedAudio, timelineUs, Changed: true);
     }
@@ -645,9 +689,28 @@ public sealed partial class TimelineProjection
 
         var nextVideos = videoClips.RemoveAll(c => clipIds.Contains(c.ClipId));
         var positioned = CaptureAudioPlacement(oldProj);
-        var nextAudios = isAudioLinked
-            ? positioned.RemoveAll(a => a.LinkedVideoClipId.HasValue && clipIds.Contains(a.LinkedVideoClipId.Value))
-            : positioned;
+        ImmutableList<TimelineAudioClip> nextAudios;
+        if (isAudioLinked)
+        {
+            nextAudios = positioned.RemoveAll(a => a.LinkedVideoClipId.HasValue && clipIds.Contains(a.LinkedVideoClipId.Value));
+        }
+        else
+        {
+            var audioBuilder = positioned.ToBuilder();
+            for (int i = 0; i < audioBuilder.Count; i++)
+            {
+                if (audioBuilder[i].LinkedVideoClipId is Guid owner && clipIds.Contains(owner))
+                {
+                    audioBuilder[i] = audioBuilder[i] with
+                    {
+                        LinkedVideoClipId = null,
+                        LinkedOffsetUs = null,
+                        FixedStartUs = oldProj.AudioClips[i].TimelineStartUs
+                    };
+                }
+            }
+            nextAudios = audioBuilder.ToImmutable();
+        }
 
         var nextProj = Build(nextVideos, nextAudios);
         long nextPlayhead = Math.Clamp(firstRemovedStartUs, 0L, Math.Max(0L, nextProj.EffectiveVideoDurationUs));
@@ -691,11 +754,12 @@ public sealed partial class TimelineProjection
         var nextVideos = linkedVideoIds.Count > 0
             ? videoClips.RemoveAll(v => linkedVideoIds.Contains(v.ClipId))
             : videoClips;
-        var nextAudios = audioClips.RemoveAll(a =>
+        var positioned = CaptureAudioPlacement(oldProj);
+        var nextAudios = positioned.RemoveAll(a =>
             audioClipIds.Contains(a.ClipId) ||
             (a.LinkedVideoClipId.HasValue && linkedVideoIds.Contains(a.LinkedVideoClipId.Value)));
 
-        if (nextVideos.Count == videoClips.Count && nextAudios.Count == audioClips.Count)
+        if (nextVideos.Count == videoClips.Count && nextAudios.Count == positioned.Count)
             return new TimelineEditResult(videoClips, audioClips, null, null, 0L, Changed: false);
 
         var nextProj = Build(nextVideos, nextAudios);
@@ -1417,7 +1481,9 @@ public sealed partial class TimelineProjection
 
         var detachedIds = detached.Select(audio => audio.Clip.ClipId).ToHashSet();
         var next = positioned.RemoveAll(clip => detachedIds.Contains(clip.ClipId)).ToBuilder();
-        var logicalOwners = videoClips.ToDictionary(clip => clip.ClipId, clip => clip.LogicalClipId);
+        var logicalOwners = new Dictionary<Guid, Guid>(videoClips.Count);
+        for (int i = 0; i < videoClips.Count; i++)
+            logicalOwners.TryAdd(videoClips[i].ClipId, videoClips[i].LogicalClipId);
         Guid? previousGroup = null;
         TimelineAudioClip? previous = null;
         foreach (var audio in detached)
@@ -1719,23 +1785,19 @@ public sealed partial class TimelineProjection
         int count = frameStartUs.Count;
         if (count == 0) return -1;
 
-        // 确保落在 clip 区间内
-        int best = FindFrameIndexAtTimestampUs(frameStartUs, targetSourceUs);
-        if (best + 1 < count)
+        int best = TimelineMath.FindNearestFrameIndex(frameStartUs, targetSourceUs);
+        if (best < 0) return -1;
+
+        // Keep the matched frame strictly inside [clipStartUs, clipEndUs)
+        if (frameStartUs[best] >= clipEndUs && best > 0)
         {
-            long d0 = Math.Abs(frameStartUs[best] - targetSourceUs);
-            long d1 = Math.Abs(frameStartUs[best + 1] - targetSourceUs);
-            if (d1 < d0 && frameStartUs[best + 1] < clipEndUs)
-                best = best + 1;
+            int containing = TimelineMath.FindContainingFrameIndex(frameStartUs, Math.Max(clipStartUs, clipEndUs - 1L));
+            if (containing >= 0) best = containing;
         }
 
         // 若因边界微小误差落到 clipStart 之前，向右微调 1 帧
-        if (best + 1 < count)
-        {
-            long fEnd = frameStartUs[best + 1];
-            if (fEnd <= clipStartUs)
-                best++;
-        }
+        if (best + 1 < count && frameStartUs[best + 1] <= clipStartUs)
+            best++;
 
         _ = totalDurationUs;
         return Math.Clamp(best, 0, count - 1);
@@ -1750,7 +1812,7 @@ public sealed partial class TimelineProjection
         if (clips.Count == 0 || !double.IsFinite(seconds) || clips.Any(c => c.Kind != TimelineClipKind.ExternalImage))
             return clips;
         var durations = clips.Select(c => c.DurationUs).ToArray();
-        var scaled = ScaleDurations(durations, seconds, minimum: 20_000);
+        var scaled = ScaleDurations(durations, seconds, minimum: TimelineVideoClip.MinPictureUs);
         if (scaled.SequenceEqual(durations)) return clips;
         var result = clips.ToBuilder();
         for (int i = 0; i < clips.Count; i++)
@@ -1768,7 +1830,7 @@ public sealed partial class TimelineProjection
         if (videoClips.Count == 0 || targetVideoClipIds.Count == 0)
             return new TimelineEditResult(videoClips, audioClips, null, null, 0L, Changed: false);
 
-        long clampedDur = Math.Clamp(newDurationUs, 20_000L, TimelineVideoClip.MaxStaticClipDurationUs);
+        long clampedDur = Math.Clamp(newDurationUs, TimelineVideoClip.MinPictureUs, TimelineVideoClip.MaxStaticClipDurationUs);
         bool changed = false;
         var nextVideos = videoClips.ToBuilder();
         var updatedIds = new HashSet<Guid>();
@@ -1793,7 +1855,9 @@ public sealed partial class TimelineProjection
         if (!changed)
             return new TimelineEditResult(videoClips, audioClips, null, null, 0L, Changed: false);
 
-        var nextAudios = audioClips.ToBuilder();
+        var oldProj = Build(videoClips, audioClips);
+        var positioned = CaptureAudioPlacement(oldProj);
+        var nextAudios = positioned.ToBuilder();
         for (int i = 0; i < nextAudios.Count; i++)
         {
             var ac = nextAudios[i];
@@ -1808,25 +1872,13 @@ public sealed partial class TimelineProjection
         }
 
         var finalV = nextVideos.ToImmutable();
-        var finalA = nextAudios.ToImmutable();
+        var finalA = OrderAudioByTime(finalV, nextAudios.ToImmutable());
         var proj = Build(finalV, finalA);
         Guid? firstUpdated = finalV.FirstOrDefault(c => updatedIds.Contains(c.ClipId))?.ClipId;
         long playheadUs = firstUpdated.HasValue ? (proj.FindVideoClip(firstUpdated.Value)?.TimelineStartUs ?? 0L) : 0L;
         return new TimelineEditResult(finalV, finalA, firstUpdated, null, playheadUs, Changed: true);
     }
 
-    private static int FindFrameIndexAtTimestampUs(IReadOnlyList<long> frameStartUs, long targetUs)
-    {
-        int lo = 0;
-        int hi = frameStartUs.Count - 1;
-        while (lo < hi)
-        {
-            int mid = lo + ((hi - lo + 1) >> 1);
-            if (frameStartUs[mid] <= targetUs)
-                lo = mid;
-            else
-                hi = mid - 1;
-        }
-        return lo;
-    }
+    private static int FindFrameIndexAtTimestampUs(IReadOnlyList<long> frameStartUs, long targetUs) =>
+        Math.Max(0, TimelineMath.FindContainingFrameIndex(frameStartUs, targetUs));
 }

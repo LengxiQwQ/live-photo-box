@@ -423,29 +423,29 @@ private:
     uint32_t bit_count_ = 0U;
 };
 
-void write_lzw_image_data(const std::vector<uint8_t>& indices, std::vector<uint8_t>& out)
+void write_lzw_image_data(const std::vector<uint8_t>& indices, uint32_t min_code_size, std::vector<uint8_t>& out)
 {
-    constexpr uint32_t kMinCodeSize = 8U;
-    constexpr uint32_t kClearCode = 256U;
-    constexpr uint32_t kEoiCode = 257U;
+    const uint32_t safe_min_code_size = std::clamp(min_code_size, 2U, 8U);
+    const uint32_t clear_code = 1U << safe_min_code_size;
+    const uint32_t eoi_code = clear_code + 1U;
     constexpr uint32_t kMaxDictSize = 4096U;
     constexpr uint32_t kHashSize = 8192U; // Power of 2 > 4096 * 2 for fast open addressing
 
-    out.push_back(static_cast<uint8_t>(kMinCodeSize));
+    out.push_back(static_cast<uint8_t>(safe_min_code_size));
     gif_bit_writer writer(out);
 
     std::array<uint32_t, kHashSize> hash_key{};
     std::array<uint16_t, kHashSize> hash_val{};
     hash_key.fill(0xFFFFFFFFU);
 
-    uint32_t next_code = kEoiCode + 1U;
-    uint32_t code_size = kMinCodeSize + 1U;
+    uint32_t next_code = eoi_code + 1U;
+    uint32_t code_size = safe_min_code_size + 1U;
     uint32_t max_code_for_width = (1U << code_size);
 
-    writer.write_code(kClearCode, code_size);
+    writer.write_code(clear_code, code_size);
     if (indices.empty())
     {
-        writer.write_code(kEoiCode, code_size);
+        writer.write_code(eoi_code, code_size);
         writer.finish();
         return;
     }
@@ -487,10 +487,10 @@ void write_lzw_image_data(const std::vector<uint8_t>& indices, std::vector<uint8
         }
         else
         {
-            writer.write_code(kClearCode, code_size);
+            writer.write_code(clear_code, code_size);
             hash_key.fill(0xFFFFFFFFU);
-            next_code = kEoiCode + 1U;
-            code_size = kMinCodeSize + 1U;
+            next_code = eoi_code + 1U;
+            code_size = safe_min_code_size + 1U;
             max_code_for_width = (1U << code_size);
         }
 
@@ -498,7 +498,7 @@ void write_lzw_image_data(const std::vector<uint8_t>& indices, std::vector<uint8
     }
 
     writer.write_code(prefix, code_size);
-    writer.write_code(kEoiCode, code_size);
+    writer.write_code(eoi_code, code_size);
     writer.finish();
 }
 
@@ -617,19 +617,33 @@ lpb_result encode_gif(
 
             if (i == 0U)
             {
-                if (base_w == 0U || base_h == 0U)
+                const auto compute_even_dim = [](double v) noexcept -> uint32_t {
+                    const uint32_t rounded = static_cast<uint32_t>(std::max<long>(1L, std::lround(v)));
+                    return rounded >= 2U ? (rounded & ~1U) : 1U;
+                };
+                if (base_w == 0U && base_h == 0U)
                 {
                     base_w = raw_w;
                     base_h = raw_h;
                 }
+                else if (base_w > 0U && base_h == 0U)
+                {
+                    const double ratio = static_cast<double>(base_w) / static_cast<double>(raw_w);
+                    base_h = compute_even_dim(static_cast<double>(raw_h) * ratio);
+                }
+                else if (base_h > 0U && base_w == 0U)
+                {
+                    const double ratio = static_cast<double>(base_h) / static_cast<double>(raw_h);
+                    base_w = compute_even_dim(static_cast<double>(raw_w) * ratio);
+                }
                 if (base_w > max_edge || base_h > max_edge)
                 {
                     const double ratio = static_cast<double>(max_edge) / static_cast<double>(std::max(base_w, base_h));
-                    base_w = std::max(2U, static_cast<uint32_t>(std::lround(base_w * ratio)));
-                    base_h = std::max(2U, static_cast<uint32_t>(std::lround(base_h * ratio)));
+                    base_w = std::max(1U, static_cast<uint32_t>(std::lround(base_w * ratio)));
+                    base_h = std::max(1U, static_cast<uint32_t>(std::lround(base_h * ratio)));
                 }
-                base_w = std::clamp(base_w, 2U, kMaxGifDimensionHardCap);
-                base_h = std::clamp(base_h, 2U, kMaxGifDimensionHardCap);
+                base_w = std::clamp(base_w, 1U, kMaxGifDimensionHardCap);
+                base_h = std::clamp(base_h, 1U, kMaxGifDimensionHardCap);
             }
 
             std::vector<uint8_t> canvas_rgb;
@@ -699,19 +713,27 @@ lpb_result encode_gif(
             gif_bytes.push_back(0x00U); // Transparent color index (unused)
             gif_bytes.push_back(0x00U); // Block terminator
 
-            // Image Descriptor (10 bytes) with 256-entry Local Color Table (0x87)
+            // Image Descriptor (10 bytes) with trimmed power-of-2 Local Color Table matching max_colors
+            uint32_t lct_bits = 0U;
+            while ((1U << (lct_bits + 1U)) < max_colors && lct_bits < 7U)
+                ++lct_bits;
+            const uint32_t lct_entries = 1U << (lct_bits + 1U);
+
             gif_bytes.push_back(0x2CU);
             append_u16_le(gif_bytes, 0U); // Left
             append_u16_le(gif_bytes, 0U); // Top
             append_u16_le(gif_bytes, static_cast<uint16_t>(final_w));
             append_u16_le(gif_bytes, static_cast<uint16_t>(final_h));
-            gif_bytes.push_back(0x87U); // LCT flag = 1, Interlace = 0, Sort = 0, LCT size = 2^(7+1) = 256
+            gif_bytes.push_back(static_cast<uint8_t>(0x80U | lct_bits)); // LCT flag = 1, Interlace = 0, Sort = 0
 
-            // Local Color Table (256 * 3 = 768 bytes)
-            gif_bytes.insert(gif_bytes.end(), palette.begin(), palette.end());
+            // Local Color Table (lct_entries * 3 bytes)
+            gif_bytes.insert(
+                gif_bytes.end(),
+                palette.begin(),
+                palette.begin() + static_cast<ptrdiff_t>(lct_entries * 3U));
 
-            // LZW Compressed Image Data
-            write_lzw_image_data(indexed, gif_bytes);
+            // LZW Compressed Image Data with matching minimum code size
+            write_lzw_image_data(indexed, std::max<uint32_t>(2U, lct_bits + 1U), gif_bytes);
         }
 
         // GIF89a Trailer

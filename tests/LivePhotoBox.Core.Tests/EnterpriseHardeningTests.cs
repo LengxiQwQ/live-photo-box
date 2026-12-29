@@ -28,6 +28,8 @@ public sealed class EnterpriseHardeningTests
             string replacedVideo = Path.Combine(dir, "replaced_video.mp4");
             string extFrame = Path.Combine(dir, "ext_frame.jpg");
             string insertedImg = Path.Combine(dir, "inserted.jpg");
+            string heldImg = Path.Combine(dir, "held.jpg");
+            string extAudio = Path.Combine(dir, "bgm.mp4");
             string hardLinkToReplacedCover = Path.Combine(dir, "hardlink_cover.jpg");
             string safeOutput = Path.Combine(dir, "exported_copy.jpg");
 
@@ -37,6 +39,8 @@ public sealed class EnterpriseHardeningTests
             File.WriteAllText(replacedVideo, "replaced-video");
             File.WriteAllText(extFrame, "ext-frame");
             File.WriteAllText(insertedImg, "inserted-img");
+            File.WriteAllText(heldImg, "held-img");
+            File.WriteAllText(extAudio, "ext-audio");
 
             var doc = new EditDocument
             {
@@ -45,17 +49,23 @@ public sealed class EnterpriseHardeningTests
                 MediaKind = EditMediaKind.LivePhoto
             };
 
+            var frameOverrideClip = TimelineVideoClip.CreateSource(0, 33_333L, 1_000_000L) with
+            {
+                FrameImagePath = extFrame,
+                HeldImagePath = heldImg
+            };
+            var insertedImgClip = TimelineVideoClip.CreateExternalImage(insertedImg, 300_000L);
+            var extAudioClip = TimelineAudioClip.CreateSource(0, 300_000L, 1_000_000L) with
+            {
+                AssetPath = extAudio
+            };
+
             var draft = new EditDraftState
             {
                 ReplacedCoverPath = replacedCover,
                 ReplacedVideoPath = replacedVideo,
-                ExternallyEditedFrames = ImmutableDictionary<int, string>.Empty.Add(2, extFrame),
-                InsertedFrames = ImmutableList.Create(new EditInsertedFrame
-                {
-                    AfterFrameIndex = 1,
-                    ImagePath = insertedImg,
-                    DurationUs = 300_000L
-                })
+                VideoClips = ImmutableList.Create(frameOverrideClip, insertedImgClip),
+                AudioClips = ImmutableList.Create(extAudioClip)
             };
 
             Assert.Throws<InvalidOperationException>(() => SourceFileOverwriteGuard.EnsureNotSourceOverwrite(primary, doc, draft));
@@ -64,6 +74,8 @@ public sealed class EnterpriseHardeningTests
             Assert.Throws<InvalidOperationException>(() => SourceFileOverwriteGuard.EnsureNotSourceOverwrite(replacedVideo, doc, draft));
             Assert.Throws<InvalidOperationException>(() => SourceFileOverwriteGuard.EnsureNotSourceOverwrite(extFrame, doc, draft));
             Assert.Throws<InvalidOperationException>(() => SourceFileOverwriteGuard.EnsureNotSourceOverwrite(insertedImg, doc, draft));
+            Assert.Throws<InvalidOperationException>(() => SourceFileOverwriteGuard.EnsureNotSourceOverwrite(heldImg, doc, draft));
+            Assert.Throws<InvalidOperationException>(() => SourceFileOverwriteGuard.EnsureNotSourceOverwrite(extAudio, doc, draft));
 
             if (OperatingSystem.IsWindows() && CreateHardLinkW(hardLinkToReplacedCover, replacedCover, nint.Zero))
             {

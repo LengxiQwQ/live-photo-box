@@ -66,18 +66,6 @@ public sealed class EditorExportResultTests
         Assert.Equal(sentinel,File.ReadAllBytes(target));Assert.Equal(P9TargetTestInputs.Image,File.ReadAllBytes(source));
         Assert.Equal(2,Directory.GetFiles(workspace.RootDirectory).Length);
     }
-    [Fact]
-    public void PartialBatchAndUnsupportedMetadataAreResultData()
-    {
-        var events=new ConcurrentQueue<Exception>();
-        EventHandler<FirstChanceExceptionEventArgs> observer=(_,e)=>events.Enqueue(e.Exception);
-        AppDomain.CurrentDomain.FirstChanceException+=observer;
-        Exception? unsupported,partial;
-        try { unsupported=EditExportMetadataPolicy.RequestFailure(true);partial=EditExportMetadataPolicy.IncompleteFailure(3,2,1); }
-        finally {AppDomain.CurrentDomain.FirstChanceException-=observer;}
-        Assert.IsType<NotSupportedException>(unsupported);Assert.IsType<InvalidOperationException>(partial);Assert.Empty(events);
-        Assert.Null(EditExportMetadataPolicy.RequestFailure(false));Assert.Null(EditExportMetadataPolicy.IncompleteFailure(3,3,0));
-    }
 }
 
 // ==================== Merged from Media/P7R2EditorPublicationTests.cs ====================

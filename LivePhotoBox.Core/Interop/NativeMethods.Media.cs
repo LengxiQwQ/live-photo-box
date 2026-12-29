@@ -350,6 +350,16 @@ internal static partial class NativeMethods
         ref NativeEditVideoRequestV1 request,
         ref NativeEditVideoResultV1 outResult);
 
+    [LibraryImport(LibraryName, EntryPoint = "lpb_edit_video_v1", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial NativeResult EditVideoV2(
+        nint context,
+        string inputVideoPath,
+        string outputVideoPath,
+        ref NativeEditVideoRequestV2 request,
+        ref NativeEditVideoResultV1 outResult);
+
     [LibraryImport(LibraryName, EntryPoint = "lpb_edit_image_v1", StringMarshalling = StringMarshalling.Utf8)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -367,6 +377,18 @@ internal static partial class NativeMethods
         string inputVideoPath,
         string outputVideoPath,
         ref NativeEditVideoRequestV1 request,
+        NativeEditVideoFrameOpV1* ops,
+        uint opCount,
+        ref NativeEditVideoResultV1 outResult);
+
+    [LibraryImport(LibraryName, EntryPoint = "lpb_edit_video_frames_v1", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static unsafe partial NativeResult EditVideoFramesV2(
+        nint context,
+        string inputVideoPath,
+        string outputVideoPath,
+        ref NativeEditVideoRequestV2 request,
         NativeEditVideoFrameOpV1* ops,
         uint opCount,
         ref NativeEditVideoResultV1 outResult);
@@ -1058,6 +1080,14 @@ internal struct NativeEditVideoRequestV1
     public uint PreferHardware;
     public long TrimStartUs;
     public long TrimEndUs;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeEditVideoRequestV2
+{
+    public NativeEditVideoRequestV1 Base;
+    public uint FitMode;
+    public uint Reserved;
 }
 
 [StructLayout(LayoutKind.Sequential)]

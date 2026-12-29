@@ -4957,4 +4957,9 @@ Inputs: {1}
   <data name="EditPage_SuggestedCompanionPhotoFmt" xml:space="preserve"><value>Same-name photo found: {0}</value></data>
   <data name="EditPage_OpenFailedTitle" xml:space="preserve"><value>Unable to Open File</value></data>
   <data name="EditPage_OpenFailedMessage" xml:space="preserve"><value>Ensure the file is intact and in a supported photo (JPG / HEIC) or video (MP4 / MOV) format.</value></data>
+  <data name="Repair_Issue_OrientationMismatch" xml:space="preserve"><value>Image orientation metadata needs normalization</value></data>
+  <data name="Repair_Issue_HeifOrientationConflict" xml:space="preserve"><value>HEIF container and EXIF orientation metadata conflict</value></data>
+  <data name="Repair_Issue_EmbeddedThumbnail" xml:space="preserve"><value>Contains embedded EXIF preview thumbnail</value></data>
+  <data name="Repair_Issue_VideoRotation" xml:space="preserve"><value>Embedded motion video carries rotation metadata</value></data>
+  <data name="Repair_Issue_Separator" xml:space="preserve"><value>; </value></data>
 </root>

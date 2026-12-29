@@ -82,7 +82,7 @@ public sealed unsafe class NativeVideoFrameSession : IDisposable
                 return null;
             }
 
-            int cap = (int)Math.Clamp(probeStruct.TotalFrames, 1u, 36000u);
+            int cap = (int)Math.Clamp(probeStruct.TotalFrames, 1u, (uint)NativeVideoFrameExtractor.MaxProbeFrames);
             long[] pts = new long[cap];
             byte[] keyBytes = new byte[cap];
             uint actualCount;
@@ -130,6 +130,41 @@ public sealed unsafe class NativeVideoFrameSession : IDisposable
         }
     }
 
+    private static bool TryRegisterCancelFlag(
+        CancellationToken ct,
+        int[] cancelBox,
+        out CancellationTokenRegistration registration)
+    {
+        registration = default;
+        if (ct.IsCancellationRequested)
+        {
+            Volatile.Write(ref cancelBox[0], 1);
+            return false;
+        }
+        if (!ct.CanBeCanceled)
+            return true;
+
+        try
+        {
+            registration = ct.Register(
+                static state => Volatile.Write(ref ((int[])state!)[0], 1),
+                cancelBox);
+            if (ct.IsCancellationRequested || Volatile.Read(ref cancelBox[0]) != 0)
+            {
+                registration.Dispose();
+                registration = default;
+                return false;
+            }
+            return true;
+        }
+        catch (ObjectDisposedException)
+        {
+            Volatile.Write(ref cancelBox[0], 1);
+            registration = default;
+            return false;
+        }
+    }
+
     public ExtractedBgraFrame? TryExtractFrameBgra32(
         int frameIndex,
         long targetPtsUs,
@@ -140,82 +175,84 @@ public sealed unsafe class NativeVideoFrameSession : IDisposable
             return null;
 
         int[] cancelBox = [0];
-        using CancellationTokenRegistration reg = ct.CanBeCanceled
-            ? ct.Register(static state => Volatile.Write(ref ((int[])state!)[0], 1), cancelBox)
-            : default;
+        if (!TryRegisterCancelFlag(ct, cancelBox, out CancellationTokenRegistration reg))
+            return null;
 
-        int boundedDim = Math.Clamp(maxDimension, 32, 2560);
-        int initialCapacity = checked(boundedDim * boundedDim * 4);
-        byte[] buffer = NativeVideoFrameExtractor.RentFrameBuffer(initialCapacity);
-
-        try
+        using (reg)
         {
-            lock (_sync)
+            int boundedDim = Math.Clamp(maxDimension, 32, 2560);
+            int initialCapacity = checked(boundedDim * boundedDim * 4);
+            byte[] buffer = NativeVideoFrameExtractor.RentFrameBuffer(initialCapacity);
+
+            try
             {
-                if (_disposed || _handle == nint.Zero || Volatile.Read(ref cancelBox[0]) != 0)
-                    return null;
-
-                int width;
-                int height;
-                long selectedPts;
-                int rc;
-                fixed (int* pCancel = cancelBox)
-                fixed (byte* ptr = buffer)
+                lock (_sync)
                 {
-                    rc = NativeD3D11PlayerInterop.lpb_video_frame_session_extract_frame_bgra32(
-                        _handle,
-                        frameIndex,
-                        targetPtsUs,
-                        (uint)boundedDim,
-                        pCancel,
-                        ptr,
-                        (uint)buffer.Length,
-                        out width,
-                        out height,
-                        out selectedPts);
-                }
+                    if (_disposed || _handle == nint.Zero || Volatile.Read(ref cancelBox[0]) != 0)
+                        return null;
 
-                if (rc != NativeD3D11PlayerInterop.StatusOk &&
-                    rc != NativeD3D11PlayerInterop.StatusCancelled &&
-                    width > 0 && height > 0)
-                {
-                    int needed = checked(width * height * 4);
-                    if (needed > buffer.Length && needed <= 64 * 1024 * 1024)
+                    int width;
+                    int height;
+                    long selectedPts;
+                    int rc;
+                    fixed (int* pCancel = cancelBox)
+                    fixed (byte* ptr = buffer)
                     {
-                        NativeVideoFrameExtractor.ReturnFrameBuffer(buffer);
-                        buffer = NativeVideoFrameExtractor.RentFrameBuffer(needed);
-                        fixed (int* pCancel = cancelBox)
-                        fixed (byte* ptr = buffer)
+                        rc = NativeD3D11PlayerInterop.lpb_video_frame_session_extract_frame_bgra32(
+                            _handle,
+                            frameIndex,
+                            targetPtsUs,
+                            (uint)boundedDim,
+                            pCancel,
+                            ptr,
+                            (uint)buffer.Length,
+                            out width,
+                            out height,
+                            out selectedPts);
+                    }
+
+                    if (rc != NativeD3D11PlayerInterop.StatusOk &&
+                        rc != NativeD3D11PlayerInterop.StatusCancelled &&
+                        width > 0 && height > 0)
+                    {
+                        int needed = checked(width * height * 4);
+                        if (needed > buffer.Length && needed <= 64 * 1024 * 1024)
                         {
-                            rc = NativeD3D11PlayerInterop.lpb_video_frame_session_extract_frame_bgra32(
-                                _handle,
-                                frameIndex,
-                                targetPtsUs,
-                                (uint)boundedDim,
-                                pCancel,
-                                ptr,
-                                (uint)buffer.Length,
-                                out width,
-                                out height,
-                                out selectedPts);
+                            NativeVideoFrameExtractor.ReturnFrameBuffer(buffer);
+                            buffer = NativeVideoFrameExtractor.RentFrameBuffer(needed);
+                            fixed (int* pCancel = cancelBox)
+                            fixed (byte* ptr = buffer)
+                            {
+                                rc = NativeD3D11PlayerInterop.lpb_video_frame_session_extract_frame_bgra32(
+                                    _handle,
+                                    frameIndex,
+                                    targetPtsUs,
+                                    (uint)boundedDim,
+                                    pCancel,
+                                    ptr,
+                                    (uint)buffer.Length,
+                                    out width,
+                                    out height,
+                                    out selectedPts);
+                            }
                         }
                     }
+
+                    if (rc != NativeD3D11PlayerInterop.StatusOk || width <= 0 || height <= 0 || ct.IsCancellationRequested)
+                        return null;
+
+                    WriteableBitmap wb = NativeVideoFrameExtractor.CreateWriteableBitmapFromBgra(buffer, width, height, width * 4);
+                    return new ExtractedBgraFrame(wb, width, height, selectedPts);
                 }
-
-                if (rc != NativeD3D11PlayerInterop.StatusOk || width <= 0 || height <= 0 || ct.IsCancellationRequested)
-                    return null;
-
-                WriteableBitmap wb = NativeVideoFrameExtractor.CreateWriteableBitmapFromBgra(buffer, width, height, width * 4);
-                return new ExtractedBgraFrame(wb, width, height, selectedPts);
             }
-        }
-        catch
-        {
-            return null;
-        }
-        finally
-        {
-            NativeVideoFrameExtractor.ReturnFrameBuffer(buffer);
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                NativeVideoFrameExtractor.ReturnFrameBuffer(buffer);
+            }
         }
     }
 
@@ -229,62 +266,64 @@ public sealed unsafe class NativeVideoFrameSession : IDisposable
             return 0;
 
         int[] cancelBox = [0];
-        using CancellationTokenRegistration reg = ct.CanBeCanceled
-            ? ct.Register(static state => Volatile.Write(ref ((int[])state!)[0], 1), cancelBox)
-            : default;
+        if (!TryRegisterCancelFlag(ct, cancelBox, out CancellationTokenRegistration reg))
+            return 0;
 
-        int boundedDim = Math.Clamp(maxDimension, 32, 1024);
-        int emittedTotal = 0;
-
-        NativeD3D11PlayerInterop.BgraFrameCallbackV1 callback = (ctx, frameIndex, ptsUs, width, height, pixels, stride) =>
+        using (reg)
         {
-            if (ct.IsCancellationRequested || Volatile.Read(ref cancelBox[0]) != 0)
-                return 1;
-            if (pixels == null || width <= 0 || height <= 0 || stride < width * 4)
-                return 0;
+            int boundedDim = Math.Clamp(maxDimension, 32, 1024);
+            int emittedTotal = 0;
 
-            try
+            NativeD3D11PlayerInterop.BgraFrameCallbackV1 callback = (ctx, frameIndex, ptsUs, width, height, pixels, stride) =>
             {
-                WriteableBitmap wb = NativeVideoFrameExtractor.CreateWriteableBitmapFromBgraPointer(pixels, width, height, stride);
-                bool keepGoing = onFrameDecoded((int)frameIndex, new ExtractedBgraFrame(wb, width, height, ptsUs));
-                emittedTotal++;
-                return keepGoing ? 0 : 1;
-            }
-            catch
-            {
-                return 1;
-            }
-        };
+                if (ct.IsCancellationRequested || Volatile.Read(ref cancelBox[0]) != 0)
+                    return 1;
+                if (pixels == null || width <= 0 || height <= 0 || stride < width * 4)
+                    return 0;
 
-        lock (_sync)
-        {
-            if (_disposed || _handle == nint.Zero || Volatile.Read(ref cancelBox[0]) != 0)
-                return 0;
-
-            try
-            {
-                nint cbPtr = Marshal.GetFunctionPointerForDelegate(callback);
-                fixed (int* pIndices = sortedFrameIndices)
-                fixed (int* pCancel = cancelBox)
+                try
                 {
-                    _ = NativeD3D11PlayerInterop.lpb_video_frame_session_extract_indices_bgra32(
-                        _handle,
-                        pIndices,
-                        (uint)sortedFrameIndices.Length,
-                        (uint)boundedDim,
-                        pCancel,
-                        cbPtr,
-                        nint.Zero,
-                        out _);
+                    WriteableBitmap wb = NativeVideoFrameExtractor.CreateWriteableBitmapFromBgraPointer(pixels, width, height, stride);
+                    bool keepGoing = onFrameDecoded((int)frameIndex, new ExtractedBgraFrame(wb, width, height, ptsUs));
+                    emittedTotal++;
+                    return keepGoing ? 0 : 1;
                 }
-                GC.KeepAlive(callback);
-            }
-            catch
-            {
-            }
-        }
+                catch
+                {
+                    return 1;
+                }
+            };
 
-        return emittedTotal;
+            lock (_sync)
+            {
+                if (_disposed || _handle == nint.Zero || Volatile.Read(ref cancelBox[0]) != 0)
+                    return 0;
+
+                try
+                {
+                    nint cbPtr = Marshal.GetFunctionPointerForDelegate(callback);
+                    fixed (int* pIndices = sortedFrameIndices)
+                    fixed (int* pCancel = cancelBox)
+                    {
+                        _ = NativeD3D11PlayerInterop.lpb_video_frame_session_extract_indices_bgra32(
+                            _handle,
+                            pIndices,
+                            (uint)sortedFrameIndices.Length,
+                            (uint)boundedDim,
+                            pCancel,
+                            cbPtr,
+                            nint.Zero,
+                            out _);
+                    }
+                    GC.KeepAlive(callback);
+                }
+                catch
+                {
+                }
+            }
+
+            return emittedTotal;
+        }
     }
 
     public void Dispose()
@@ -308,7 +347,7 @@ public sealed unsafe class NativeVideoFrameSession : IDisposable
 /// </summary>
 public static unsafe class NativeVideoFrameExtractor
 {
-    public const int MaxProbeFrames = 8192;
+    public const int MaxProbeFrames = 36_000;
 
     /// <summary>
     /// Fast pure-Libav audio waveform extraction (zero Media Foundation dependency).
@@ -374,9 +413,9 @@ public static unsafe class NativeVideoFrameExtractor
         if (string.IsNullOrWhiteSpace(videoPath) || !File.Exists(videoPath))
             return null;
 
+        long[] ptsBuffer = ArrayPool<long>.Shared.Rent(MaxProbeFrames);
         try
         {
-            long[] ptsBuffer = new long[MaxProbeFrames];
             var probe = new NativeD3D11PlayerInterop.VideoFrameProbeV1
             {
                 StructSize = (uint)Marshal.SizeOf<NativeD3D11PlayerInterop.VideoFrameProbeV1>()
@@ -389,7 +428,7 @@ public static unsafe class NativeVideoFrameExtractor
                 rc = NativeD3D11PlayerInterop.lpb_video_probe_frame_timestamps(
                     videoPath,
                     ptsPtr,
-                    (uint)ptsBuffer.Length,
+                    (uint)MaxProbeFrames,
                     out count,
                     ref probe);
             }
@@ -397,8 +436,9 @@ public static unsafe class NativeVideoFrameExtractor
             if (rc != NativeD3D11PlayerInterop.StatusOk || count == 0)
                 return null;
 
-            long[] trimmed = new long[count];
-            Array.Copy(ptsBuffer, trimmed, (int)count);
+            int safeCount = (int)Math.Min(count, (uint)MaxProbeFrames);
+            long[] trimmed = new long[safeCount];
+            Array.Copy(ptsBuffer, trimmed, safeCount);
             return new VideoFrameIndexProbeResult(
                 probe.DisplayWidth,
                 probe.DisplayHeight,
@@ -413,6 +453,10 @@ public static unsafe class NativeVideoFrameExtractor
         catch
         {
             return null;
+        }
+        finally
+        {
+            ArrayPool<long>.Shared.Return(ptsBuffer);
         }
     }
 

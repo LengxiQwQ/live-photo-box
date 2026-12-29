@@ -1,0 +1,311 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ic="using:FluentIcons.Avalonia.Fluent"
+             xmlns:loc="using:LivePhotoBox.Services"
+             xmlns:svc="using:LivePhotoBox.Services"
+             xmlns:vm="using:LivePhotoBox.ViewModels"
+             xmlns:ctrl="using:LivePhotoBox.Controls"
+             xmlns:ui="using:FluentAvalonia.UI.Controls"
+             x:Class="LivePhotoBox.Controls.Editor.EditTopBar"
+             x:DataType="vm:EditViewModel"
+             IsVisible="{Binding !IsCanvasMaximized}">
+
+  <UserControl.Styles>
+    <Style Selector="Border#TopBarRoot Button">
+      <Setter Property="ToolTip.ShowOnDisabled" Value="True" />
+    </Style>
+  </UserControl.Styles>
+
+  <!-- 40px 透明浮于 Mica 的 3 列单行命令栏 -->
+  <Border x:Name="TopBarRoot" Height="40" Padding="2,0">
+    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+
+      <!-- Column 0：打开文件（默认清爽单按钮；开启调试工具时切换为带真机样本快切菜单的 SplitButton） -->
+      <Grid Grid.Column="0" VerticalAlignment="Center">
+        <Button Classes="lpb-btn lpb-compact lpb-command"
+                IsVisible="{Binding !IsDebugSamplesVisible}"
+                Command="{Binding PickAndOpenFilesCommand}"
+                ToolTip.Tip="{loc:Loc EditPage_Tip_Open}">
+          <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <ic:SymbolIcon Symbol="FolderOpen" FontSize="14" />
+            <TextBlock Text="{loc:Loc EditPage_OpenFilesLabel.Text}" VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
+
+        <SplitButton x:Name="QuickSamplesButton"
+                     Classes="lpb-compact lpb-command"
+                     IsVisible="{Binding IsDebugSamplesVisible}"
+                     Command="{Binding PickAndOpenFilesCommand}"
+                     ToolTip.Tip="{loc:Loc EditPage_QuickSamples.ToolTip}">
+          <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <ic:SymbolIcon Symbol="FolderOpen" FontSize="14" />
+            <TextBlock Text="{loc:Loc EditPage_OpenFilesLabel.Text}" VerticalAlignment="Center" />
+          </StackPanel>
+          <SplitButton.Flyout>
+            <Flyout Placement="BottomEdgeAlignedLeft">
+              <StackPanel Spacing="4" Width="280">
+                <TextBlock Text="{loc:Loc EditPage_QuickSamples_Header.Text}"
+                           Classes="lpb-caption lpb-text-tertiary"
+                           Margin="4,2" />
+                <ListBox x:Name="QuickSamplesList"
+                         ItemsSource="{Binding QuickSamples}"
+                         MaxHeight="280"
+                         SelectionChanged="OnQuickSampleSelected"
+                         Background="Transparent">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="svc:PocSampleItem">
+                      <TextBlock Classes="lpb-body-compact"
+                                 Text="{Binding DisplayName}"
+                                 TextTrimming="CharacterEllipsis" />
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </StackPanel>
+            </Flyout>
+          </SplitButton.Flyout>
+        </SplitButton>
+      </Grid>
+
+      <!-- Column 1：草稿状态 + 轻量协议标签 + 静默诊断小徽标 + 内联导出进度 -->
+      <Grid x:Name="HeaderStatusArea"
+            Grid.Column="1"
+            ColumnDefinitions="Auto,Auto,Auto,*"
+            ColumnSpacing="6"
+            VerticalAlignment="Center"
+            ClipToBounds="True">
+        <Border x:Name="HeaderDraftPillHost" Grid.Column="0" VerticalAlignment="Center">
+          <Border Padding="4,0" IsVisible="{Binding DraftStore.IsDirty}">
+            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+              <Ellipse Width="6" Height="6" Fill="{DynamicResource LpbAccentTextBrush}" VerticalAlignment="Center" />
+              <TextBlock Classes="lpb-caption"
+                         Text="{Binding Output.HeaderDraftBadgeText}"
+                         Foreground="{DynamicResource LpbAccentTextBrush}"
+                         VerticalAlignment="Center" />
+            </StackPanel>
+          </Border>
+        </Border>
+
+        <Border x:Name="HeaderProtocolHost" Grid.Column="1" VerticalAlignment="Center">
+          <Border Padding="4,0"
+                  IsVisible="{Binding ShortProtocolBadgeText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+            <TextBlock Classes="lpb-caption lpb-text-secondary"
+                       Text="{Binding ShortProtocolBadgeText}"
+                       TextTrimming="CharacterEllipsis"
+                       ToolTip.Tip="{Binding ShortProtocolBadgeText}"
+                       VerticalAlignment="Center" />
+          </Border>
+        </Border>
+
+        <!-- 静默诊断状态徽标 + 弹出修复卡 -->
+        <Button x:Name="DiagnosticBadgeButton"
+                Grid.Column="2"
+                Classes="lpb-btn-warn lpb-compact"
+                IsVisible="{Binding Diagnostics.HasDiagnosticNotice}"
+                ToolTip.Tip="{Binding Diagnostics.DiagnosticNoticeTitle}"
+                AutomationProperties.Name="{Binding Diagnostics.DiagnosticNoticeTitle}">
+          <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+            <ic:SymbolIcon Symbol="Warning" FontSize="12" IsVisible="{Binding Diagnostics.IsDiagnosticWarning}" />
+            <ic:SymbolIcon Symbol="CheckmarkCircle" FontSize="12" IsVisible="{Binding Diagnostics.IsDiagnosticSuccess}" />
+            <ic:SymbolIcon Symbol="{x:Static ctrl:LpbIcons.Failed}" FontSize="12" IsVisible="{Binding Diagnostics.IsDiagnosticError}" />
+            <TextBlock x:Name="DiagnosticBadgeLabel"
+                       Classes="lpb-caption"
+                       Text="{Binding Diagnostics.DiagnosticBadgeShortLabel}"
+                       VerticalAlignment="Center" />
+            <ic:SymbolIcon Symbol="ChevronDown" FontSize="10" VerticalAlignment="Center" />
+          </StackPanel>
+          <Button.Flyout>
+            <Flyout Placement="BottomEdgeAlignedLeft">
+              <StackPanel MaxWidth="320" Spacing="10">
+                <StackPanel Spacing="2">
+                  <TextBlock Classes="lpb-body-compact lpb-strong"
+                             Text="{Binding Diagnostics.DiagnosticNoticeTitle}"
+                             TextWrapping="Wrap" />
+                  <TextBlock Text="{loc:Loc EditPage_DiagnosticFlyoutSubtitle.Text}"
+                             Classes="lpb-caption lpb-text-tertiary"
+                             TextWrapping="Wrap" />
+                </StackPanel>
+                <TextBlock Text="{Binding Diagnostics.DiagnosticNoticeMessage}"
+                           Classes="lpb-body-compact lpb-text-secondary"
+                           TextWrapping="Wrap" />
+                <Border Classes="lpb-divider" />
+                <TextBlock Text="{Binding Diagnostics.QuickRepairNoteText}"
+                           Classes="lpb-caption lpb-text-tertiary"
+                           TextWrapping="Wrap"
+                           IsVisible="{Binding Diagnostics.CanQuickDiagnosticRepair}" />
+                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                  <Button Classes="lpb-btn"
+                          ContentTemplate="{ctrl:ActionIcon Symbol=Dismiss}"
+                          Content="{loc:Loc EditPage_DiagnosticDismissBtn.Content}"
+                          Command="{Binding Diagnostics.DismissDiagnosticInfoBarCommand}"
+                          Click="OnDiagnosticDismissClicked" />
+                  <Button Classes="lpb-btn-accent"
+                          ContentTemplate="{ctrl:ActionIcon Symbol=Wrench}"
+                          Content="{loc:Loc EditPage_DiagnosticRepairBtn.Content}"
+                          Command="{Binding Diagnostics.RunQuickDiagnosticRepairCommand}"
+                          IsVisible="{Binding Diagnostics.CanQuickDiagnosticRepair}"
+                          IsEnabled="{Binding !Diagnostics.IsQuickDiagnosticRepairRunning}" />
+                </StackPanel>
+              </StackPanel>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+
+        <!-- 内联导出 / 保存进度与结果簇 -->
+        <Grid Grid.Column="3"
+              ColumnDefinitions="Auto,*,Auto,Auto"
+              ColumnSpacing="4"
+              VerticalAlignment="Center"
+              IsVisible="{Binding Output.IsExporting}"
+              MaxWidth="268"
+              HorizontalAlignment="Left">
+          <ic:SymbolIcon Symbol="CheckmarkCircle"
+                         FontSize="14"
+                         Foreground="{DynamicResource LpbOkTextBrush}"
+                         IsVisible="{Binding Output.IsShowingSaveComplete}" />
+          <ic:SymbolIcon Symbol="{x:Static ctrl:LpbIcons.Failed}"
+                         FontSize="14"
+                         Foreground="{DynamicResource LpbErrTextBrush}"
+                         IsVisible="{Binding Output.IsShowingSaveError}" />
+          <ic:SymbolIcon Symbol="Warning"
+                         FontSize="14"
+                         Foreground="{DynamicResource LpbWarnTextBrush}"
+                         IsVisible="{Binding Output.IsShowingSaveWarning}" />
+          <ui:FAProgressRing IsActive="{Binding Output.IsSpinnerVisible}"
+                             IsIndeterminate="True"
+                             Width="16"
+                             Height="16"
+                             VerticalAlignment="Center"
+                             IsVisible="{Binding Output.IsSpinnerVisible}" />
+          <TextBlock Grid.Column="1"
+                     Classes="lpb-body-compact"
+                     Text="{Binding Output.ExportProgressText}"
+                     ToolTip.Tip="{Binding Output.ExportProgressTooltip}"
+                     TextTrimming="CharacterEllipsis"
+                     VerticalAlignment="Center"
+                     AutomationProperties.LiveSetting="Polite" />
+          <Button Grid.Column="2"
+                  Classes="lpb-btn-ghost lpb-icon lpb-mini"
+                  Command="{Binding Output.OpenExportOutputFolderCommand}"
+                  IsVisible="{Binding Output.IsCompletionWithOutputDir}"
+                  ToolTip.Tip="{loc:Loc EditPage_RevealOutputFile.ToolTip}"
+                  AutomationProperties.Name="{loc:Loc EditPage_RevealOutputFile.ToolTip}">
+            <ic:SymbolIcon Symbol="FolderOpen" FontSize="12" />
+          </Button>
+          <Button Grid.Column="3"
+                  Classes="lpb-btn"
+                  Height="24"
+                  MinHeight="24"
+                  Padding="4,0"
+                  IsVisible="{Binding Output.IsCompletionWithError}"
+                  ToolTip.Tip="{loc:Loc EditPage_ViewErrorDetail.ToolTip}"
+                  AutomationProperties.Name="{loc:Loc EditPage_ViewErrorDetail.ToolTip}">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <ic:SymbolIcon Symbol="Info" FontSize="12" Foreground="{DynamicResource LpbErrTextBrush}" />
+              <ic:SymbolIcon Symbol="ChevronDown" FontSize="10" VerticalAlignment="Center" />
+            </StackPanel>
+            <Button.Flyout>
+              <Flyout Placement="Bottom">
+                <SelectableTextBlock Classes="lpb-body-compact"
+                                     Text="{Binding Output.LastExportError}"
+                                     MaxWidth="340"
+                                     TextWrapping="Wrap" />
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+        </Grid>
+      </Grid>
+
+      <!-- Column 2：全局动作（撤销 / 重做 | 导出 / 保存副本 / 关闭 | 折叠检查器） -->
+      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+        <Button Classes="lpb-btn-ghost lpb-icon lpb-compact"
+                Command="{Binding UndoCommand}"
+                IsEnabled="{Binding DraftStore.CanUndo}"
+                ToolTip.Tip="{loc:Loc EditPage_Tip_Undo}"
+                AutomationProperties.Name="{loc:Loc EditPage_Undo.Label}">
+          <ic:SymbolIcon Symbol="ArrowUndo" FontSize="14" />
+        </Button>
+        <Button Classes="lpb-btn-ghost lpb-icon lpb-compact"
+                Command="{Binding RedoCommand}"
+                IsEnabled="{Binding DraftStore.CanRedo}"
+                ToolTip.Tip="{loc:Loc EditPage_Tip_Redo}"
+                AutomationProperties.Name="{loc:Loc EditPage_Redo.Label}">
+          <ic:SymbolIcon Symbol="ArrowRedo" FontSize="14" />
+        </Button>
+
+        <Border Classes="lpb-vdivider" Height="16" Margin="2,0" />
+
+        <Button x:Name="ExportMenuButton"
+                Classes="lpb-btn lpb-compact lpb-command"
+                IsEnabled="{Binding Output.IsExportMenuEnabled}"
+                ToolTip.Tip="{loc:Loc EditPage_Tip_ExportMenu}">
+          <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+            <ic:SymbolIcon Symbol="ArrowExportUp" FontSize="13" />
+            <TextBlock Text="{loc:Loc EditPage_ExportMenu.Text}" VerticalAlignment="Center" />
+            <ic:SymbolIcon Symbol="ChevronDown" FontSize="10" Opacity="0.7" />
+          </StackPanel>
+          <Button.Flyout>
+            <MenuFlyout Placement="BottomEdgeAlignedRight">
+              <MenuItem Header="{loc:Loc EditPage_ExportFrame.Text}"
+                        Command="{Binding Output.ExportCurrentFrameCommand}"
+                        IsEnabled="{Binding Output.CanExportCurrentFrame}"
+                        InputGesture="Ctrl+E" />
+              <MenuItem Header="{loc:Loc EditPage_ExportAllFrames.Text}"
+                        Command="{Binding Output.ExportAllFramesCommand}"
+                        IsEnabled="{Binding Output.CanExportMultiFrame}"
+                        InputGesture="Ctrl+Shift+E" />
+              <Separator />
+              <MenuItem Header="{Binding Output.ExportAssetsLabel}"
+                        Command="{Binding Output.ExportAssetsCommand}"
+                        IsEnabled="{Binding Output.CanSaveCopy}" />
+              <MenuItem Header="{Binding Output.ExtractOriginalLabel}"
+                        Command="{Binding Output.ExtractOriginalMotionCommand}"
+                        IsVisible="{Binding Output.HasOriginalMotion}"
+                        IsEnabled="{Binding !Output.IsPickerOrExportBusy}" />
+              <MenuItem Header="{loc:Loc EditPage_ExportVideo.Text}"
+                        Command="{Binding Output.ExportVideoCommand}"
+                        IsEnabled="{Binding Output.CanExtractMotionVideoSlot}" />
+              <MenuItem Header="{loc:Loc EditPage_ExportGif.Text}"
+                        Command="{Binding Output.ExportGifCommand}"
+                        IsEnabled="{Binding Output.CanExportMultiFrame}" />
+              <Separator />
+              <MenuItem Header="{loc:Loc EditPage_SaveAs.Label}"
+                        Command="{Binding Output.SaveAsCommand}"
+                        IsEnabled="{Binding Output.CanSaveCopy}"
+                        InputGesture="Ctrl+Shift+S" />
+            </MenuFlyout>
+          </Button.Flyout>
+        </Button>
+
+        <Button Classes="lpb-btn lpb-compact lpb-command"
+                Classes.lpb-btn-accent="{Binding DraftStore.IsDirty}"
+                Command="{Binding Output.SaveCommand}"
+                IsEnabled="{Binding Output.CanSaveCopy}"
+                ToolTip.Tip="{loc:Loc EditPage_Tip_SaveCopy}">
+          <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+            <ic:SymbolIcon Symbol="Save" FontSize="13" />
+            <TextBlock Text="{Binding Output.SaveLiveLabel}" VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
+
+        <Button Classes="lpb-btn-ghost lpb-compact"
+                Command="{Binding CloseMediaCommand}"
+                IsEnabled="{Binding HasDocument}">
+          <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+            <ic:SymbolIcon Symbol="DocumentDismiss" FontSize="13" />
+            <TextBlock Text="{loc:Loc EditPage_CloseMedia.Text}" VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
+
+        <Border Classes="lpb-vdivider" Height="16" Margin="2,0" />
+
+        <Button Classes="lpb-btn-ghost lpb-icon lpb-compact"
+                Classes.lpb-selected="{Binding IsInspectorOpen}"
+                Command="{Binding ToggleInspectorCommand}"
+                ToolTip.Tip="{loc:Loc EditPage_Tip_ToggleInspector}"
+                AutomationProperties.Name="{loc:Loc EditPage_ToggleInspector.Label}">
+          <ic:SymbolIcon Symbol="PanelRight" FontSize="15" />
+        </Button>
+      </StackPanel>
+    </Grid>
+  </Border>
+</UserControl>

@@ -20,6 +20,7 @@
       <!-- Double-buffered full-viewport layer hosts so RenderTransformOrigin="0,0" matches ViewportGrid space exactly -->
       <Grid x:Name="LayerHostA"
             RenderTransformOrigin="0,0"
+            IsVisible="True"
             Opacity="1"
             IsHitTestVisible="False">
         <Image x:Name="ImageLayerA"
@@ -30,6 +31,7 @@
 
       <Grid x:Name="LayerHostB"
             RenderTransformOrigin="0,0"
+            IsVisible="False"
             Opacity="0"
             IsHitTestVisible="False">
         <Image x:Name="ImageLayerB"

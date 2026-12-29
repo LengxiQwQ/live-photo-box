@@ -31,6 +31,9 @@ public partial class PhotoViewer : UserControl
     public static readonly StyledProperty<bool> ConsumeWheelAtFitProperty =
         AvaloniaProperty.Register<PhotoViewer, bool>(nameof(ConsumeWheelAtFit), true);
 
+    public static readonly StyledProperty<bool> ShowInternalLoadingOverlayProperty =
+        AvaloniaProperty.Register<PhotoViewer, bool>(nameof(ShowInternalLoadingOverlay), true);
+
     public bool IsLoading
     {
         get => GetValue(IsLoadingProperty);
@@ -59,6 +62,16 @@ public partial class PhotoViewer : UserControl
         set => SetValue(ConsumeWheelAtFitProperty, value);
     }
 
+    /// <summary>
+    /// Controls whether the built-in loading spinner overlay inside PhotoViewer is shown when <see cref="IsLoading"/> is true.
+    /// Set to false when hosted inside a rotated transform container that renders its own upright loading overlay.
+    /// </summary>
+    public bool ShowInternalLoadingOverlay
+    {
+        get => GetValue(ShowInternalLoadingOverlayProperty);
+        set => SetValue(ShowInternalLoadingOverlayProperty, value);
+    }
+
     private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
     private static readonly Cursor SizeAllCursor = new(StandardCursorType.SizeAll);
 
@@ -75,6 +88,7 @@ public partial class PhotoViewer : UserControl
     private double _pixelScale = 1.0;
     private double _naturalWidth;
     private double _naturalHeight;
+    private (double Scale, double PanX, double PanY)? _pendingZoomPan;
 
     private bool _isDragging;
     private Point _dragStartPoint;
@@ -107,14 +121,10 @@ public partial class PhotoViewer : UserControl
 
     static PhotoViewer()
     {
-        IsLoadingProperty.Changed.AddClassHandler<PhotoViewer>((viewer, e) =>
-        {
-            bool loading = e.GetNewValue<bool>();
-            if (viewer.LoadingOverlay != null)
-                viewer.LoadingOverlay.IsVisible = loading;
-            if (viewer.LoadingRing != null)
-                viewer.LoadingRing.IsActive = loading;
-        });
+        IsLoadingProperty.Changed.AddClassHandler<PhotoViewer>((viewer, _) =>
+            viewer.UpdateLoadingOverlayVisual());
+        ShowInternalLoadingOverlayProperty.Changed.AddClassHandler<PhotoViewer>((viewer, _) =>
+            viewer.UpdateLoadingOverlayVisual());
     }
 
     public PhotoViewer()
@@ -122,6 +132,21 @@ public partial class PhotoViewer : UserControl
         InitializeComponent();
         LayerHostA.RenderTransform = new TransformGroup { Children = { _scaleA, _translateA } };
         LayerHostB.RenderTransform = new TransformGroup { Children = { _scaleB, _translateB } };
+        LayerHostA.IsVisible = true;
+        LayerHostA.Opacity = 1;
+        LayerHostB.IsVisible = false;
+        LayerHostB.Opacity = 0;
+        LayoutUpdated += OnLayoutUpdated;
+        UpdateLoadingOverlayVisual();
+    }
+
+    private void UpdateLoadingOverlayVisual()
+    {
+        bool visible = IsLoading && ShowInternalLoadingOverlay;
+        if (LoadingOverlay != null)
+            LoadingOverlay.IsVisible = visible;
+        if (LoadingRing != null)
+            LoadingRing.IsActive = visible;
     }
 
     private void ScheduleLoadingSpinner()
@@ -151,6 +176,7 @@ public partial class PhotoViewer : UserControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        _pendingZoomPan = null;
         CancelPendingLoad();
         CancelLoadingSpinner();
         EndDrag();
@@ -248,8 +274,10 @@ public partial class PhotoViewer : UserControl
         InactiveTranslate.Y = ActiveTranslate.Y;
 
         // Swap visibility atomically on UI thread
+        nextHost.IsVisible = true;
         nextHost.Opacity = 1;
         prevHost.Opacity = 0;
+        prevHost.IsVisible = false;
 
         // Detach previous image source BEFORE disposing previous lease (strict use-after-free barrier)
         prevImage.Source = null;
@@ -278,7 +306,7 @@ public partial class PhotoViewer : UserControl
         {
             ResetToFit();
         }
-        else
+        else if (!TryFlushPendingZoomPan())
         {
             UpdatePixelScale();
             var (tx, ty) = ClampTranslation(_currentScale, ActiveTranslate.X, ActiveTranslate.Y);
@@ -311,8 +339,10 @@ public partial class PhotoViewer : UserControl
         InactiveTranslate.X = ActiveTranslate.X;
         InactiveTranslate.Y = ActiveTranslate.Y;
 
+        nextHost.IsVisible = true;
         nextHost.Opacity = 1;
         prevHost.Opacity = 0;
+        prevHost.IsVisible = false;
         prevImage.Source = null;
 
         if (_activeLayer == ActiveLayer.A)
@@ -339,7 +369,7 @@ public partial class PhotoViewer : UserControl
         {
             ResetToFit();
         }
-        else
+        else if (!TryFlushPendingZoomPan())
         {
             UpdatePixelScale();
             var (tx, ty) = ClampTranslation(_currentScale, ActiveTranslate.X, ActiveTranslate.Y);
@@ -352,8 +382,10 @@ public partial class PhotoViewer : UserControl
         CancelPendingLoad();
         ImageLayerA.Source = null;
         ImageLayerB.Source = null;
+        LayerHostA.IsVisible = true;
         LayerHostA.Opacity = 1;
         LayerHostB.Opacity = 0;
+        LayerHostB.IsVisible = false;
         _activeLayer = ActiveLayer.A;
 
         _leaseA?.Dispose();
@@ -369,6 +401,7 @@ public partial class PhotoViewer : UserControl
 
     public void ResetToFit()
     {
+        _pendingZoomPan = null;
         UpdatePixelScale();
         ApplyTransform(1.0, 0, 0);
     }
@@ -422,6 +455,9 @@ public partial class PhotoViewer : UserControl
 
     public (double Scale, double PanX, double PanY) GetZoomPanState()
     {
+        if (_pendingZoomPan is { } pending)
+            return pending;
+
         var (cl, ct, cw, ch) = GetContentLayout();
         double vw = ViewportGrid.Bounds.Width;
         double vh = ViewportGrid.Bounds.Height;
@@ -447,8 +483,43 @@ public partial class PhotoViewer : UserControl
 
     public void ApplyZoomPanState(double scale, double panX, double panY)
     {
-        if (_naturalWidth <= 0 || _naturalHeight <= 0) return;
-        scale = Math.Clamp(scale, 1.0, MaxZoom);
+        double clampedScale = Math.Clamp(scale, 1.0, MaxZoom);
+        double clampedPanX = Math.Clamp(panX, 0.0, 1.0);
+        double clampedPanY = Math.Clamp(panY, 0.0, 1.0);
+
+        double vw = ViewportGrid.Bounds.Width;
+        double vh = ViewportGrid.Bounds.Height;
+        if (!IsEffectivelyVisible || _naturalWidth <= 0 || _naturalHeight <= 0 || vw <= 0 || vh <= 0)
+        {
+            _pendingZoomPan = (clampedScale, clampedPanX, clampedPanY);
+            if (clampedScale <= 1.001)
+                ApplyTransform(1.0, 0.0, 0.0);
+            InvalidateArrange();
+            return;
+        }
+
+        _pendingZoomPan = null;
+        ApplyZoomPanCore(clampedScale, clampedPanX, clampedPanY);
+    }
+
+    private bool TryFlushPendingZoomPan()
+    {
+        if (_pendingZoomPan is not { } pending)
+            return false;
+
+        double vw = ViewportGrid.Bounds.Width;
+        double vh = ViewportGrid.Bounds.Height;
+        if (!IsEffectivelyVisible || _naturalWidth <= 0 || _naturalHeight <= 0 || vw <= 0 || vh <= 0)
+            return false;
+
+        _pendingZoomPan = null;
+        ApplyZoomPanCore(pending.Scale, pending.PanX, pending.PanY);
+        return true;
+    }
+
+    private void ApplyZoomPanCore(double scale, double panX, double panY)
+    {
+        UpdatePixelScale();
         var (cl, ct, cw, ch) = GetContentLayout();
         double vw = ViewportGrid.Bounds.Width;
         double vh = ViewportGrid.Bounds.Height;
@@ -526,6 +597,7 @@ public partial class PhotoViewer : UserControl
     {
         if (!ZoomEnabled || !HasImage) return;
 
+        _pendingZoomPan = null;
         double newScale = Math.Clamp(targetScale, 1.0, MaxZoom);
         if (Math.Abs(newScale - 1.0) < 0.015)
         {
@@ -700,8 +772,16 @@ public partial class PhotoViewer : UserControl
     private void OnViewportSizeChanged(object? sender, SizeChangedEventArgs e)
     {
         if (!HasImage) return;
+        if (TryFlushPendingZoomPan())
+            return;
         UpdatePixelScale();
         var (tx, ty) = ClampTranslation(_currentScale, ActiveTranslate.X, ActiveTranslate.Y);
         ApplyTransform(_currentScale, tx, ty);
+    }
+
+    private void OnLayoutUpdated(object? sender, EventArgs e)
+    {
+        if (_pendingZoomPan.HasValue)
+            TryFlushPendingZoomPan();
     }
 }

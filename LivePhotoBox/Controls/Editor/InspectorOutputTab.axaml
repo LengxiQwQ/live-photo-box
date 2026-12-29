@@ -1,0 +1,214 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ic="using:FluentIcons.Avalonia.Fluent"
+             xmlns:loc="using:LivePhotoBox.Services"
+             xmlns:vm="using:LivePhotoBox.ViewModels"
+             xmlns:ctrl="using:LivePhotoBox.Controls"
+             xmlns:models="using:LivePhotoBox.Models"
+             x:Class="LivePhotoBox.Controls.Editor.InspectorOutputTab"
+             x:DataType="vm:EditViewModel">
+
+  <!-- 输出面板：目标协议与封装格式 / 导出方案 / 待保存更改 -->
+  <ScrollViewer Padding="14,0,16,0">
+    <StackPanel Spacing="10" Margin="0,10,0,14">
+
+      <!-- 保存设置 -->
+      <StackPanel Spacing="8">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+          <TextBlock Classes="lpb-card-title lpb-text-primary"
+                     Text="{loc:Loc EditPage_InspectorTargetFormatSectionTitle.Text}"
+                     VerticalAlignment="Center" />
+          <Button Grid.Column="1"
+                  Classes="lpb-btn lpb-compact"
+                  Command="{Binding Output.SaveAsCommand}"
+                  IsEnabled="{Binding Output.CanSaveCopy}"
+                  ToolTip.Tip="{loc:Loc EditPage_Tip_SaveAs}">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <ic:SymbolIcon Symbol="Save" FontSize="13" VerticalAlignment="Center" />
+              <TextBlock Text="{loc:Loc EditPage_SaveTo}" />
+            </StackPanel>
+          </Button>
+        </Grid>
+
+        <StackPanel Spacing="8">
+          <StackPanel Spacing="4">
+            <TextBlock Text="{loc:Loc EditPage_InspectorTargetProtocolLabel.Text}"
+                       Classes="lpb-body-compact lpb-text-secondary" />
+            <ComboBox ItemsSource="{Binding Output.TargetProtocolOptions}"
+                      SelectedIndex="{Binding Output.SelectedTargetProtocolIndex, Mode=TwoWay}"
+                      IsEnabled="{Binding HasDocument}"
+                      HorizontalAlignment="Stretch"
+                      AutomationProperties.Name="{loc:Loc EditPage_InspectorTargetProtocolLabel.Text}">
+              <ComboBox.SelectionBoxItemTemplate>
+                <DataTemplate x:DataType="models:BatchSelectOption">
+                  <TextBlock Classes="lpb-body-compact"
+                             Text="{Binding DisplayName}"
+                             TextTrimming="CharacterEllipsis"
+                             VerticalAlignment="Center" />
+                </DataTemplate>
+              </ComboBox.SelectionBoxItemTemplate>
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="models:BatchSelectOption">
+                  <StackPanel Spacing="2" Margin="0,2" MaxWidth="250">
+                    <TextBlock Classes="lpb-body-compact lpb-text-primary"
+                               Text="{Binding DisplayName}"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Classes="lpb-caption lpb-text-secondary"
+                               Text="{Binding Hint}"
+                               TextWrapping="Wrap"
+                               IsVisible="{Binding HasHint}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+          </StackPanel>
+
+          <StackPanel Spacing="4">
+            <TextBlock Text="{loc:Loc EditPage_InspectorTargetFormatLabel.Text}"
+                       Classes="lpb-body-compact lpb-text-secondary" />
+            <ComboBox ItemsSource="{Binding Output.TargetFormatDisplayNames}"
+                      SelectedIndex="{Binding Output.SelectedTargetFormatIndex, Mode=TwoWay}"
+                      IsEnabled="{Binding HasDocument}"
+                      HorizontalAlignment="Stretch"
+                      AutomationProperties.Name="{loc:Loc EditPage_InspectorTargetFormatLabel.Text}" />
+          </StackPanel>
+        </StackPanel>
+      </StackPanel>
+
+      <Border Classes="lpb-divider" IsVisible="{Binding HasDocument}" />
+
+      <!-- 输出方案摘要 -->
+      <StackPanel Spacing="8" IsVisible="{Binding HasDocument}">
+        <TextBlock Classes="lpb-card-title lpb-text-secondary"
+                   Text="{loc:Loc EditPage_InspectorOutputPlanTitle.Text}" />
+        <StackPanel Spacing="8">
+          <Grid ColumnDefinitions="64,*" ColumnSpacing="8">
+            <TextBlock Text="{loc:Loc EditPage_InspectorOutputFormLabel.Text}"
+                       Classes="lpb-body-compact lpb-text-secondary" />
+            <TextBlock Classes="lpb-body-compact"
+                       Grid.Column="1"
+                       Text="{Binding Output.OutputFormSummaryText}"
+                       TextWrapping="Wrap" />
+          </Grid>
+          <Grid ColumnDefinitions="64,*" ColumnSpacing="8" IsVisible="{Binding IsVideoRowVisible}">
+            <TextBlock Text="{loc:Loc EditPage_InspectorOutputVideoProcessLabel.Text}"
+                       Classes="lpb-body-compact lpb-text-secondary" />
+            <Grid Grid.Column="1" ColumnDefinitions="Auto,*" ColumnSpacing="6" VerticalAlignment="Top">
+              <Ellipse Width="6"
+                       Height="6"
+                       Fill="{DynamicResource LpbOkTextBrush}"
+                       IsVisible="{Binding !Output.IsVideoReencodeRequired}"
+                       VerticalAlignment="Top"
+                       Margin="0,5,0,0" />
+              <Ellipse Width="6"
+                       Height="6"
+                       Fill="{DynamicResource LpbAccentBrush}"
+                       IsVisible="{Binding Output.IsVideoReencodeRequired}"
+                       VerticalAlignment="Top"
+                       Margin="0,5,0,0" />
+              <TextBlock Classes="lpb-body-compact"
+                         Grid.Column="1"
+                         Text="{Binding Output.EncodingStrategyText}"
+                         TextWrapping="Wrap" />
+            </Grid>
+          </Grid>
+          <StackPanel Spacing="3" Margin="0,2,0,0">
+            <TextBlock Text="{loc:Loc EditPage_InspectorOutputFileNameLabel.Text}"
+                       Classes="lpb-body-compact lpb-text-secondary" />
+            <SelectableTextBlock Classes="lpb-body-compact"
+                                 Text="{Binding Output.OutputFileNamePreviewText}"
+                                 FontFamily="{DynamicResource LpbMonospaceFontFamily}"
+                                 TextWrapping="Wrap" />
+          </StackPanel>
+        </StackPanel>
+
+        <!-- 条件 HDR → SDR 封面提示 -->
+        <Border Classes="lpb-badge-warn" IsVisible="{Binding Output.ShowHdrSdrCoverWarning}">
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+            <ic:SymbolIcon Grid.Column="0"
+                           Symbol="Warning"
+                           FontSize="13"
+                           Foreground="{DynamicResource LpbWarnTextBrush}"
+                           VerticalAlignment="Top"
+                           Margin="0,2,0,0" />
+            <TextBlock Classes="lpb-body-compact"
+                       Grid.Column="1"
+                       Text="{loc:Loc EditPage_InspectorHdrSdrNotice.Text}"
+                       TextWrapping="Wrap"
+                       Foreground="{DynamicResource LpbWarnTextBrush}" />
+          </Grid>
+        </Border>
+      </StackPanel>
+
+      <Border Classes="lpb-divider" />
+
+      <!-- 待保存更改 -->
+      <StackPanel Spacing="8">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Grid.Column="0"
+                     Classes="lpb-card-title lpb-text-secondary"
+                     Text="{loc:Loc EditPage_InspectorDraftSummaryTitle.Text}"
+                     TextWrapping="Wrap"
+                     VerticalAlignment="Center"
+                     IsVisible="{Binding !DraftStore.IsSavedWithActiveEdits}" />
+          <TextBlock Grid.Column="0"
+                     Classes="lpb-card-title lpb-text-secondary"
+                     Text="{loc:Loc EditPage_InspectorActiveEditsTitle}"
+                     TextWrapping="Wrap"
+                     VerticalAlignment="Center"
+                     IsVisible="{Binding DraftStore.IsSavedWithActiveEdits}" />
+          <Button Grid.Column="1"
+                  Classes="lpb-btn-ghost lpb-compact"
+                  ContentTemplate="{ctrl:ActionIcon Symbol=ArrowCounterclockwise}"
+                  Content="{loc:Loc EditPage_InspectorResetDraft.Content}"
+                  IsVisible="{Binding DraftStore.HasActiveEdits}"
+                  IsEnabled="{Binding !Output.IsExportInProgress}"
+                  Command="{Binding ResetAllDraftChangesCommand}" />
+        </Grid>
+
+        <StackPanel Spacing="6">
+          <Grid ColumnDefinitions="Auto,*"
+                ColumnSpacing="6"
+                IsVisible="{Binding DraftStore.IsSavedWithActiveEdits}">
+            <ic:SymbolIcon Grid.Column="0"
+                           Symbol="CheckmarkCircle"
+                           FontSize="13"
+                           Foreground="{DynamicResource LpbOkTextBrush}"
+                           VerticalAlignment="Top"
+                           Margin="0,1,0,0" />
+            <TextBlock Grid.Column="1"
+                       Text="{loc:Loc EditPage_InspectorSavedActiveHint}"
+                       Classes="lpb-caption"
+                       Foreground="{DynamicResource LpbOkTextBrush}"
+                       TextWrapping="Wrap"
+                       VerticalAlignment="Center" />
+          </Grid>
+
+          <ItemsControl ItemsSource="{Binding Output.DraftChangePills}"
+                        IsVisible="{Binding Output.HasDraftChangePills}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <WrapPanel Orientation="Horizontal" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="x:String">
+                <Border Classes="lpb-badge-accent" Margin="0,0,6,6" Padding="8,3">
+                  <TextBlock Classes="lpb-caption"
+                             Text="{Binding}"
+                             Foreground="{DynamicResource LpbAccentTextBrush}" />
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+
+          <TextBlock Text="{loc:Loc EditPage_InspectorNoDraftHint.Text}"
+                     Classes="lpb-caption lpb-text-tertiary"
+                     TextWrapping="Wrap"
+                     IsVisible="{Binding !DraftStore.HasActiveEdits}" />
+        </StackPanel>
+      </StackPanel>
+
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

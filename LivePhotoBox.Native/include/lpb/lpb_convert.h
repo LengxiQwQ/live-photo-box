@@ -583,6 +583,12 @@ typedef struct lpb_edit_video_request_v1 {
     int64_t trim_end_us;
 } lpb_edit_video_request_v1;
 
+typedef struct lpb_edit_video_request_v2 {
+    lpb_edit_video_request_v1 base;
+    uint32_t fit_mode; /* 0 = ContainLetterbox, 1 = CoverCrop */
+    uint32_t reserved;
+} lpb_edit_video_request_v2;
+
 typedef struct lpb_edit_video_result_v1 {
     uint32_t struct_size;
     uint32_t api_version;
@@ -700,6 +706,14 @@ LPB_API lpb_result LPB_CALL lpb_encode_gif_v1(
     const lpb_gif_frame_v1* frames,
     uint32_t frame_count);
 
+LPB_API lpb_result LPB_CALL lpb_write_editor_movie_v2(
+    lpb_context* context,
+    const char* source_path,
+    const char* output_path,
+    const char* time,
+    const char* location,
+    uint32_t strip_camera_model);
+
 #ifdef __cplusplus
 }
 
@@ -738,6 +752,8 @@ static_assert(sizeof(lpb_extract_video_frame_request_v1) == 40, "lpb_extract_vid
 static_assert(sizeof(lpb_extracted_frame_info_v1) == 48, "lpb_extracted_frame_info_v1 size mismatch");
 static_assert(sizeof(lpb_timeline_frame_entry_v1) == 16, "lpb_timeline_frame_entry_v1 size mismatch");
 static_assert(sizeof(lpb_edit_video_request_v1) == 56, "lpb_edit_video_request_v1 size mismatch");
+static_assert(sizeof(lpb_edit_video_request_v2) == 64U, "lpb_edit_video_request_v2 size mismatch");
+static_assert(offsetof(lpb_edit_video_request_v2, fit_mode) == 56U, "lpb_edit_video_request_v2.fit_mode offset mismatch");
 static_assert(sizeof(lpb_edit_video_result_v1) == 104, "lpb_edit_video_result_v1 size mismatch");
 static_assert(sizeof(lpb_edit_image_request_v1) == 56, "lpb_edit_image_request_v1 size mismatch");
 static_assert(sizeof(lpb_edit_video_frame_op_v1) == 32, "lpb_edit_video_frame_op_v1 size mismatch");

@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using LivePhotoBox.Models;
 using LivePhotoBox.Services;
 
 namespace LivePhotoBox.Controls.Editor;
@@ -14,10 +15,8 @@ public partial class EditTimelineControl
     private bool _syncHold;
     private long[] _holdTimes = [];
     private long[] _originalTimes = [];
-    private bool? _lastHoldUnitsZh;
-    private static readonly string[] ZhHoldUnits = ["每帧 (ms)", "帧率 (FPS)", "原时长倍数", "合计 (ms)"];
-    private static readonly string[] EnHoldUnits = ["Each (ms)", "Rate (FPS)", "Hold factor", "Total (ms)"];
-    private bool HoldZh => LocalizationService.Instance.IsChineseUi;
+    private string? _lastHoldUnitsLanguage;
+
     private string HoldMode => HoldUnit.SelectedIndex switch { 1 => "fps", 2 => "factor", 3 => "total", _ => "ms" };
 
     private void ShowHoldFlyout() => FrameDurationButton.Flyout?.ShowAt(FrameDurationButton);
@@ -29,16 +28,24 @@ public partial class EditTimelineControl
         _holdTimes = _vm.SelectedPictureTimes();
         _originalTimes = _vm.SelectedPictureTimes(true);
         if (_holdTimes.Length == 0) return;
+
         _syncHold = true;
-        HoldTitle.Text = HoldZh ? $"停留时长 · 已选 {_holdTimes.Length} 帧" : $"Hold time · {_holdTimes.Length} selected";
-        HoldOriginal.Text = HoldZh
-            ? $"当前合计 {_holdTimes.Sum()/1000d:0.###} ms · 倍数按原时长计算"
-            : $"Total {_holdTimes.Sum()/1000d:0.###} ms · Multipliers use original timing";
-        if (_lastHoldUnitsZh != HoldZh)
+        HoldTitle.Text = ResourceService.Format("EditTimeline_HoldTitleFmt", _holdTimes.Length);
+        HoldOriginal.Text = ResourceService.Format("EditTimeline_HoldOriginalFmt", _holdTimes.Sum() / 1000d);
+
+        string currentLang = LocalizationService.Instance.CurrentLanguage;
+        if (!string.Equals(_lastHoldUnitsLanguage, currentLang, StringComparison.OrdinalIgnoreCase))
         {
-            _lastHoldUnitsZh = HoldZh;
-            HoldUnit.ItemsSource = HoldZh ? ZhHoldUnits : EnHoldUnits;
+            _lastHoldUnitsLanguage = currentLang;
+            HoldUnit.ItemsSource = new[]
+            {
+                ResourceService.GetString("EditTimeline_HoldUnitEachMs"),
+                ResourceService.GetString("EditTimeline_HoldUnitFps"),
+                ResourceService.GetString("EditTimeline_HoldUnitFactor"),
+                ResourceService.GetString("EditTimeline_HoldUnitTotalMs")
+            };
         }
+
         HoldUnit.SelectedIndex = _holdTimes.Max() - _holdTimes.Min() > 1 ? 3 : 0;
         _syncHold = false;
         InitHoldValue();
@@ -58,11 +65,13 @@ public partial class EditTimelineControl
         HoldValue.Increment = mode == "factor" ? .05m : 1;
         HoldValue.Value = mode switch
         {
-            "fps" => 1000000m / _holdTimes[0], "factor" => 1,
-            "total" => _holdTimes.Sum()/1000m, _ => _holdTimes[0]/1000m
+            "fps" => 1000000m / _holdTimes[0],
+            "factor" => 1,
+            "total" => _holdTimes.Sum() / 1000m,
+            _ => _holdTimes[0] / 1000m
         };
         HoldSlider.IsVisible = mode == "ms";
-        HoldSlider.Maximum = Math.Clamp(_holdTimes.Max()/500d, 250, 10000);
+        HoldSlider.Maximum = Math.Clamp(_holdTimes.Max() / 500d, 250, 10000);
         _syncHold = false;
         RefreshImpact();
     }
@@ -97,9 +106,8 @@ public partial class EditTimelineControl
             "factor" => _originalTimes.Sum(t => Math.Clamp(t * value / 1000, 1, 10000)),
             _ => value * _holdTimes.Length
         };
-        double change = total - _holdTimes.Sum()/1000d;
-        HoldImpact.Text = HoldZh ? $"调整后 {total:0.###} ms · 总时长 {change:+0.###;-0.###;0} ms"
-            : $"After {total:0.###} ms · Change {change:+0.###;-0.###;0} ms";
+        double change = total - _holdTimes.Sum() / 1000d;
+        HoldImpact.Text = ResourceService.Format("EditTimeline_HoldImpactFmt", total, change);
     }
 
     private async void ApplyHold(string mode, double value)
@@ -112,7 +120,7 @@ public partial class EditTimelineControl
         }
         catch (Exception ex)
         {
-            LivePhotoBox.Services.LogService.Warn($"ApplyHold failed: {ex.Message}", source: LivePhotoBox.Models.LogSource.UI);
+            LogService.Warn($"ApplyHold failed: {ex.Message}", source: LogSource.UI);
         }
     }
 
@@ -125,21 +133,28 @@ public partial class EditTimelineControl
     {
         if (e.Key == Key.Enter)
         {
-            if (double.TryParse(HoldValue.Text, out double parsed) && parsed >= (double)HoldValue.Minimum &&
-                parsed <= (double)HoldValue.Maximum) ApplyHold(HoldMode, parsed);
+            if (double.TryParse(HoldValue.Text, out double parsed) &&
+                parsed >= (double)HoldValue.Minimum &&
+                parsed <= (double)HoldValue.Maximum)
+            {
+                ApplyHold(HoldMode, parsed);
+            }
             e.Handled = true;
         }
         else if (e.KeyModifiers.HasFlag(KeyModifiers.Shift) && e.Key is Key.Up or Key.Down)
         {
-            HoldValue.Value = Math.Clamp((HoldValue.Value ?? 1) + (e.Key == Key.Up ? 10 : -10) * HoldValue.Increment,
-                HoldValue.Minimum, HoldValue.Maximum);
+            HoldValue.Value = Math.Clamp(
+                (HoldValue.Value ?? 1) + (e.Key == Key.Up ? 10 : -10) * HoldValue.Increment,
+                HoldValue.Minimum,
+                HoldValue.Maximum);
             e.Handled = true;
         }
     }
 
     private void OnHoldFactor(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string tag }) ApplyHold("factor", double.Parse(tag, CultureInfo.InvariantCulture));
+        if (sender is Button { Tag: string tag })
+            ApplyHold("factor", double.Parse(tag, CultureInfo.InvariantCulture));
     }
 
     private void OnHoldReset(object? sender, RoutedEventArgs e) => ApplyHold("restore", 1);

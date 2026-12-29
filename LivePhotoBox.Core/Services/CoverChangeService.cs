@@ -113,10 +113,11 @@ namespace LivePhotoBox.Services
             }
 
             (OutputProfile profile, StructuredMergeOptions structuredOptions) =
-                EditSavePipeline.TryMapKeepOriginalProfile(
+                OutputProfileResolver.TryMapKeepOriginal(
                     facts.Protocol,
                     facts.PrimaryImage.Container,
-                    facts.MotionVideo?.Container ?? VideoContainer.Unknown)
+                    facts.MotionVideo?.Container ?? VideoContainer.Unknown,
+                    facts.MotionVideo?.Codec ?? VideoCodec.Unknown)
                 ?? throw new NotSupportedException($"Unsupported source protocol for cover change: {facts.Protocol}.");
 
             if (profile.TargetProtocol is TargetProtocol.AppleLivePhoto or TargetProtocol.VivoLegacyDualFile &&
@@ -239,11 +240,10 @@ namespace LivePhotoBox.Services
             string? sourceVideo,
             string errorMessage)
         {
-            if (string.Equals(outputPath, sourceImage, StringComparison.OrdinalIgnoreCase) ||
-                (sourceVideo is not null && string.Equals(outputPath, sourceVideo, StringComparison.OrdinalIgnoreCase)))
-            {
-                throw new InvalidOperationException(errorMessage);
-            }
+            SourceFileOverwriteGuard.EnsureNotSourceOverwrite(
+                outputPath,
+                [sourceImage, sourceVideo],
+                errorMessage);
         }
 
         /// <summary>

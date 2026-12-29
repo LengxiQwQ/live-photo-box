@@ -87,13 +87,16 @@ public static class EditDocumentMapper
                     IsOriginal = true
                 };
             }
-            if (timing.CoverFrameIndex >= 0 || timing.CoverTimestampUs > 0 || hasOriginal)
+            bool hasZeroCoverMotion = isLive && !isOppo && vf is { IsPresent: true } &&
+                                      timing.CoverTimestampUs == 0 && timing.CoverFrameIndex < 0 && !hasOriginal;
+            if (timing.CoverFrameIndex >= 0 || timing.CoverTimestampUs > 0 || hasOriginal || hasZeroCoverMotion)
             {
+                long coverUs = Math.Max(0L, timing.CoverTimestampUs);
                 currentKeyPhoto = new EditKeyPhotoInfo
                 {
                     FrameIndex = timing.CoverFrameIndex,
-                    TimestampUs = timing.CoverTimestampUs,
-                    TimestampSeconds = Math.Max(0, timing.CoverTimestampUs) / 1_000_000.0,
+                    TimestampUs = coverUs,
+                    TimestampSeconds = coverUs / 1_000_000.0,
                     IsOriginal = hasOriginal ? timing.PrimaryTimestampUs == timing.CoverTimestampUs : !isOppo
                 };
                 if (!isOppo) originalKeyPhoto = currentKeyPhoto;

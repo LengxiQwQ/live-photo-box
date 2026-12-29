@@ -10,7 +10,7 @@
 #endif
 
 #define LPB_VIDEO_SIDECAR_ABI_MAJOR 1U
-#define LPB_VIDEO_SIDECAR_ABI_MINOR 6U
+#define LPB_VIDEO_SIDECAR_ABI_MINOR 7U
 #define LPB_VIDEO_SIDECAR_VERSION_CAPACITY 32U
 #define LPB_VIDEO_SIDECAR_ENCODER_CAPACITY 32U
 
@@ -261,6 +261,11 @@ typedef int32_t(LPB_VIDEO_SIDECAR_CALL* lpb_video_sidecar_extract_frames_fn_v1)(
     void* frame_callback_context,
     lpb_video_sidecar_extract_frames_result_v1* result);
 
+enum lpb_video_sidecar_edit_flag_v1
+{
+    LPB_VIDEO_SIDECAR_EDIT_FLAG_FIT_COVER_CROP = 1U
+};
+
 typedef struct lpb_video_sidecar_edit_request_v1
 {
     uint32_t struct_size;
@@ -348,6 +353,7 @@ static_assert(sizeof(lpb_video_sidecar_hardware_info_v1) == 32U);
 static_assert(sizeof(lpb_video_sidecar_extract_frames_request_v1) == 40U);
 static_assert(sizeof(lpb_video_sidecar_extract_frames_result_v1) == 56U);
 static_assert(sizeof(lpb_video_sidecar_edit_request_v1) == 56U);
+static_assert(offsetof(lpb_video_sidecar_edit_request_v1, reserved) == 36U);
 static_assert(sizeof(lpb_video_sidecar_edit_result_v1) == 80U);
 static_assert(sizeof(lpb_video_sidecar_frame_op_v1) == 40U);
 static_assert(offsetof(lpb_video_sidecar_request_v1, crf) == 12U);

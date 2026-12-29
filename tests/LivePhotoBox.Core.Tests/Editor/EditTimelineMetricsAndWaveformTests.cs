@@ -14,67 +14,31 @@ namespace LivePhotoBox.Core.Tests.Editor;
 public sealed class EditTimelineMetricsAndWaveformTests
 {
     [Fact]
-    public void FindNearestFrameIndex_HandlesEmptySingleExactMidpointAndBounds()
+    public void TimelineMath_FindNearestAndContainingFrameIndex_HandlesEmptySingleExactMidpointAndBounds()
     {
-        Assert.Equal(-1, EditTimelineMetrics.FindNearestFrameIndex(Array.Empty<long>(), 100));
-        Assert.Equal(0, EditTimelineMetrics.FindNearestFrameIndex(new long[] { 500_000 }, 0));
+        Assert.Equal(-1, TimelineMath.FindNearestFrameIndex(Array.Empty<long>(), 100));
+        Assert.Equal(0, TimelineMath.FindNearestFrameIndex(new long[] { 500_000 }, 0));
 
         long[] pts = [0, 33_333, 66_666, 100_000, 133_333];
-        Assert.Equal(0, EditTimelineMetrics.FindNearestFrameIndex(pts, -5_000));
-        Assert.Equal(2, EditTimelineMetrics.FindNearestFrameIndex(pts, 66_666));
-        Assert.Equal(1, EditTimelineMetrics.FindNearestFrameIndex(pts, 49_000));
-        Assert.Equal(0, EditTimelineMetrics.FindNearestFrameIndex(new long[] { 0, 100 }, 50));
-        Assert.Equal(4, EditTimelineMetrics.FindNearestFrameIndex(pts, 999_999));
+        Assert.Equal(0, TimelineMath.FindNearestFrameIndex(pts, -5_000));
+        Assert.Equal(2, TimelineMath.FindNearestFrameIndex(pts, 66_666));
+        Assert.Equal(1, TimelineMath.FindNearestFrameIndex(pts, 49_000));
+        Assert.Equal(0, TimelineMath.FindNearestFrameIndex(new long[] { 0, 100 }, 50));
+        Assert.Equal(4, TimelineMath.FindNearestFrameIndex(pts, 999_999));
+
+        Assert.Equal(-1, TimelineMath.FindContainingFrameIndex(Array.Empty<long>(), 100));
+        Assert.Equal(0, TimelineMath.FindContainingFrameIndex(pts, 33_332));
+        Assert.Equal(1, TimelineMath.FindContainingFrameIndex(pts, 33_333));
+        Assert.Equal(4, TimelineMath.FindContainingFrameIndex(pts, 200_000));
     }
 
     [Fact]
-    public void ComputeNormalizedPosition_HandlesEdgeCountsAndClamping()
+    public void TimelineMath_RulerAndScrollHelpers_MaintainReadableBounds()
     {
-        Assert.Equal(0.5, EditTimelineMetrics.ComputeNormalizedPosition(0, 0), 3);
-        Assert.Equal(0.5, EditTimelineMetrics.ComputeNormalizedPosition(0, 1), 3);
-        Assert.Equal(0.0, EditTimelineMetrics.ComputeNormalizedPosition(-3, 5), 3);
-        Assert.Equal(0.5, EditTimelineMetrics.ComputeNormalizedPosition(2, 5), 3);
-        Assert.Equal(1.0, EditTimelineMetrics.ComputeNormalizedPosition(99, 5), 3);
-    }
-
-    [Fact]
-    public void ComputeNonOverlappingPinOffsets_PushesCollidingMarkersWithoutOverflow()
-    {
-        var far = EditTimelineMetrics.ComputeNonOverlappingPinOffsets(400, 0.1, 60, 0.9, 60, minGap: 6);
-        Assert.True(far.FirstLeft + 60 + 6 <= far.SecondLeft);
-
-        var collided = EditTimelineMetrics.ComputeNonOverlappingPinOffsets(400, 0.5, 70, 0.5, 70, minGap: 6);
-        Assert.True(collided.FirstLeft >= 0);
-        Assert.True(collided.SecondLeft + 70 <= 400);
-        Assert.True(collided.SecondLeft - (collided.FirstLeft + 70) >= 6 - 0.001);
-
-        var rightEdge = EditTimelineMetrics.ComputeNonOverlappingPinOffsets(300, 0.98, 60, 0.99, 60, minGap: 6);
-        Assert.True(rightEdge.SecondLeft + 60 <= 300.001);
-        Assert.True(rightEdge.FirstLeft >= 0);
-        Assert.True(rightEdge.SecondLeft - (rightEdge.FirstLeft + 60) >= 6 - 0.001);
-
-        var leftEdge = EditTimelineMetrics.ComputeNonOverlappingPinOffsets(300, 0.01, 60, 0.0, 60, minGap: 6);
-        Assert.True(leftEdge.SecondLeft >= 0);
-        Assert.True(leftEdge.FirstLeft - (leftEdge.SecondLeft + 60) >= 6 - 0.001);
-
-        var zeroWidth = EditTimelineMetrics.ComputeNonOverlappingPinOffsets(0, 0.5, 60, 0.5, 60);
-        Assert.False(double.IsNaN(zeroWidth.FirstLeft));
-        Assert.False(double.IsNaN(zeroWidth.SecondLeft));
-        Assert.Equal(0, zeroWidth.FirstLeft);
-        Assert.Equal(0, zeroWidth.SecondLeft);
-    }
-
-    [Fact]
-    public void BuildResolutionComparisonHint_DetectsMeaningfulDifferences()
-    {
-        var diff = EditTimelineMetrics.BuildResolutionComparisonHint(4032, 3024, 1920, 1440);
-        Assert.True(diff.HasMeaningfulDifference);
-
-        var same = EditTimelineMetrics.BuildResolutionComparisonHint(1920, 1080, 1920, 1080);
-        Assert.False(same.HasMeaningfulDifference);
-
-        var missing = EditTimelineMetrics.BuildResolutionComparisonHint(4032, 3024, 0, 0);
-        Assert.False(missing.HasMeaningfulDifference);
+        Assert.Equal(200_000L, TimelineMath.ComputeRulerMajorStepUs(1_500_000L, 750.0, minLabelGapPx: 68.0));
+        Assert.Equal(1_000_000L, TimelineMath.ComputeRulerMajorStepUs(3_000_000L, 400.0, minLabelGapPx: 68.0));
+        Assert.Equal(464.0, TimelineMath.ComputePlaybackPageScrollOffset(0.0, 500.0, 2000.0, 500.0), 6);
+        Assert.Equal(276.0, TimelineMath.ComputeMinimalRevealScrollOffset(0.0, 500.0, 300.0, 752.0, 2000.0), 6);
     }
 
     [Fact]

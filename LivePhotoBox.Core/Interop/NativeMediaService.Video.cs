@@ -988,6 +988,8 @@ public static partial class NativeMediaService
         public bool PreferHardware { get; init; } = true;
         public long TrimStartUs { get; init; }
         public long TrimEndUs { get; init; }
+        /// <summary>0 = ContainLetterbox (default, uses V1 56B ABI), 1 = CoverCrop (marshals V2 64B ABI).</summary>
+        public uint FitMode { get; init; }
     }
 
     internal sealed record EditVideoResult(
@@ -1029,7 +1031,9 @@ public static partial class NativeMediaService
             using var context = NativeContext.Create(token);
             unsafe
             {
-                if (sizeof(NativeEditVideoRequestV1) != 56 || sizeof(NativeEditVideoResultV1) != 104)
+                if (sizeof(NativeEditVideoRequestV1) != 56 ||
+                    sizeof(NativeEditVideoRequestV2) != 64 ||
+                    sizeof(NativeEditVideoResultV1) != 104)
                     throw new InvalidDataException("EditVideo ABI struct layout mismatch.");
 
                 int normalizedRotation = ((options.RotationDegrees % 360) + 360) % 360;
@@ -1054,12 +1058,32 @@ public static partial class NativeMediaService
                     ApiVersion = 1
                 };
 
-                NativeResult res = NativeMethods.EditVideoV1(
-                    context.Handle,
-                    inputVideoPath,
-                    outputVideoPath,
-                    ref req,
-                    ref nativeResult);
+                NativeResult res;
+                if (options.FitMode != 0u)
+                {
+                    var reqV2 = new NativeEditVideoRequestV2
+                    {
+                        Base = req,
+                        FitMode = options.FitMode,
+                        Reserved = 0u
+                    };
+                    reqV2.Base.StructSize = (uint)sizeof(NativeEditVideoRequestV2);
+                    res = NativeMethods.EditVideoV2(
+                        context.Handle,
+                        inputVideoPath,
+                        outputVideoPath,
+                        ref reqV2,
+                        ref nativeResult);
+                }
+                else
+                {
+                    res = NativeMethods.EditVideoV1(
+                        context.Handle,
+                        inputVideoPath,
+                        outputVideoPath,
+                        ref req,
+                        ref nativeResult);
+                }
 
                 RegisterEditorOutputs(context);
                 if (res != NativeResult.Ok)
@@ -1211,6 +1235,7 @@ public static partial class NativeMediaService
                 unsafe
                 {
                     if (sizeof(NativeEditVideoRequestV1) != 56 ||
+                        sizeof(NativeEditVideoRequestV2) != 64 ||
                         sizeof(NativeEditVideoResultV1) != 104 ||
                         sizeof(NativeEditVideoFrameOpV1) != 32)
                     {
@@ -1282,14 +1307,35 @@ public static partial class NativeMediaService
                     NativeResult res;
                     fixed (NativeEditVideoFrameOpV1* opsPtr = nativeOps)
                     {
-                        res = NativeMethods.EditVideoFramesV1(
-                            context.Handle,
-                            inputVideoPath,
-                            outputVideoPath,
-                            ref req,
-                            opsPtr,
-                            (uint)nativeOps.Length,
-                            ref nativeResult);
+                        if (options.FitMode != 0u)
+                        {
+                            var reqV2 = new NativeEditVideoRequestV2
+                            {
+                                Base = req,
+                                FitMode = options.FitMode,
+                                Reserved = 0u
+                            };
+                            reqV2.Base.StructSize = (uint)sizeof(NativeEditVideoRequestV2);
+                            res = NativeMethods.EditVideoFramesV2(
+                                context.Handle,
+                                inputVideoPath,
+                                outputVideoPath,
+                                ref reqV2,
+                                opsPtr,
+                                (uint)nativeOps.Length,
+                                ref nativeResult);
+                        }
+                        else
+                        {
+                            res = NativeMethods.EditVideoFramesV1(
+                                context.Handle,
+                                inputVideoPath,
+                                outputVideoPath,
+                                ref req,
+                                opsPtr,
+                                (uint)nativeOps.Length,
+                                ref nativeResult);
+                        }
                     }
 
                     RegisterEditorOutputs(context);

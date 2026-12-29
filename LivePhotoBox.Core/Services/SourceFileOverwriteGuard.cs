@@ -88,28 +88,8 @@ public static class SourceFileOverwriteGuard
 
         if (draft != null)
         {
-            AddIfPresent(draft.ReplacedCoverPath);
-            AddIfPresent(draft.ReplacedVideoPath);
-
-            foreach (string extFramePath in draft.ExternallyEditedFrames.Values)
-                AddIfPresent(extFramePath);
-
-            foreach (EditInsertedFrame inserted in draft.InsertedFrames)
-            {
-                if (!inserted.IsFreezeCopy)
-                    AddIfPresent(inserted.ImagePath);
-            }
-
-            foreach (TimelineVideoClip clip in draft.VideoClips)
-            {
-                AddIfPresent(clip.AssetPath);
-                AddIfPresent(clip.FrameImagePath);
-            }
-
-            foreach (TimelineAudioClip audioClip in draft.AudioClips)
-            {
-                AddIfPresent(audioClip.AssetPath);
-            }
+            foreach (string assetPath in draft.EnumerateExternalAssetPaths(doc))
+                AddIfPresent(assetPath);
         }
 
         if (extraPaths != null)
@@ -196,6 +176,20 @@ public static class SourceFileOverwriteGuard
         {
             throw new InvalidOperationException(
                 "Output path must not overwrite source, replacement, or edited input files in-place.");
+        }
+    }
+
+    public static void EnsureNotSourceOverwrite(
+        string? targetPath,
+        IEnumerable<string?> protectedSources,
+        string? errorMessage = null)
+    {
+        if (FindConflictingSourcePath(targetPath, protectedSources) != null)
+        {
+            throw new InvalidOperationException(
+                string.IsNullOrWhiteSpace(errorMessage)
+                    ? "Output path must not overwrite source, replacement, or edited input files in-place."
+                    : errorMessage);
         }
     }
 

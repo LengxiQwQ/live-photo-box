@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Immutable;
 using LivePhotoBox.Media.Models;
 using LivePhotoBox.Models;
 using LivePhotoBox.Services;
@@ -177,48 +178,72 @@ public sealed class EditDraftAndHistoryTests
     {
         var doc = CreateSampleHdrAppleDocument();
 
-        var trimmed = EditDraftState.CreateInitial(doc).WithTrimRange(200_000, 1_400_000);
-        Assert.True(trimmed.Evaluate(doc).HasTrimChange);
-        Assert.True(trimmed.Evaluate(doc).RequiresVideoReencode);
+        var trimmedClip = TimelineVideoClip.CreateSource(200_000, 1_400_000, doc.DurationUs);
+        var trimmedAudio = TimelineAudioClip.CreateSource(200_000, 1_400_000, doc.DurationUs, linkedVideoClipId: trimmedClip.ClipId);
+        var trimmed = EditDraftState.CreateInitial(doc).WithTimelineClips([trimmedClip], [trimmedAudio]);
+        var trimmedEval = trimmed.Evaluate(doc);
+        Assert.True(trimmedEval.HasTrimChange);
+        Assert.False(trimmedEval.HasFrameEdits);
+        Assert.True(trimmedEval.RequiresVideoReencode);
+        Assert.True(trimmed.HasModifiedTimelineClips(doc));
+        Assert.Contains(EditDraftChangeKind.Trim, trimmedEval.ChangeKinds);
+        Assert.DoesNotContain(EditDraftChangeKind.TimelineClips, trimmedEval.ChangeKinds);
 
         var audioMuted = EditDraftState.CreateInitial(doc).WithAudio(100, removeAudioTrack: true);
         Assert.True(audioMuted.Evaluate(doc).HasAudioChange);
         Assert.True(audioMuted.Evaluate(doc).RequiresVideoReencode);
 
+        var part1 = TimelineVideoClip.CreateSource(0, 400_000, doc.DurationUs);
+        var freeze = TimelineVideoClip.CreateFreezeFrame(10, 300_000);
+        var replacedFrame = TimelineVideoClip.CreateSource(400_000, 433_333, doc.DurationUs) with
+        {
+            FrameImagePath = @"C:\Temp\frame12_ps.png"
+        };
+        var mutedClipAudio = TimelineAudioClip.CreateSource(0, 400_000, doc.DurationUs, linkedVideoClipId: part1.ClipId) with
+        {
+            IsMuted = true
+        };
+
         var frameEdited = EditDraftState.CreateInitial(doc)
-            .WithToggleDeleteFrame(5)
-            .WithInsertedFrame(new EditInsertedFrame
-            {
-                AfterFrameIndex = 10,
-                ImagePath = @"C:\Temp\freeze.jpg",
-                DurationUs = 300_000,
-                IsFreezeCopy = true
-            })
-            .WithExternallyEditedFrame(12, @"C:\Temp\frame12_ps.png");
+            .WithTimelineClips([part1, freeze, replacedFrame], [mutedClipAudio]);
 
         var eval = frameEdited.Evaluate(doc);
         Assert.True(eval.HasFrameEdits);
         Assert.True(eval.RequiresVideoReencode);
-        Assert.Contains(EditDraftChangeKind.DeletedFrames, eval.ChangeKinds);
-        Assert.Contains(EditDraftChangeKind.InsertedFrames, eval.ChangeKinds);
-        Assert.Contains(EditDraftChangeKind.ExternalFrameEdits, eval.ChangeKinds);
+        Assert.Contains(EditDraftChangeKind.TimelineClips, eval.ChangeKinds);
     }
 
     [Fact]
     public void EditDraftState_ValueEquality_WorksAcrossImmutableCollections()
     {
+        Guid vId1 = Guid.NewGuid();
+        Guid vId2 = Guid.NewGuid();
+        Guid occ1 = Guid.NewGuid();
+        Guid occ2 = Guid.NewGuid();
+        Guid aId1 = Guid.NewGuid();
+
+        var clipA1 = TimelineVideoClip.CreateExternalImage(@"C:\A\frame.JPG", 300_000, clipId: vId1) with { OccurrenceId = occ1 };
+        var clipA2 = TimelineVideoClip.CreateSource(0, 33_333, 1_000_000, clipId: vId2) with
+        {
+            OccurrenceId = occ2,
+            FrameImagePath = @"C:\Edit\Frame9.png"
+        };
+        var audioA1 = TimelineAudioClip.CreateSource(0, 300_000, 1_000_000, clipId: aId1) with { AssetPath = @"C:\Audio\BGM.mp4" };
+
+        var clipB1 = TimelineVideoClip.CreateExternalImage(@"c:\a\frame.jpg", 300_000, clipId: vId1) with { OccurrenceId = occ1 };
+        var clipB2 = TimelineVideoClip.CreateSource(0, 33_333, 1_000_000, clipId: vId2) with
+        {
+            OccurrenceId = occ2,
+            FrameImagePath = @"c:\edit\frame9.png"
+        };
+        var audioB1 = TimelineAudioClip.CreateSource(0, 300_000, 1_000_000, clipId: aId1) with { AssetPath = @"c:\audio\bgm.mp4" };
+
         var a = EditDraftState.CreateInitial()
-            .WithToggleDeleteFrame(2)
-            .WithToggleDeleteFrame(7)
-            .WithInsertedFrame(new EditInsertedFrame { AfterFrameIndex = 4, ImagePath = @"C:\A\frame.JPG", IsFreezeCopy = true })
-            .WithExternallyEditedFrame(9, @"C:\Edit\Frame9.png")
+            .WithTimelineClips(ImmutableList.Create(clipA1, clipA2), ImmutableList.Create(audioA1))
             .WithReplacedCover(@"C:\Edit\Cover.heic");
 
         var b = EditDraftState.CreateInitial()
-            .WithToggleDeleteFrame(7)
-            .WithToggleDeleteFrame(2)
-            .WithInsertedFrame(new EditInsertedFrame { AfterFrameIndex = 4, ImagePath = @"c:\a\frame.jpg", IsFreezeCopy = true })
-            .WithExternallyEditedFrame(9, @"c:\edit\frame9.png")
+            .WithTimelineClips(ImmutableList.Create(clipB1, clipB2), ImmutableList.Create(audioB1))
             .WithReplacedCover(@"c:\edit\cover.heic");
 
         Assert.Equal(a, b);

@@ -53,7 +53,8 @@ try {
     $images = [LivePhotoBox.Models.EditDocument]::FromImageSequence([string[]]@($a,$b))
     $source = [LivePhotoBox.Models.EditDocument]::FromVideo($v,160,96,0.2,10)
     $empty = [LivePhotoBox.Models.EditDraftState]::new()
-    $edited = $empty.WithRotationDelta(90).WithToggleFlipHorizontal().WithExternallyEditedFrame(0,$b)
+    $replacedFrame = [LivePhotoBox.Models.TimelineVideoClip]::CreateExternalImage($b, 100000)
+    $edited = $empty.WithRotationDelta(90).WithToggleFlipHorizontal().WithTimelineClips($empty.VideoClips.Add($replacedFrame), $empty.AudioClips)
     Test-FrameExport images $images $edited $null AllRawFrames 2
     $pictures = @(Get-ChildItem "$work/images" | Sort-Object Name)
     foreach ($i in 0,1) {
@@ -72,7 +73,9 @@ try {
     $external = [LivePhotoBox.Models.TimelineVideoClip]::CreateExternalVideo($v,200000,50000,200000)
     $inserted = $empty.WithTimelineClips($empty.VideoClips.Add($external),$empty.AudioClips)
     Test-FrameExport external $source $inserted $v ActiveEditedFrames 2
-    Test-FrameExport boundary $source ($empty.WithTrimRange(50000,100000)) $v ActiveEditedFrames 1
+    $boundaryClip = [LivePhotoBox.Models.TimelineVideoClip]::CreateSource(50000,100000,200000)
+    $boundaryDraft = $empty.WithTimelineClips($empty.VideoClips.Add($boundaryClip), $empty.AudioClips)
+    Test-FrameExport boundary $source $boundaryDraft $v ActiveEditedFrames 1
 } finally {
     $service.Dispose()
     if ((Split-Path $work) -eq (Join-Path $root '.ai-tmp') -and (Split-Path $work -Leaf) -match '^batch-check-[a-f0-9]{32}$') {
