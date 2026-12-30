@@ -255,16 +255,23 @@ public sealed class ImageConverterTests
         return neutralPath;
     }
 
-    private static async Task<string> CreateNeutralHuaweiHeicPrimaryAsync(IMediaWorkspace workspace, string fileName)
+    private static async Task<string> CreateNeutralOrdinaryHeicPrimaryAsync(IMediaWorkspace workspace, string fileName)
     {
-        string source = ResolveSample("华为Mate80.heic");
-        SourceMediaFacts facts = await NativeMediaService.InspectMediaAsync(source);
+        // Real 华为Mate80.heic carries a genuine ISO/IEC 21496-1 tmap HDR GainMap,
+        // so ordinary non-GainMap HEIC codec tests build a clean neutral SDR HEIC
+        // with preserved EXIF + Display P3 ICC (no XMP) and 16-multiple dimensions (4608x3456)
+        // from cleaned vivo双文件.jpg so perfect lossless JPEG DCT transforms also apply.
+        string source = ResolveSample("vivo双文件.jpg");
+        string companion = ResolveSample("vivo双文件.mp4");
+        NeutralMediaBundle bundle = await new NeutralMediaService().CreateNeutralBundleAsync(source, companion, workspace);
+        Assert.Null(bundle.GainMap);
+        string heicPath = Path.Combine(workspace.RootDirectory, fileName);
+        await NativeMediaService.ConvertImageAsync(bundle.PrimaryImage.Path, heicPath, ImageContainer.Heic, quality: 92);
+        SourceMediaFacts facts = await NativeMediaService.InspectMediaAsync(heicPath);
         Assert.Equal(ImageContainer.Heic, facts.PrimaryImage.Container);
         Assert.Null(facts.GainMap);
         Assert.DoesNotContain(facts.AuxiliaryItems, item => item.IsPresent);
-        string neutralPath = Path.Combine(workspace.RootDirectory, fileName);
-        await CopyRangeAsync(source, neutralPath, facts.PrimaryImage.ByteOffset, facts.PrimaryImage.ByteLength);
-        return neutralPath;
+        return heicPath;
     }
 
     private static async Task<string> CreateDimensionedOrdinaryJpegPrimaryAsync(IMediaWorkspace workspace, bool conflictWidth = false, bool conflictHeight = false)
@@ -979,13 +986,9 @@ public sealed class ImageConverterTests
     [Trait("Category", "RealSamples")]
     public async Task Convert_NonGainMapHeicToJpeg_ConvertsPixelsAndEmitsTruthfulRecord()
     {
-        // The Huawei live-photo source is reduced to its inspector-confirmed
-        // primary range before it enters the ordinary R2 image route.
-        string livePhotoSource = ResolveSample("华为Mate80.heic");
-        string livePhotoSourceHash = await ComputeSha256Async(livePhotoSource);
         using var workspace = new TestFixtureWorkspace();
         using var outputWorkspace = new MediaWorkspace();
-        string sample = await CreateNeutralHuaweiHeicPrimaryAsync(workspace, "neutral-huawei-primary.heic");
+        string sample = await CreateNeutralOrdinaryHeicPrimaryAsync(workspace, "neutral-ordinary-primary.heic");
         string before = await ComputeSha256Async(sample);
         byte[] sampleBytes = await File.ReadAllBytesAsync(sample);
         Assert.True(NativeHeifBoxParser.TryLocateExifItem(
@@ -1026,7 +1029,6 @@ public sealed class ImageConverterTests
         Assert.NotEqual(ConversionComponentOutcome.NotEvaluated, result.ExecutionRecord.Truth.ColorIcc);
         await AssertExifToolOutcomesMatchAsync(sample, result.OutputArtifact.Path, result.ExecutionRecord.Truth);
         Assert.Equal(before, await ComputeSha256Async(sample));
-        Assert.Equal(livePhotoSourceHash, await ComputeSha256Async(livePhotoSource));
     }
 
     [Fact]
@@ -1691,7 +1693,7 @@ public sealed class ImageConverterTests
         using var outputWorkspace = new MediaWorkspace();
         // Ordinary image conversion consumes the inspected primary container,
         // not the original live container with its appended motion payload.
-        string sample = await CreateNeutralHuaweiHeicPrimaryAsync(workspace, "neutral-huawei.heic");
+        string sample = await CreateNeutralOrdinaryHeicPrimaryAsync(workspace, "neutral-ordinary.heic");
         var converted = await new ImageConverter().ConvertAsync(new ImageConversionRequest
         {
             SourceArtifact = new MediaArtifact
@@ -1747,7 +1749,7 @@ public sealed class ImageConverterTests
         // now correctly includes the MPF secondary and ordinary camera data.
         // The MPF declaration remains in this derived raster codestream; this
         // fixture is not a valid singleton Neutral primary or MPF graph.
-        long rasterLength = Assert.Single(facts.AuxiliaryItems.Where(a => a.Semantic == "MpfAuxiliaryImage")).ByteOffset
+        long rasterLength = Assert.Single(facts.AuxiliaryItems.Where(a => a.Semantic == "GainMap")).ByteOffset
             - facts.PrimaryImage.ByteOffset;
         Assert.InRange(rasterLength, 1, facts.PrimaryImage.ByteLength - 1);
         await CopyRangeAsync(source, primary, facts.PrimaryImage.ByteOffset, rasterLength);

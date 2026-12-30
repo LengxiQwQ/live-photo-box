@@ -1,4 +1,5 @@
 #include "media/inspector/inspector_internal.h"
+#include "media/iso21496_gainmap.h"
 
 namespace lpb::media {
 
@@ -12,44 +13,77 @@ bool check_huawei_moving_photo(
     uint64_t& out_video_offset,
     uint64_t& out_video_len,
     int64_t& out_cover_time_us,
-    bool& is_honor)
+    bool& is_honor,
+    uint32_t& out_failure_subcode)
 {
-    if (data.size() != file_size || data.size() < 60) return false;
+    out_failure_subcode = LPB_INSPECTION_SUBCODE_NONE;
+    if (data.size() != file_size || data.size() < 20) return false;
+    const auto* tail_marker = data.data() + data.size() - 20;
+    const bool has_live_marker = std::memcmp(tail_marker, "LIVE_", 5) == 0;
+    if (data.size() < 60) {
+        if (has_live_marker) out_failure_subcode = LPB_INSPECTION_SUBCODE_HW_FOOTER_VERSION_OR_PAD;
+        return false;
+    }
     lpb::media::huawei_footer_observation footer;
     const bool has_legacy_frame = lpb::media::observe_huawei_footer(std::span<const uint8_t>(data).last(60), footer);
     if (!has_legacy_frame) {
-        const auto* legacy=data.data()+data.size()-60;
-        if(!std::memcmp(legacy,"v6_f",4)||!std::memcmp(legacy,"v2_f",4))return false;
+        const auto* legacy = data.data() + data.size() - 60;
+        if (legacy[0] == 'v' && legacy[1] >= '0' && legacy[1] <= '9' && legacy[2] == '_' && legacy[3] == 'f') {
+            if (has_live_marker) out_failure_subcode = LPB_INSPECTION_SUBCODE_HW_FOOTER_VERSION_OR_PAD;
+            return false;
+        }
         // LIVE_ is the source identification marker. Older/minimal sources
         // need not carry the legacy album frame field. Do not invent timing.
-        const auto* marker = data.data() + data.size() - 20;
-        if (std::memcmp(marker,"LIVE_",5)) return false;
+        if (!has_live_marker) return false;
         uint64_t length = 0; size_t digits = 0;
-        for (size_t i=5;i<20;++i) {
-            const uint8_t c=marker[i];
-            if(c==' '||c==0) {
-                for(size_t j=i;j<20;++j)if(marker[j]!=' '&&marker[j]!=0)return false;
+        for (size_t i = 5; i < 20; ++i) {
+            const uint8_t c = tail_marker[i];
+            if (c == ' ' || c == 0) {
+                for (size_t j = i; j < 20; ++j) {
+                    if (tail_marker[j] != ' ' && tail_marker[j] != 0) {
+                        out_failure_subcode = LPB_INSPECTION_SUBCODE_HW_FOOTER_VERSION_OR_PAD;
+                        return false;
+                    }
+                }
                 break;
             }
-            if(c<'0'||c>'9'||length>(UINT64_MAX-(c-'0'))/10)return false;
-            length=length*10+(c-'0');++digits;
+            if (c < '0' || c > '9' || length > (UINT64_MAX - (c - '0')) / 10) {
+                out_failure_subcode = LPB_INSPECTION_SUBCODE_HW_FOOTER_VERSION_OR_PAD;
+                return false;
+            }
+            length = length * 10 + (c - '0'); ++digits;
         }
-        if(!digits||length<=20)return false;
-        footer.movie_length=length-20;
+        if (!digits || length <= 20) {
+            out_failure_subcode = !digits
+                ? LPB_INSPECTION_SUBCODE_HW_FOOTER_VERSION_OR_PAD
+                : LPB_INSPECTION_SUBCODE_HW_FOOTER_LIVE_BOUNDS;
+            return false;
+        }
+        footer.movie_length = length - 20;
     }
     const uint64_t trailer_start = file_size - 60;
-    if (footer.movie_length >= trailer_start) return false;
+    if (footer.movie_length >= trailer_start) {
+        out_failure_subcode = LPB_INSPECTION_SUBCODE_HW_FOOTER_LIVE_BOUNDS;
+        return false;
+    }
     out_video_len = footer.movie_length;
     out_video_offset = trailer_start - out_video_len;
     // LIVE_ owns the COMPLETE bounded MP4, including legal top-level UUID
     // stabilization boxes after moov. Neither moov end nor text search can
     // choose the media boundary. Unowned non-box suffix bytes fail closed.
-    if (!is_valid_isobmff_media_range(data.data(), data.size(), out_video_offset, out_video_len)) return false;
+    if (!is_valid_isobmff_media_range(data.data(), data.size(), out_video_offset, out_video_len)) {
+        out_failure_subcode = LPB_INSPECTION_SUBCODE_HW_VIDEO_ISOBMFF_RANGE;
+        return false;
+    }
     is_honor = footer.variant == 2;
     uint32_t total_frames = 0;
-    return lpb::media::observe_huawei_source_timing(
-        std::span<const uint8_t>(data).subspan(static_cast<size_t>(out_video_offset), static_cast<size_t>(out_video_len)),
-        has_legacy_frame ? footer.frame : UINT32_MAX, out_cover_time_us, total_frames);
+    if (!lpb::media::observe_huawei_source_timing(
+            std::span<const uint8_t>(data).subspan(static_cast<size_t>(out_video_offset), static_cast<size_t>(out_video_len)),
+            has_legacy_frame ? footer.frame : UINT32_MAX, out_cover_time_us, total_frames)) {
+        out_failure_subcode = lpb::media::last_huawei_timing_subcode();
+        return false;
+    }
+    return true;
 }
 
 } // namespace
@@ -71,7 +105,8 @@ std::optional<lpb_result> try_inspect_huawei_single(
     int64_t huawei_cover_time_us = 0;
     bool is_honor = false;
     uint64_t huawei_vid_off = 0, huawei_vid_len = 0;
-    if (check_huawei_moving_photo(primary_data, primary_size, huawei_vid_off, huawei_vid_len, huawei_cover_time_us, is_honor)) {
+    uint32_t huawei_failure_subcode = LPB_INSPECTION_SUBCODE_NONE;
+    if (check_huawei_moving_photo(primary_data, primary_size, huawei_vid_off, huawei_vid_len, huawei_cover_time_us, is_honor, huawei_failure_subcode)) {
         uint64_t huawei_primary_length = huawei_vid_off;
         if (img_cont == LPB_IMAGE_CONTAINER_HEIC) {
             lpb::memory_random_access input{primary_data};
@@ -189,6 +224,7 @@ std::optional<lpb_result> try_inspect_huawei_single(
                             set_error(context, "Huawei/Honor Primary padding before GainMap is not a validated ordinary SEF inventory.");
                             set_inspection_status(context, LPB_INSPECTION_FAILURE_MALFORMED,
                                 LPB_INSPECTION_STAGE_CONTAINER, LPB_CAPABILITY_HUAWEI_HONOR);
+                            set_inspection_subcode(context, LPB_INSPECTION_SUBCODE_HW_PREFIX_GAINMAP_PAD_NON_SEF);
                             return LPB_RESULT_INVALID_ARGUMENT;
                         }
                     }
@@ -219,44 +255,109 @@ std::optional<lpb_result> try_inspect_huawei_single(
         }
         bool retained_mpf_vendor=false;
         if(img_cont==LPB_IMAGE_CONTAINER_JPEG&&!out_facts->gain_map.is_present) {
+            const std::span<const uint8_t> jpeg_prefix(primary_data.data(), static_cast<size_t>(huawei_vid_off));
             mpf_vendor_primary vendor;
-            if(observe_mpf_vendor_primary(std::span<const uint8_t>(primary_data).first(static_cast<size_t>(huawei_vid_off)),vendor)) {
-                if(!publish_auxiliary_item(out_facts,primary_data,LPB_IMAGE_CONTAINER_JPEG,
-                    {vendor.auxiliary_offset,vendor.auxiliary_length},LPB_AUX_REPRESENTATION_EMBEDDED,
-                    LPB_AUX_OWNER_PRIMARY,2,"mpf-image","MpfAuxiliaryImage","mpf-image:2","primary:0",LPB_AUX_CODEC_JPEG)) {
+            if(observe_mpf_vendor_primary(jpeg_prefix,vendor)) {
+                const auto secondary_span = jpeg_prefix.subspan(
+                    static_cast<size_t>(vendor.auxiliary_offset), static_cast<size_t>(vendor.auxiliary_length));
+                const bool is_iso_gainmap = has_valid_jpeg_iso21496_gainmap(secondary_span);
+                const bool published_aux = is_iso_gainmap
+                    ? publish_gainmap_auxiliary(out_facts, primary_data, LPB_IMAGE_CONTAINER_JPEG,
+                        {vendor.auxiliary_offset, vendor.auxiliary_length}, LPB_AUX_REPRESENTATION_EMBEDDED,
+                        LPB_AUX_OWNER_PRIMARY, 2, "gain-map", "mpf-image:2")
+                    : publish_auxiliary_item(out_facts, primary_data, LPB_IMAGE_CONTAINER_JPEG,
+                        {vendor.auxiliary_offset, vendor.auxiliary_length}, LPB_AUX_REPRESENTATION_EMBEDDED,
+                        LPB_AUX_OWNER_PRIMARY, 2, "mpf-image", "MpfAuxiliaryImage", "mpf-image:2", "primary:0", LPB_AUX_CODEC_JPEG);
+                if(!published_aux) {
                     set_error(context,"Huawei/Honor MPF auxiliary item could not be published.");
                     set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_HUAWEI_HONOR);
+                    set_inspection_subcode(context,LPB_INSPECTION_SUBCODE_HW_PREFIX_MPF_VENDOR_REJECT);
                     return LPB_RESULT_INVALID_ARGUMENT;
                 }
                 if(vendor.metadata_length&&!publish_preservation_carrier(out_facts,primary_data,LPB_PRESERVATION_CARRIER_CONTAINER_METADATA,
                     {vendor.metadata_offset,vendor.metadata_length},"primary-metadata:VLDMAGIC","CameraMetadata","primary:0","opaque-camera-metadata")) {
                     set_error(context,"Huawei/Honor camera metadata carrier could not be published.");
                     set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_HUAWEI_HONOR);
+                    set_inspection_subcode(context,LPB_INSPECTION_SUBCODE_HW_PREFIX_MPF_VENDOR_REJECT);
                     return LPB_RESULT_INVALID_ARGUMENT;
                 }
                 retained_mpf_vendor=true;
             }
             else {
                 jpeg_gainmap_mpf::jpeg_info inventory;
-                if(!jpeg_gainmap_mpf::parse_jpeg(std::span<const uint8_t>(primary_data).first(static_cast<size_t>(huawei_vid_off)),inventory)||
-                   (inventory.mpf_status!=jpeg_gainmap_mpf::status::absent &&
-                    !jpeg_gainmap_mpf::singleton_primary(inventory))) {
-                    set_error(context,"Huawei MPF prefix cannot be retained as a complete image inventory.");
+                if(!jpeg_gainmap_mpf::parse_jpeg(jpeg_prefix,inventory) ||
+                   inventory.mpf_status==jpeg_gainmap_mpf::status::malformed ||
+                   inventory.eoi_end!=jpeg_end) {
+                    set_error(context,"Huawei/Honor MPF prefix cannot be retained as a complete image inventory.");
                     set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_HUAWEI_HONOR);
+                    set_inspection_subcode(context,LPB_INSPECTION_SUBCODE_HW_PREFIX_MPF_VENDOR_REJECT);
                     return LPB_RESULT_INVALID_ARGUMENT;
                 }
-                if(jpeg_end!=huawei_vid_off) {
-                    set_error(context,"Huawei image prefix has unclassified bytes without preservation lineage.");
-                    set_inspection_status(context,LPB_INSPECTION_FAILURE_UNSUPPORTED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_HUAWEI_HONOR);
-                    return LPB_RESULT_UNSUPPORTED;
+                if(inventory.mpf_status==jpeg_gainmap_mpf::status::present &&
+                   !jpeg_gainmap_mpf::singleton_primary(inventory)) {
+                    // Valid 2-entry MPF followed by non-VLDMAGIC Honor/Huawei vendor trailer (e.g. HiHonor_OfflineData):
+                    // publish MP[1] as GainMap (if ISO/IEC 21496-1) or MpfAuxiliaryImage, and [mp1_end, huawei_vid_off) as OpaqueSourcePrefix.
+                    const auto& first=inventory.mpf.entries[0];
+                    const auto& second=inventory.mpf.entries[1];
+                    const bool valid_two_entry =
+                        inventory.mpf.image_count==2 &&
+                        first.absolute_offset==0 && first.size==jpeg_end &&
+                        !first.dependent_image_1 && !first.dependent_image_2 &&
+                        second.absolute_offset==jpeg_end && second.size>0 &&
+                        second.size<=huawei_vid_off-second.absolute_offset &&
+                        !second.dependent_image_1 && !second.dependent_image_2 &&
+                        valid_mpf_owned_secondary(jpeg_prefix.subspan(static_cast<size_t>(second.absolute_offset), second.size));
+                    if(!valid_two_entry) {
+                        set_error(context,"Huawei/Honor MPF prefix cannot be retained as a complete image inventory.");
+                        set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_HUAWEI_HONOR);
+                        set_inspection_subcode(context,LPB_INSPECTION_SUBCODE_HW_PREFIX_MPF_VENDOR_REJECT);
+                        return LPB_RESULT_INVALID_ARGUMENT;
+                    }
+                    const uint64_t mp1_end=second.absolute_offset+second.size;
+                    const auto secondary_span = jpeg_prefix.subspan(static_cast<size_t>(second.absolute_offset), second.size);
+                    const bool is_iso_gainmap = has_valid_jpeg_iso21496_gainmap(secondary_span);
+                    const bool published_aux = is_iso_gainmap
+                        ? publish_gainmap_auxiliary(out_facts, primary_data, LPB_IMAGE_CONTAINER_JPEG,
+                            {second.absolute_offset, second.size}, LPB_AUX_REPRESENTATION_EMBEDDED,
+                            LPB_AUX_OWNER_PRIMARY, 2, "gain-map", "mpf-image:2")
+                        : publish_auxiliary_item(out_facts, primary_data, LPB_IMAGE_CONTAINER_JPEG,
+                            {second.absolute_offset, second.size}, LPB_AUX_REPRESENTATION_EMBEDDED,
+                            LPB_AUX_OWNER_PRIMARY, 2, "mpf-image", "MpfAuxiliaryImage", "mpf-image:2", "primary:0", LPB_AUX_CODEC_JPEG);
+                    if(!published_aux) {
+                        set_error(context,"Huawei/Honor MPF auxiliary item could not be published.");
+                        set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_HUAWEI_HONOR);
+                        set_inspection_subcode(context,LPB_INSPECTION_SUBCODE_HW_PREFIX_MPF_VENDOR_REJECT);
+                        return LPB_RESULT_INVALID_ARGUMENT;
+                    }
+                    if(mp1_end<huawei_vid_off && !publish_preservation_carrier(out_facts,primary_data,LPB_PRESERVATION_CARRIER_OPAQUE_FRAGMENT,
+                        {mp1_end,huawei_vid_off-mp1_end},"opaque-source-prefix:0","OpaqueSourcePrefix","primary:0","preserved-source-prefix")) {
+                        set_error(context,"Huawei/Honor opaque source prefix carrier could not be published.");
+                        set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_HUAWEI_HONOR);
+                        set_inspection_subcode(context,LPB_INSPECTION_SUBCODE_HW_PREFIX_UNCLASSIFIED_GAP);
+                        return LPB_RESULT_INVALID_ARGUMENT;
+                    }
+                    retained_mpf_vendor=true;
+                }
+                else if(jpeg_end<huawei_vid_off) {
+                    // SDR Honor/Huawei with vendor trailer between JPEG EOI and embedded MP4 (e.g. HiHonor_OfflineData):
+                    // primary JPEG [0, jpeg_end) is already strictly validated; publish [jpeg_end, huawei_vid_off) as OpaqueSourcePrefix.
+                    if(!publish_preservation_carrier(out_facts,primary_data,LPB_PRESERVATION_CARRIER_OPAQUE_FRAGMENT,
+                        {jpeg_end,huawei_vid_off-jpeg_end},"opaque-source-prefix:0","OpaqueSourcePrefix","primary:0","preserved-source-prefix")) {
+                        set_error(context,"Huawei/Honor opaque source prefix carrier could not be published.");
+                        set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_HUAWEI_HONOR);
+                        set_inspection_subcode(context,LPB_INSPECTION_SUBCODE_HW_PREFIX_UNCLASSIFIED_GAP);
+                        return LPB_RESULT_INVALID_ARGUMENT;
+                    }
+                    retained_mpf_vendor=true;
                 }
             }
         }
-        if(img_cont==LPB_IMAGE_CONTAINER_JPEG&&out_facts->gain_map.is_present) {
+        if(img_cont==LPB_IMAGE_CONTAINER_JPEG&&out_facts->gain_map.is_present&&!retained_mpf_vendor) {
             const uint64_t known_end=out_facts->gain_map.file_range.offset+out_facts->gain_map.file_range.length;
             if(known_end>huawei_vid_off) {
                 set_error(context,"Huawei/Honor GainMap range overlaps the embedded motion video.");
                 set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_HUAWEI_HONOR);
+                set_inspection_subcode(context,LPB_INSPECTION_SUBCODE_HW_PREFIX_GAINMAP_OVERLAP);
                 return LPB_RESULT_INVALID_ARGUMENT;
             }
             if(known_end<huawei_vid_off) {
@@ -264,6 +365,7 @@ std::optional<lpb_result> try_inspect_huawei_single(
                     {known_end,huawei_vid_off-known_end},"opaque-source-prefix:0","OpaqueSourcePrefix","primary:0","preserved-source-prefix")) {
                     set_error(context,"Huawei/Honor opaque source prefix carrier could not be published.");
                     set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_HUAWEI_HONOR);
+                    set_inspection_subcode(context,LPB_INSPECTION_SUBCODE_HW_PREFIX_UNCLASSIFIED_GAP);
                     return LPB_RESULT_INVALID_ARGUMENT;
                 }
                 retained_mpf_vendor=true; // full static prefix; later access requires Native lineage
@@ -331,6 +433,7 @@ std::optional<lpb_result> try_inspect_huawei_single(
         set_error(context, "Huawei/Honor Moving Photo trailer is malformed or video range is corrupt.");
         set_inspection_status(context, LPB_INSPECTION_FAILURE_MALFORMED,
             LPB_INSPECTION_STAGE_PROTOCOL, LPB_CAPABILITY_HUAWEI_HONOR);
+        set_inspection_subcode(context, huawei_failure_subcode);
         return LPB_RESULT_INVALID_ARGUMENT;
     }
     return std::nullopt;

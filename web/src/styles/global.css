@@ -1,0 +1,205 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+@theme {
+  --color-live: #ec4e35;
+  --font-sans: "Inter Variable", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+}
+
+html,
+body {
+  overflow-x: clip;
+}
+
+html {
+  background: var(--ink-0);
+  color: var(--fg-hi);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  scrollbar-width: none;
+}
+html::-webkit-scrollbar {
+  display: none;
+}
+
+html.lenis,
+html.lenis body {
+  height: auto;
+}
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+.lenis.lenis-stopped {
+  overflow: clip;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-size: 17px;
+  line-height: 1.6;
+}
+
+:focus-visible {
+  outline: 2px solid var(--live);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+::selection {
+  background: var(--live);
+  color: #fff;
+}
+
+/* The global colour-graded backdrop behind every scene. */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--bg);
+  pointer-events: none;
+}
+
+.scene {
+  position: relative;
+  min-height: 100vh;
+  width: 100%;
+}
+.stage {
+  position: relative;
+  height: 100vh;
+  width: 100%;
+  overflow: clip;
+}
+
+.wrap {
+  width: min(var(--max-w), calc(100% - 48px));
+  margin-inline: auto;
+}
+
+/* Typography scale */
+.display {
+  font-size: clamp(44px, 7.6vw, 120px);
+  line-height: 1.02;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  overflow-wrap: break-word;
+  min-width: 0;
+  text-wrap: balance;
+}
+.headline {
+  font-size: clamp(34px, 5vw, 76px);
+  line-height: 1.08;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  overflow-wrap: break-word;
+  min-width: 0;
+  text-wrap: balance;
+}
+.title {
+  font-size: clamp(24px, 2.6vw, 36px);
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.lede {
+  font-size: clamp(17px, 1.5vw, 22px);
+  line-height: 1.55;
+  color: var(--fg-mid);
+  font-weight: 400;
+  text-wrap: pretty;
+}
+.lede strong {
+  color: var(--fg-hi);
+  font-weight: 600;
+}
+.small {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--fg-mid);
+}
+.mono {
+  font-family: var(--font-mono);
+  font-feature-settings: "calt" 0;
+}
+
+/* Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 48px;
+  padding: 0 24px;
+  border-radius: 999px;
+  font: 600 16px / 1 var(--font-sans);
+  text-decoration: none;
+  cursor: pointer;
+  border: 0;
+  transition:
+    transform 0.25s var(--ease-out),
+    background-color 0.25s var(--ease-out),
+    color 0.25s var(--ease-out),
+    box-shadow 0.25s var(--ease-out);
+  white-space: nowrap;
+}
+.btn:active {
+  transform: scale(0.97);
+}
+.btn-primary {
+  background: var(--live);
+  color: #fff;
+  box-shadow: 0 10px 40px -12px var(--live-glow);
+}
+.btn-primary:hover {
+  background: #f25f47;
+}
+.btn-ghost {
+  background: rgb(255 255 255 / 0.08);
+  color: var(--fg-hi);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  backdrop-filter: blur(12px);
+}
+.btn-ghost:hover {
+  background: rgb(255 255 255 / 0.14);
+}
+.btn svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+/* LIVE badge, as in Photos apps */
+.live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 7px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.38);
+  backdrop-filter: blur(10px);
+  color: #fff;
+  font: 700 12px / 1 var(--font-sans);
+  letter-spacing: 0.06em;
+}
+.live-badge .live-icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* Reduced motion: everything visible, nothing pinned. */
+[data-calm] .stage {
+  height: auto;
+  min-height: 100vh;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

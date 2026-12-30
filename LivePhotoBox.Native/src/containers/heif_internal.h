@@ -30,11 +30,30 @@ struct heif_graph_diagnostic {
 
 lpb_inspection_failure_category inspection_category(heif_graph_error error) noexcept;
 
+struct heif_tmap_gainmap_info {
+    bool present{};
+    uint32_t tmap_item_id{};
+    uint32_t base_item_id{};
+    uint32_t gainmap_item_id{};
+    lpb_media_range payload_range{};
+    bool has_altr_group{};
+    bool has_ftyp_tmap_brand{};
+};
+
+bool observe_heif_tmap_gainmap(std::span<const uint8_t> input,
+    heif_tmap_gainmap_info& out, std::string& error) noexcept;
+
 bool enumerate_auxiliary_items(std::span<const uint8_t> input,
     std::vector<lpb_auxiliary_item_facts>& items, heif_graph_diagnostic& diagnostic) noexcept;
 
 bool attach_gainmap_auxiliary_graph(std::span<const uint8_t> input,
     uint32_t primary_item_id, uint32_t gainmap_item_id,
+    std::vector<uint8_t>& output, std::string& error) noexcept;
+
+bool attach_gainmap_auxiliary_graph(std::span<const uint8_t> input,
+    uint32_t primary_item_id, uint32_t gainmap_item_id,
+    std::span<const uint8_t> tmap_iso21496_payload,
+    uint32_t primary_width, uint32_t primary_height,
     std::vector<uint8_t>& output, std::string& error) noexcept;
 
 bool enumerate_xmp_ranges_describing_item(std::span<const uint8_t> input,

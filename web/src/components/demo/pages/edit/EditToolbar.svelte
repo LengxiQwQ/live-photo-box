@@ -1,0 +1,287 @@
+<script lang="ts">
+import { samples } from '../../data';
+import { useDemo } from '../../state.svelte';
+import Icon from '../../ui/Icon.svelte';
+import Menu from '../../ui/Menu.svelte';
+import type { MenuItem } from '../../ui/types';
+
+const demo = useDemo();
+const edit = demo.edit;
+const t = demo.t;
+
+let diagOpen = $state(false);
+let diagWrap: HTMLDivElement | undefined = $state();
+
+const openItems = $derived<MenuItem[]>([
+  { header: true, label: t('EditPage_QuickSamples_Header') },
+  ...samples.map((s) => ({
+    label: `${s.displayName}.${s.imageExt} · ${s.brand}`,
+    icon: 'image' as const,
+    checked: edit.sample?.id === s.id,
+    onclick: () => edit.requestOpen(s),
+  })),
+  { separator: true },
+  { label: t('EditPage_CreateFromImagesLabel'), icon: 'imageMultiple', onclick: () => demo.guard() },
+]);
+
+const exportItems = $derived<MenuItem[]>([
+  {
+    label: t('EditPage_ExportFrame'),
+    icon: 'image',
+    hint: 'Ctrl+E',
+    onclick: () => demo.guard({ title: t('EditPage_ExportCurrentFrameInProgress'), ms: 900 }),
+  },
+  {
+    label: t('EditPage_ExportAllFrames'),
+    icon: 'filmstrip',
+    hint: 'Ctrl+Shift+E',
+    onclick: () => demo.guard({ title: t('EditPage_ExportAllFramesInProgress'), ms: 2000 }),
+  },
+  { separator: true },
+  { label: t('EditPage_ExportVideo'), icon: 'video', onclick: () => demo.guard({ title: t('EditPage_ExportVideoInProgress'), ms: 1800 }) },
+  {
+    label: t('EditPage_ExportGif'),
+    icon: 'imageMultiple',
+    onclick: () => demo.guard({ title: t('EditPage_ExportGifInProgress'), ms: 1800 }),
+  },
+  { separator: true },
+  {
+    label: t('EditPage_ExportAssetsLabel'),
+    icon: 'folder',
+    onclick: () => demo.guard({ title: t('EditPage_ExportAssetsInProgress'), ms: 1400 }),
+  },
+  {
+    label: t('EditPage_ExtractOriginalLabel'),
+    icon: 'videoClip',
+    onclick: () => demo.guard({ title: t('EditPage_ExtractOriginalInProgress'), ms: 1200 }),
+  },
+]);
+
+const protocolBadge = $derived.by(() => {
+  const s = edit.sample;
+  if (!s) return '';
+  return `${s.protocol} · ${t(s.packaging === 'dual' ? 'EditPage_BadgeDualFile' : 'EditPage_BadgeSingleFile')}`;
+});
+const showDiag = $derived(!!edit.sample && edit.sample.id === 'mate80' && !edit.diagDismissed);
+
+function onWin(e: PointerEvent) {
+  if (diagOpen && diagWrap && !diagWrap.contains(e.target as Node)) diagOpen = false;
+}
+</script>
+
+<svelte:window onpointerdown={onWin} />
+
+<div class="bar">
+  <div class="split">
+    <button type="button" class="btn sm main" title={t('EditPage_Tip_Open')} onclick={() => (demo.pickerOpen = true)}>
+      <Icon name="folderOpen" size={16} />{t('EditPage_OpenFilesLabel')}
+    </button>
+    <Menu items={openItems}>
+      {#snippet trigger({ toggle, open })}
+        <button type="button" class="btn sm chev" class:on={open} aria-label={t('EditPage_QuickSamples')} aria-haspopup="menu" onclick={toggle}>
+          <Icon name="chevronDown" size={14} />
+        </button>
+      {/snippet}
+    </Menu>
+  </div>
+
+  {#if edit.sample}
+    {#if edit.pending > 0}
+      <span class="badge pend" title={edit.pills.join(' · ')}><span class="dot"></span>{t('EditPage_DraftPendingCount', edit.pending)}</span>
+    {/if}
+    <span class="badge plain">{protocolBadge}</span>
+    {#if showDiag}
+      <div class="diag-wrap" bind:this={diagWrap}>
+        <button type="button" class="badge warn" aria-expanded={diagOpen} onclick={() => (diagOpen = !diagOpen)}>
+          <Icon name="warning" size={14} />{t('EditPage_DiagnosticBadgeNotice')}<Icon name="chevronDown" size={12} />
+        </button>
+        {#if diagOpen}
+          <div class="flyout" role="dialog" aria-label={t('EditPage_DiagnosticTitle')}>
+            <div class="fl-t"><Icon name="warning" size={16} />{t('EditPage_DiagnosticTitle')}</div>
+            <div class="fl-s">{t('EditPage_DiagnosticFlyoutSubtitle')}</div>
+            <p class="fl-m">{t('EditPage_DiagnosticDefaultMessage')}</p>
+            <p class="fl-n">{t('EditPage_DiagnosticQuickRepairCopyNote')}</p>
+            <div class="fl-a">
+              <button
+                type="button"
+                class="btn sm primary"
+                onclick={() => {
+                  diagOpen = false;
+                  demo.guard({ title: t('EditPage_DiagnosticRepairBtn'), ms: 1400 });
+                }}>{t('EditPage_DiagnosticRepairBtn')}</button
+              >
+              <button
+                type="button"
+                class="btn sm"
+                onclick={() => {
+                  diagOpen = false;
+                  edit.diagDismissed = true;
+                }}>{t('EditPage_DiagnosticDismissBtn')}</button
+              >
+            </div>
+          </div>
+        {/if}
+      </div>
+    {/if}
+  {/if}
+
+  <div class="grow"></div>
+
+  <button type="button" class="btn subtle icon sm" disabled={!edit.canUndo} title={t('EditPage_Tip_Undo')} aria-label={t('EditPage_Undo')} onclick={() => edit.undo()}>
+    <Icon name="arrowUndo" size={17} />
+  </button>
+  <button type="button" class="btn subtle icon sm" disabled={!edit.canRedo} title={t('EditPage_Tip_Redo')} aria-label={t('EditPage_Redo')} onclick={() => edit.redo()}>
+    <Icon name="arrowRedo" size={17} />
+  </button>
+  <span class="vsep"></span>
+  <Menu items={exportItems} align="right">
+    {#snippet trigger({ toggle, open })}
+      <button type="button" class="btn sm" class:on={open} disabled={!edit.sample} title={t('EditPage_Tip_ExportMenu')} aria-haspopup="menu" onclick={toggle}>
+        <Icon name="arrowUpload" size={16} />{t('EditPage_ExportMenu')}<Icon name="chevronDown" size={12} />
+      </button>
+    {/snippet}
+  </Menu>
+  <button
+    type="button"
+    class="btn sm"
+    class:primary={edit.pending > 0}
+    disabled={!edit.sample}
+    title={t('EditPage_Tip_SaveCopy')}
+    onclick={() => edit.save()}
+  >
+    <Icon name="save" size={16} />{edit.sample ? t('EditPage_SaveLiveCopy') : t('EditPage_CreateLivePhotoBtn')}
+  </button>
+  <button type="button" class="btn subtle sm" disabled={!edit.sample} onclick={() => edit.requestClose()}>
+    <Icon name="documentDismiss" size={16} />{t('EditPage_CloseMedia')}
+  </button>
+  <span class="vsep"></span>
+  <button
+    type="button"
+    class="btn subtle icon sm"
+    class:on={edit.inspectorOpen}
+    title={t('EditPage_Tip_ToggleInspector')}
+    aria-label={t('EditPage_ToggleInspector')}
+    aria-pressed={edit.inspectorOpen}
+    onclick={() => (edit.inspectorOpen = !edit.inspectorOpen)}
+  >
+    <Icon name="panelRight" size={17} />
+  </button>
+</div>
+
+<style>
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 32px;
+    flex: none;
+    min-width: 0;
+  }
+  .grow {
+    flex: 1;
+    min-width: 8px;
+  }
+  .split {
+    display: inline-flex;
+    margin-right: 6px;
+  }
+  .split .main {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+  .split :global(.chev) {
+    width: 32px;
+    padding: 0;
+    border-left: 0;
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 9px;
+    border-radius: 4px;
+    font-size: 12.5px;
+    white-space: nowrap;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-2);
+  }
+  .badge.pend {
+    color: var(--text);
+  }
+  .badge.pend .dot {
+    width: 6px;
+    height: 6px;
+  }
+  .badge.plain {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    flex-shrink: 1;
+  }
+  .badge.warn {
+    background: var(--warning-bg);
+    border-color: var(--warning-border);
+    color: var(--warning);
+    cursor: pointer;
+  }
+  .diag-wrap {
+    position: relative;
+  }
+  .flyout {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 40;
+    width: 340px;
+    padding: 14px 16px;
+    border-radius: 8px;
+    background: var(--flyout);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-lg);
+    animation: pop 0.14s ease-out;
+  }
+  .fl-t {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .fl-t :global(.ic) {
+    color: var(--warning);
+  }
+  .fl-s {
+    margin-top: 2px;
+    font-size: 12px;
+    color: var(--text-3);
+  }
+  .fl-m,
+  .fl-n {
+    margin: 10px 0 0;
+    line-height: 1.55;
+  }
+  .fl-n {
+    font-size: 12px;
+    color: var(--text-2);
+  }
+  .fl-a {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  @keyframes pop {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+  @container (max-width: 760px) {
+    .badge.plain {
+      display: none;
+    }
+  }
+</style>

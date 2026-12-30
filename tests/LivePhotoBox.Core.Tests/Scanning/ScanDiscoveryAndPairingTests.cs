@@ -105,6 +105,60 @@ namespace LivePhotoBox.Core.Tests.Media
         }
 
         [Fact]
+        public async Task VivoIdCapability_DoesNotMisclassifySyntheticVivoX300SingleFileAsLegacyDual()
+        {
+            using var ws = new TestFixtureWorkspace();
+            string bundleDir = Path.Combine(ws.RootDirectory, "bundle");
+            Directory.CreateDirectory(bundleDir);
+            var bundle = P9TargetTestInputs.Bundle(bundleDir, cover: 0L);
+
+            string vivoX300Path = Path.Combine(ws.RootDirectory, "vivo_x300_single.jpg");
+            await StructuredTargetWriterService.WriteAsync(
+                bundle,
+                OutputProfile.Create(TargetProtocol.VivoLivePhoto, OutputMediaFormat.JpegMp4),
+                vivoX300Path,
+                ws.RootDirectory,
+                overwriteExisting: false,
+                CancellationToken.None);
+
+            var vivoIdCandidate = await NativeMediaCandidate.ReadAsync(vivoX300Path, default, DiscoveryCapability.VivoId);
+            Assert.NotNull(vivoIdCandidate);
+            Assert.Null(vivoIdCandidate!.Pairing);
+            Assert.Equal(FactState.NotFound, vivoIdCandidate.State);
+
+            var singleMarker = await NativeMediaCandidate.ReadAsync(vivoX300Path, default, DiscoveryCapability.SingleFileMarker);
+            Assert.NotNull(singleMarker);
+            Assert.NotEqual(SourceProtocol.Unknown, singleMarker!.SingleFileProtocol);
+            Assert.Null(singleMarker.Pairing);
+
+            var scan = await LivePhotoDiscoveryService.ScanFilesAsync(
+                new() { ExplicitFiles = [vivoX300Path] },
+                DiscoveryScanMode.VivoMatch);
+            Assert.Empty(scan.DualFilePairs);
+            var item = Assert.Single(scan.Items);
+            Assert.NotEqual(LivePhotoType.DualFile, item.LivePhotoType);
+            Assert.NotEqual(SourceProtocol.VivoLegacyDualFile, item.Protocol);
+        }
+
+        [Fact]
+        [Trait("Category","RealSamples")]
+        public async Task VivoIdCapability_DoesNotMisclassifyRealVivoX300SingleFileAsLegacyDual()
+        {
+            string vivoX300Path = TestSampleResolver.ResolveSample("vivo.jpg");
+            var vivoIdCandidate = await NativeMediaCandidate.ReadAsync(vivoX300Path, default, DiscoveryCapability.VivoId);
+            Assert.NotNull(vivoIdCandidate);
+            Assert.Null(vivoIdCandidate!.Pairing);
+            Assert.Equal(FactState.NotFound, vivoIdCandidate.State);
+
+            var mergeScan = await LivePhotoMergeScanService.ScanAsync(new MergeScanOptions
+            {
+                ExplicitFiles = [vivoX300Path, TestSampleResolver.ResolveSample("vivo双文件.mp4")],
+                Mode = PairingMode.Vivo
+            });
+            Assert.Empty(mergeScan.Pairs);
+        }
+
+        [Fact]
         [Trait("Category","RealSamples")]
         public async Task IdentityIndex_CrossDirectoryRenamedAndIncrementalDuplicate()
         {

@@ -8,10 +8,12 @@ using System.Threading;
 using System.Threading.Tasks;
 using LivePhotoBox.Core.Tests.Protocols;
 using LivePhotoBox.Interop;
+using LivePhotoBox.Media;
 using LivePhotoBox.Media.Extraction;
 using LivePhotoBox.Media.Image;
 using LivePhotoBox.Media.Inspection;
 using LivePhotoBox.Media.Models;
+using LivePhotoBox.Media.Workspace;
 using LivePhotoBox.Protocols.Cleaning;
 using Xunit;
 
@@ -182,6 +184,8 @@ public sealed class ImageColorHighBitDepthTests
         using InspectedSource inspected = await new SourceInspector().InspectWithPlanAsync(sample.Path);
         SourceMediaFacts facts = inspected.Facts;
         Assert.Equal(ImageContainer.Heic, facts.PrimaryImage.Container);
+        Assert.NotNull(facts.GainMap);
+        Assert.True(facts.GainMap!.IsPresent);
         ExtractedMediaBundle bundle = await new SourceExtractor().ExtractAsync(
             inspected.ExtractionPlan, sample.Path, null, workspace);
         MediaArtifact primary = bundle.PrimaryImage;
@@ -195,8 +199,10 @@ public sealed class ImageColorHighBitDepthTests
             primary.Path, SourceProtocol.Unknown, ImageContainer.Heic);
         Assert.True(sourceColor.HasIcc);
         Assert.False(sourceColor.IccParseError);
+        Assert.True(sourceColor.HasHeicGainMapSemantic);
         Assert.Equal(expectedIccSha, sourceColor.IccSha256, ignoreCase: true);
 
+        // Ordinary R2 conversion without a GainMap binding must refuse to silently drop the ISO 21496-1 tmap GainMap.
         string strictTarget = CreateTargetDirectory(workspace, "huawei-primary-strict");
         AssertEmptyDirectory(strictTarget);
         ImageConversionResult strict = await ConvertAsync(
@@ -204,13 +210,16 @@ public sealed class ImageColorHighBitDepthTests
         AssertNoPublishedOutput(strict, strictTarget);
         Assert.Equal(ConversionFailureStage.PolicyRejection, strict.ExecutionRecord.Truth.FailureStage);
 
-        string bestEffortTarget = CreateTargetDirectory(workspace, "huawei-primary-best-effort");
-        ImageConversionResult result = await ConvertAsync(
-            primary, ImageContainer.Jpeg, bestEffortTarget, PreservationPolicy.BestEffort);
-        AssertSuccessfulLossyIccCarriage(result, ImageContainer.Jpeg);
-        Assert.NotNull(result.OutputArtifact);
+        // Neutral pipeline routes 华为Mate80.heic through the bound HDR GainMap converter to UltraHDR JPEG while preserving exact P3 ICC.
+        using var neutralWorkspace = new MediaWorkspace();
+        NeutralMediaBundle neutral = await new NeutralMediaService().CreateNeutralBundleAsync(
+            sample.Path, null, neutralWorkspace,
+            new MediaFormatRequirement { ImageContainer = ImageContainer.Jpeg, VideoContainer = VideoContainer.Mp4 },
+            PreservationPolicy.BestEffort);
+        Assert.Equal(ImageContainer.Jpeg, neutral.PrimaryImage.ImageContainer);
+        Assert.NotNull(neutral.HdrGainMapBinding);
         PreservationObservation outputColor = await NativeMediaService.CapturePreservationObservationAsync(
-            result.OutputArtifact.Path, SourceProtocol.Unknown, ImageContainer.Jpeg);
+            neutral.PrimaryImage.Path, SourceProtocol.Unknown, ImageContainer.Jpeg);
         Assert.True(outputColor.HasIcc);
         Assert.False(outputColor.IccParseError);
         Assert.Equal(expectedIccSha, outputColor.IccSha256, ignoreCase: true);
@@ -449,15 +458,22 @@ public sealed class ImageColorHighBitDepthTests
 
     private static async Task<string> CreateNclxOnlyPrimaryFixtureAsync(TestFixtureWorkspace workspace)
     {
-        R4Sample sample = LoadKnownRealSample("华为Mate80.heic", HuaweiHeicByteSize, HuaweiHeicSha256, HuaweiHeicIccSha256);
-        await AssertSampleIdentityAsync(sample);
-        using InspectedSource inspected = await new SourceInspector().InspectWithPlanAsync(sample.Path);
-        ExtractedMediaBundle bundle = await new SourceExtractor().ExtractAsync(
-            inspected.ExtractionPlan, sample.Path, null, workspace);
-        NativeHeicPrimaryDecodeInfo sourceFacts = await NativeMediaService.DecodeHeicPrimaryAsync(bundle.PrimaryImage.Path);
+        // Real 华为Mate80.heic carries a genuine ISO/IEC 21496-1 tmap HDR GainMap,
+        // so construct an actual 8-bit non-GainMap HEIC with a real embedded ICC colr
+        // box and replace that ICC colr with an NCLX colr box.
+        string seedJpeg = workspace.AllocateFilePath("nclx-seed", ".jpg");
+        using (var img = new ImageMagick.MagickImage(ImageMagick.MagickColors.CornflowerBlue, 64, 64))
+        {
+            img.SetProfile(ImageMagick.ColorProfiles.SRGB);
+            img.Format = ImageMagick.MagickFormat.Jpeg;
+            img.Write(seedJpeg);
+        }
+        string seedHeic = workspace.AllocateFilePath("nclx-seed", ".heic");
+        await NativeMediaService.ConvertImageAsync(seedJpeg, seedHeic, ImageContainer.Heic, quality: 92);
+        NativeHeicPrimaryDecodeInfo sourceFacts = await NativeMediaService.DecodeHeicPrimaryAsync(seedHeic);
         Assert.Equal(8u, sourceFacts.SourceBitDepth);
 
-        byte[] primaryBytes = await File.ReadAllBytesAsync(bundle.PrimaryImage.Path);
+        byte[] primaryBytes = await File.ReadAllBytesAsync(seedHeic);
         byte[] fixtureBytes = ReplacePrimaryIccWithNclx(primaryBytes);
         Assert.Equal(new[] { "NCLX" }, ReadPrimaryColrKinds(fixtureBytes));
 

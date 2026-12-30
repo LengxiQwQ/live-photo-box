@@ -1,0 +1,466 @@
+---
+import media from '~/generated/media.json';
+import { type Lang, useDict } from '~/i18n';
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = useDict(lang);
+const a = t.anatomy;
+type Exif = { model?: string; aperture?: number; iso?: number; focal35?: number; taken?: string };
+const seagull = (media as { samples: { id: string; exif: Exif }[] }).samples.find((s) => s.id === 'seagull');
+const ex = seagull?.exif ?? {};
+const exifLines = [
+  ['Model', ex.model ?? 'iPhone'],
+  ['FNumber', ex.aperture ? `f/${ex.aperture}` : 'f/1.5'],
+  ['ISO', String(ex.iso ?? 40)],
+  ['FocalLength35', ex.focal35 ? `${ex.focal35} mm` : '26 mm'],
+  ['DateTimeOriginal', ex.taken ?? ''],
+  ['ICC', 'Display P3'],
+  ['HDRGainMap', '…'],
+];
+const strip = '/media/filmstrip/seagull.webp';
+const still = '/media/still/seagull.webp';
+---
+
+<section id="anatomy" class="scene" data-label={t.labels.anatomy}>
+  <div class="stage">
+    <div class="part part-a">
+      <div class="copy">
+        <h2 class="headline">{a.h}</h2>
+        <ol class="legend">
+          {
+            a.layers.map((l, i) => (
+              <li data-i={i}>
+                <span class="sw" />
+                <span>
+                  <b>{l.t}</b>
+                  <em>{l.d}</em>
+                </span>
+              </li>
+            ))
+          }
+        </ol>
+      </div>
+      <div class="scene3d" aria-hidden="true">
+        <div class="stack">
+          <div class="layer l3 glass">
+            <span class="chip">EXIF · ICC · HDR</span>
+            <dl class="kv">
+              {
+                exifLines.map(([k, v]) => (
+                  <>
+                    <dt>{k}</dt>
+                    <dd>{v}</dd>
+                  </>
+                ))
+              }
+            </dl>
+          </div>
+          <div class="layer l2 glass">
+            <span class="chip">XMP / QuickTime</span>
+            <pre class="mono code">ContentIdentifier  3C1F…A9E2
+GCamera:MotionPhoto = "1"
+Container:Directory
+  Item:Mime   = "video/mp4"
+  Item:Length = 2 782 940
+MotionPhotoPresentationTimestampUs</pre>
+          </div>
+          <div class="layer l1"><canvas class="mini" data-play></canvas><span class="chip">MOV / MP4</span></div>
+          <div class="layer l0"><img src={still} alt="" /><span class="chip">HEIC / JPEG</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="part part-b">
+      <h2 class="headline h2">{a.h2}</h2>
+      <div class="brands">
+        <ul class="blist">
+          {
+            a.brands.map((b, i) => (
+              <li data-i={i}>
+                <b>{b.name}</b>
+                <span>{b.d}</span>
+              </li>
+            ))
+          }
+        </ul>
+        <div class="diagrams" aria-hidden="true">
+          <!-- Apple: two files paired by UUID -->
+          <div class="dg" data-i="0">
+            <div class="file">
+              <span class="fname">IMG_2407.HEIC</span>
+              <div class="bar"><span class="seg img" style={`--src:url(${still})`}>HEIC</span></div>
+            </div>
+            <div class="link"><span class="mono">ContentIdentifier</span></div>
+            <div class="file">
+              <span class="fname">IMG_2407.MOV</span>
+              <div class="bar"><span class="seg vid" style={`--src:url(${strip})`}>MOV</span><span class="seg meta w1">StillImageTime</span></div>
+            </div>
+          </div>
+          <!-- Google -->
+          <div class="dg" data-i="1">
+            <div class="file">
+              <span class="fname">PXL_20250102.MP.jpg</span>
+              <div class="bar">
+                <span class="seg img" style={`--src:url(${still})`}>JPEG</span><span class="seg meta w1">XMP</span><span
+                  class="seg vid"
+                  style={`--src:url(${strip})`}>MP4</span
+                >
+              </div>
+              <div class="ann"><span class="mono">Container:Directory</span><span class="mono">Item:Length</span></div>
+            </div>
+          </div>
+          <!-- OEM -->
+          <div class="dg" data-i="2">
+            <div class="file">
+              <span class="fname">IMG_20250102.jpg</span>
+              <div class="bar">
+                <span class="seg img" style={`--src:url(${still})`}>JPEG</span><span class="seg meta w1">XMP</span><span
+                  class="seg vid"
+                  style={`--src:url(${strip})`}>MP4</span
+                >
+              </div>
+              <div class="ann"><span class="mono">OpCamera</span><span class="mono">MiCamera</span><span class="mono">VCamera</span></div>
+            </div>
+          </div>
+          <!-- Samsung -->
+          <div class="dg" data-i="3">
+            <div class="file">
+              <span class="fname">20250102_081756.jpg</span>
+              <div class="bar">
+                <span class="seg img" style={`--src:url(${still})`}>JPEG</span><span class="seg vid" style={`--src:url(${strip})`}>MP4</span><span
+                  class="seg meta w2">SEFH … SEFT</span
+                >
+              </div>
+              <div class="ann"><span class="mono">MotionPhoto_Data</span></div>
+            </div>
+          </div>
+          <!-- HUAWEI -->
+          <div class="dg" data-i="4">
+            <div class="file">
+              <span class="fname">IMG_20250102_081756.jpg</span>
+              <div class="bar">
+                <span class="seg img" style={`--src:url(${still})`}>JPEG</span><span class="seg vid" style={`--src:url(${strip})`}>ftyp mp42</span><span
+                  class="seg meta w1">60 B</span
+                >
+              </div>
+              <div class="ann"><span class="mono">LIVE_</span><span class="mono">v6_fXX</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .part {
+    position: absolute;
+    inset: 0;
+  }
+  .part-a {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    align-items: center;
+    gap: 4vw;
+    padding: 0 max(24px, calc((100vw - var(--max-w)) / 2));
+  }
+  .copy .headline {
+    margin: 0 0 40px;
+    font-size: clamp(32px, 4vw, 60px);
+  }
+  .legend {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 18px;
+  }
+  .legend li {
+    display: flex;
+    gap: 14px;
+    align-items: flex-start;
+    opacity: 0.35;
+    transition: opacity 0.4s;
+  }
+  .legend li.on {
+    opacity: 1;
+  }
+  .legend .sw {
+    width: 10px;
+    height: 10px;
+    margin-top: 8px;
+    border-radius: 3px;
+    background: var(--fg-lo);
+    flex: none;
+  }
+  .legend li.on .sw {
+    background: var(--live);
+    box-shadow: 0 0 12px var(--live-glow);
+  }
+  .legend b {
+    display: block;
+    font-size: 19px;
+    font-weight: 600;
+  }
+  .legend em {
+    font-style: normal;
+    font-size: 14px;
+    color: var(--fg-mid);
+  }
+  .scene3d {
+    position: relative;
+    height: 100%;
+    perspective: 1800px;
+    display: grid;
+    place-items: center;
+  }
+  .stack {
+    position: relative;
+    width: min(36vw, 520px);
+    aspect-ratio: 4 / 3;
+    transform-style: preserve-3d;
+  }
+  .layer {
+    position: absolute;
+    inset: 0;
+    border-radius: 18px;
+    overflow: hidden;
+    transform-style: preserve-3d;
+    box-shadow:
+      0 0 0 1px rgb(255 255 255 / 0.12),
+      0 30px 60px -20px rgb(0 0 0 / 0.7);
+    background: #000;
+  }
+  .layer.on {
+    box-shadow:
+      0 0 0 2px var(--live),
+      0 0 40px -4px var(--live-glow);
+  }
+  .layer img,
+  .layer .mini {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .glass {
+    background: linear-gradient(150deg, rgb(40 40 48 / 0.92), rgb(16 16 20 / 0.92));
+    padding: 22px;
+  }
+  .chip {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    z-index: 2;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgb(0 0 0 / 0.55);
+    font-size: 12px;
+    font-weight: 600;
+    color: #fff;
+    backdrop-filter: blur(8px);
+  }
+  .code {
+    margin: 0;
+    font-size: clamp(11px, 0.95vw, 14px);
+    line-height: 1.7;
+    color: #cfe3ff;
+    white-space: pre;
+  }
+  .kv {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px 16px;
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: clamp(11px, 0.95vw, 14px);
+  }
+  .kv dt {
+    color: var(--fg-mid);
+  }
+  .kv dd {
+    margin: 0;
+    color: #fff;
+  }
+
+  .part-b {
+    padding: 14vh max(24px, calc((100vw - var(--max-w)) / 2)) calc(var(--timeline-h) + 60px);
+    display: flex;
+    flex-direction: column;
+    opacity: 0;
+  }
+  .h2 {
+    margin: 0 0 6vh;
+    font-size: clamp(30px, 3.8vw, 56px);
+  }
+  .brands {
+    flex: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+    gap: 5vw;
+    min-height: 0;
+  }
+  .blist {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    align-content: start;
+    gap: 6px;
+  }
+  .blist li {
+    padding: 12px 16px;
+    border-radius: 12px;
+    opacity: 0.4;
+    transition:
+      opacity 0.35s,
+      background-color 0.35s;
+  }
+  .blist li.on {
+    opacity: 1;
+    background: rgb(255 255 255 / 0.06);
+  }
+  .blist b {
+    display: block;
+    font-size: 18px;
+  }
+  .blist span {
+    display: block;
+    font-size: 14px;
+    color: var(--fg-mid);
+    max-height: 0;
+    overflow: hidden;
+    transition: max-height 0.4s var(--ease-out);
+  }
+  .blist li.on span {
+    max-height: 4em;
+  }
+  .diagrams {
+    position: relative;
+  }
+  .dg {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 22px;
+    opacity: 0;
+  }
+  .file {
+    display: grid;
+    gap: 10px;
+  }
+  .fname {
+    font: 500 13px/1 var(--font-mono);
+    color: var(--fg-mid);
+  }
+  .bar {
+    display: flex;
+    height: clamp(56px, 8vh, 84px);
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 0 0 1px var(--line-strong);
+  }
+  .seg {
+    position: relative;
+    display: grid;
+    place-items: center;
+    font: 700 13px/1 var(--font-mono);
+    color: #fff;
+    text-shadow: 0 1px 8px rgb(0 0 0 / 0.8);
+    transform-origin: left;
+    flex: 3;
+    border-right: 1px solid rgb(0 0 0 / 0.5);
+  }
+  .seg.img {
+    flex: 4;
+    background: var(--src) center / cover;
+  }
+  .seg.vid {
+    flex: 5;
+    background: var(--src) left center / auto 100% repeat-x;
+  }
+  .seg.meta {
+    background: repeating-linear-gradient(135deg, #2a1410, #2a1410 6px, #3a1a14 6px, #3a1a14 12px);
+    color: #ffb3a6;
+    box-shadow: inset 0 0 0 1px var(--live);
+  }
+  .seg.w1 {
+    flex: 1.1;
+  }
+  .seg.w2 {
+    flex: 1.8;
+  }
+  .link {
+    align-self: center;
+    padding: 6px 14px;
+    border-radius: 999px;
+    border: 1px dashed var(--live);
+    color: #ffb3a6;
+    font-size: 13px;
+  }
+  .ann {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .ann span {
+    padding: 4px 10px;
+    border-radius: 6px;
+    background: rgb(236 78 53 / 0.14);
+    color: #ffb3a6;
+    font-size: 12px;
+  }
+
+  [data-calm] .stage {
+    height: auto;
+  }
+  [data-calm] .part {
+    position: relative;
+    opacity: 1;
+    min-height: 100vh;
+  }
+  [data-calm] .dg {
+    position: relative;
+    opacity: 1;
+    margin-bottom: 32px;
+  }
+  [data-calm] .legend li,
+  [data-calm] .blist li {
+    opacity: 1;
+  }
+  [data-calm] .blist span {
+    max-height: none;
+  }
+
+  @media (max-width: 767px) {
+    .part-a {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto 1fr;
+      padding-top: 12vh;
+      padding-bottom: calc(var(--timeline-h) + 30px);
+      gap: 0;
+    }
+    .copy .headline {
+      margin-bottom: 16px;
+    }
+    .legend {
+      display: none;
+    }
+    .stack {
+      width: 70vw;
+    }
+    .brands {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto 1fr;
+    }
+    .blist li:not(.on) {
+      display: none;
+    }
+  }
+</style>

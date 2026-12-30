@@ -229,6 +229,12 @@ internal sealed class NativeContext : IDisposable
                     status.Category != NativeInspectionFailureCategory.None)
                 {
                     string? diagnostic = GetLastError();
+                    var subcode = LivePhotoBox.Media.Inspection.SourceInspectionSubcode.None;
+                    if (NativeMethods.TryGetLastInspectionSubcodeV1(lease.Handle, out uint rawSubcode) == NativeResult.Ok &&
+                        rawSubcode != 0)
+                    {
+                        subcode = (LivePhotoBox.Media.Inspection.SourceInspectionSubcode)rawSubcode;
+                    }
                     return new LivePhotoBox.Media.Inspection.SourceInspectionFailure(
                         status.Category switch
                         {
@@ -247,7 +253,8 @@ internal sealed class NativeContext : IDisposable
                             _ => LivePhotoBox.Media.Inspection.SourceInspectionStage.Protocol
                         },
                         status.Capability,
-                        diagnostic ?? "Native source inspection failed.");
+                        diagnostic ?? "Native source inspection failed.",
+                        subcode);
                 }
             }
             return null;

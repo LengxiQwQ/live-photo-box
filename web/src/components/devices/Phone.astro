@@ -1,0 +1,45 @@
+---
+interface Props {
+  class?: string;
+}
+const { class: cls = '' } = Astro.props;
+---
+
+<div class:list={['phone', cls]}>
+  <div class="screen"><slot /></div>
+  <span class="island" aria-hidden="true"></span>
+</div>
+
+<style>
+  .phone {
+    position: relative;
+    height: var(--phone-h, 60vh);
+    aspect-ratio: 9 / 19.5;
+    border-radius: calc(var(--phone-h, 60vh) * 0.085);
+    padding: calc(var(--phone-h, 60vh) * 0.018);
+    background: linear-gradient(145deg, #3a3a42, #141418 40%, #2a2a30);
+    box-shadow:
+      inset 0 0 0 1px rgb(255 255 255 / 0.14),
+      inset 0 0 0 3px #0a0a0c,
+      0 40px 80px -30px rgb(0 0 0 / 0.8);
+    flex: none;
+  }
+  .screen {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    border-radius: calc(var(--phone-h, 60vh) * 0.068);
+    overflow: hidden;
+    background: #000;
+  }
+  .island {
+    position: absolute;
+    top: calc(var(--phone-h, 60vh) * 0.034);
+    left: 50%;
+    width: 30%;
+    height: calc(var(--phone-h, 60vh) * 0.028);
+    transform: translateX(-50%);
+    border-radius: 999px;
+    background: #000;
+  }
+</style>

@@ -105,22 +105,36 @@ lpb_result discover_media_candidate_v2(lpb_context* context, const char* path, u
         if (out->image_container == LPB_IMAGE_CONTAINER_JPEG && capability == 2) {
             // Read only the signed EOF record header, then the exact JSON range.
             const size_t footer_size=static_cast<size_t>(std::min<uint64_t>(source.size(),4096));
+            const uint64_t footer_offset=source.size()-footer_size;
             std::vector<uint8_t> footer;
-            if(block(source.size()-footer_size,footer_size,footer)) {
+            if(block(footer_offset,footer_size,footer)) {
                 const std::string_view view(reinterpret_cast<const char*>(footer.data()),footer.size());
                 const auto album=view.rfind("cameralbum!");
                 if(album!=std::string_view::npos && album>=4 && album+15<=view.size()) {
                     const uint64_t record=album+11;
                     const uint64_t record_length=read_be32u(footer.data()+record);
                     const uint64_t json_length=read_be32u(footer.data()+album-4);
-                    const uint64_t absolute_album=source.size()-footer_size+album;
+                    const uint64_t absolute_album=footer_offset+album;
                     if(absolute_album<8 || record_length!=footer.size()-record || json_length>absolute_album-8) incomplete=true;
                     else {
                         const uint64_t at=absolute_album-8-json_length;
+                        auto preceded_by_eoi = [&](uint64_t absolute_start) -> bool {
+                            if(absolute_start<2) return false;
+                            if(absolute_start-2>=footer_offset) {
+                                const size_t rel=static_cast<size_t>(absolute_start-2-footer_offset);
+                                return rel+2<=footer.size() && footer[rel]==0xff && footer[rel+1]==0xd9;
+                            }
+                            std::array<uint8_t,2> eoi{};
+                            return read(absolute_start-2,eoi) && eoi[0]==0xff && eoi[1]==0xd9;
+                        };
                         std::vector<uint8_t> tail;
                         if(block(at,source.size()-at,tail)) {
                             size_t start=0;
-                            if(!extract_vivo_id_from_image(tail,0,identifier,&start))incomplete=true;
+                            if(extract_vivo_id_from_image(tail,0,identifier,&start)) {
+                                if(!preceded_by_eoi(at+start)) identifier.clear();
+                            } else if(preceded_by_eoi(at)) {
+                                incomplete=true;
+                            }
                         }
                     }
                 }

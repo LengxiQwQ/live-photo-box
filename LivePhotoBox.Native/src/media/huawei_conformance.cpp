@@ -11,8 +11,8 @@ bool number(std::string_view s,uint64_t& n) {
  const auto p=std::from_chars(s.data(),s.data()+s.size(),n);return p.ec==std::errc{}&&p.ptr==s.data()+s.size();
 }
 bool field(std::span<const uint8_t> bytes,std::string_view& text) {
- size_t n=0;while(n<bytes.size()&&bytes[n]!=' ')++n;
- for(size_t i=n;i<bytes.size();++i)if(bytes[i]!=' ')return false;
+ size_t n=0;while(n<bytes.size()&&bytes[n]!=' '&&bytes[n]!='\0')++n;
+ for(size_t i=n;i<bytes.size();++i)if(bytes[i]!=' '&&bytes[i]!='\0')return false;
  text={reinterpret_cast<const char*>(bytes.data()),n};return true;
 }
 }
@@ -35,14 +35,53 @@ bool observe_huawei_heif_motion_envelope(const lpb::random_access_reader& full,u
   primary_length=box.offset;return primary_length!=0;
  }catch(...){primary_length=0;return false;}
 }
+bool observe_huawei_heif_direct_motion_layout(const lpb::random_access_reader& full,uint64_t video_offset,
+    uint64_t video_length,uint64_t& primary_length) noexcept {
+ primary_length=0;
+ try {
+  if(!video_length||video_offset<12||video_offset>full.length||
+     full.length-video_offset<60||video_length!=full.length-video_offset-60)return false;
+  struct prefix_slice {
+   const lpb::random_access_reader* full;
+   static bool read(void* user,uint64_t at,std::span<uint8_t> out) noexcept {
+    return static_cast<const prefix_slice*>(user)->full->read_exact(at,out);
+   }
+  } ctx{&full};
+  const lpb::random_access_reader prefix{video_offset,&ctx,prefix_slice::read};
+  const auto boxes=scan_top_level_boxes(prefix);
+  if(boxes.size()<2||boxes.front().offset!=0||std::memcmp(boxes.front().type,"ftyp",4))return false;
+  uint64_t cursor=0;
+  for(const auto& box:boxes) {
+   if(box.offset!=cursor||box.size<box.header_size||box.size>video_offset-cursor)return false;
+   uint8_t size_field[4]{};
+   if(!full.read_exact(box.offset,size_field))return false;
+   if(size_field[0]==0&&size_field[1]==0&&size_field[2]==0&&size_field[3]==0)return false;
+   cursor+=box.size;
+  }
+  if(cursor!=video_offset)return false;
+  // Verify the embedded movie begins directly with its own ftyp box (no synthetic free envelope).
+  uint8_t movie_hdr[8]{};
+  if(!full.read_exact(video_offset,movie_hdr)||std::memcmp(movie_hdr+4,"ftyp",4)!=0)return false;
+  primary_length=video_offset;
+  return true;
+ }catch(...){primary_length=0;return false;}
+}
 bool observe_huawei_footer(std::span<const uint8_t> b,huawei_footer_observation& out) noexcept {
  out={};try {
-  if(b.size()!=60)return false;std::string_view f,h,l;
-  if(!field(b.first(20),f)||!field(b.subspan(20,20),h)||!field(b.last(20),l)||f.size()<5||l.size()<6)return false;
-  if(f.starts_with("v6_f"))out.variant=1;else if(f.starts_with("v2_f"))out.variant=2;else return false;
+  if(b.size()!=60)return false;std::string_view f,l;
+  if(!field(b.first(20),f)||!field(b.last(20),l)||f.size()<5||l.size()<6)return false;
+  if(f[0]!='v'||f[1]<'0'||f[1]>'9'||f[2]!='_'||f[3]!='f')return false;
+  if(f[1]=='6')out.variant=1;
+  else if(f[1]=='2')out.variant=2;
+  else out.variant=10u+static_cast<uint32_t>(f[1]-'0');
   uint64_t frame=0,length=0;
   if(!number(f.substr(4),frame)||frame>UINT32_MAX||!l.starts_with("LIVE_")||!number(l.substr(5),length)||length<=20)return false;
-  out.frame=static_cast<uint32_t>(frame);out.movie_length=length-20;out.history=h;return true;
+  const auto mid=b.subspan(20,20);
+  size_t hlen=mid.size();
+  while(hlen>0&&(mid[hlen-1]==' '||mid[hlen-1]=='\0'))--hlen;
+  out.frame=static_cast<uint32_t>(frame);out.movie_length=length-20;
+  out.history.assign(reinterpret_cast<const char*>(mid.data()),hlen);
+  return true;
  }catch(...){out={};return false;}
 }
 bool observe_huawei_covertime(const target_covertime_observation& properties,int64_t& us) noexcept {
@@ -77,13 +116,22 @@ bool observe_huawei_covertime(const target_covertime_observation& properties,int
 }
 bool select_huawei_frame(const isobmff_video_presentation_timeline& t,int64_t us,uint32_t& frame,uint32_t& count) noexcept {
  frame=0;count=0;if(us<0||us>INT64_MAX/10)return false;unsigned hits=0;
+ int64_t last_end_100ns=-1;
  for(const auto& s:t.presentation_order)if(s.visible) {
   if(s.normalized_time_100ns<0||s.duration_100ns<=0)return false;
+  if(s.normalized_time_100ns>INT64_MAX-s.duration_100ns)return false;
+  last_end_100ns=s.normalized_time_100ns+s.duration_100ns;
   const int64_t stamp=us*10;
   if(stamp>=s.normalized_time_100ns&&stamp-s.normalized_time_100ns<s.duration_100ns){frame=count;++hits;}
   if(count==UINT32_MAX)return false;++count;
  }
- return hits==1;
+ if(hits==1)return true;
+ // Tolerate up to 1 ms float32 upward rounding at exact end-of-video, mapping cleanly to the last visible frame.
+ if(hits==0&&count>0&&last_end_100ns>=0) {
+  const int64_t stamp=us*10;
+  if(stamp>=last_end_100ns&&stamp-last_end_100ns<=10000){frame=count-1;return true;}
+ }
+ return false;
 }
 bool project_huawei_legacy_cover(const isobmff_video_presentation_timeline& t,uint32_t frame,int64_t& us,uint32_t& count) noexcept {
  us=0;count=0;bool found=false;

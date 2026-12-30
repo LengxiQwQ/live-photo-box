@@ -84,7 +84,7 @@ namespace LivePhotoBox.Core.Tests.Media
             byte[] input = W3HeifSyntheticBuilder.Build(
             [
                 new W3SyntheticItem(1, "hvc1", 0, 4),
-                new W3SyntheticItem(2, "grid", 4, 2, AppleGainMapUrn),
+                new W3SyntheticItem(2, "tmap", 4, 2, AppleGainMapUrn),
                 new W3SyntheticItem(3, "hvc1", 6, 4)
             ],
             [

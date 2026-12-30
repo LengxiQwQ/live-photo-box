@@ -75,6 +75,10 @@ struct isobmff_video_profile {
     uint16_t bitstream_color_primaries{};
     uint16_t bitstream_transfer_characteristics{};
     uint16_t bitstream_matrix_coefficients{};
+    uint8_t has_hdr_static_metadata{};
+    uint8_t has_dolby_vision_rpu{};
+    uint8_t dolby_vision_profile{};
+    uint8_t dolby_vision_bl_compat_id{};
     video_profile_class classification{video_profile_class::unknown};
 };
 
@@ -94,7 +98,8 @@ bool inspect_isobmff_video_profile(
     const lpb::random_access_reader& source,
     isobmff_video_profile& output,
     video_profile_failure& failure,
-    video_profile_diagnostic* diagnostic = nullptr) noexcept;
+    video_profile_diagnostic* diagnostic = nullptr,
+    bool allow_compatible_sdr_reconciliation = false) noexcept;
 // Private read-only auxiliary codec facts. Validate the actual visual entry's
 // configuration/SPS without promoting auxiliary color or timing to the primary
 // video's profile. Classification remains unknown; no conversion is authorized.

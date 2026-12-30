@@ -1,0 +1,49 @@
+{
+  "$comment": "Source files are read-only references (designs/ is protected). Outputs go to web/public/media (gitignored). Placeholders until the owner supplies publishable photos.",
+  "sourceRoot": "designs/各个机型测试",
+  "hero": {
+    "id": "hero",
+    "video": "苹果双文件.MOV",
+    "image": "苹果双文件.HEIC",
+    "fps": 75,
+    "widths": [1920, 960]
+  },
+  "samples": [
+    {
+      "id": "seagull",
+      "brand": "Apple",
+      "protocol": "Apple Live Photo",
+      "packaging": "dual",
+      "displayName": "IMG_2407",
+      "image": "苹果双文件.HEIC",
+      "video": "苹果双文件.MOV"
+    },
+    {
+      "id": "temple",
+      "brand": "Apple",
+      "protocol": "Apple Live Photo",
+      "packaging": "dual",
+      "displayName": "IMG_1193",
+      "image": "苹果-双文件.JPG",
+      "video": "苹果-双文件.MOV"
+    },
+    {
+      "id": "mate80",
+      "brand": "HUAWEI",
+      "protocol": "HUAWEI Moving Photo",
+      "packaging": "single",
+      "displayName": "IMG_20251108_153012",
+      "image": "输出_拆分照片/华为-Mate80.JPG",
+      "video": "输出_拆分照片/华为-Mate80.MOV"
+    },
+    {
+      "id": "case",
+      "brand": "Redmi",
+      "protocol": "Google Micro Video (v1)",
+      "packaging": "single",
+      "displayName": "MVIMG_20240612_210455",
+      "image": "输出_拆分照片/红米老款-GV1.JPG",
+      "video": "输出_拆分照片/红米老款-GV1.MOV"
+    }
+  ]
+}

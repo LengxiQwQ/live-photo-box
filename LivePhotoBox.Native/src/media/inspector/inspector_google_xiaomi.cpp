@@ -91,6 +91,7 @@ bool micamera_description_has_no_assets(std::string_view xml) {
 }
 
 bool parse_micamera_xmpmeta_fragment(std::string_view xml, micamera_embedded_pair& out_pair) {
+    out_pair = {};
     if (xml.size() > 64 * 1024) return false;
     size_t position = 0;
     const auto skip_space = [&]() {
@@ -129,8 +130,14 @@ bool parse_micamera_xmpmeta_fragment(std::string_view xml, micamera_embedded_pai
         micamera_embedded_item item;
         bool has_offset = false;
         bool has_length = false;
+        std::vector<std::string_view> seen_attributes;
+        seen_attributes.reserve(attributes.size());
         for (const auto& attribute : attributes) {
             if (attribute.name.find(':') != std::string_view::npos) return false;
+            if (std::find(seen_attributes.begin(), seen_attributes.end(), attribute.name) != seen_attributes.end()) {
+                return false;
+            }
+            seen_attributes.push_back(attribute.name);
             if (attribute.name == "offset") {
                 has_offset = parse_u64_exact(attribute.value, item.offset);
                 if (!has_offset) return false;
@@ -144,7 +151,15 @@ bool parse_micamera_xmpmeta_fragment(std::string_view xml, micamera_embedded_pai
                 if (!parse_u64_exact(attribute.value, ignored) ||
                     ((attribute.name == "width" || attribute.name == "height") && ignored == 0)) return false;
             } else {
-                return false;
+                // Ignore benign vendor/Leica/timestamp watermark attributes on <subimage>/<lenswatermark>,
+                // while still rejecting malformed XML characters or invalid entities.
+                if (attribute.value.find('<') != std::string_view::npos ||
+                    std::any_of(attribute.value.begin(), attribute.value.end(),
+                        [](unsigned char c) { return c < 0x20 && c != 9 && c != 10 && c != 13; })) {
+                    return false;
+                }
+                std::string decoded_attr;
+                if (!decode_micamera_xml_attribute(attribute.value, decoded_attr)) return false;
             }
         }
         if (!has_offset || !has_length || item.offset == 0 || item.length == 0 || item.length > item.offset) return false;
@@ -158,7 +173,9 @@ bool parse_micamera_xmpmeta_fragment(std::string_view xml, micamera_embedded_pai
         }
         position = tag_end;
     }
-    return found_subimage && found_lenswatermark;
+    out_pair.has_subimage = found_subimage;
+    out_pair.has_lenswatermark = found_lenswatermark;
+    return found_subimage || found_lenswatermark;
 }
 
 // Google Motion Photo V2 HEIC stores the motion resource as the payload of a
@@ -257,16 +274,22 @@ int parse_micamera_xmpmeta_claim(
     };
     uint64_t subimage_start = 0;
     uint64_t lenswatermark_start = 0;
-    if (!bounded_jpeg_range(out_pair.subimage, subimage_start) ||
-        !bounded_jpeg_range(out_pair.lenswatermark, lenswatermark_start) ||
-        subimage_start >= lenswatermark_start ||
-        subimage_start + out_pair.subimage.length != lenswatermark_start ||
-        !is_valid_jpeg_media_range(data.data(), data.size(), subimage_start, out_pair.subimage.length) ||
-        !is_valid_png_media_range(data, lenswatermark_start, out_pair.lenswatermark.length)) return -1;
+    if (out_pair.has_subimage) {
+        if (!bounded_jpeg_range(out_pair.subimage, subimage_start) ||
+            !is_valid_jpeg_media_range(data.data(), data.size(), subimage_start, out_pair.subimage.length)) return -1;
+    }
+    if (out_pair.has_lenswatermark) {
+        if (!bounded_jpeg_range(out_pair.lenswatermark, lenswatermark_start) ||
+            !is_valid_png_media_range(data, lenswatermark_start, out_pair.lenswatermark.length)) return -1;
+    }
+    if (out_pair.has_subimage && out_pair.has_lenswatermark) {
+        if (subimage_start >= lenswatermark_start ||
+            subimage_start + out_pair.subimage.length != lenswatermark_start) return -1;
+    }
 
     out_pair.owner_description = owner_description;
-    out_pair.subimage.offset = subimage_start;
-    out_pair.lenswatermark.offset = lenswatermark_start;
+    if (out_pair.has_subimage) out_pair.subimage.offset = subimage_start;
+    if (out_pair.has_lenswatermark) out_pair.lenswatermark.offset = lenswatermark_start;
     return 1;
 }
 
@@ -689,9 +712,9 @@ lpb_result inspect_google_motion_photo_v2(
 
     if(micamera_claim>0) {
         if(micamera_pair.owner_description!=xmp_owner_description||gainmap_item||dir.items.size()!=2||
-            micamera_pair.subimage.offset!=jpeg_end||
-            micamera_pair.lenswatermark.offset+micamera_pair.lenswatermark.length!=vid_offset||
-            !publish_micamera_embedded_items(out_facts,primary_data,micamera_pair)) {
+            micamera_pair.range_start()!=jpeg_end||
+            micamera_pair.range_end()!=vid_offset||
+            !publish_micamera_items(out_facts,primary_data,micamera_pair)) {
             set_error(context,"MiCamera assets do not uniquely own the complete V2 Primary padding.");
             set_inspection_status(context,LPB_INSPECTION_FAILURE_AMBIGUOUS,
                 LPB_INSPECTION_STAGE_CONTAINER,LPB_CAPABILITY_GOOGLE_V2);
@@ -827,14 +850,14 @@ lpb_result inspect_google_micro_video_v1(
     }
     if (micamera_claim > 0 &&
         (micamera_pair.owner_description != xmp_owner_description ||
-         micamera_pair.subimage.offset != jpeg_end ||
-         micamera_pair.lenswatermark.offset + micamera_pair.lenswatermark.length != vid_offset)) {
+         micamera_pair.range_start() != jpeg_end ||
+         micamera_pair.range_end() != vid_offset)) {
         set_error(context, "MiCamera:XMPMeta does not exactly own the complete ordered Google MicroVideo V1 inter-resource gap.");
         set_inspection_status(context, LPB_INSPECTION_FAILURE_AMBIGUOUS,
             LPB_INSPECTION_STAGE_PROTOCOL, LPB_CAPABILITY_GOOGLE_V1);
         return LPB_RESULT_INVALID_ARGUMENT;
     }
-    if (micamera_claim > 0 && !publish_micamera_embedded_items(out_facts, primary_data, micamera_pair)) {
+    if (micamera_claim > 0 && !publish_micamera_items(out_facts, primary_data, micamera_pair)) {
         set_error(context, "MiCamera embedded JPEG elements could not be bound to unique primary-owned auxiliary identities.");
         set_inspection_status(context, LPB_INSPECTION_FAILURE_AMBIGUOUS,
             LPB_INSPECTION_STAGE_CONTAINER, LPB_CAPABILITY_GOOGLE_V1);
@@ -893,7 +916,10 @@ int observe_micamera_assets(const std::vector<uint8_t>& prefix, std::string_view
         if(!scan_xmp_tree(packet,nodes))return -1;
         micamera_embedded_pair pair;
         const int result=parse_micamera_xmpmeta_claim(nodes,prefix,pair,full_length);
-        if(result==1){subimage={pair.subimage.offset,pair.subimage.length};watermark={pair.lenswatermark.offset,pair.lenswatermark.length};}
+        if(result==1){
+            subimage=pair.has_subimage?lpb_media_range{pair.subimage.offset,pair.subimage.length}:lpb_media_range{};
+            watermark=pair.has_lenswatermark?lpb_media_range{pair.lenswatermark.offset,pair.lenswatermark.length}:lpb_media_range{};
+        }
         return result;
     }catch(...){return -1;}
 }
@@ -946,7 +972,10 @@ bool rebase_micamera_offsets_delta(std::string_view packet,int64_t delta,std::st
         // fragment, whitespace, ordinary attributes and surrounding packet.
         std::string replacement(encoded);
         struct edit {size_t at,length;std::string text;};std::vector<edit> edits;
-        for(const auto old:{pair.subimage.offset,pair.lenswatermark.offset}){
+        std::vector<uint64_t> offsets;
+        if(pair.has_subimage)offsets.push_back(pair.subimage.offset);
+        if(pair.has_lenswatermark)offsets.push_back(pair.lenswatermark.offset);
+        for(const auto old:offsets){
             uint64_t updated = 0;
             if (delta >= 0) {
                 const uint64_t add = static_cast<uint64_t>(delta);

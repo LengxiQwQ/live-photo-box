@@ -758,7 +758,24 @@ bool inspect_timeline_moov(std::span<const uint8_t> data,
                         uint64_t elapsed_media_ticks = 0;
                         if (has_edit) {
                             if (entry.presentation_time < media_start) {
-                                if (presentation_end > media_start) return unsupported();
+                                if (presentation_end > media_start) {
+                                    // Per ISO/IEC 14496-12 §8.6.6, an edit segment may begin inside a
+                                    // coded frame (for example ±1-2 tick B-frame ctts/elst alignment
+                                    // jitter on Huawei Mate 80 / HarmonyOS NEXT MP4s where
+                                    // elst.media_time=6000 and PTS[0]=5999). Clip its visible interval
+                                    // to [media_start, min(presentation_end, edit_end)) while keeping
+                                    // frame monotonicity and exact edit-end clipping checks.
+                                    duration = static_cast<uint64_t>(presentation_end - media_start);
+                                    elapsed_media_ticks = 0;
+                                    uint64_t end_numerator = 0;
+                                    if (!checked_multiply_u64(duration, parsed.movie_timescale, end_numerator)) return false;
+                                    visible = edit_end_numerator > 0;
+                                    if (visible && end_numerator > edit_end_numerator) {
+                                        if (edit_end_numerator % parsed.movie_timescale != 0) return unsupported();
+                                        duration = edit_end_numerator / parsed.movie_timescale;
+                                        if (duration == 0) return false;
+                                    }
+                                }
                             } else {
                                 elapsed_media_ticks = static_cast<uint64_t>(entry.presentation_time - media_start);
                                 uint64_t start_numerator = 0;

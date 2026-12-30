@@ -69,11 +69,13 @@ std::vector<uint8_t> read_bytes(const char* path) {
 
 bool inspect_bytes(const std::vector<uint8_t>& bytes,
     lpb::media::isobmff_video_profile& profile,
-    lpb::media::video_profile_failure& failure) {
+    lpb::media::video_profile_failure& failure,
+    bool allow_compatible_sdr_reconciliation = false) {
     lpb::memory_random_access memory{bytes};
     const lpb::random_access_reader reader{
         static_cast<uint64_t>(bytes.size()), &memory, lpb::memory_random_access::read};
-    return lpb::media::inspect_isobmff_video_profile(reader, profile, failure);
+    return lpb::media::inspect_isobmff_video_profile(
+        reader, profile, failure, nullptr, allow_compatible_sdr_reconciliation);
 }
 
 bool prepare_patch(const std::vector<uint8_t>& bytes,
@@ -430,6 +432,124 @@ void verify_source_presentation_timeline(const char* apple_path, const char* viv
     assert(inspect_isobmff_video_presentation_timeline(supported_leading_empty, leading_empty));
     assert(leading_empty.sample_count == 1 && leading_empty.visible_sample_count == 1 &&
         leading_empty.presentation_order[0].normalized_time_100ns == 100'000'000LL);
+
+    // P0-4: 1-2 tick B-frame pre-roll elst.media_time jitter (Huawei Mate 80 / HarmonyOS NEXT).
+    auto make_multi_frame_elst_fixture = [](uint32_t movie_ts, uint32_t media_ts,
+        uint64_t elst_dur, int64_t elst_media_time,
+        const std::vector<uint32_t>& deltas, const std::vector<int32_t>& ctts_offsets) {
+        assert(deltas.size() == ctts_offsets.size() && !deltas.empty());
+        const uint32_t n = static_cast<uint32_t>(deltas.size());
+        std::vector<uint8_t> ftyp_payload{'i', 's', 'o', 'm', 0, 0, 0, 0};
+        const auto ftyp = make_box("ftyp", ftyp_payload);
+        const auto mdat = make_box("mdat", std::vector<uint8_t>(n * 4U, 0x55));
+
+        std::vector<uint8_t> mvhd_payload(4, 0);
+        append_be32(mvhd_payload, 0); append_be32(mvhd_payload, 0);
+        append_be32(mvhd_payload, movie_ts); append_be32(mvhd_payload, static_cast<uint32_t>(elst_dur));
+        const auto mvhd = make_box("mvhd", mvhd_payload);
+
+        std::vector<uint8_t> mdhd_payload(4, 0);
+        append_be32(mdhd_payload, 0); append_be32(mdhd_payload, 0);
+        append_be32(mdhd_payload, media_ts); append_be32(mdhd_payload, n * 3000U);
+        append_be16(mdhd_payload, 0); append_be16(mdhd_payload, 0);
+        const auto mdhd = make_box("mdhd", mdhd_payload);
+
+        std::vector<uint8_t> hdlr_payload(4, 0);
+        append_be32(hdlr_payload, 0);
+        hdlr_payload.insert(hdlr_payload.end(), {'v', 'i', 'd', 'e'});
+        const auto hdlr = make_box("hdlr", hdlr_payload);
+
+        std::vector<uint8_t> stsd_payload(4, 0);
+        append_be32(stsd_payload, 1);
+        append_bytes(stsd_payload, make_box("hvc1", {}));
+        const auto stsd = make_box("stsd", stsd_payload);
+
+        std::vector<uint8_t> stts_payload(4, 0);
+        append_be32(stts_payload, n);
+        for (uint32_t d : deltas) { append_be32(stts_payload, 1); append_be32(stts_payload, d); }
+        const auto stts = make_box("stts", stts_payload);
+
+        std::vector<uint8_t> ctts_payload(4, 0);
+        ctts_payload[0] = 1; // signed v1
+        append_be32(ctts_payload, n);
+        for (int32_t o : ctts_offsets) { append_be32(ctts_payload, 1); append_be32(ctts_payload, static_cast<uint32_t>(o)); }
+        const auto ctts = make_box("ctts", ctts_payload);
+
+        std::vector<uint8_t> stsc_payload(4, 0);
+        append_be32(stsc_payload, 1);
+        append_be32(stsc_payload, 1); append_be32(stsc_payload, n); append_be32(stsc_payload, 1);
+        const auto stsc = make_box("stsc", stsc_payload);
+
+        std::vector<uint8_t> stsz_payload(4, 0);
+        append_be32(stsz_payload, 4); append_be32(stsz_payload, n);
+        const auto stsz = make_box("stsz", stsz_payload);
+
+        std::vector<uint8_t> stco_payload(4, 0);
+        append_be32(stco_payload, 1);
+        append_be32(stco_payload, static_cast<uint32_t>(ftyp.size() + 8));
+        const auto stco = make_box("stco", stco_payload);
+
+        std::vector<uint8_t> stbl_payload;
+        append_bytes(stbl_payload, stsd); append_bytes(stbl_payload, stts);
+        append_bytes(stbl_payload, ctts); append_bytes(stbl_payload, stsc);
+        append_bytes(stbl_payload, stsz); append_bytes(stbl_payload, stco);
+        const auto minf = make_box("minf", make_box("stbl", stbl_payload));
+
+        std::vector<uint8_t> mdia_payload;
+        append_bytes(mdia_payload, mdhd); append_bytes(mdia_payload, hdlr); append_bytes(mdia_payload, minf);
+        const auto mdia = make_box("mdia", mdia_payload);
+
+        std::vector<uint8_t> elst_payload(4, 0);
+        append_be32(elst_payload, 1);
+        append_be32(elst_payload, static_cast<uint32_t>(elst_dur));
+        append_be32(elst_payload, static_cast<uint32_t>(elst_media_time));
+        append_be16(elst_payload, 1); append_be16(elst_payload, 0);
+        std::vector<uint8_t> trak_payload;
+        append_bytes(trak_payload, make_box("edts", make_box("elst", elst_payload)));
+        append_bytes(trak_payload, mdia);
+
+        std::vector<uint8_t> moov_payload;
+        append_bytes(moov_payload, mvhd); append_bytes(moov_payload, make_box("trak", trak_payload));
+        std::vector<uint8_t> out;
+        append_bytes(out, ftyp); append_bytes(out, mdat); append_bytes(out, make_box("moov", moov_payload));
+        return out;
+    };
+
+    // Case 1: elst.media_time = 6000 while PTS[0] = 5999 (1-tick Mate 80 B-frame jitter).
+    // Decode order: dts 0,3000,6000,9000,12000; ctts 5999,15002,6001,0,3001 => PTS 5999,9000,12001,15001,18002.
+    {
+        const auto mate80_jitter = make_multi_frame_elst_fixture(
+            1000, 90000, 167, 6000,
+            {3000, 3000, 3000, 3000, 3000},
+            {5999, 15002, 6001, 0, 3001});
+        isobmff_video_presentation_timeline tl{};
+        assert(inspect_isobmff_video_presentation_timeline(mate80_jitter, tl));
+        assert(tl.sample_count == 5 && tl.visible_sample_count == 5);
+        assert(tl.presentation_order[0].visible && tl.presentation_order[0].presentation_time_ticks == 5999);
+        assert(tl.presentation_order[0].presentation_duration_ticks == 3000); // clipped [6000, 9000)
+        assert(tl.presentation_order[0].normalized_time_100ns == 0);
+        assert(tl.presentation_order[1].normalized_time_100ns == 333333);
+        for (size_t i = 1; i < tl.presentation_order.size(); ++i) {
+            assert(tl.presentation_order[i].visible);
+            assert(tl.presentation_order[i].normalized_time_100ns > tl.presentation_order[i - 1].normalized_time_100ns);
+        }
+    }
+    // Case 2: single frame straddling both media_start and edit_end clips cleanly.
+    {
+        const auto single_straddle = make_multi_frame_elst_fixture(
+            1000, 90000, 10, 6000, {3000}, {5999});
+        isobmff_video_presentation_timeline tl{};
+        assert(inspect_isobmff_video_presentation_timeline(single_straddle, tl));
+        assert(tl.visible_sample_count == 1 && tl.presentation_order[0].presentation_duration_ticks == 900 &&
+            tl.presentation_order[0].normalized_time_100ns == 0 && tl.presentation_order[0].duration_100ns == 100000);
+    }
+    // Case 3: fractional edit-end inside a leading-straddled frame still fails closed.
+    {
+        const auto fractional_end = make_multi_frame_elst_fixture(
+            3, 2, 1, 1, {2}, {0});
+        isobmff_video_presentation_timeline tl{};
+        assert(!inspect_isobmff_video_presentation_timeline(fractional_end, tl));
+    }
 }
 
 bool box_at(const std::vector<uint8_t>& bytes, size_t position, size_t end, test_box& box) {
@@ -836,12 +956,206 @@ void verify_cicp_patch_mode_selection() {
         lpb::media::media_foundation_cicp_patch_mode::reject);
 }
 
+bool insert_into_sample_entry(const std::vector<uint8_t>& original,
+    const std::vector<uint8_t>& child_box, std::vector<uint8_t>& output) {
+    std::vector<test_box> top_boxes;
+    if (!child_boxes(original, 0, original.size(), top_boxes)) return false;
+    test_box moov{};
+    if (!unique_child(original, top_boxes, "moov", moov)) return false;
+    std::vector<test_box> moov_children;
+    if (!child_boxes(original, moov.start + moov.header_size, moov.start + moov.size, moov_children)) return false;
+    test_box video_trak{};
+    size_t video_tracks = 0;
+    for (const auto& trak : moov_children) {
+        if (!box_is(original, trak, "trak")) continue;
+        std::vector<test_box> tc, mc;
+        test_box mdia{}, hdlr{};
+        if (!child_boxes(original, trak.start + trak.header_size, trak.start + trak.size, tc) ||
+            !unique_child(original, tc, "mdia", mdia) ||
+            !child_boxes(original, mdia.start + mdia.header_size, mdia.start + mdia.size, mc) ||
+            !unique_child(original, mc, "hdlr", hdlr) || hdlr.size < hdlr.header_size + 12) return false;
+        if (std::memcmp(original.data() + hdlr.start + hdlr.header_size + 8, "vide", 4) == 0) {
+            video_trak = trak; ++video_tracks;
+        }
+    }
+    if (video_tracks != 1) return false;
+    std::vector<test_box> tc, mc, minc, stc;
+    test_box mdia{}, minf{}, stbl{}, stsd{}, entry{};
+    if (!child_boxes(original, video_trak.start + video_trak.header_size, video_trak.start + video_trak.size, tc) ||
+        !unique_child(original, tc, "mdia", mdia) ||
+        !child_boxes(original, mdia.start + mdia.header_size, mdia.start + mdia.size, mc) ||
+        !unique_child(original, mc, "minf", minf) ||
+        !child_boxes(original, minf.start + minf.header_size, minf.start + minf.size, minc) ||
+        !unique_child(original, minc, "stbl", stbl) ||
+        !child_boxes(original, stbl.start + stbl.header_size, stbl.start + stbl.size, stc) ||
+        !unique_child(original, stc, "stsd", stsd) || stsd.size < stsd.header_size + 8 ||
+        !box_at(original, stsd.start + stsd.header_size + 8, stsd.start + stsd.size, entry) ||
+        entry.size < entry.header_size + 78) return false;
+    size_t insertion = entry.start + entry.size;
+    if (entry.size >= 4 && original[insertion - 1] == 0 && original[insertion - 2] == 0 &&
+        original[insertion - 3] == 0 && original[insertion - 4] == 0) {
+        insertion -= 4;
+    }
+    output = original;
+    output.insert(output.begin() + static_cast<std::ptrdiff_t>(insertion), child_box.begin(), child_box.end());
+    const std::array<test_box, 7> ancestors{entry, stsd, stbl, minf, mdia, video_trak, moov};
+    for (const auto& ancestor : ancestors) {
+        if (!increase_box_size(output, ancestor, child_box.size())) return false;
+    }
+    return true;
+}
+
+void verify_wave1b_profile_extensions(const char* apple_path, const char* vivo_path, const char* huawei_path) {
+    const auto apple = read_bytes(apple_path);
+    const auto vivo = read_bytes(vivo_path);
+    const auto huawei = read_bytes(huawei_path);
+    lpb::media::isobmff_video_profile profile{};
+    lpb::media::video_profile_failure failure{};
+
+    // 1. HDR10 mdcv (24B) + clli (4B) on 10-bit HDR HEVC accepted as preservation_critical.
+    {
+        std::vector<uint8_t> with_mdcv, with_both;
+        const auto mdcv = make_box("mdcv", std::vector<uint8_t>(24, 0x01));
+        const auto clli = make_box("clli", std::vector<uint8_t>{0x03, 0xE8, 0x01, 0x90});
+        assert(insert_into_sample_entry(huawei, mdcv, with_mdcv));
+        assert(insert_into_sample_entry(with_mdcv, clli, with_both));
+        assert(inspect_bytes(with_both, profile, failure));
+        assert(profile.has_hdr_static_metadata == 1 &&
+            profile.classification == lpb::media::video_profile_class::preservation_critical);
+        assert(lpb::media::select_video_conversion_owner(profile, lpb::media::requested_video_codec::hevc) ==
+            lpb::media::video_conversion_owner::minimal_libav_sidecar);
+
+        // Malformed mdcv (23B) and clli (3B) fail closed as malformed.
+        std::vector<uint8_t> bad_mdcv, bad_clli, dup_mdcv;
+        assert(insert_into_sample_entry(huawei, make_box("mdcv", std::vector<uint8_t>(23, 0)), bad_mdcv));
+        assert(!inspect_bytes(bad_mdcv, profile, failure) && failure == lpb::media::video_profile_failure::malformed);
+        assert(insert_into_sample_entry(huawei, make_box("clli", std::vector<uint8_t>(3, 0)), bad_clli));
+        assert(!inspect_bytes(bad_clli, profile, failure) && failure == lpb::media::video_profile_failure::malformed);
+        assert(insert_into_sample_entry(with_mdcv, mdcv, dup_mdcv));
+        assert(!inspect_bytes(dup_mdcv, profile, failure) && failure == lpb::media::video_profile_failure::ambiguous);
+    }
+
+    // 2. Dolby Vision: Profile 8.4 (HLG base) accepted as preservation_critical;
+    //    Profile 5 (no standard base) rejected as unsupported (not malformed!).
+    {
+        auto make_dv_box = [](const char type[4], uint8_t dv_profile, uint8_t el, uint8_t bl, uint8_t compat) {
+            std::vector<uint8_t> payload(24, 0);
+            payload[0] = 1; // dv_version_major
+            payload[1] = 0; // dv_version_minor
+            payload[2] = static_cast<uint8_t>((dv_profile & 0x7fU) << 1U);
+            payload[3] = static_cast<uint8_t>(((el & 1U) << 1U) | (bl & 1U) | 0x04U); // rpu=1
+            payload[4] = static_cast<uint8_t>((compat & 0x0fU) << 4U);
+            return make_box(type, payload);
+        };
+        std::vector<uint8_t> dv84, dv5, dv84_on_sdr, bad_dv;
+        assert(insert_into_sample_entry(huawei, make_dv_box("dvvC", 8, 0, 1, 4), dv84));
+        assert(inspect_bytes(dv84, profile, failure));
+        assert(profile.has_dolby_vision_rpu == 1 && profile.dolby_vision_profile == 8 &&
+            profile.dolby_vision_bl_compat_id == 4 &&
+            profile.classification == lpb::media::video_profile_class::preservation_critical);
+
+        assert(insert_into_sample_entry(huawei, make_dv_box("dvcC", 5, 0, 1, 0), dv5));
+        assert(!inspect_bytes(dv5, profile, failure) && failure == lpb::media::video_profile_failure::unsupported);
+
+        // Profile 8.4 (HLG base) on 8-bit SDR fails closed as ambiguous.
+        assert(insert_into_sample_entry(apple, make_dv_box("dvvC", 8, 0, 1, 4), dv84_on_sdr));
+        assert(!inspect_bytes(dv84_on_sdr, profile, failure) && failure == lpb::media::video_profile_failure::ambiguous);
+
+        // Truncated dvcC fails closed as malformed.
+        assert(insert_into_sample_entry(huawei, make_box("dvcC", std::vector<uint8_t>(12, 0)), bad_dv));
+        assert(!inspect_bytes(bad_dv, profile, failure) && failure == lpb::media::video_profile_failure::malformed);
+    }
+
+    // 3. Benign 8-bit SDR colr vs SPS VUI disagreement: strict rejects, compatible accepts;
+    //    HDR vs SDR contradiction rejects even in compatible mode!
+    {
+        lpb::media::isobmff_video_profile vivo_src{};
+        assert(inspect_bytes(vivo, vivo_src, failure));
+        // Locate colr payload offset via no-op patch or helper.
+        auto collapsed = vivo_src;
+        collapsed.transfer_characteristics = 1;
+        collapsed.matrix_coefficients = 5;
+        lpb::media::media_foundation_cicp_patch patch{};
+        assert(prepare_patch(vivo, collapsed, patch, failure));
+        const size_t color_payload = static_cast<size_t>(patch.moov_offset) + patch.color_payload_offset;
+
+        // colr=(1, 13, 1) (sRGB transfer 13, BT.709 matrix 1) vs SPS (5, 6, 6).
+        auto sdr_srgb_mismatch = vivo;
+        write_be16(sdr_srgb_mismatch.data() + color_payload + 4, 1);
+        write_be16(sdr_srgb_mismatch.data() + color_payload + 6, 13);
+        write_be16(sdr_srgb_mismatch.data() + color_payload + 8, 1);
+        assert(!inspect_bytes(sdr_srgb_mismatch, profile, failure, false) &&
+            failure == lpb::media::video_profile_failure::ambiguous);
+        assert(inspect_bytes(sdr_srgb_mismatch, profile, failure, true));
+        assert(profile.classification == lpb::media::video_profile_class::ordinary_sdr &&
+            profile.color_primaries == 1 && profile.transfer_characteristics == 13 &&
+            profile.matrix_coefficients == 1);
+
+        // HDR-vs-SDR contradiction (colr transfer=16 PQ vs 8-bit SDR SPS) fails even in compatible mode!
+        auto hdr_contradiction = vivo;
+        write_be16(hdr_contradiction.data() + color_payload + 4, 9);
+        write_be16(hdr_contradiction.data() + color_payload + 6, 16);
+        write_be16(hdr_contradiction.data() + color_payload + 8, 9);
+        assert(!inspect_bytes(hdr_contradiction, profile, failure, true) &&
+            failure == lpb::media::video_profile_failure::ambiguous);
+
+        // avcC level_idc quirk on 8-bit SDR: strict rejects, compatible accepts.
+        auto avcc_level_quirk = vivo;
+        const size_t avcc_off = static_cast<size_t>(patch.moov_offset) + patch.codec_config_offset;
+        avcc_level_quirk[avcc_off + 3] = static_cast<uint8_t>(avcc_level_quirk[avcc_off + 3] ^ 0x01U);
+        assert(!inspect_bytes(avcc_level_quirk, profile, failure, false) &&
+            failure == lpb::media::video_profile_failure::ambiguous);
+        assert(inspect_bytes(avcc_level_quirk, profile, failure, true));
+        assert(profile.classification == lpb::media::video_profile_class::ordinary_sdr);
+    }
+
+    // 4. Fragmented MP4 (top-level moof) & mvex inside moov -> unsupported (not malformed!).
+    {
+        auto with_moof = vivo;
+        append_bytes(with_moof, make_box("moof", std::vector<uint8_t>(16, 0)));
+        assert(!inspect_bytes(with_moof, profile, failure) &&
+            failure == lpb::media::video_profile_failure::unsupported);
+    }
+
+    // 5. Multiple vide tracks -> unsupported (not ambiguous/malformed!).
+    {
+        std::vector<test_box> top;
+        test_box moov{};
+        assert(child_boxes(vivo, 0, vivo.size(), top) && unique_child(vivo, top, "moov", moov));
+        std::vector<test_box> mc;
+        assert(child_boxes(vivo, moov.start + moov.header_size, moov.start + moov.size, mc));
+        test_box vide_trak{};
+        for (const auto& t : mc) {
+            if (!box_is(vivo, t, "trak")) continue;
+            std::vector<test_box> tc, mdc;
+            test_box mdia{}, hdlr{};
+            if (child_boxes(vivo, t.start + t.header_size, t.start + t.size, tc) &&
+                unique_child(vivo, tc, "mdia", mdia) &&
+                child_boxes(vivo, mdia.start + mdia.header_size, mdia.start + mdia.size, mdc) &&
+                unique_child(vivo, mdc, "hdlr", hdlr) &&
+                std::memcmp(vivo.data() + hdlr.start + hdlr.header_size + 8, "vide", 4) == 0) {
+                vide_trak = t; break;
+            }
+        }
+        assert(vide_trak.size > 0);
+        auto two_vide = vivo;
+        std::vector<uint8_t> trak_copy(vivo.begin() + static_cast<std::ptrdiff_t>(vide_trak.start),
+            vivo.begin() + static_cast<std::ptrdiff_t>(vide_trak.start + vide_trak.size));
+        two_vide.insert(two_vide.begin() + static_cast<std::ptrdiff_t>(moov.start + moov.size),
+            trak_copy.begin(), trak_copy.end());
+        assert(increase_box_size(two_vide, moov, trak_copy.size()));
+        assert(!inspect_bytes(two_vide, profile, failure) &&
+            failure == lpb::media::video_profile_failure::unsupported);
+    }
+}
+
 } // namespace
 
 int run_profile_checks(int argc, char** argv) {
     assert(argc == 4);
     verify_cicp_patch_mode_selection();
     verify_source_presentation_timeline(argv[1], argv[2]);
+    verify_wave1b_profile_extensions(argv[1], argv[2], argv[3]);
 
     const auto apple = inspect(argv[1]);
     assert((codec_is(apple.codec_fourcc, "hvc1") || codec_is(apple.codec_fourcc, "hev1")) &&

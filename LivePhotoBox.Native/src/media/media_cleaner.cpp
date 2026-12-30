@@ -694,7 +694,7 @@ static lpb_result clean_vivo_modern_video(lpb_context* context,const std::vector
     const auto* empty=find_authorized_action(actions,count,LPB_SOURCE_PROTOCOL_VIVO_X300,"vivo-modern-empty-audio",
         LPB_ARTIFACT_MOTION_VIDEO,LPB_RESIDUE_QUICKTIME_METADATA_TRACK,"soun:no-sample-table","EmptyAudioPlaceholder",
         LPB_REMOVAL_REBUILD_CONTAINER,LPB_COORD_STRUCTURED_SELECTOR);
-    if(bool(action)!=(facts.binding||facts.compatibility)||bool(empty)!=placeholder.found) {
+    if(bool(action)!=(facts.binding||facts.compatibility||facts.has_gallery_edit_key)||bool(empty)!=placeholder.found) {
         set_error(context,"Modern vivo rewrite lacks exact complete mixed-owner and placeholder authority.");return LPB_RESULT_AUTHORITY_VIOLATION;
     }
     std::string fingerprint,empty_fingerprint;
@@ -721,7 +721,7 @@ static lpb_result clean_vivo_modern_video(lpb_context* context,const std::vector
         std::memcpy(result.data()+fresh.begin+4,"free",4);
     }
     vivo_modern_inventory checked;empty_audio_placeholder checked_empty;
-    if(!observe_vivo_modern(result,checked)||checked.binding||checked.compatibility||
+    if(!observe_vivo_modern(result,checked)||checked.binding||checked.compatibility||checked.has_gallery_edit_key||
        (placeholder.found&&(!observe_empty_audio_placeholder(result,checked_empty)||checked_empty.found)))
         return LPB_RESULT_INVALID_ARGUMENT;
     if(!write_file_binary(context,LPB_ARTIFACT_MOTION_VIDEO,output,result))return LPB_RESULT_INTERNAL_ERROR;

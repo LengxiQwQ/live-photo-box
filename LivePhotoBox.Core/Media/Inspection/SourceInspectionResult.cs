@@ -5,9 +5,10 @@ namespace LivePhotoBox.Media.Inspection;
 // Discovery reports refused inputs as data. It must never consume out_facts
 // from a failed Native inspection or turn them into execution authority.
 internal sealed record SourceInspectionFailure(
-    SourceInspectionFailureCategory Category, SourceInspectionStage Stage, ulong Capability, string Reason)
+    SourceInspectionFailureCategory Category, SourceInspectionStage Stage, ulong Capability, string Reason,
+    SourceInspectionSubcode Subcode = SourceInspectionSubcode.None)
 {
-    internal SourceInspectionException ToException() => new(Category, Stage, Capability, Reason);
+    internal SourceInspectionException ToException() => new(Category, Stage, Capability, Reason, Subcode);
 }
 
 internal sealed record SourceInspectionResult

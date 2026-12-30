@@ -286,7 +286,7 @@ public sealed class InsightsProductionBugFixTests
         var composed = await new NeutralMediaService().CreateCompositionBundleAsync(
             appleOutJpg, plainVideo, composeWs, targetProfile.MediaRequirement, PreservationPolicy.BestEffort, CancellationToken.None);
 
-        Assert.Contains(composed.Manifest, r => r.Semantic == "MpfAuxiliaryImage");
+        Assert.Contains(composed.Manifest, r => r.Semantic == "GainMap");
         var neutralFacts = await new SourceInspector().InspectAsync(composed.PrimaryImage.Path);
         Assert.Equal(SourceProtocol.NonLive, neutralFacts.Protocol);
         Assert.True(string.IsNullOrEmpty(neutralFacts.PairingIdentifier));
@@ -305,11 +305,13 @@ public sealed class InsightsProductionBugFixTests
         byte[] bytes = await File.ReadAllBytesAsync(TestSampleResolver.ResolveSample("华为-Mate80.jpg"));
         byte[] magic = Encoding.ASCII.GetBytes("VLDMAGIC");
         int idx = bytes.AsSpan().IndexOf(magic);
-        Assert.True(idx > 0, "Expected VLDMAGIC carrier in 华为-Mate80.jpg real sample.");
+        Assert.True(idx >= 2, "Expected VLDMAGIC carrier after MP[1] EOI in 华为-Mate80.jpg real sample.");
+        Assert.Equal(0xFF, bytes[idx - 2]);
+        Assert.Equal(0xD9, bytes[idx - 1]);
 
-        // Corrupt VLDMAGIC signature while preserving exact file size & LIVE_ footer so Huawei MPF validation rejects it.
-        bytes[idx] = (byte)'X';
-        string mutatedPath = Path.Combine(ws.RootDirectory, "huawei_corrupted_vldmagic.jpg");
+        // Corrupt MP[1] secondary JPEG EOI while preserving exact file size & LIVE_ footer so Huawei MPF validation rejects it.
+        bytes[idx - 1] = 0x00;
+        string mutatedPath = Path.Combine(ws.RootDirectory, "huawei_corrupted_mpf_secondary.jpg");
         await File.WriteAllBytesAsync(mutatedPath, bytes);
 
         var ex = await Assert.ThrowsAsync<SourceInspectionException>(() => new SourceInspector().InspectAsync(mutatedPath));

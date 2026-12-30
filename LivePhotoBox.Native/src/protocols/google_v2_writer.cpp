@@ -186,8 +186,8 @@ lpb_result build_google_primary(lpb_context* context,std::span<const uint8_t> in
    }
    lpb::memory_random_access asset{input.subspan(static_cast<size_t>(expected),static_cast<size_t>(item.length))};
    lpb::media::jpeg_observation aux;uint64_t aux_bad{};
-   if(!lpb::media::observe_jpeg(asset.view(),aux,failure,aux_bad,{true,true,true,true})||aux.metadata_after_scan||
-      !lpb::media::jpeg_gainmap_mpf::valid_jpeg_media_range(input,static_cast<size_t>(expected),static_cast<size_t>(item.length))) {
+   if(!lpb::media::observe_jpeg(asset.view(),aux,failure,aux_bad,{true,true,true,true,true})||aux.mpf_index||aux.metadata_after_scan||
+      !lpb::media::valid_mpf_owned_secondary(input.subspan(static_cast<size_t>(expected),static_cast<size_t>(item.length)))) {
     set_error(context, "aux item observe_jpeg or valid_jpeg_media_range failed");
     return LPB_RESULT_INVALID_ARGUMENT;
    }

@@ -198,7 +198,12 @@ public sealed partial class NeutralMediaService : INeutralMediaService
                 return Refused(new IOException($"Cannot retain the explicit companion (system error {companionRead.Error})."));
             var companionProbe = await ProbeProductVideoAsync(secondaryPath, cancellationToken).ConfigureAwait(false);
             if (!companionProbe.Succeeded)
+            {
+                if (companionProbe.Result == NativeResult.Unsupported ||
+                    companionProbe.Diagnostic?.StartsWith("Unsupported:", StringComparison.Ordinal) == true)
+                    return Refused(new NotSupportedException(companionProbe.Diagnostic ?? "Unsupported companion video."));
                 return Refused(new InvalidDataException(companionProbe.Diagnostic ?? "Companion video probe failed."));
+            }
             VideoFacts companionFacts = companionProbe.Facts!;
             if (!companionFacts.IsPresent || companionFacts.Container == VideoContainer.Unknown ||
                 companionFacts.Codec == VideoCodec.Unknown)
@@ -379,9 +384,17 @@ public sealed partial class NeutralMediaService : INeutralMediaService
         // 4. Convert formats if requested
         if (requirement != null)
         {
-            // Convert Image if target differs
+            // Convert Image if target differs, or if an Apple-only HEIC GainMap
+            // requires normalization to standard ISO/IEC 21496-1 tmap HEIC.
+            bool normalizeAppleHeicGainMapToIso =
+                requirement.RequireIsoGainMap &&
+                requirement.ImageContainer == ImageContainer.Heic &&
+                finalImage.ImageContainer == ImageContainer.Heic &&
+                hdrGainMapBinding is not null &&
+                string.Equals(hdrGainMapBinding.Relationship, "urn:com:apple:photo:2020:aux:hdrgainmap", StringComparison.Ordinal);
+
             if (requirement.ImageContainer != ImageContainer.Unknown &&
-                requirement.ImageContainer != finalImage.ImageContainer)
+                (requirement.ImageContainer != finalImage.ImageContainer || normalizeAppleHeicGainMapToIso))
             {
                 diagnosticStage = ProductOperationStage.ImageConversion;
                 var beforeDirection = await NativeMediaService

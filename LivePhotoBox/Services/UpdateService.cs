@@ -1,12 +1,16 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using LivePhotoBox.Models;
@@ -52,7 +56,35 @@ public static class UpdateService
     private static readonly HttpClient ApiClient;
     private static readonly HttpClient DownloadClient;
     private static readonly object TokenLock = new();
+    private static readonly object CacheLock = new();
     private static string? _gitHubToken;
+
+    private const int MaxCacheEntries = 8;
+    private const long MaxCacheFileBytes = 8L * 1024 * 1024;
+    private const int MaxCachedPayloadChars = 4 * 1024 * 1024;
+    private static readonly TimeSpan BackgroundCacheFallbackWindow = TimeSpan.FromHours(24);
+    private static readonly string DefaultUpdateCachePath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "LivePhotoBox",
+        "update-cache.json");
+
+    private sealed class UpdateCacheStore
+    {
+        [JsonPropertyName("entries")]
+        public Dictionary<string, UpdateCacheEntry> Entries { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private sealed class UpdateCacheEntry
+    {
+        [JsonPropertyName("etag")]
+        public string? Etag { get; set; }
+
+        [JsonPropertyName("fetchedAtUtc")]
+        public DateTimeOffset FetchedAtUtc { get; set; }
+
+        [JsonPropertyName("payloadJson")]
+        public string PayloadJson { get; set; } = string.Empty;
+    }
 
     public static bool IsPackagedMode => AppInfo.IsPackaged;
     public static bool IsUpdateEnabled => !IsPackagedMode && InstallChannelDetector.GetChannel() != GuiInstallChannel.Scoop;
@@ -270,45 +302,93 @@ public static class UpdateService
         CancellationToken ct = default,
         HttpMessageInvoker? customInvoker = null,
         string? requestUrl = null,
-        bool manual = false)
+        bool manual = false,
+        string? cacheFilePath = null)
     {
         HttpMessageInvoker invoker = customInvoker ?? ApiClient;
         bool includeBeta = manual || (!IsPackagedMode && ReleaseChannel.IsBeta);
         string targetUrl = requestUrl ?? (includeBeta ? GitHubApiUrl + "?per_page=100" : GitHubApiUrl + "/latest");
+        string? effectiveCachePath = cacheFilePath ?? (customInvoker == null && requestUrl == null ? DefaultUpdateCachePath : null);
+        UpdateCacheEntry? cached = effectiveCachePath != null ? TryReadCacheEntry(effectiveCachePath, targetUrl) : null;
 
         try
         {
-            using HttpRequestMessage req = CreateAuthorizedRequest(targetUrl);
-            using HttpResponseMessage response = await invoker.SendAsync(req, ct).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
+            for (int pass = 0; pass < 2; pass++)
             {
-                int code = (int)response.StatusCode;
-                bool isRateLimited = (code is 403 or 429) &&
-                    response.Headers.TryGetValues("X-RateLimit-Remaining", out var remainingValues) &&
-                    string.Equals(System.Linq.Enumerable.FirstOrDefault(remainingValues), "0", StringComparison.Ordinal);
-                if (customInvoker == null && requestUrl == null)
+                using HttpRequestMessage req = CreateAuthorizedRequest(targetUrl);
+                if (pass == 0 && cached is { PayloadJson.Length: > 0 } &&
+                    !string.IsNullOrWhiteSpace(cached.Etag) &&
+                    EntityTagHeaderValue.TryParse(cached.Etag, out EntityTagHeaderValue? etagHeader))
                 {
-                    string errorCode = isRateLimited ? "RateLimited" : $"Http-{code}";
-                    InsightsUpload.QueueDiagnostic("Update", new("FetchRelease", "HttpStatus", errorCode, "confirmed", NativeCode: $"Http-{code}"));
-                    InsightsUpload.QueueUpdateEvent("check_failed", errorCode: errorCode, nativeCode: $"Http-{code}");
+                    req.Headers.IfNoneMatch.Add(etagHeader);
                 }
-                LogService.Warn(isRateLimited
-                    ? $"UpdateService: GitHub API rate limit exceeded (HTTP {code}); configure a GitHub token in Settings to raise the limit."
-                    : $"UpdateService: GitHub API returned HTTP {code}", source: LogSource.System);
-                return new ReleaseFetchResult(null, IsNetworkError: false, HttpStatusCode: code);
+
+                using HttpResponseMessage response = await invoker.SendAsync(req, ct).ConfigureAwait(false);
+                if (response.StatusCode == HttpStatusCode.NotModified && cached is { PayloadJson.Length: > 0 })
+                {
+                    if (TryParseReleasePayload(cached.PayloadJson, includeBeta, out GitHubReleaseResponse? cachedRelease))
+                    {
+                        string? updatedEtag = TryGetResponseEtag(response) ?? cached.Etag;
+                        if (effectiveCachePath != null)
+                            TryWriteCacheEntry(effectiveCachePath, targetUrl, updatedEtag, cached.PayloadJson);
+                        return new ReleaseFetchResult(cachedRelease, IsNetworkError: false, HttpStatusCode: (int)HttpStatusCode.NotModified);
+                    }
+
+                    // Cached payload is corrupt; drop it and retry once without If-None-Match.
+                    cached = null;
+                    if (effectiveCachePath != null)
+                        TryRemoveCacheEntry(effectiveCachePath, targetUrl);
+                    continue;
+                }
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    int code = (int)response.StatusCode;
+                    bool isRateLimited = code == 429 ||
+                        (code == 403 &&
+                         response.Headers.TryGetValues("X-RateLimit-Remaining", out var remainingValues) &&
+                         string.Equals(Enumerable.FirstOrDefault(remainingValues), "0", StringComparison.Ordinal));
+                    if (code is 403 or 429 && TryFallbackToRecentCache(cached, manual, includeBeta, out GitHubReleaseResponse? cachedFallback))
+                    {
+                        LogService.Warn(
+                            $"UpdateService: GitHub API returned HTTP {code} during background check; reusing cached release metadata.",
+                            source: LogSource.System);
+                        return new ReleaseFetchResult(cachedFallback, IsNetworkError: false, HttpStatusCode: code);
+                    }
+
+                    if (customInvoker == null && requestUrl == null)
+                    {
+                        string errorCode = isRateLimited ? "RateLimited" : $"Http-{code}";
+                        InsightsUpload.QueueDiagnostic("Update", new("FetchRelease", "HttpStatus", errorCode, "confirmed", NativeCode: $"Http-{code}"));
+                        InsightsUpload.QueueUpdateEvent("check_failed", errorCode: errorCode, nativeCode: $"Http-{code}");
+                    }
+                    LogService.Warn(isRateLimited
+                        ? $"UpdateService: GitHub API rate limit exceeded (HTTP {code}); configure a GitHub token in Settings to raise the limit."
+                        : $"UpdateService: GitHub API returned HTTP {code}", source: LogSource.System);
+                    return new ReleaseFetchResult(null, IsNetworkError: false, HttpStatusCode: code);
+                }
+
+                string json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                GitHubReleaseResponse? parsed = ParseReleasePayload(json, includeBeta);
+                if (effectiveCachePath != null)
+                {
+                    string? responseEtag = TryGetResponseEtag(response);
+                    TryWriteCacheEntry(effectiveCachePath, targetUrl, responseEtag, json);
+                }
+                return new ReleaseFetchResult(parsed, IsNetworkError: false, HttpStatusCode: (int)response.StatusCode);
             }
 
-            string json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            using var document = JsonDocument.Parse(json);
-            GitHubReleaseResponse[] releases = document.RootElement.ValueKind == JsonValueKind.Array
-                ? document.RootElement.Deserialize<GitHubReleaseResponse[]>() ?? []
-                : document.RootElement.Deserialize<GitHubReleaseResponse>() is { } entry ? [entry] : [];
-            var parsed = ReleaseChannel.SelectLatest(releases, release => release.TagName,
-                release => release.Prerelease, release => release.Draft, includeBeta);
-            return new ReleaseFetchResult(parsed, IsNetworkError: false, HttpStatusCode: (int)response.StatusCode);
+            return new ReleaseFetchResult(null, IsNetworkError: false, HttpStatusCode: null);
         }
         catch (HttpRequestException ex)
         {
+            if (TryFallbackToRecentCache(cached, manual, includeBeta, out GitHubReleaseResponse? cachedFallback))
+            {
+                LogService.Warn(
+                    $"UpdateService: network error during background check ({ex.Message}); reusing cached release metadata.",
+                    source: LogSource.System);
+                return new ReleaseFetchResult(cachedFallback, IsNetworkError: false, HttpStatusCode: null);
+            }
             if (customInvoker == null && requestUrl == null)
                 InsightsUpload.QueueUpdateEvent("check_failed", errorCode: "NetworkError",
                     nativeCode: ex.StatusCode is { } sc ? $"Http-{(int)sc}" : null);
@@ -317,6 +397,13 @@ public static class UpdateService
         }
         catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
         {
+            if (TryFallbackToRecentCache(cached, manual, includeBeta, out GitHubReleaseResponse? cachedFallback))
+            {
+                LogService.Warn(
+                    $"UpdateService: timed out during background check ({ex.Message}); reusing cached release metadata.",
+                    source: LogSource.System);
+                return new ReleaseFetchResult(cachedFallback, IsNetworkError: false, HttpStatusCode: null);
+            }
             if (customInvoker == null && requestUrl == null)
             {
                 InsightsUpload.QueueDiagnostic("Update", new("FetchRelease", "Timeout", "RequestTimedOut", "confirmed"));
@@ -331,6 +418,163 @@ public static class UpdateService
                 InsightsUpload.QueueException("Update", "ReadRelease", ex);
             LogService.Warn($"UpdateService: FetchLatestReleaseResultAsync failed: {ex.Message}", source: LogSource.System);
             return new ReleaseFetchResult(null, IsNetworkError: false, HttpStatusCode: null);
+        }
+    }
+
+    private static GitHubReleaseResponse? ParseReleasePayload(string json, bool includeBeta)
+    {
+        using var document = JsonDocument.Parse(json);
+        GitHubReleaseResponse[] releases = document.RootElement.ValueKind == JsonValueKind.Array
+            ? document.RootElement.Deserialize<GitHubReleaseResponse[]>() ?? []
+            : document.RootElement.Deserialize<GitHubReleaseResponse>() is { } entry ? [entry] : [];
+        return ReleaseChannel.SelectLatest(releases, release => release.TagName,
+            release => release.Prerelease, release => release.Draft, includeBeta);
+    }
+
+    private static bool TryParseReleasePayload(string json, bool includeBeta, out GitHubReleaseResponse? release)
+    {
+        try
+        {
+            release = ParseReleasePayload(json, includeBeta);
+            return true;
+        }
+        catch (JsonException)
+        {
+            release = null;
+            return false;
+        }
+    }
+
+    private static bool TryFallbackToRecentCache(
+        UpdateCacheEntry? cached,
+        bool manual,
+        bool includeBeta,
+        out GitHubReleaseResponse? release)
+    {
+        release = null;
+        if (manual || cached is not { PayloadJson.Length: > 0 })
+            return false;
+
+        TimeSpan age = DateTimeOffset.UtcNow - cached.FetchedAtUtc;
+        if (age < TimeSpan.FromMinutes(-5) || age > BackgroundCacheFallbackWindow)
+            return false;
+
+        return TryParseReleasePayload(cached.PayloadJson, includeBeta, out release) && release is not null;
+    }
+
+    private static string? TryGetResponseEtag(HttpResponseMessage response)
+    {
+        if (response.Headers.ETag is { } etag)
+            return etag.ToString();
+        if (response.Headers.TryGetValues("ETag", out var values))
+        {
+            foreach (string value in values)
+            {
+                if (!string.IsNullOrWhiteSpace(value))
+                    return value.Trim();
+            }
+        }
+        return null;
+    }
+
+    private static UpdateCacheStore ReadCacheStoreLocked(string cachePath)
+    {
+        try
+        {
+            var info = new FileInfo(cachePath);
+            if (!info.Exists || info.Length <= 0 || info.Length > MaxCacheFileBytes)
+                return new UpdateCacheStore();
+
+            string raw = File.ReadAllText(cachePath, Encoding.UTF8);
+            var store = JsonSerializer.Deserialize<UpdateCacheStore>(raw);
+            if (store?.Entries == null)
+                return new UpdateCacheStore();
+
+            var normalized = new Dictionary<string, UpdateCacheEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in store.Entries)
+            {
+                if (!string.IsNullOrWhiteSpace(kv.Key) && kv.Value != null)
+                    normalized[kv.Key.Trim()] = kv.Value;
+            }
+            return new UpdateCacheStore { Entries = normalized };
+        }
+        catch
+        {
+            return new UpdateCacheStore();
+        }
+    }
+
+    private static void WriteCacheStoreLocked(string cachePath, UpdateCacheStore store)
+    {
+        string? tmpPath = null;
+        try
+        {
+            string? dir = Path.GetDirectoryName(cachePath);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+
+            if (store.Entries.Count > MaxCacheEntries)
+            {
+                var trimmed = store.Entries
+                    .OrderByDescending(kv => kv.Value.FetchedAtUtc)
+                    .Take(MaxCacheEntries)
+                    .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+                store.Entries = trimmed;
+            }
+
+            string serialized = JsonSerializer.Serialize(store);
+            tmpPath = $"{cachePath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+            File.WriteAllText(tmpPath, serialized, Encoding.UTF8);
+            File.Move(tmpPath, cachePath, overwrite: true);
+            tmpPath = null;
+        }
+        catch
+        {
+            // Best-effort cache persistence; never fail an update check on disk errors.
+        }
+        finally
+        {
+            if (tmpPath != null)
+            {
+                try { File.Delete(tmpPath); } catch { }
+            }
+        }
+    }
+
+    private static UpdateCacheEntry? TryReadCacheEntry(string cachePath, string url)
+    {
+        lock (CacheLock)
+        {
+            var store = ReadCacheStoreLocked(cachePath);
+            return store.Entries.TryGetValue(url.Trim(), out var entry) ? entry : null;
+        }
+    }
+
+    private static void TryWriteCacheEntry(string cachePath, string url, string? etag, string payloadJson)
+    {
+        if (string.IsNullOrEmpty(payloadJson) || payloadJson.Length > MaxCachedPayloadChars)
+            return;
+
+        lock (CacheLock)
+        {
+            var store = ReadCacheStoreLocked(cachePath);
+            store.Entries[url.Trim()] = new UpdateCacheEntry
+            {
+                Etag = string.IsNullOrWhiteSpace(etag) ? null : etag.Trim(),
+                FetchedAtUtc = DateTimeOffset.UtcNow,
+                PayloadJson = payloadJson
+            };
+            WriteCacheStoreLocked(cachePath, store);
+        }
+    }
+
+    private static void TryRemoveCacheEntry(string cachePath, string url)
+    {
+        lock (CacheLock)
+        {
+            var store = ReadCacheStoreLocked(cachePath);
+            if (store.Entries.Remove(url.Trim()))
+                WriteCacheStoreLocked(cachePath, store);
         }
     }
 

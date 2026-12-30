@@ -45,6 +45,10 @@
 
 namespace fs = std::filesystem;
 
+namespace lpb::media {
+uint32_t last_huawei_timing_subcode() noexcept;
+} // namespace lpb::media
+
 namespace lpb::media::inspector_detail {
 
 using namespace_binding = std::pair<std::string_view, std::string_view>;
@@ -112,6 +116,18 @@ struct micamera_embedded_pair {
     size_t owner_description{k_no_parent};
     micamera_embedded_item subimage;
     micamera_embedded_item lenswatermark;
+    bool has_subimage{false};
+    bool has_lenswatermark{false};
+
+    uint64_t range_start() const noexcept {
+        return has_subimage ? subimage.offset : lenswatermark.offset;
+    }
+
+    uint64_t range_end() const noexcept {
+        return has_lenswatermark
+            ? (lenswatermark.offset + lenswatermark.length)
+            : (subimage.offset + subimage.length);
+    }
 };
 
 struct samsung_sef_preservation_entry {
@@ -256,6 +272,30 @@ bool publish_micamera_embedded_items(
     lpb_source_media_facts* facts,
     const std::vector<uint8_t>& source_data,
     const micamera_embedded_pair& pair) noexcept;
+
+inline bool publish_micamera_items(
+    lpb_source_media_facts* facts,
+    const std::vector<uint8_t>& source_data,
+    const micamera_embedded_pair& pair) noexcept {
+    if (!pair.has_subimage && !pair.has_lenswatermark) return false;
+    if (pair.has_subimage && !publish_auxiliary_item(
+            facts, source_data, LPB_IMAGE_CONTAINER_JPEG,
+            { pair.subimage.offset, pair.subimage.length },
+            LPB_AUX_REPRESENTATION_EMBEDDED, LPB_AUX_OWNER_PRIMARY, 0,
+            "micamera-xmpmeta-subimage", "MiCameraSubimage",
+            "micamera:xmpmeta:subimage", "primary:0", LPB_AUX_CODEC_JPEG)) {
+        return false;
+    }
+    if (pair.has_lenswatermark && !publish_auxiliary_item(
+            facts, source_data, LPB_IMAGE_CONTAINER_JPEG,
+            { pair.lenswatermark.offset, pair.lenswatermark.length },
+            LPB_AUX_REPRESENTATION_EMBEDDED, LPB_AUX_OWNER_PRIMARY, 0,
+            "micamera-xmpmeta-lenswatermark", "MiCameraLensWatermark",
+            "micamera:xmpmeta:lenswatermark", "primary:0", LPB_AUX_CODEC_COPY)) {
+        return false;
+    }
+    return true;
+}
 
 bool publish_gainmap_auxiliary(lpb_source_media_facts* facts,
     const std::vector<uint8_t>& source_data,

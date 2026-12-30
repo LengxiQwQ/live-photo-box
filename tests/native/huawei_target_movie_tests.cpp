@@ -39,6 +39,17 @@ void envelope_cases() {
  }
  auto legacy=prefix;legacy.insert(legacy.end(),movie.begin(),movie.end());legacy.insert(legacy.end(),60,' ');
  require(!observe(legacy,prefix.size(),movie.size(),primary),"legacy raw append supplies no new wrapper authority");
+ const auto observe_direct=[&](const std::vector<uint8_t>& input,uint64_t off,uint64_t length,uint64_t& prim) {
+  lpb::memory_random_access memory{input};return lpb::media::observe_huawei_heif_direct_motion_layout(memory.view(),off,length,prim);
+ };
+ primary=999;
+ require(observe_direct(legacy,prefix.size(),movie.size(),primary)&&primary==prefix.size(),"direct [HEIC][MP4][60B] Huawei layout validates cleanly");
+ primary=999;
+ require(!observe_direct(valid,offset,movie.size(),primary)&&primary==0,"synthetic free envelope is rejected by direct Huawei HEIC layout validator");
+ auto implicit_box=legacy;
+ std::fill_n(implicit_box.begin()+20,4,uint8_t{0});
+ primary=999;
+ require(!observe_direct(implicit_box,prefix.size(),movie.size(),primary)&&primary==0,"implicit size-0 HEIF box is rejected by direct Huawei HEIC layout validator");
 }
 // Independently rearrange the fixture and patch its original table entries.
 // No Writer output or relocation helper constructs these input layouts.

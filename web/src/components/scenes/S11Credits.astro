@@ -1,0 +1,176 @@
+---
+import { type Lang, LINKS, useDict } from '~/i18n';
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = useDict(lang);
+const c = t.credits;
+const dots = Array.from({ length: 16 }, (_, i) => {
+  const a = (i / 16) * Math.PI * 2 - Math.PI / 2;
+  return { x: +(Math.cos(a) * 68).toFixed(2), y: +(Math.sin(a) * 68).toFixed(2) };
+});
+---
+
+<section id="credits" class="scene" data-label={t.labels.credits}>
+  <div class="sticky">
+    <div class="roll">
+      <p class="film-title">Live Photo Box</p>
+      {
+        c.roles.map(([role, who]) => (
+          <div class="role">
+            <span class="r">{role}</span>
+            <span class="w">{who}</span>
+          </div>
+        ))
+      }
+      <div class="role thanks">
+        <span class="r">{c.thanksTitle}</span>
+        {c.thanks.map((n) => <span class="w">{n}</span>)}
+      </div>
+      <p class="people">{c.people}</p>
+      <div class="role">
+        <span class="r">{c.license}</span>
+        <a class="w" href={LINKS.github} target="_blank" rel="noopener">{c.source}</a>
+      </div>
+    </div>
+    <div class="fin">
+      <svg class="ring" viewBox="-100 -100 200 200" aria-hidden="true">
+        {dots.map((d) => <circle class="dot" cx={d.x} cy={d.y} r="8.2" />)}
+      </svg>
+      <p class="end">{c.end}</p>
+    </div>
+  </div>
+</section>
+
+<footer class="foot">
+  <div class="wrap row">
+    <span class="small">© 2026 LengxiQwQ · GPL-3.0</span>
+    <nav class="links">
+      <a href={LINKS.github} target="_blank" rel="noopener">GitHub</a>
+      <a href={LINKS.changelog} target="_blank" rel="noopener">{t.footer.changelog}</a>
+      <a href={LINKS.issues} target="_blank" rel="noopener">{t.footer.issues}</a>
+      <a href={LINKS.blog} target="_blank" rel="noopener">{t.footer.blog}</a>
+      <a href={t.nav.langHref}>{t.nav.lang}</a>
+    </nav>
+  </div>
+</footer>
+
+<style>
+  #credits {
+    height: 340vh;
+  }
+  .sticky {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow: hidden;
+  }
+  .roll {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    display: grid;
+    justify-items: center;
+    gap: 46px;
+    text-align: center;
+    padding: 0 24px;
+  }
+  .film-title {
+    margin: 0 0 30px;
+    font-size: clamp(30px, 3.2vw, 48px);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .role {
+    display: grid;
+    gap: 8px;
+  }
+  .r {
+    font-size: 13px;
+    color: var(--fg-lo);
+  }
+  .w {
+    font-size: clamp(18px, 1.6vw, 24px);
+    font-weight: 500;
+    color: var(--fg-hi);
+    text-decoration: none;
+  }
+  .thanks .w {
+    font-size: clamp(16px, 1.3vw, 20px);
+    color: var(--fg-mid);
+  }
+  .people {
+    max-width: 24em;
+    margin: 0;
+    color: var(--fg-mid);
+  }
+  .fin {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    align-content: center;
+    gap: 22px;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .ring {
+    width: 120px;
+    height: 120px;
+  }
+  .dot {
+    fill: var(--live);
+    filter: drop-shadow(0 0 6px var(--live-glow));
+  }
+  .end {
+    margin: 0;
+    font-size: 15px;
+    color: var(--fg-mid);
+  }
+  .foot {
+    position: relative;
+    padding: 28px 0 90px;
+    border-top: 1px solid var(--line);
+    background: #000;
+  }
+  .row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .links {
+    display: flex;
+    gap: 20px;
+    flex-wrap: wrap;
+    font-size: 14px;
+  }
+  .links a {
+    color: var(--fg-mid);
+    text-decoration: none;
+  }
+  .links a:hover {
+    color: #fff;
+  }
+  [data-calm]#credits {
+    height: auto;
+  }
+  [data-calm] .sticky {
+    position: relative;
+    height: auto;
+    padding: 12vh 0;
+  }
+  [data-calm] .roll {
+    position: relative;
+    top: auto;
+  }
+  [data-calm] .fin {
+    position: relative;
+    opacity: 1;
+    padding-top: 60px;
+  }
+</style>

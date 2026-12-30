@@ -1,5 +1,6 @@
 #include "media/heic_backend.h"
 
+#include "containers/heif_internal.h"
 #include "foundation/internal.h"
 #include "foundation/sha256_core.h"
 #include "platform/windows_filesystem.h"
@@ -247,6 +248,20 @@ lpb_result validate_heic_bytes(lpb_context* context,std::span<const uint8_t> byt
             result=decode_image_handle(context,handle.value,decoded);
             if(result!=LPB_RESULT_OK)return result;
         }
+        lpb::containers::heif_tmap_gainmap_info tmap_info{};
+        std::string tmap_error;
+        if (lpb::containers::observe_heif_tmap_gainmap(bytes, tmap_info, tmap_error) &&
+            tmap_info.present && tmap_info.gainmap_item_id != 0) {
+            const bool already_decoded = std::any_of(facts.auxiliaries.begin(), facts.auxiliaries.end(),
+                [&](const auto& a) { return a.item_id == tmap_info.gainmap_item_id; });
+            if (!already_decoded) {
+                heif_handle_owner gm_handle;
+                if (!okay(heif_context_get_image_handle(file.value, tmap_info.gainmap_item_id, &gm_handle.value)) || !gm_handle.value)
+                    return LPB_RESULT_INVALID_ARGUMENT;
+                result = decode_image_handle(context, gm_handle.value, decoded);
+                if (result != LPB_RESULT_OK) return result;
+            }
+        }
         return LPB_RESULT_OK;
     }catch(...){set_error(context,"HEIF bounded-byte decoder failed at exception boundary.");return LPB_RESULT_INTERNAL_ERROR;}
 }
@@ -331,10 +346,21 @@ lpb_result decode_heic_auxiliary_file(lpb_context* context, const char* input_pa
     heif_handle_owner auxiliary;
     if (!file.value ||
         !okay(heif_context_read_from_memory_without_copy(file.value, bytes.data(), bytes.size(), nullptr)) ||
-        !okay(heif_context_get_primary_image_handle(file.value, &primary.value)) || !primary.value ||
-        !okay(heif_image_handle_get_auxiliary_image_handle(primary.value, auxiliary_item_id, &auxiliary.value)) || !auxiliary.value) {
-        set_error(context, "HEIC auxiliary item is absent or cannot be opened through the primary auxiliary graph.");
+        !okay(heif_context_get_primary_image_handle(file.value, &primary.value)) || !primary.value) {
+        set_error(context, "HEIC container or primary image could not be opened.");
         return LPB_RESULT_INVALID_ARGUMENT;
+    }
+    if (!okay(heif_image_handle_get_auxiliary_image_handle(primary.value, auxiliary_item_id, &auxiliary.value)) || !auxiliary.value) {
+        // Pure ISO/IEC 21496-1 'tmap' HEICs (e.g. Huawei Mate 80) reference the GainMap
+        // via dimg(tmap -> [primary, gainmap]) rather than auxl; open by exact verified item ID.
+        lpb::containers::heif_tmap_gainmap_info tmap_info{};
+        std::string tmap_error;
+        if (!lpb::containers::observe_heif_tmap_gainmap(bytes, tmap_info, tmap_error) ||
+            !tmap_info.present || tmap_info.gainmap_item_id != auxiliary_item_id ||
+            !okay(heif_context_get_image_handle(file.value, auxiliary_item_id, &auxiliary.value)) || !auxiliary.value) {
+            set_error(context, "HEIC auxiliary item is absent or cannot be opened through the primary auxiliary or tmap graph.");
+            return LPB_RESULT_INVALID_ARGUMENT;
+        }
     }
     heic_auxiliary_facts facts{};
     if (!fill_auxiliary_facts(auxiliary.value, facts) || facts.item_id != auxiliary_item_id) {

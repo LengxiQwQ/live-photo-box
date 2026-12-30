@@ -931,6 +931,46 @@ public sealed class VideoConverterTests
         Assert.Equal(VideoCodec.Unknown, result.ExecutionRecord.InputCodec);
     }
 
+    [Theory]
+    [InlineData("av01", "AV1")]
+    [InlineData("vp09", "VP9")]
+    [InlineData("mp4v", "MPEG-4")]
+    public async Task Convert_UnsupportedCodecMp4_ClassifiesAsUnsupportedNotSourceInspection(string fourcc, string label)
+    {
+        using var workspace = new TestFixtureWorkspace();
+        byte[] bytes = (byte[])P9TargetTestInputs.Video.Clone();
+        int stsd = bytes.AsSpan().IndexOf("stsd"u8);
+        Assert.True(stsd >= 4);
+        int avc1Rel = bytes.AsSpan(stsd).IndexOf("avc1"u8);
+        Assert.True(avc1Rel > 0);
+        System.Text.Encoding.ASCII.GetBytes(fourcc).CopyTo(bytes, stsd + avc1Rel);
+        string inputPath = Path.Combine(workspace.RootDirectory, $"sample-{fourcc}.mp4");
+        await File.WriteAllBytesAsync(inputPath, bytes);
+
+        var result = await new VideoConverter().ConvertAsync(new VideoConversionRequest
+        {
+            SourceArtifact = new MediaArtifact
+            {
+                Path = inputPath,
+                Kind = MediaArtifactKind.MotionVideo,
+                MimeType = "video/mp4",
+                VideoContainer = VideoContainer.Mp4,
+                VideoCodec = VideoCodec.Unknown,
+                ByteLength = bytes.Length
+            },
+            TargetContainer = VideoContainer.Mp4,
+            TargetCodec = VideoCodec.H264,
+            TargetDirectory = workspace.RootDirectory
+        });
+
+        Assert.False(result.Success);
+        Assert.Equal(ConversionFailureCategory.Unsupported, result.ExecutionRecord.Truth.FailureCategory);
+        Assert.Equal(ConversionFailureStage.PolicyRejection, result.ExecutionRecord.Truth.FailureStage);
+        Assert.Contains("Unsupported:", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains(label, result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(Directory.GetFiles(workspace.RootDirectory, "vid-conv-*"));
+    }
+
     [Fact]
     [Trait("Category", "RealSamples")]
     public async Task Convert_WhenCancelled_ThrowsOperationCanceledException()

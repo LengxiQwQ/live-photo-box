@@ -1,4 +1,5 @@
 #include "media/preservation/preservation_internal.h"
+#include "containers/heif_internal.h"
 
 using namespace lpb::media::preservation_detail;
 
@@ -116,6 +117,90 @@ bool parse_ipma_box(
     }
 
     return p == end;
+}
+
+bool parse_ipma_boxes(
+    std::span<const uint8_t> data,
+    const std::vector<const isobmff_box*>& ipma_boxes,
+    size_t property_count,
+    std::vector<ipma_association>& out_associations)
+{
+    out_associations.clear();
+    // ISO/IEC 14496-12 §8.11.14 permits 0..N ipma boxes with distinct (version, flags).
+    constexpr size_t max_observed_associations = 1048576;
+    std::set<std::pair<uint8_t, uint32_t>> seen_version_flags;
+    std::set<uint64_t> seen_associations;
+    for (const isobmff_box* ipma : ipma_boxes) {
+        if (!ipma || ipma->body_size < 8 || ipma->start > data.size() || ipma->size > data.size() - ipma->start) {
+            return false;
+        }
+        const uint8_t version = data[ipma->body_start];
+        const uint32_t flags = (static_cast<uint32_t>(data[ipma->body_start + 1]) << 16) |
+                               (static_cast<uint32_t>(data[ipma->body_start + 2]) << 8) |
+                               static_cast<uint32_t>(data[ipma->body_start + 3]);
+        if (version > 1 || (flags & ~1u) != 0) return false;
+        if (!seen_version_flags.emplace(version, flags).second) return false;
+
+        std::vector<ipma_association> box_associations;
+        if (!parse_ipma_box(data, *ipma, property_count, box_associations)) return false;
+        if (box_associations.size() > max_observed_associations - seen_associations.size()) return false;
+        for (const auto& assoc : box_associations) {
+            const uint64_t key = (static_cast<uint64_t>(assoc.item_id) << 32) | assoc.property_index;
+            if (!seen_associations.insert(key).second) return false;
+            out_associations.push_back(assoc);
+        }
+    }
+    return true;
+}
+
+bool parse_iinf_item_ids(
+    std::span<const uint8_t> data,
+    const std::vector<isobmff_box>& meta_children,
+    bool& has_iinf,
+    std::set<uint32_t>& out_ids)
+{
+    has_iinf = false;
+    out_ids.clear();
+    const isobmff_box* iinf = nullptr;
+    for (const auto& b : meta_children) {
+        if (b.type == "iinf") {
+            if (iinf) return false;
+            iinf = &b;
+        }
+    }
+    if (!iinf) return true;
+    has_iinf = true;
+    if (iinf->body_size < 6 || iinf->start > data.size() || iinf->size > data.size() - iinf->start) return false;
+    size_t p = iinf->body_start;
+    const size_t end = iinf->start + iinf->size;
+    const uint8_t ver = data[p++];
+    if (ver > 1 || data[p] != 0 || data[p + 1] != 0 || data[p + 2] != 0) return false;
+    p += 3;
+    uint32_t count = 0;
+    if (ver == 0) {
+        if (p + 2 > end) return false;
+        count = read_be16u(data.data() + p);
+        p += 2;
+    } else {
+        if (p + 4 > end) return false;
+        count = read_be32u(data.data() + p);
+        p += 4;
+    }
+    std::vector<isobmff_box> children;
+    if (!parse_boxes_strict(data.data(), p, end, children) || children.size() != count) return false;
+    for (const auto& child : children) {
+        if (child.type != "infe" || child.body_size < 8) return false;
+        const uint8_t infe_ver = data[child.body_start];
+        if (infe_ver < 2 || infe_ver > 3) return false;
+        const size_t id_pos = child.body_start + 4;
+        const size_t id_size = infe_ver == 2 ? 2u : 4u;
+        if (id_pos + id_size > child.start + child.size) return false;
+        const uint32_t item_id = infe_ver == 2
+            ? read_be16u(data.data() + id_pos)
+            : read_be32u(data.data() + id_pos);
+        if (item_id == 0 || !out_ids.insert(item_id).second) return false;
+    }
+    return true;
 }
 } // namespace lpb::media::preservation_detail
 
@@ -343,7 +428,7 @@ void observe_heic_icc(std::span<const uint8_t> data, const std::vector<isobmff_b
         return;
     }
     const isobmff_box* ipco = nullptr;
-    const isobmff_box* ipma = nullptr;
+    std::vector<const isobmff_box*> ipma_boxes;
     for (const auto& b : iprp_children) {
         if (b.type == "ipco") {
             if (ipco) {
@@ -352,29 +437,21 @@ void observe_heic_icc(std::span<const uint8_t> data, const std::vector<isobmff_b
             }
             ipco = &b;
         } else if (b.type == "ipma") {
-            if (ipma) {
-                out->flags |= LPB_POBS_ICC_PARSE_ERROR; // Duplicate ipma rejected
-                return;
-            }
-            ipma = &b;
+            ipma_boxes.push_back(&b);
         }
     }
     for (const auto& b : meta_children) {
         if (b.type == "ipma") {
-            if (ipma) {
-                out->flags |= LPB_POBS_ICC_PARSE_ERROR; // Duplicate ipma across iprp and meta, or multiple in meta
-                return;
-            }
-            ipma = &b;
+            ipma_boxes.push_back(&b);
         }
     }
 
     if (!ipco) {
-        if (ipma) out->flags |= LPB_POBS_ICC_PARSE_ERROR;
+        if (!ipma_boxes.empty()) out->flags |= LPB_POBS_ICC_PARSE_ERROR;
         return;
     }
     if (ipco->body_size == 0) {
-        if (ipma) out->flags |= LPB_POBS_ICC_PARSE_ERROR;
+        if (!ipma_boxes.empty()) out->flags |= LPB_POBS_ICC_PARSE_ERROR;
         return;
     }
 
@@ -391,7 +468,7 @@ void observe_heic_icc(std::span<const uint8_t> data, const std::vector<isobmff_b
     }
 
     std::vector<ipma_association> associations;
-    if (ipma && !parse_ipma_box(data, *ipma, prop_boxes.size(), associations)) {
+    if (!ipma_boxes.empty() && !parse_ipma_boxes(data, ipma_boxes, prop_boxes.size(), associations)) {
         out->flags |= LPB_POBS_ICC_PARSE_ERROR;
         return;
     }
@@ -399,7 +476,7 @@ void observe_heic_icc(std::span<const uint8_t> data, const std::vector<isobmff_b
     if (colr_props.empty()) return;
 
     // Colr properties exist, so we MUST verify ownership for primary_id via ipma
-    if (primary_id == 0 || !ipma || ipma->body_size < 8) {
+    if (primary_id == 0 || ipma_boxes.empty()) {
         out->flags |= LPB_POBS_ICC_PARSE_ERROR;
         return;
     }
@@ -555,14 +632,14 @@ std::string extract_heic_item_aux_type(
     }
 
     if (auxc_props.empty()) return "";
-    if (ipma_boxes.size() > 1) {
-        if (out_ipma_valid) *out_ipma_valid = false;
-        return "";
-    }
     if (ipma_boxes.empty()) return auxc_props.size() == 1 ? auxc_props.front().second : "";
 
+    std::vector<const isobmff_box*> ipma_ptrs;
+    ipma_ptrs.reserve(ipma_boxes.size());
+    for (const auto& box : ipma_boxes) ipma_ptrs.push_back(&box);
+
     std::vector<ipma_association> associations;
-    if (!parse_ipma_box(data, ipma_boxes.front(), prop_boxes.size(), associations)) {
+    if (!parse_ipma_boxes(data, ipma_ptrs, prop_boxes.size(), associations)) {
         if (out_ipma_valid) *out_ipma_valid = false;
         return "";
     }
@@ -576,6 +653,10 @@ std::string extract_heic_item_aux_type(
                 ++matched;
             }
         }
+    }
+    if (matched > 1) {
+        if (out_ipma_valid) *out_ipma_valid = false;
+        return "";
     }
     if (matched != 1) {
         // This is diagnostic type text only.  It is deliberately not marked as
@@ -617,6 +698,12 @@ void observe_heic_aux(std::span<const uint8_t> data, const std::vector<isobmff_b
         out->flags |= (LPB_POBS_HAS_HEIC_AUX | LPB_POBS_HEIC_AUX_AMBIGUOUS);
         return;
     }
+    bool has_iinf = false;
+    std::set<uint32_t> known_item_ids;
+    if (!parse_iinf_item_ids(data, meta_children, has_iinf, known_item_ids)) {
+        out->flags |= (LPB_POBS_HAS_HEIC_AUX | LPB_POBS_HEIC_AUX_AMBIGUOUS);
+        return;
+    }
     struct aux_rel {
         uint32_t from_id;
         uint32_t to_id;
@@ -631,72 +718,48 @@ void observe_heic_aux(std::span<const uint8_t> data, const std::vector<isobmff_b
         if (ref_box.type == "auxl") {
             size_t p = ref_box.body_start;
             size_t end = ref_box.start + ref_box.size;
-
-            if (iref_ver == 0) {
-                if (p + 4 > end) {
-                    out->flags |= (LPB_POBS_HAS_HEIC_AUX | LPB_POBS_HEIC_AUX_AMBIGUOUS);
-                    return;
-                }
-                uint32_t from_id = read_be16u(data.data() + p);
-                uint16_t ref_count = read_be16u(data.data() + p + 2);
-                p += 4;
-                if (p + static_cast<size_t>(ref_count) * 2 > end) {
-                    out->flags |= (LPB_POBS_HAS_HEIC_AUX | LPB_POBS_HEIC_AUX_AMBIGUOUS);
-                    return;
-                }
-                for (uint16_t r = 0; r < ref_count; ++r) {
-                    uint32_t to_id = read_be16u(data.data() + p);
-                    p += 2;
-                    if (from_id == 0 || to_id == 0 || from_id == to_id) {
-                        invalid_rel = true;
-                    }
-                    if (from_id == primary_id || to_id == primary_id) {
-                        auto pair = std::make_pair(from_id, to_id);
-                        if (std::find(seen_pairs.begin(), seen_pairs.end(), pair) != seen_pairs.end()) {
-                            duplicate_found = true;
-                        }
-                        seen_pairs.push_back(pair);
-                        uint32_t aux_id = (from_id == primary_id) ? to_id : from_id;
-                        candidate_relations.push_back({ from_id, to_id, aux_id });
-                    }
-                    if (from_id != primary_id && to_id == primary_id && ref_count > 1) {
-                        invalid_rel = true;
-                    }
-                }
-                if (p != end) invalid_rel = true;
-            } else if (iref_ver == 1) {
-                if (p + 6 > end) {
-                    out->flags |= (LPB_POBS_HAS_HEIC_AUX | LPB_POBS_HEIC_AUX_AMBIGUOUS);
-                    return;
-                }
-                uint32_t from_id = read_be32u(data.data() + p);
-                uint16_t ref_count = read_be16u(data.data() + p + 4);
-                p += 6;
-                if (p + static_cast<size_t>(ref_count) * 4 > end) {
-                    out->flags |= (LPB_POBS_HAS_HEIC_AUX | LPB_POBS_HEIC_AUX_AMBIGUOUS);
-                    return;
-                }
-                for (uint16_t r = 0; r < ref_count; ++r) {
-                    uint32_t to_id = read_be32u(data.data() + p);
-                    p += 4;
-                    if (from_id == 0 || to_id == 0 || from_id == to_id) {
-                        invalid_rel = true;
-                    }
-                    if (from_id == primary_id || to_id == primary_id) {
-                        auto pair = std::make_pair(from_id, to_id);
-                        if (std::find(seen_pairs.begin(), seen_pairs.end(), pair) != seen_pairs.end()) {
-                            duplicate_found = true;
-                        }
-                        seen_pairs.push_back(pair);
-                        uint32_t aux_id = (from_id == primary_id) ? to_id : from_id;
-                        candidate_relations.push_back({ from_id, to_id, aux_id });
-                    }
-                    if (from_id != primary_id && to_id == primary_id && ref_count > 1) {
-                        invalid_rel = true;
-                    }
-                }
-                if (p != end) invalid_rel = true;
+            const size_t id_size = iref_ver == 0 ? 2u : 4u;
+            if (p + id_size + 2u > end) {
+                out->flags |= (LPB_POBS_HAS_HEIC_AUX | LPB_POBS_HEIC_AUX_AMBIGUOUS);
+                return;
             }
+            const uint32_t from_id = iref_ver == 0
+                ? read_be16u(data.data() + p)
+                : read_be32u(data.data() + p);
+            p += id_size;
+            const uint16_t ref_count = read_be16u(data.data() + p);
+            p += 2;
+            if (ref_count == 0 || p + static_cast<size_t>(ref_count) * id_size > end) {
+                out->flags |= (LPB_POBS_HAS_HEIC_AUX | LPB_POBS_HEIC_AUX_AMBIGUOUS);
+                return;
+            }
+            if (from_id == 0 || (has_iinf && !known_item_ids.contains(from_id))) {
+                invalid_rel = true;
+            }
+            std::set<uint32_t> seen_targets_in_box;
+            for (uint16_t r = 0; r < ref_count; ++r) {
+                const uint32_t to_id = iref_ver == 0
+                    ? read_be16u(data.data() + p)
+                    : read_be32u(data.data() + p);
+                p += id_size;
+                if (to_id == 0 || from_id == to_id || (has_iinf && !known_item_ids.contains(to_id))) {
+                    invalid_rel = true;
+                }
+                if (!seen_targets_in_box.insert(to_id).second) {
+                    duplicate_found = true;
+                }
+                if (from_id == primary_id) {
+                    invalid_rel = true;
+                } else if (to_id == primary_id) {
+                    auto pair = std::make_pair(from_id, to_id);
+                    if (std::find(seen_pairs.begin(), seen_pairs.end(), pair) != seen_pairs.end()) {
+                        duplicate_found = true;
+                    }
+                    seen_pairs.push_back(pair);
+                    candidate_relations.push_back({ from_id, to_id, from_id });
+                }
+            }
+            if (p != end) invalid_rel = true;
         }
     }
 
@@ -705,7 +768,61 @@ void observe_heic_aux(std::span<const uint8_t> data, const std::vector<isobmff_b
         return;
     }
 
+    lpb::containers::heif_tmap_gainmap_info tmap_info{};
+    std::string tmap_error;
+    if (!lpb::containers::observe_heif_tmap_gainmap(data, tmap_info, tmap_error)) {
+        // Malformed or duplicate tmap graph must fail closed as ambiguous GainMap auxiliary.
+        out->flags |= (LPB_POBS_HAS_HEIC_AUX | LPB_POBS_HEIC_AUX_AMBIGUOUS);
+        return;
+    }
+    if (tmap_info.present && (tmap_info.base_item_id != primary_id || tmap_info.gainmap_item_id == 0)) {
+        out->flags |= (LPB_POBS_HAS_HEIC_AUX | LPB_POBS_HEIC_AUX_AMBIGUOUS);
+        return;
+    }
+
+    const auto bind_pure_tmap = [&]() {
+        const isobmff_box* iloc = nullptr;
+        const isobmff_box* idat = nullptr;
+        for (const auto& b : meta_children) {
+            if (b.type == "iloc") {
+                if (iloc) {
+                    out->flags |= (LPB_POBS_HAS_HEIC_AUX | LPB_POBS_HEIC_AUX_AMBIGUOUS);
+                    return;
+                }
+                iloc = &b;
+            } else if (b.type == "idat") {
+                if (idat) {
+                    out->flags |= (LPB_POBS_HAS_HEIC_AUX | LPB_POBS_HEIC_AUX_AMBIGUOUS);
+                    return;
+                }
+                idat = &b;
+            }
+        }
+        std::vector<uint8_t> aux_payload;
+        if (!iloc || !extract_heic_item_payload(data.data(), data.size(), iloc->body_start, iloc->body_size,
+                idat, tmap_info.gainmap_item_id, aux_payload)) {
+            out->flags |= (LPB_POBS_HAS_HEIC_AUX | LPB_POBS_HEIC_AUX_AMBIGUOUS);
+            return;
+        }
+        out->heic_primary_item_id = primary_id;
+        out->heic_aux_item_id = tmap_info.gainmap_item_id;
+        out->heic_aux_from_item_id = tmap_info.tmap_item_id;
+        out->heic_aux_to_item_id = primary_id;
+        uint8_t hash[32]{};
+        lpb::crypto::sha256_buffer(aux_payload.data(), aux_payload.size(), hash);
+        sha256_to_hex_upper(hash, out->heic_aux_item_sha256);
+        constexpr std::string_view kIsoType = "urn:com:photo:aux:hdrgainmap";
+        std::memcpy(out->heic_aux_type, kIsoType.data(), kIsoType.size());
+        out->heic_aux_type[kIsoType.size()] = '\0';
+        out->flags |= (LPB_POBS_HAS_HEIC_AUX | LPB_POBS_HAS_HEIC_GAINMAP_SEMANTIC);
+    };
+
     if (candidate_relations.empty()) {
+        // Pure ISO/IEC 21496-1 'tmap' HEICs (e.g. Huawei Mate 80) bind the GainMap
+        // through iref/dimg(tmap -> [primary, gainmap]) with zero auxl/auxC boxes.
+        if (tmap_info.present) {
+            bind_pure_tmap();
+        }
         return;
     }
 
@@ -753,7 +870,15 @@ void observe_heic_aux(std::span<const uint8_t> data, const std::vector<isobmff_b
 
     const resolved_candidate* selected = nullptr;
     if (gainmap_candidates.size() == 1) {
+        if (tmap_info.present && tmap_info.gainmap_item_id != gainmap_candidates[0].rel.aux_id) {
+            // auxl GainMap and tmap GainMap disagree on item identity -> fail closed.
+            out->flags |= (LPB_POBS_HAS_HEIC_AUX | LPB_POBS_HEIC_AUX_AMBIGUOUS);
+            return;
+        }
         selected = &gainmap_candidates[0];
+    } else if (tmap_info.present) {
+        bind_pure_tmap();
+        return;
     } else if (resolved.size() == 1) {
         selected = &resolved[0];
     } else {

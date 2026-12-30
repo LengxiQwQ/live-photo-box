@@ -372,7 +372,10 @@ public sealed partial class EditPhotoInfoViewModel : ObservableObject, IDisposab
         }
     }
 
-    public string OriginalCoverDetail => _host.CurrentDocument is { SourceProtocol: SourceProtocol.OppoLivePhoto, OriginalKeyPhoto: { } cover }
+    public string OriginalCoverDetail => _host.CurrentDocument is { OriginalKeyPhoto: { } cover } doc &&
+        (doc.SourceProtocol == SourceProtocol.OppoLivePhoto ||
+         (doc.SourceProtocol is SourceProtocol.VivoLivePhoto or SourceProtocol.VivoLegacyDualFile &&
+          doc.CurrentKeyPhoto is { } current && current.TimestampUs != cover.TimestampUs))
         ? ResourceService.Format("EditPage_InfoDurationSeconds", cover.TimestampSeconds)
         : string.Empty;
 

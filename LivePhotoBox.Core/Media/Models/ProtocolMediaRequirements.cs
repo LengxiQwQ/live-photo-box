@@ -22,6 +22,8 @@ public sealed record MediaFormatRequirement
     public bool RequireAllIntra { get; init; }
     /// <summary>Prefer GPU hardware-accelerated video encoding (NVENC / Media Foundation HW) with automatic CPU fallback.</summary>
     public bool PreferHardwareAcceleration { get; init; }
+    /// <summary>Normalize Apple-only HEIC GainMap auxiliaries into standard ISO/IEC 21496-1 tmap HEIC for non-Apple HEIC targets.</summary>
+    public bool RequireIsoGainMap { get; init; }
     public UnspecifiedImageOrientationHandling UnspecifiedImageOrientationHandling { get; init; }
 }
 

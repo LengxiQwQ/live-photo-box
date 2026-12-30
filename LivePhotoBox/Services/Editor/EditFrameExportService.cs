@@ -350,7 +350,8 @@ public sealed class EditFrameExportService
             EditCoverSelection effectiveCover = draft.ResolveEffectiveCoverSelection();
             TimelineVideoClip? coverClip = ResolveCoverClip(draft, effectiveCover);
             bool frameMatchesCover = frame == null || DoesFrameMatchCover(frame, effectiveCover, draft);
-            bool isOppoOriginalStillRequest = frame is { IsOriginalPhoto: true } &&
+            bool isOppoOriginalStillRequest = doc.SourceProtocol == SourceProtocol.OppoLivePhoto &&
+                                              frame is { IsOriginalPhoto: true } &&
                                               !draft.SelectedCoverFrameIndex.HasValue &&
                                               effectiveCover.Kind == EditCoverSourceKind.OriginalStill;
 

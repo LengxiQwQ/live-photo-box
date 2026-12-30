@@ -108,15 +108,21 @@ bool parse_xmp_rewrite_graph(std::span<const uint8_t> input,
             if (end - p < width + 2) return fail("HEIF XMP rewrite: truncated item reference.");
             const uint32_t from = read_id();
             const uint16_t count = read_be16u(input.data() + p); p += 2;
-            if (!count || !find_item(graph.items, from) || end - p != width * count ||
+            const auto* from_item = find_item(graph.items, from);
+            if (!count || !from_item || end - p != width * count ||
                 !reference_sources.emplace(std::string(ref.type, 4), from).second)
                 return fail("HEIF XMP rewrite: duplicate/shadow or malformed item reference.");
+            const bool is_grid_dimg = is_type(ref, "dimg") && from_item->type == 0x67726964u;
             std::vector<uint32_t> targets;
             std::set<uint32_t> unique;
             for (uint16_t i = 0; i < count; ++i) {
                 const uint32_t to = read_id();
-                if (to == from || !find_item(graph.items, to) || !unique.insert(to).second)
+                if (to == from || !find_item(graph.items, to))
                     return fail("HEIF XMP rewrite: missing/self/duplicate reference target.");
+                if (!unique.insert(to).second) {
+                    if (is_grid_dimg) continue;
+                    return fail("HEIF XMP rewrite: missing/self/duplicate reference target.");
+                }
                 targets.push_back(to);
             }
             all_references.push_back({std::string(ref.type, 4), from, targets});
@@ -316,17 +322,44 @@ bool observe_item_properties(std::span<const uint8_t> input, uint32_t item_id,
         if (!iprp) { error = "HEIF primary properties require an owned ispe association."; return false; }
         std::vector<locator_box> property_boxes;
         if (!parse_children_strict(input.data(), iprp->body_start, iprp->start + iprp->size, property_boxes)) return false;
-        const locator_box *ipco = nullptr, *ipma = nullptr;
+        const locator_box* ipco = nullptr;
+        std::vector<const locator_box*> ipma_boxes;
         for (const auto& child : property_boxes) {
-            if (is_type(child, "ipco")) ipco = &child;
-            if (is_type(child, "ipma")) ipma = &child;
+            if (is_type(child, "ipco")) {
+                if (ipco) { error = "HEIF primary property container is duplicated."; return false; }
+                ipco = &child;
+            }
+            if (is_type(child, "ipma")) ipma_boxes.push_back(&child);
         }
-        if (!ipco || !ipma) { error = "HEIF primary property association table is incomplete."; return false; }
+        if (!ipco || ipma_boxes.empty()) { error = "HEIF primary property association table is incomplete."; return false; }
         std::vector<locator_box> properties;
         if (!parse_children_strict(input.data(), ipco->body_start, ipco->start + ipco->size, properties)) return false;
         const std::vector<uint8_t> raw(input.begin(), input.end());
         std::vector<ipma_entry> entries;
-        if (!parse_ipma(raw, *ipma, entries, error)) return false;
+        std::set<std::pair<uint8_t, uint32_t>> seen_ipma_vf;
+        std::set<uint64_t> seen_item_properties;
+        for (const locator_box* ipma_box : ipma_boxes) {
+            if (ipma_box->body_size < 4) { error = "HEIF primary property association box is truncated."; return false; }
+            const uint8_t ipma_ver = input[ipma_box->body_start];
+            const uint32_t ipma_flags = (static_cast<uint32_t>(input[ipma_box->body_start + 1]) << 16) |
+                (static_cast<uint32_t>(input[ipma_box->body_start + 2]) << 8) | input[ipma_box->body_start + 3];
+            if (!seen_ipma_vf.emplace(ipma_ver, ipma_flags).second) {
+                error = "HEIF primary property association table has duplicate ipma version/flags.";
+                return false;
+            }
+            std::vector<ipma_entry> box_entries;
+            if (!parse_ipma(raw, *ipma_box, box_entries, error)) return false;
+            for (auto& box_entry : box_entries) {
+                for (const uint16_t association : box_entry.associations) {
+                    const uint64_t key = (static_cast<uint64_t>(box_entry.item_id) << 32) | (association & 0x7FFFu);
+                    if (!seen_item_properties.insert(key).second) {
+                        error = "HEIF primary property association table has duplicate item/property association.";
+                        return false;
+                    }
+                }
+                entries.push_back(std::move(box_entry));
+            }
+        }
         bool saw_size = false, saw_rotation = false, saw_mirror = false, saw_clap = false;
         bool stored_geometry_compatible=true;
         std::array<uint32_t,8> aperture{};

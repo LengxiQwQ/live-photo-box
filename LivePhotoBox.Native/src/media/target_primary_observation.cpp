@@ -1,4 +1,5 @@
 #include "media/target_primary_observation.h"
+#include "media/iso21496_gainmap.h"
 #include "media/jpeg_gainmap_mpf.h"
 #include "media/jpeg_mpf_vendor.h"
 #include "media/media_inspector.h"
@@ -70,7 +71,11 @@ bool jpeg_facts(std::span<const uint8_t> input, target_primary_observation& out,
         }else if(!observe_mpf_vendor_primary(input,vendor)) {error="MPF auxiliary/ordinary metadata inventory is incomplete.";return false;}
         target_primary_auxiliary aux;
         aux.selector="jpeg:mpf:2";aux.owner_selector=out.primary_selector;aux.selector_kind=4;aux.selector_id=2;
-        aux.semantic="MpfAuxiliaryImage";aux.mime="image/jpeg";aux.item_type="jpeg";aux.relationship="mpf-image";
+        const bool is_iso_gainmap = has_valid_jpeg_iso21496_gainmap(
+            input.subspan(static_cast<size_t>(vendor.auxiliary_offset), static_cast<size_t>(vendor.auxiliary_length)));
+        aux.semantic = is_iso_gainmap ? "GainMap" : "MpfAuxiliaryImage";
+        aux.mime="image/jpeg";aux.item_type="jpeg";
+        aux.relationship = is_iso_gainmap ? "gain-map" : "mpf-image";
         aux.range={vendor.auxiliary_offset,vendor.auxiliary_length};out.auxiliaries.push_back(std::move(aux));
         if(!ordinary_mpf_directory)cursor=input.size();
     }
@@ -410,8 +415,8 @@ bool observe_gainmap_jpeg_asset(std::span<const uint8_t> input,std::string& erro
     error.clear();
     try {
         memory_random_access memory{input};jpeg_observation jpeg;jpeg_observation_failure failure;uint64_t bad=0;
-        if(!observe_jpeg(memory.view(),jpeg,failure,bad,{true,true,true,true})||jpeg.mpf_index||jpeg.metadata_after_scan||
-            !jpeg_gainmap_mpf::valid_jpeg_media_range(input,0,input.size())) {
+        if(!observe_jpeg(memory.view(),jpeg,failure,bad,{true,true,true,true,true})||jpeg.mpf_index||jpeg.metadata_after_scan||
+            !valid_mpf_owned_secondary(input)) {
             error="GainMap must be one complete JPEG with at most legal zero/FF end padding.";return false;
         }
         target_xmp_observation x;xmp_observation_failure why;

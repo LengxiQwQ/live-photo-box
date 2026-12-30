@@ -129,16 +129,18 @@ bool prepare_samsung_target(lpb_context* context,std::span<const uint8_t> input,
    be32(prefix,static_cast<uint32_t>(movie_length+8));prefix.insert(prefix.end(),{'m','p','v','d'});
   }else {
    const bool micamera=std::any_of(facts.auxiliaries.begin(),facts.auxiliaries.end(),[](const auto& a){return a.selector_kind==3;});
+   const bool ordinary_mpf=std::any_of(facts.auxiliaries.begin(),facts.auxiliaries.end(),[](const auto& a){return a.selector_kind==4;});
    std::string adjusted;media::xmp_observation_failure why{};
    uint64_t aux_total = 0;
    for(const auto& a:facts.auxiliaries) {
     if(a.selector_kind==3&&micamera)continue;
+    if(a.selector_kind==4&&ordinary_mpf)continue;
     if(a.semantic!="GainMap"&&a.semantic!="Original")continue;
     request.auxiliary_items.push_back({a.semantic,a.mime,a.range.length,0,true,false});
     aux_total += a.range.length;
    }
    const uint64_t trailing_bytes = prefix.size() > facts.encoding_boundary ? prefix.size() - facts.encoding_boundary : 0;
-   if(micamera) request.primary_padding = trailing_bytes;
+   if(micamera||ordinary_mpf) request.primary_padding = trailing_bytes;
    else if(trailing_bytes >= aux_total) request.primary_padding = trailing_bytes - aux_total;
    std::vector<uint8_t> rewritten;
    if(build_google_primary(context,prefix,request,rewritten)!=LPB_RESULT_OK) {

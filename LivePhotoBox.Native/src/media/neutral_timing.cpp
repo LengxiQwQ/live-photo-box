@@ -2,6 +2,7 @@
 #include "media/huawei_conformance.h"
 #include "media/media_inspector.h"
 #include "media/video_presentation_timing.h"
+#include "media/vivo_modern_inventory.h"
 #include "foundation/internal.h"
 #include "foundation/sha256.h"
 #include "containers/isobmff.h"
@@ -106,18 +107,40 @@ bool mdta_meta_scalar(std::span<const uint8_t> data,const isobmff_box_header& me
             const uint32_t type=read_be32u(data.data()+vb);
             const size_t length=value.size-value.header_size-8;
             const uint8_t* payload=data.data()+vb+8;
+            bool parsed_integer=false;
+            uint64_t int_ms=0;
             double milliseconds=0;
             if(type==0x17&&length==4) {
                 uint32_t bits=read_be32u(payload);float f=0;std::memcpy(&f,&bits,4);milliseconds=f;
+            } else if(type==0x18&&length==8) {
+                uint64_t bits=(static_cast<uint64_t>(read_be32u(payload))<<32)|read_be32u(payload+4);
+                std::memcpy(&milliseconds,&bits,8);
             } else if(type==1&&length>0&&length<=64) {
+                size_t trimmed=length;
+                while(trimmed>0&&payload[trimmed-1]==0)--trimmed;
+                if(trimmed==0)return false;
                 const char* first=reinterpret_cast<const char*>(payload);
-                auto parsed=std::from_chars(first,first+length,milliseconds);
-                if(parsed.ec!=std::errc{}||parsed.ptr!=first+length)return false;
+                auto parsed=std::from_chars(first,first+trimmed,milliseconds);
+                if(parsed.ec!=std::errc{}||parsed.ptr!=first+trimmed)return false;
+            } else if((type==0x15&&length>=1&&length<=8)||
+                      (type==0x41&&length==1)||(type==0x42&&length==2)||(type==0x43&&length==4)) {
+                const bool negative=(payload[0]&0x80u)!=0;
+                if(negative)return false;
+                for(size_t i=0;i<length;++i)int_ms=(int_ms<<8)|payload[i];
+                parsed_integer=true;
+            } else if(type==0x16&&length>=1&&length<=8) {
+                for(size_t i=0;i<length;++i)int_ms=(int_ms<<8)|payload[i];
+                parsed_integer=true;
             } else return false;
-            if(!std::isfinite(milliseconds)||milliseconds<0||milliseconds>static_cast<double>(INT64_MAX/1000))return false;
-            const double rounded=std::round(milliseconds*1000);
-            if(!std::isfinite(rounded)||rounded>=static_cast<double>(INT64_MAX))return false;
-            microseconds=static_cast<int64_t>(rounded);present=true;
+            if(parsed_integer) {
+                if(int_ms>static_cast<uint64_t>(INT64_MAX/1000))return false;
+                microseconds=static_cast<int64_t>(int_ms*1000);present=true;
+            } else {
+                if(!std::isfinite(milliseconds)||milliseconds<0||milliseconds>static_cast<double>(INT64_MAX/1000))return false;
+                const double rounded=std::round(milliseconds*1000);
+                if(!std::isfinite(rounded)||rounded>=static_cast<double>(INT64_MAX))return false;
+                microseconds=static_cast<int64_t>(rounded);present=true;
+            }
         }
         ip+=item.size;
     }
@@ -265,28 +288,61 @@ bool footer_frame(const std::vector<uint8_t>& data,int64_t& frame) {
     if(!std::all_of(end,start+20,[](char c){return c==' '||c=='\0';}))return false;
     auto result=std::from_chars(start+4,end,frame);return result.ec==std::errc{}&&result.ptr==end&&frame>=0;
 }
+thread_local uint32_t g_last_huawei_timing_subcode = LPB_INSPECTION_SUBCODE_NONE;
 }
+
+namespace lpb::media {
+uint32_t last_huawei_timing_subcode() noexcept {
+    return g_last_huawei_timing_subcode;
+}
+} // namespace lpb::media
 
 bool lpb::media::observe_huawei_source_timing(std::span<const uint8_t> movie,
     uint32_t legacy_frame,int64_t& cover_us,uint32_t& total_frames) noexcept {
     cover_us=-1;total_frames=0;
+    g_last_huawei_timing_subcode=LPB_INSPECTION_SUBCODE_NONE;
     try {
         bool present=false;int64_t modern=0;
-        if(!mdta_scalar(movie,"com.openharmony.covertime",present,modern))return false;
+        if(!mdta_scalar(movie,"com.openharmony.covertime",present,modern)) {
+            g_last_huawei_timing_subcode=LPB_INSPECTION_SUBCODE_HW_TIMING_COVERTIME_META;
+            return false;
+        }
         // LIVE_ identification has no mandatory cover. Unknown is explicit;
         // malformed owned timing above never becomes an absent timestamp.
         if(!present&&legacy_frame==UINT32_MAX)return true;
         timeline observed{};
-        if(!inspect_isobmff_video_presentation_timeline(movie,observed))return false;
+        if(!inspect_isobmff_video_presentation_timeline(movie,observed)) {
+            g_last_huawei_timing_subcode=LPB_INSPECTION_SUBCODE_HW_TIMING_TIMELINE;
+            return false;
+        }
         const auto samples=visible(observed);
-        if(samples.empty()||samples.size()>UINT32_MAX)return false;
+        if(samples.empty()||samples.size()>UINT32_MAX) {
+            g_last_huawei_timing_subcode=LPB_INSPECTION_SUBCODE_HW_TIMING_TIMELINE;
+            return false;
+        }
         total_frames=static_cast<uint32_t>(samples.size());
         if(present) {
-            if(modern<0||modern>INT64_MAX/10)return false;
-            uint32_t index=0,count=0;if(!select_huawei_frame(observed,modern,index,count))return false;
-            cover_us=modern;
+            if(modern<0||modern>INT64_MAX/10) {
+                g_last_huawei_timing_subcode=LPB_INSPECTION_SUBCODE_HW_TIMING_COVER_SELECT;
+                return false;
+            }
+            uint32_t index=0,count=0;
+            if(!select_huawei_frame(observed,modern,index,count)) {
+                g_last_huawei_timing_subcode=LPB_INSPECTION_SUBCODE_HW_TIMING_COVER_SELECT;
+                return false;
+            }
+            const auto* last=samples.back();
+            if(last->normalized_time_100ns<=INT64_MAX-last->duration_100ns &&
+               modern*10>=last->normalized_time_100ns+last->duration_100ns) {
+                cover_us=ceiling_microseconds(samples[index]->normalized_time_100ns);
+            } else {
+                cover_us=modern;
+            }
         }else {
-            if(!project_huawei_legacy_cover(observed,legacy_frame,cover_us,total_frames))return false;
+            if(!project_huawei_legacy_cover(observed,legacy_frame,cover_us,total_frames)) {
+                g_last_huawei_timing_subcode=LPB_INSPECTION_SUBCODE_HW_TIMING_COVER_SELECT;
+                return false;
+            }
         }
         return true;
     }catch(...){return false;}
@@ -345,7 +401,7 @@ static lpb_result observe_neutral_timing(lpb_context* context,
         if(!inspect_isobmff_video_presentation_timeline(source_video,source)||!final_valid)return publish();
         const auto source_samples=visible(source);
         if(source_samples.empty())return LPB_RESULT_INVALID_ARGUMENT;
-        bool has_cover=false,has_primary=false,cover_by_frame=false,primary_by_frame=false,default_midpoint=false;
+        bool has_cover=false,has_primary=false,cover_by_frame=false,primary_by_frame=false,default_midpoint=false,cover_from_vivo_new_cover=false;
         int64_t cover=0,primary_time=0,source_frame=0;
         bool valid=true;
         switch(facts.protocol) {
@@ -354,8 +410,34 @@ static lpb_result observe_neutral_timing(lpb_context* context,
         case LPB_SOURCE_PROTOCOL_VIVO_LEGACY_DUAL: {
             bool has_frame=false;int64_t frame=0;
             valid=vivo_positions(source_video,has_frame,frame,has_cover,cover);
+            if(has_cover)cover_from_vivo_new_cover=true;
             if(has_frame){has_primary=true;primary_by_frame=true;primary_time=frame;}
             if(!has_cover&&has_frame){has_cover=true;cover_by_frame=true;source_frame=frame;}
+            break;
+        }
+        case LPB_SOURCE_PROTOCOL_VIVO_X300: {
+            lpb::media::vivo_modern_inventory modern{};
+            if(!lpb::media::observe_vivo_modern(source_video,modern)) {
+                valid=false;
+            } else if(modern.found&&modern.has_new_cover_time) {
+                if(modern.new_cover_time_ms>static_cast<uint64_t>(INT64_MAX/1000)) {
+                    valid=false;
+                } else {
+                    has_cover=true;cover=static_cast<int64_t>(modern.new_cover_time_ms)*1000;
+                    cover_from_vivo_new_cover=true;
+                    if(modern.has_image_time) {
+                        if(modern.image_time>static_cast<uint64_t>(INT64_MAX))valid=false;
+                        else {has_primary=true;primary_by_frame=true;primary_time=static_cast<int64_t>(modern.image_time);}
+                    }
+                }
+            } else if(modern.found&&modern.has_image_time) {
+                if(modern.image_time>static_cast<uint64_t>(INT64_MAX))valid=false;
+                else {has_cover=true;cover_by_frame=true;source_frame=static_cast<int64_t>(modern.image_time);}
+            } else {
+                const int state=lpb::media::observe_source_xmp_integer(context,primary.bytes,facts.primary_image.container,false,false,cover);
+                valid=state>=0;has_cover=state==1;
+                if(valid&&(state==0||cover==-1)){has_cover=true;default_midpoint=true;}
+            }
             break;
         }
         case LPB_SOURCE_PROTOCOL_HUAWEI_MOVING_PHOTO:
@@ -384,13 +466,22 @@ static lpb_result observe_neutral_timing(lpb_context* context,
             cover_by_frame=true;source_frame=static_cast<int64_t>(cover_index);
         }
         if(has_cover) {
-            if(facts.protocol==LPB_SOURCE_PROTOCOL_VIVO_LEGACY_DUAL&&!cover_by_frame) {
+            if(cover_from_vivo_new_cover&&!cover_by_frame) {
                 const auto* last=source_samples.back();
                 if(last->normalized_time_100ns>INT64_MAX-last->duration_100ns)return LPB_RESULT_INVALID_ARGUMENT;
                 const int64_t source_end_ns=last->normalized_time_100ns+last->duration_100ns;
                 // The editing field is integer milliseconds. Its documented
                 // end sentinel is floor(duration milliseconds), per protocol.
                 if(cover%1000==0 && cover/1000==source_end_ns/10000)
+                    {cover_by_frame=true;source_frame=static_cast<int64_t>(source_samples.size()-1);}
+            } else if((facts.protocol==LPB_SOURCE_PROTOCOL_HUAWEI_MOVING_PHOTO||
+                       facts.protocol==LPB_SOURCE_PROTOCOL_HONOR_MOVING_PHOTO)&&!cover_by_frame&&
+                      cover>=0&&cover<=INT64_MAX/10) {
+                const auto* last=source_samples.back();
+                if(last->normalized_time_100ns>INT64_MAX-last->duration_100ns)return LPB_RESULT_INVALID_ARGUMENT;
+                const int64_t source_end_ns=last->normalized_time_100ns+last->duration_100ns;
+                const int64_t stamp=cover*10;
+                if(stamp>=source_end_ns&&stamp-source_end_ns<=10000)
                     {cover_by_frame=true;source_frame=static_cast<int64_t>(source_samples.size()-1);}
             }
             if(cover_by_frame) {

@@ -1,0 +1,219 @@
+---
+import media from '~/generated/media.json';
+import { type Lang, useDict } from '~/i18n';
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = useDict(lang);
+const b = t.batch;
+const samples = (media as { samples: { id: string; exif: { taken?: string } }[] }).samples;
+const taken = samples.find((s) => s.id === 'seagull')?.exif.taken ?? '2025-01-02 08:17:56';
+const date = taken.slice(0, 10).replaceAll('-', '');
+const fileName = `IMG_2407_${date}_0001.HEIC`;
+const parts = ['IMG_2407', '_', date, '_', '0001'];
+---
+
+<section id="batch" class="scene" data-label={t.labels.batch} data-mosaics={samples.map((s) => `/media/mosaic/${s.id}.webp`).join(',')}>
+  <div class="stage">
+    <canvas class="mosaic" aria-hidden="true"></canvas>
+    <div class="shade" aria-hidden="true"></div>
+    <div class="hud wrap">
+      <h2 class="headline">{b.h}</h2>
+      <p class="lede">{b.lede}</p>
+      <div class="counter">
+        <span class="mono num"><b class="done">0</b> / 2,472</span>
+        <span class="small">{b.done}</span>
+        <span class="lanes"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        <span class="small">8 {b.parallel}</span>
+      </div>
+      <p class="note">{b.note}</p>
+    </div>
+    <div class="naming">
+      <h3 class="title">{b.namingH}</h3>
+      <p class="lede">{b.namingLede}</p>
+      <div class="chips">
+        {b.chips.map((c) => <span class:list={['chip', { sep: c === '_' }]}>{c}</span>)}
+      </div>
+      <div class="pv">
+        <span class="small">{b.preview}</span>
+        <span class="mono out" data-name={fileName} data-parts={parts.join('|')}></span><span class="caret"></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .mosaic {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .shade {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse at 18% 30%, rgb(0 0 0 / 0.86), rgb(0 0 0 / 0.2) 60%, transparent);
+    pointer-events: none;
+  }
+  .hud {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 14vh;
+  }
+  .hud .headline {
+    margin: 0 0 14px;
+    max-width: 12em;
+    font-size: clamp(32px, 4.4vw, 68px);
+  }
+  .hud .lede {
+    max-width: 26em;
+    margin: 0 0 28px;
+    color: rgb(255 255 255 / 0.75);
+  }
+  .counter {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .num {
+    font-size: clamp(24px, 2.6vw, 38px);
+    font-variant-numeric: tabular-nums;
+  }
+  .num b {
+    color: #fff;
+    font-weight: 700;
+  }
+  .lanes {
+    display: inline-flex;
+    gap: 3px;
+    margin-left: 10px;
+  }
+  .lanes i {
+    width: 4px;
+    height: 18px;
+    border-radius: 2px;
+    background: var(--ok);
+    animation: lane 0.9s ease-in-out infinite alternate;
+  }
+  .lanes i:nth-child(2n) {
+    animation-delay: -0.3s;
+  }
+  .lanes i:nth-child(3n) {
+    animation-delay: -0.6s;
+  }
+  @keyframes lane {
+    from {
+      transform: scaleY(0.3);
+    }
+    to {
+      transform: scaleY(1);
+    }
+  }
+  .note {
+    margin: 14px 0 0;
+    font-size: 12px;
+    color: var(--fg-lo);
+  }
+  .naming {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    height: fit-content;
+    width: min(720px, calc(100% - 32px));
+    padding: 36px;
+    border-radius: var(--radius-l);
+    background: rgb(16 16 20 / 0.86);
+    backdrop-filter: blur(20px);
+    box-shadow:
+      inset 0 0 0 1px var(--line),
+      0 40px 100px -30px rgb(0 0 0 / 0.9);
+    opacity: 0;
+    text-align: center;
+  }
+  .naming .title {
+    margin: 0 0 10px;
+  }
+  .naming .lede {
+    margin: 0 auto 26px;
+    font-size: 16px;
+    max-width: 30em;
+  }
+  .chips {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 24px;
+  }
+  .chip {
+    padding: 10px 16px;
+    border-radius: 10px;
+    background: rgb(255 255 255 / 0.08);
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+    font-size: 15px;
+    font-weight: 500;
+  }
+  .chip.sep {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--line);
+    font-family: var(--font-mono);
+  }
+  .pv {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 14px;
+    border-radius: 12px;
+    background: rgb(0 0 0 / 0.4);
+  }
+  .out {
+    font-size: clamp(14px, 1.5vw, 19px);
+    color: #fff;
+  }
+  .caret {
+    width: 2px;
+    height: 1.2em;
+    margin-left: -10px;
+    background: var(--live);
+    animation: blink 1s steps(1) infinite;
+  }
+  @keyframes blink {
+    50% {
+      opacity: 0;
+    }
+  }
+  [data-calm] .stage {
+    height: auto;
+    min-height: 100vh;
+    display: grid;
+    gap: 40px;
+    padding: 12vh 0;
+  }
+  [data-calm] .hud,
+  [data-calm] .naming {
+    position: relative;
+    top: auto;
+    left: auto;
+    transform: none;
+    opacity: 1;
+    margin: 0 auto;
+  }
+  [data-calm] .mosaic,
+  [data-calm] .shade {
+    display: none;
+  }
+  @media (max-width: 767px) {
+    .hud {
+      top: 11vh;
+    }
+    .naming {
+      padding: 22px;
+    }
+  }
+</style>

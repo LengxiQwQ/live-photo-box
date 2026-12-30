@@ -1,0 +1,56 @@
+---
+import Grain from '~/components/chrome/Grain.astro';
+import Letterbox from '~/components/chrome/Letterbox.astro';
+import Nav from '~/components/chrome/Nav.astro';
+import ScrollTimeline from '~/components/chrome/ScrollTimeline.svelte';
+import S00Prologue from '~/components/scenes/S00Prologue.astro';
+import S01Broken from '~/components/scenes/S01Broken.astro';
+import S02Anatomy from '~/components/scenes/S02Anatomy.astro';
+import S03Neutral from '~/components/scenes/S03Neutral.astro';
+import S04Try from '~/components/scenes/S04Try.astro';
+import S05Frame from '~/components/scenes/S05Frame.astro';
+import S06Batch from '~/components/scenes/S06Batch.astro';
+import S07Repair from '~/components/scenes/S07Repair.astro';
+import S08Fidelity from '~/components/scenes/S08Fidelity.astro';
+import S09Cli from '~/components/scenes/S09Cli.astro';
+import S10Finale from '~/components/scenes/S10Finale.astro';
+import S11Credits from '~/components/scenes/S11Credits.astro';
+import media from '~/generated/media.json';
+import { type Lang, latestRelease } from '~/i18n';
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const hero = (media as { hero: { path: string; frames: number } | null }).hero;
+
+const g = globalThis as { __lpbVersion?: Promise<string | null> };
+g.__lpbVersion ??= latestRelease();
+const version = await g.__lpbVersion;
+---
+
+<div class="backdrop" aria-hidden="true"></div>
+<Grain />
+<Letterbox />
+<Nav lang={lang} />
+
+<main>
+  <S00Prologue lang={lang} />
+  <S01Broken lang={lang} />
+  <S02Anatomy lang={lang} />
+  <S03Neutral lang={lang} />
+  <S04Try lang={lang} />
+  <S05Frame lang={lang} />
+  <S06Batch lang={lang} />
+  <S07Repair lang={lang} />
+  <S08Fidelity lang={lang} />
+  <S09Cli lang={lang} />
+  <S10Finale lang={lang} version={version} />
+  <S11Credits lang={lang} />
+</main>
+
+<ScrollTimeline client:idle seq={hero ? `${hero.path}/960` : ''} frames={hero?.frames ?? 0} />
+
+<script>
+  import '~/scripts/main';
+</script>

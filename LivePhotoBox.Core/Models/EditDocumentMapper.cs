@@ -70,13 +70,18 @@ public static class EditDocumentMapper
         if (width == 0 && vf != null) width = vf.Width;
         if (height == 0 && vf != null) height = vf.Height;
 
-        // OPPO can explicitly record an original cover, including at 0 µs.
+        // OPPO and vivo can explicitly record a separate original capture timestamp (including at 0 µs).
         EditKeyPhotoInfo? originalKeyPhoto = null;
         EditKeyPhotoInfo? currentKeyPhoto = null;
         if (facts.Timing is { } timing)
         {
             bool isOppo = facts.Protocol == SourceProtocol.OppoLivePhoto;
-            bool hasOriginal = isOppo && (timing.HasPrimaryTimestamp || timing.PrimaryTimestampUs > 0);
+            bool supportsSeparateOriginal = facts.Protocol is
+                SourceProtocol.OppoLivePhoto or
+                SourceProtocol.VivoLivePhoto or
+                SourceProtocol.VivoLegacyDualFile;
+            bool hasOriginal = supportsSeparateOriginal &&
+                               (timing.HasPrimaryTimestamp || timing.PrimaryTimestampUs > 0);
             if (hasOriginal)
             {
                 originalKeyPhoto = new EditKeyPhotoInfo
@@ -88,7 +93,7 @@ public static class EditDocumentMapper
                 };
             }
             bool hasZeroCoverMotion = isLive && !isOppo && vf is { IsPresent: true } &&
-                                      timing.CoverTimestampUs == 0 && timing.CoverFrameIndex < 0 && !hasOriginal;
+                                      timing.CoverTimestampUs == 0 && timing.CoverFrameIndex <= 0 && !hasOriginal;
             if (timing.CoverFrameIndex >= 0 || timing.CoverTimestampUs > 0 || hasOriginal || hasZeroCoverMotion)
             {
                 long coverUs = Math.Max(0L, timing.CoverTimestampUs);
@@ -99,7 +104,7 @@ public static class EditDocumentMapper
                     TimestampSeconds = coverUs / 1_000_000.0,
                     IsOriginal = hasOriginal ? timing.PrimaryTimestampUs == timing.CoverTimestampUs : !isOppo
                 };
-                if (!isOppo) originalKeyPhoto = currentKeyPhoto;
+                if (!isOppo && !hasOriginal) originalKeyPhoto = currentKeyPhoto;
             }
         }
 

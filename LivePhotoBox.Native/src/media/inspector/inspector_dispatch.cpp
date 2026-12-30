@@ -1,4 +1,5 @@
 #include "media/inspector/inspector_internal.h"
+#include "media/iso21496_gainmap.h"
 
 namespace lpb::media {
 
@@ -237,7 +238,7 @@ lpb_result inspect_independent_components(lpb_context* context,const char* prima
                     return LPB_RESULT_INVALID_ARGUMENT;
                 }
             }
-            if(std::any_of(observed.auxiliaries.begin(),observed.auxiliaries.end(),[](const auto& a){return a.semantic=="MpfAuxiliaryImage";})) {
+            if(std::any_of(observed.auxiliaries.begin(),observed.auxiliaries.end(),[](const auto& a){return a.semantic=="MpfAuxiliaryImage"||(a.semantic=="GainMap"&&a.selector_kind==4);})) {
                 mpf_vendor_primary vendor;
                 if(observe_mpf_vendor_primary(owned,vendor) && vendor.metadata_length &&
                    !publish_preservation_carrier(out_facts,primary_data,LPB_PRESERVATION_CARRIER_CONTAINER_METADATA,
@@ -252,6 +253,7 @@ lpb_result inspect_independent_components(lpb_context* context,const char* prima
             out_facts->protocol_tail_range={tail_start,primary_size-tail_start};
             set_error(context,"");
             set_inspection_status(context,LPB_INSPECTION_FAILURE_NONE,LPB_INSPECTION_STAGE_NONE);
+            set_inspection_subcode(context,LPB_INSPECTION_SUBCODE_NONE);
             return LPB_RESULT_OK;
         }
         bool rescued_mpf_apple_cid=false;
@@ -288,7 +290,7 @@ lpb_result inspect_independent_components(lpb_context* context,const char* prima
                         }
                         if(!added) { all_published=false; break; }
                     }
-                    if(all_published && std::any_of(observed.auxiliaries.begin(),observed.auxiliaries.end(),[](const auto& a){return a.semantic=="MpfAuxiliaryImage";})) {
+                    if(all_published && std::any_of(observed.auxiliaries.begin(),observed.auxiliaries.end(),[](const auto& a){return a.semantic=="MpfAuxiliaryImage"||(a.semantic=="GainMap"&&a.selector_kind==4);})) {
                         mpf_vendor_primary vendor;
                         if(observe_mpf_vendor_primary(primary_data,vendor) && vendor.metadata_length &&
                            !publish_preservation_carrier(out_facts,primary_data,LPB_PRESERVATION_CARRIER_CONTAINER_METADATA,
@@ -299,6 +301,7 @@ lpb_result inspect_independent_components(lpb_context* context,const char* prima
                         rescued_mpf_apple_cid=true;
                         set_error(context,"");
                         set_inspection_status(context,LPB_INSPECTION_FAILURE_NONE,LPB_INSPECTION_STAGE_NONE);
+                        set_inspection_subcode(context,LPB_INSPECTION_SUBCODE_NONE);
                     }
                 }
             }
@@ -486,6 +489,7 @@ lpb_result inspect_source_with_plan(
         return inspect_result;
     }
     set_inspection_status(context, LPB_INSPECTION_FAILURE_NONE, LPB_INSPECTION_STAGE_NONE);
+    set_inspection_subcode(context, LPB_INSPECTION_SUBCODE_NONE);
 
     if (out_residues != nullptr)
     {
@@ -588,6 +592,7 @@ lpb_result inspect_source(
     }
 
     set_inspection_status(context, LPB_INSPECTION_FAILURE_NONE, LPB_INSPECTION_STAGE_NONE);
+    set_inspection_subcode(context, LPB_INSPECTION_SUBCODE_NONE);
     // Every non-success path below must remain typed even when an older branch
     // has not supplied a more specific category yet.  Specific ambiguity,
     // unsupported, and I/O decisions override this conservative default.
@@ -959,9 +964,17 @@ lpb_result inspect_source(
     if(img_cont==LPB_IMAGE_CONTAINER_JPEG&&nodes.empty()) {
         mpf_vendor_primary vendor;
         if(observe_mpf_vendor_primary(primary_data,vendor)) {
-            if(!publish_auxiliary_item(out_facts,primary_data,LPB_IMAGE_CONTAINER_JPEG,
-                {vendor.auxiliary_offset,vendor.auxiliary_length},LPB_AUX_REPRESENTATION_EMBEDDED,
-                LPB_AUX_OWNER_PRIMARY,2,"mpf-image","MpfAuxiliaryImage","mpf-image:2","primary:0",LPB_AUX_CODEC_JPEG)) {
+            const auto secondary_span = std::span<const uint8_t>(primary_data).subspan(
+                static_cast<size_t>(vendor.auxiliary_offset), static_cast<size_t>(vendor.auxiliary_length));
+            const bool is_iso_gainmap = has_valid_jpeg_iso21496_gainmap(secondary_span);
+            const bool published_aux = is_iso_gainmap
+                ? publish_gainmap_auxiliary(out_facts, primary_data, LPB_IMAGE_CONTAINER_JPEG,
+                    {vendor.auxiliary_offset, vendor.auxiliary_length}, LPB_AUX_REPRESENTATION_EMBEDDED,
+                    LPB_AUX_OWNER_PRIMARY, 2, "gain-map", "mpf-image:2")
+                : publish_auxiliary_item(out_facts, primary_data, LPB_IMAGE_CONTAINER_JPEG,
+                    {vendor.auxiliary_offset, vendor.auxiliary_length}, LPB_AUX_REPRESENTATION_EMBEDDED,
+                    LPB_AUX_OWNER_PRIMARY, 2, "mpf-image", "MpfAuxiliaryImage", "mpf-image:2", "primary:0", LPB_AUX_CODEC_JPEG);
+            if(!published_aux) {
                 set_error(context,"MPF ordinary primary auxiliary item could not be published.");
                 set_inspection_status(context,LPB_INSPECTION_FAILURE_MALFORMED,LPB_INSPECTION_STAGE_CONTAINER);
                 return LPB_RESULT_INVALID_ARGUMENT;
@@ -1123,17 +1136,15 @@ lpb_result inspect_source(
             return LPB_RESULT_INVALID_ARGUMENT;
         }
         if (micamera_claim > 0) {
-            const uint64_t lenswatermark_end =
-                micamera_pair.lenswatermark.offset + micamera_pair.lenswatermark.length;
             if ((xmp_owner_description != k_no_parent &&
                     xmp_owner_description != micamera_pair.owner_description) ||
-                micamera_pair.subimage.offset != jpeg_end || lenswatermark_end != primary_size) {
+                micamera_pair.range_start() != jpeg_end || micamera_pair.range_end() != primary_size) {
                 set_error(context, "Non-Live MiCamera:XMPMeta does not exactly own the complete ordered JPEG-tail auxiliary range.");
                 set_inspection_status(context, LPB_INSPECTION_FAILURE_AMBIGUOUS,
                     LPB_INSPECTION_STAGE_PROTOCOL);
                 return LPB_RESULT_INVALID_ARGUMENT;
             }
-            if (!publish_micamera_embedded_items(out_facts, primary_data, micamera_pair)) {
+            if (!publish_micamera_items(out_facts, primary_data, micamera_pair)) {
                 set_error(context, "Non-Live MiCamera elements could not be rebound to unique primary-owned auxiliary identities.");
                 set_inspection_status(context, LPB_INSPECTION_FAILURE_AMBIGUOUS,
                     LPB_INSPECTION_STAGE_CONTAINER);
@@ -1268,3 +1279,17 @@ lpb_result inspect_source(
 #include "media/discovery_reader.h"
 
 } // namespace lpb::media
+
+extern "C" LPB_API lpb_result LPB_CALL lpb_get_last_inspection_subcode_v1(
+    lpb_context* context,
+    uint32_t* out_subcode)
+{
+    if (context == nullptr || out_subcode == nullptr) return LPB_RESULT_INVALID_ARGUMENT;
+    try {
+        std::scoped_lock lock(context->error_mutex);
+        *out_subcode = context->last_inspection_subcode;
+        return LPB_RESULT_OK;
+    } catch (...) {
+        return LPB_RESULT_INTERNAL_ERROR;
+    }
+}

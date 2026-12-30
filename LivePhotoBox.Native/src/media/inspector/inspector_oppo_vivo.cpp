@@ -26,7 +26,9 @@ bool check_vivo_x300(
     const auto& item1 = dir.items[1];
 
     if (item0.semantic != "Primary" || item0.mime != "image/jpeg" ||
-        item0.has_length || item0.has_padding || item0.malformed_length || item0.malformed_padding) {
+        item0.malformed_length || item0.malformed_padding ||
+        (item0.has_length && item0.length != 0) ||
+        (item0.has_padding && item0.padding != 0)) {
         return false;
     }
     const container_item_info* gainmap = nullptr;
@@ -301,17 +303,26 @@ lpb_result inspect_vivo_x300(
         return LPB_RESULT_INVALID_ARGUMENT;
     }
     uint64_t observed_primary_end = 0;
-    // The XMP directory's Primary boundary is authoritative only when
-    // it is exactly the complete JPEG image.  A valid vendor tail
-    // after a truncated/corrupt primary must not be reclassified as a
-    // Live Photo merely because the declared GainMap and MP4 ranges
-    // happen to fit in the file.
+    // The XMP directory's Primary boundary must be either the exact JPEG EOI
+    // or a complete JPEG followed by one strictly validated ordinary vivo
+    // camera/gallery trailer (optional self-partitioning EStream + "vivo" +
+    // ordinary JSON + BE32 + "cameralbum!"). Never absorb trailer bytes into
+    // the neutral JPEG artifact.
     if (!find_jpeg_end(primary_data, observed_primary_end) ||
-        observed_primary_end != pri_len || pri_len != gm_off ||
-        observed_primary_end > gm_off ||
-        !is_valid_jpeg_media_range(primary_data.data(), primary_data.size(), 0, pri_len)) {
+        observed_primary_end == 0 || observed_primary_end > pri_len ||
+        pri_len != gm_off ||
+        !is_valid_jpeg_media_range(primary_data.data(), primary_data.size(), 0, observed_primary_end)) {
         set_error(context, "Vivo X300+ Primary range is not the complete declared JPEG image.");
         return LPB_RESULT_INVALID_ARGUMENT;
+    }
+    if (observed_primary_end < pri_len) {
+        const auto gap = std::span<const uint8_t>(primary_data).subspan(
+            static_cast<size_t>(observed_primary_end),
+            static_cast<size_t>(pri_len - observed_primary_end));
+        if (!observe_vivo_ordinary_jpeg_trailer(gap)) {
+            set_error(context, "Vivo X300+ contains unexplained or malformed bytes between Primary JPEG and the next resource.");
+            return LPB_RESULT_INVALID_ARGUMENT;
+        }
     }
     if (!is_valid_isobmff_media_range(primary_data.data(), primary_data.size(), vid_off, vid_len)) {
         set_error(context, "Vivo X300+ video range is not a valid ISO-BMFF MP4.");
@@ -319,7 +330,7 @@ lpb_result inspect_vivo_x300(
     }
     out_facts->protocol = LPB_SOURCE_PROTOCOL_VIVO_X300;
     out_facts->primary_image.file_range.offset = 0;
-    out_facts->primary_image.file_range.length = pri_len;
+    out_facts->primary_image.file_range.length = observed_primary_end;
     if (gm_len != 0) {
         out_facts->gain_map.is_present = 1;
         out_facts->gain_map.container = LPB_IMAGE_CONTAINER_JPEG;
@@ -335,15 +346,110 @@ lpb_result inspect_vivo_x300(
     out_facts->motion_video.container = LPB_VIDEO_CONTAINER_MP4;
     out_facts->motion_video.file_range.offset = vid_off;
     out_facts->motion_video.file_range.length = vid_len;
-    int64_t cover_time = 0;
-    if (get_global_attribute_i64(nodes, google_camera_namespace, "MotionPhotoPresentationTimestampUs", cover_time) > 0) {
-        out_facts->timing.cover_timestamp_us = cover_time;
-    }
 
     const auto modern_movie=std::span<const uint8_t>(primary_data).subspan(static_cast<size_t>(vid_off),static_cast<size_t>(vid_len));
     vivo_modern_inventory modern;
     if(!observe_vivo_modern(modern_movie,modern)) {
         set_error(context,"Malformed, duplicate or shadowed modern vivo video mixed metadata ownership.");return LPB_RESULT_INVALID_ARGUMENT;
+    }
+
+    isobmff_video_presentation_timeline timeline{};
+    std::vector<const isobmff_video_presentation_sample*> visible_samples;
+    if (inspect_isobmff_video_presentation_timeline(modern_movie, timeline)) {
+        for (const auto& sample : timeline.presentation_order) {
+            if (sample.visible) visible_samples.push_back(&sample);
+        }
+    }
+    const auto ceiling_us = [](int64_t time_100ns) noexcept -> int64_t {
+        return time_100ns / 10 + (time_100ns % 10 != 0 ? 1 : 0);
+    };
+    const auto resolve_time_100ns_frame = [&](int64_t time_100ns, size_t& out_index) -> bool {
+        if (visible_samples.empty() || time_100ns < 0) return false;
+        const auto* last = visible_samples.back();
+        if (last->normalized_time_100ns > INT64_MAX - last->duration_100ns) return false;
+        if (time_100ns < visible_samples.front()->normalized_time_100ns || time_100ns >= last->normalized_time_100ns + last->duration_100ns) return false;
+        out_index = 0;
+        for (size_t i = 1; i < visible_samples.size() && visible_samples[i]->normalized_time_100ns <= time_100ns; ++i) out_index = i;
+        return true;
+    };
+    const auto resolve_time_frame = [&](int64_t us, size_t& out_index) -> bool {
+        if (us < 0 || us > INT64_MAX / 10) return false;
+        return resolve_time_100ns_frame(us * 10, out_index);
+    };
+
+    out_facts->timing.cover_timestamp_us = -1;
+    out_facts->timing.cover_frame_index = -1;
+    if (!visible_samples.empty() && visible_samples.size() <= static_cast<size_t>(INT32_MAX)) {
+        out_facts->timing.total_frames = static_cast<int32_t>(visible_samples.size());
+    }
+    if (modern.found && modern.has_new_cover_time) {
+        if (modern.new_cover_time_ms > static_cast<uint64_t>(INT64_MAX / 1000)) {
+            set_error(context, "Vivo X300+ newCoverTime overflows supported microsecond range.");
+            return LPB_RESULT_INVALID_ARGUMENT;
+        }
+        const int64_t cover_us = static_cast<int64_t>(modern.new_cover_time_ms) * 1000;
+        if (!visible_samples.empty()) {
+            if (modern.has_image_time && modern.image_time >= visible_samples.size()) {
+                set_error(context, "Vivo X300+ imageTime frame index exceeds video frame count.");
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
+            const auto* last = visible_samples.back();
+            size_t resolved_idx = 0;
+            bool cover_resolved = false;
+            if (last->normalized_time_100ns <= INT64_MAX - last->duration_100ns &&
+                static_cast<int64_t>(modern.new_cover_time_ms) == (last->normalized_time_100ns + last->duration_100ns) / 10000) {
+                const size_t last_idx = visible_samples.size() - 1;
+                out_facts->timing.cover_frame_index = static_cast<int32_t>(last_idx);
+                out_facts->timing.cover_timestamp_us = ceiling_us(visible_samples[last_idx]->normalized_time_100ns);
+                cover_resolved = true;
+            } else if (resolve_time_frame(cover_us, resolved_idx)) {
+                out_facts->timing.cover_frame_index = static_cast<int32_t>(resolved_idx);
+                out_facts->timing.cover_timestamp_us = cover_us;
+                cover_resolved = true;
+            }
+            if (cover_resolved && modern.has_image_time) {
+                out_facts->timing.primary_timestamp_present = 1;
+                out_facts->timing.primary_timestamp_us = ceiling_us(visible_samples[static_cast<size_t>(modern.image_time)]->normalized_time_100ns);
+            }
+        } else {
+            out_facts->timing.cover_timestamp_us = cover_us;
+        }
+    } else if (modern.found && modern.has_image_time) {
+        if (!visible_samples.empty()) {
+            if (modern.image_time >= visible_samples.size()) {
+                set_error(context, "Vivo X300+ imageTime frame index exceeds video frame count.");
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
+            const size_t idx = static_cast<size_t>(modern.image_time);
+            out_facts->timing.cover_frame_index = static_cast<int32_t>(idx);
+            out_facts->timing.cover_timestamp_us = ceiling_us(visible_samples[idx]->normalized_time_100ns);
+        }
+    } else {
+        int64_t cover_time = 0;
+        const int xmp_state = get_global_attribute_i64(nodes, google_camera_namespace, "MotionPhotoPresentationTimestampUs", cover_time);
+        if (xmp_state < 0 || (xmp_state > 0 && cover_time < -1)) {
+            set_error(context, "Conflicting or malformed GCamera:MotionPhotoPresentationTimestampUs attribute.");
+            return LPB_RESULT_INVALID_ARGUMENT;
+        }
+        if (xmp_state == 0 || cover_time == -1) {
+            if (!visible_samples.empty()) {
+                const auto* last = visible_samples.back();
+                size_t mid_idx = 0;
+                if (last->normalized_time_100ns <= INT64_MAX - last->duration_100ns &&
+                    resolve_time_100ns_frame((last->normalized_time_100ns + last->duration_100ns) / 2, mid_idx)) {
+                    out_facts->timing.cover_frame_index = static_cast<int32_t>(mid_idx);
+                    out_facts->timing.cover_timestamp_us = ceiling_us(visible_samples[mid_idx]->normalized_time_100ns);
+                }
+            }
+        } else if (visible_samples.empty()) {
+            out_facts->timing.cover_timestamp_us = cover_time;
+        } else {
+            size_t resolved_idx = 0;
+            if (resolve_time_frame(cover_time, resolved_idx)) {
+                out_facts->timing.cover_timestamp_us = cover_time;
+                out_facts->timing.cover_frame_index = static_cast<int32_t>(resolved_idx);
+            }
+        }
     }
     empty_audio_placeholder placeholder;
     if(modern.binding&&!observe_empty_audio_placeholder(modern_movie,placeholder)) {
@@ -356,7 +462,7 @@ lpb_result inspect_vivo_x300(
             LPB_ARTIFACT_MOTION_VIDEO,LPB_RESIDUE_QUICKTIME_METADATA_TRACK,"soun:no-sample-table","EmptyAudioPlaceholder",fingerprint.c_str(),
             LPB_COORD_STRUCTURED_SELECTOR,LPB_REMOVAL_REBUILD_CONTAINER);
     }
-    if(modern.binding||modern.compatibility) {
+    if(modern.binding||modern.compatibility||modern.has_gallery_edit_key) {
         const auto owned=modern_movie.subspan(modern.box_begin,modern.box_end-modern.box_begin);
         const std::string fingerprint=lpb::crypto::compute_isobmff_box_fingerprint("uuid",owned.size(),owned.data(),owned.size());
         add_residue(out_residues,"vivo-modern-vid-binding",LPB_SOURCE_PROTOCOL_VIVO_X300,

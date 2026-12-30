@@ -52,14 +52,30 @@ lpb_result transcode_video_file(
         return probe_res;
     }
 
+    const bool compatible_profile = repair_orientation || (out_preservation != nullptr && out_preservation->policy >= 1);
     isobmff_video_profile semantic_profile{};
     video_profile_failure profile_failure{};
     video_profile_diagnostic profile_diagnostic{};
-    if (!inspect_isobmff_video_profile(semantic_reader, semantic_profile, profile_failure, &profile_diagnostic)) {
-        const std::string reason="Video conversion failed closed: source codec, bit depth, CICP, or sample-entry facts are malformed, ambiguous, or unsupported. Category="+
-            std::to_string(static_cast<unsigned>(profile_failure))+"; stage="+std::to_string(static_cast<unsigned>(profile_diagnostic))+".";
-        set_error(context, reason.c_str());
-        return LPB_RESULT_INVALID_ARGUMENT;
+    bool reconciled_source_profile = false;
+    if (!inspect_isobmff_video_profile(semantic_reader, semantic_profile, profile_failure, &profile_diagnostic, false)) {
+        if (compatible_profile && !repair_orientation &&
+            profile_failure == video_profile_failure::ambiguous &&
+            inspect_isobmff_video_profile(semantic_reader, semantic_profile, profile_failure, &profile_diagnostic, true)) {
+            reconciled_source_profile = true;
+        } else {
+            const bool is_unsupported = (profile_failure == video_profile_failure::unsupported);
+            const std::string reason = (is_unsupported
+                ? "Unsupported: source video codec, color/HDR metadata, or container layout is not supported. Category="
+                : "Video conversion failed closed: source codec, bit depth, CICP, or sample-entry facts are malformed, ambiguous, or unsupported. Category=") +
+                std::to_string(static_cast<unsigned>(profile_failure)) + "; stage=" +
+                std::to_string(static_cast<unsigned>(profile_diagnostic)) + ".";
+            set_error(context, reason.c_str());
+            return is_unsupported ? LPB_RESULT_UNSUPPORTED : LPB_RESULT_INVALID_ARGUMENT;
+        }
+    }
+    if (semantic_profile.has_dolby_vision_rpu != 0 && !compatible_profile) {
+        set_error(context, "Unsupported: Strict mode cannot preserve Dolby Vision dynamic RPU metadata; use BestEffort mode to convert the backwards-compatible base layer.");
+        return LPB_RESULT_UNSUPPORTED;
     }
 
     const auto make_fourcc = [](char a, char b, char c, char d) noexcept {
@@ -89,7 +105,6 @@ lpb_result transcode_video_file(
     set_backend_diagnostics(out_diagnostics, LPB_VIDEO_BACKEND_UNKNOWN, LPB_VIDEO_HARDWARE_UNKNOWN,
         false, source_profile_identity, "Native strict source profile parsed; conversion owner not selected.");
 
-    const bool compatible_profile = repair_orientation || (out_preservation != nullptr && out_preservation->policy >= 1);
     video_display_geometry display_geometry;
     if(display_area_policy) {
         std::vector<uint8_t> metadata;std::vector<isobmff_media_data_range> ranges;
@@ -120,7 +135,7 @@ lpb_result transcode_video_file(
     std::vector<isobmff_media_data_range> preflight_mdats;
     isobmff_static_metadata_evidence preflight_evidence{};
     const char* rejection_reason = "metadata read";
-    bool force_sidecar_transcode = false;
+    bool force_sidecar_transcode = reconciled_source_profile || (semantic_profile.has_dolby_vision_rpu != 0 && compatible_profile);
     if (repair_orientation) {
         // The structural reader binds the media selected for repair. Opaque
         // private tracks are not an exact-preservation obligation.
@@ -340,20 +355,35 @@ lpb_result transcode_video_file(
             return LPB_RESULT_INVALID_ARGUMENT;
         }
         // Repair must not silently downgrade HDR: keep the source profile or fail
-        // validation. Explicit target conversion retains its existing SDR route.
-        const bool hlg_to_sdr = !repair_orientation && compatible_profile && target_codec == LPB_VIDEO_CODEC_H264 &&
+        // validation. Explicit target conversion in compatible mode tone-maps
+        // 10-bit BT.2020 HLG (18) or HDR10 PQ (16) to 8-bit SDR BT.709 for H.264.
+        const bool hdr_to_sdr = !repair_orientation && compatible_profile && target_codec == LPB_VIDEO_CODEC_H264 &&
             semantic_profile.bit_depth_luma == 10U && semantic_profile.bit_depth_chroma == 10U &&
-            semantic_profile.color_primaries == 9U && semantic_profile.transfer_characteristics == 18U &&
+            semantic_profile.color_primaries == 9U &&
+            (semantic_profile.transfer_characteristics == 18U || semantic_profile.transfer_characteristics == 16U) &&
             semantic_profile.matrix_coefficients == 9U;
         auto expected_profile = semantic_profile;
-        if (hlg_to_sdr) {
+        if (hdr_to_sdr) {
             expected_profile.classification = video_profile_class::ordinary_sdr;
             expected_profile.bit_depth_luma = expected_profile.bit_depth_chroma = 8U;
             expected_profile.chroma_format = 1U;
             expected_profile.color_primaries = expected_profile.transfer_characteristics = expected_profile.matrix_coefficients = 1U;
             expected_profile.full_range = 0U;
+            expected_profile.has_hdr_static_metadata = 0U;
+            expected_profile.has_dolby_vision_rpu = 0U;
             log_message(context, LPB_LOG_INFO,
-                "Compatible-mode H.264 target: tone-mapping 10-bit HLG BT.2020 source video to 8-bit SDR BT.709.");
+                semantic_profile.transfer_characteristics == 16U
+                    ? "Compatible-mode H.264 target: tone-mapping 10-bit HDR10 PQ BT.2020 source video to 8-bit SDR BT.709."
+                    : "Compatible-mode H.264 target: tone-mapping 10-bit HLG BT.2020 source video to 8-bit SDR BT.709.");
+        } else if (semantic_profile.has_dolby_vision_rpu != 0) {
+            expected_profile.has_dolby_vision_rpu = 0U;
+            if (expected_profile.bit_depth_luma == 8U && expected_profile.bit_depth_chroma == 8U &&
+                expected_profile.has_hdr_static_metadata == 0U &&
+                expected_profile.transfer_characteristics != 14U && expected_profile.transfer_characteristics != 15U &&
+                expected_profile.transfer_characteristics != 16U && expected_profile.transfer_characteristics != 17U &&
+                expected_profile.transfer_characteristics != 18U) {
+                expected_profile.classification = video_profile_class::ordinary_sdr;
+            }
         }
         char selected_identity[64]{};
         if (!sidecar_identity('s', "?", "?", semantic_profile, nullptr,
@@ -393,8 +423,8 @@ lpb_result transcode_video_file(
             return LPB_RESULT_INVALID_ARGUMENT;
         }
         has_mebx = !source_mebx_facts.empty();
-        if (hlg_to_sdr && !supports_isobmff_color_conversion_geometry(source_bytes)) {
-            set_error(context, "Unsupported: HLG compatibility conversion cannot safely map this track display aperture; no output was created.");
+        if (hdr_to_sdr && !supports_isobmff_color_conversion_geometry(source_bytes)) {
+            set_error(context, "Unsupported: HDR compatibility conversion cannot safely map this track display aperture; no output was created.");
             return LPB_RESULT_UNSUPPORTED;
         }
 
@@ -764,7 +794,7 @@ lpb_result transcode_video_file(
             const bool meta_preserved = preserve_isobmff_static_metadata(source_bytes,
                     meta_seed_valid ? std::span<const uint8_t>(metadata_seed) : std::span<const uint8_t>(staged_for_meta),
                     stage_meta_bytes, static_metadata_changed, &meta_diag_err, retire_aperture,
-                    hlg_to_sdr, compatible_profile);
+                    hdr_to_sdr, compatible_profile);
             if (!meta_preserved && !compatible_profile) {
                 char meta_msg[256]{};
                 std::snprintf(meta_msg, sizeof(meta_msg),
@@ -781,7 +811,7 @@ lpb_result transcode_video_file(
                 }
                 std::vector<uint8_t> stage_readback;
                 if (!read_all_bytes(meta_stage->reader(), stage_readback) ||
-                    !validate_isobmff_static_metadata(source_bytes, stage_readback, retire_aperture, hlg_to_sdr, compatible_profile) ||
+                    !validate_isobmff_static_metadata(source_bytes, stage_readback, retire_aperture, hdr_to_sdr, compatible_profile) ||
                     (meta_seed_valid && !validate_isobmff_mebx_transplants(source_bytes, stage_readback, transplanted_facts))) {
                     if (!compatible_profile) {
                         return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
@@ -990,7 +1020,7 @@ lpb_result transcode_video_file(
                 "Native could not read back staged video bytes for validation.");
         }
         if (!record_static_preservation(source_bytes, metadata_readback, out_preservation, {}, {},
-                target_codec == LPB_VIDEO_CODEC_COPY, retire_aperture, hlg_to_sdr, compatible_profile)) {
+                target_codec == LPB_VIDEO_CODEC_COPY, retire_aperture, hdr_to_sdr, compatible_profile)) {
             if (!compatible_profile) {
                 return fail_sidecar(LPB_RESULT_INTERNAL_ERROR,
                     "OutputValidation: protected sidecar metadata inventory differs from the source.");

@@ -1337,6 +1337,7 @@ public sealed class P6NeutralPipelineTests
     [Trait("Category", "Controlled")]
     public async Task P6_Manifest_DetachedGainMapUsesOneVerifiedMaterializedRepresentation()
     {
+        using var fixtureWorkspace = new TestFixtureWorkspace();
         using var workspace = new MediaWorkspace();
         string gainMapSource = ResolveSample("小米.jpg");
         using InspectedSource gainMapInspection = await new SourceInspector()
@@ -1347,7 +1348,17 @@ public sealed class P6NeutralPipelineTests
             null,
             workspace);
         MediaArtifact realGainMap = Assert.IsType<MediaArtifact>(gainMapSourceArtifacts.GainMap);
-        string noGainMapPrimary = ResolveSample("华为Mate80.heic");
+        // Real 华为Mate80.heic carries a genuine ISO/IEC 21496-1 tmap HDR GainMap,
+        // so construct a genuine no-GainMap HEIC input in an independent fixture workspace.
+        string seedJpeg = fixtureWorkspace.AllocateFilePath("no-gainmap-seed", ".jpg");
+        using (var img = new ImageMagick.MagickImage(ImageMagick.MagickColors.CornflowerBlue, 64, 48))
+        {
+            img.SetProfile(ImageMagick.ColorProfiles.SRGB);
+            img.Format = ImageMagick.MagickFormat.Jpeg;
+            img.Write(seedJpeg);
+        }
+        string noGainMapPrimary = fixtureWorkspace.AllocateFilePath("no-gainmap-primary", ".heic");
+        await NativeMediaService.ConvertImageAsync(seedJpeg, noGainMapPrimary, ImageContainer.Heic, quality: 92);
         var cleaner = new ControlledDetachedGainMapCleaner(realGainMap);
         _output.WriteLine("P6_CONTROLLED_DETACHED_GAINMAP=real materialized Xiaomi GainMap bytes attached through a test cleaner seam to a no-GainMap HEIC output; this is not a product route or RealSample route result.");
 

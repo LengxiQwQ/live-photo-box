@@ -700,7 +700,8 @@ bool parse_avcc(
     std::span<const uint8_t> bytes,
     isobmff_video_profile& output,
     video_profile_failure& failure,
-    video_profile_diagnostic* diagnostic)
+    video_profile_diagnostic* diagnostic,
+    bool allow_compatible_sdr_reconciliation = false)
 {
     if (bytes.size() < 7 || bytes[0] != 1 || (bytes[4] & 0xfcU) != 0xfcU ||
         (bytes[5] & 0xe0U) != 0xe0U) {
@@ -717,6 +718,7 @@ bool parse_avcc(
         return false;
     }
     bool have_profile = false;
+    uint8_t selected_profile_idc = expected_profile;
     sps_video_facts selected_facts{};
     for (uint8_t i = 0; i < sps_count; ++i) {
         if (bytes.size() - position < 2) { failure = video_profile_failure::malformed; return false; }
@@ -732,11 +734,16 @@ bool parse_avcc(
             return false;
         }
         if (profile != expected_profile || compatibility != expected_compatibility || level != expected_level) {
-            failure = video_profile_failure::ambiguous;
-            return false;
+            const bool benign_sdr_avcc_quirk = allow_compatible_sdr_reconciliation &&
+                current_facts.bit_depth_luma == 8 && current_facts.bit_depth_chroma == 8;
+            if (!benign_sdr_avcc_quirk) {
+                failure = video_profile_failure::ambiguous;
+                return false;
+            }
         }
         if (!have_profile) {
             selected_facts = current_facts;
+            selected_profile_idc = profile;
             have_profile = true;
         } else if (!same_sps_facts(selected_facts, current_facts)) {
             failure = video_profile_failure::ambiguous;
@@ -760,12 +767,14 @@ bool parse_avcc(
     // High-profile avcC extension fields mirror chroma/depth facts. Validate
     // them against SPS rather than letting duplicate declarations disagree.
     if (position < bytes.size()) {
+        const auto is_high_avc_profile = [](uint8_t p) noexcept {
+            return p == 100 || p == 110 || p == 122 || p == 144 || p == 44 ||
+                p == 83 || p == 86 || p == 118 || p == 128 || p == 134 ||
+                p == 135 || p == 138 || p == 139 || p == 244;
+        };
         if (bytes.size() - position < 4 ||
-            (expected_profile != 100 && expected_profile != 110 && expected_profile != 122 &&
-             expected_profile != 144 && expected_profile != 44 && expected_profile != 83 &&
-             expected_profile != 86 && expected_profile != 118 && expected_profile != 128 &&
-             expected_profile != 134 && expected_profile != 135 && expected_profile != 138 &&
-             expected_profile != 139 && expected_profile != 244)) {
+            (!is_high_avc_profile(expected_profile) &&
+             !(allow_compatible_sdr_reconciliation && is_high_avc_profile(selected_profile_idc)))) {
             failure = video_profile_failure::unsupported;
             return false;
         }
@@ -798,7 +807,7 @@ bool parse_avcc(
     }
     if (have_profile) {
         copy_sps_facts(selected_facts, output);
-        output.avc_profile_idc = expected_profile;
+        output.avc_profile_idc = selected_profile_idc;
     }
     return have_profile;
 }
@@ -907,7 +916,8 @@ bool parse_video_track(
     isobmff_video_profile& output,
     video_profile_failure& failure,
     video_profile_diagnostic* diagnostic,
-    video_profile_box_layout* layout)
+    video_profile_box_layout* layout,
+    bool allow_compatible_sdr_reconciliation = false)
 {
     if (diagnostic) *diagnostic = video_profile_diagnostic::track_layout;
     std::vector<box_ref> trak_children;
@@ -1006,12 +1016,60 @@ bool parse_video_track(
     box_ref wrong_config{};
     if (!unique_child(sample_children, avc ? "hvcC" : "avcC", wrong_config, false, failure)) return false;
     if (wrong_config.size != 0) { failure = video_profile_failure::ambiguous; return false; }
-    for (const auto& child : sample_children) {
-        if (child.is("mdcv") || child.is("clli") || child.is("dvcC") || child.is("dvvC")) {
+
+    // Validate HDR10 static mastering/light-level descriptors (mdcv=24B, clli=4B)
+    // and Dolby Vision decoder configuration records (dvcC/dvvC=24B).
+    box_ref mdcv{}, clli{}, dvcc{}, dvvc{};
+    if (!unique_child(sample_children, "mdcv", mdcv, false, failure) ||
+        !unique_child(sample_children, "clli", clli, false, failure) ||
+        !unique_child(sample_children, "dvcC", dvcc, false, failure) ||
+        !unique_child(sample_children, "dvvC", dvvc, false, failure)) return false;
+    if (mdcv.size != 0) {
+        if (mdcv.end() - mdcv.payload_start() != 24U) {
+            failure = video_profile_failure::malformed;
+            return false;
+        }
+        output.has_hdr_static_metadata = 1;
+    }
+    if (clli.size != 0) {
+        if (clli.end() - clli.payload_start() != 4U) {
+            failure = video_profile_failure::malformed;
+            return false;
+        }
+        output.has_hdr_static_metadata = 1;
+    }
+    if (dvcc.size != 0 && dvvc.size != 0) {
+        failure = video_profile_failure::ambiguous;
+        return false;
+    }
+    const box_ref dovi_box = dvvc.size != 0 ? dvvc : dvcc;
+    if (dovi_box.size != 0) {
+        const size_t dovi_payload = dovi_box.payload_start();
+        if (dovi_box.end() - dovi_payload != 24U) {
+            failure = video_profile_failure::malformed;
+            return false;
+        }
+        const uint8_t* dv = moov.data() + dovi_payload;
+        const uint8_t dv_profile = static_cast<uint8_t>((dv[2] >> 1U) & 0x7fU);
+        const uint8_t el_present = static_cast<uint8_t>((dv[3] >> 1U) & 0x01U);
+        const uint8_t bl_present = static_cast<uint8_t>(dv[3] & 0x01U);
+        const uint8_t bl_compat_id = static_cast<uint8_t>((dv[4] >> 4U) & 0x0fU);
+        // Only single-layer Profile 8 with a backwards-compatible base layer
+        // (8.1 HDR10/PQ, 8.2 SDR, 8.4 HLG — e.g. iPhone/Android HDR) has a
+        // standard base layer. Profile 5 (IPTPQc2, no standard base) and
+        // dual-layer profiles fail closed as Unsupported, never SourceInspection.
+        const bool backwards_compatible_base =
+            dv_profile == 8U && bl_present == 1U && el_present == 0U &&
+            (bl_compat_id == 1U || bl_compat_id == 2U || bl_compat_id == 4U);
+        if (!backwards_compatible_base) {
             failure = video_profile_failure::unsupported;
             return false;
         }
+        output.has_dolby_vision_rpu = 1;
+        output.dolby_vision_profile = dv_profile;
+        output.dolby_vision_bl_compat_id = bl_compat_id;
     }
+
     const auto config_bytes = moov.subspan(codec_config.payload_start(), codec_config.end() - codec_config.payload_start());
     if (layout) {
         layout->codec_config_box_offset = codec_config.start;
@@ -1020,7 +1078,8 @@ bool parse_video_track(
         layout->color_box_offset = color.start;
     }
     if (diagnostic) *diagnostic = video_profile_diagnostic::codec_configuration;
-    if (!(avc ? parse_avcc(config_bytes, output, failure, diagnostic) : parse_hvcc(config_bytes, output, failure, diagnostic))) return false;
+    if (!(avc ? parse_avcc(config_bytes, output, failure, diagnostic, allow_compatible_sdr_reconciliation)
+              : parse_hvcc(config_bytes, output, failure, diagnostic))) return false;
 
     if (diagnostic) *diagnostic = video_profile_diagnostic::color_description;
     if (color.size == 0) {
@@ -1080,12 +1139,34 @@ bool parse_video_track(
                     (output.transfer_characteristics == 6 && output.bitstream_transfer_characteristics == 1);
                 const bool equivalent_matrix = (output.matrix_coefficients == 5 && output.bitstream_matrix_coefficients == 6) ||
                     (output.matrix_coefficients == 6 && output.bitstream_matrix_coefficients == 5);
-                if (!reconcile_color(output.color_primaries, output.bitstream_color_primaries) ||
-                    (!equivalent_transfer && !reconcile_color(output.transfer_characteristics, output.bitstream_transfer_characteristics)) ||
-                    (!equivalent_matrix && !reconcile_color(output.matrix_coefficients, output.bitstream_matrix_coefficients))) {
-                    // 容器 colr 与码流 VUI 均显式声明且彼此冲突（例如 BT.601 vs BT.2020）时拒绝，避免输出严重偏色。
-                    failure = video_profile_failure::ambiguous;
-                    return false;
+                const bool primaries_ok = reconcile_color(output.color_primaries, output.bitstream_color_primaries);
+                const bool transfer_ok = equivalent_transfer || reconcile_color(output.transfer_characteristics, output.bitstream_transfer_characteristics);
+                const bool matrix_ok = equivalent_matrix || reconcile_color(output.matrix_coefficients, output.bitstream_matrix_coefficients);
+                if (!primaries_ok || !transfer_ok || !matrix_ok) {
+                    const auto is_sdr_compatible_primaries = [&](uint16_t v) noexcept {
+                        return is_unspecified(v) || v == 1 || v == 4 || v == 5 || v == 6 ||
+                            v == 7 || v == 11 || v == 12 || v == 22;
+                    };
+                    const auto is_sdr_compatible_transfer = [&](uint16_t v) noexcept {
+                        return is_unspecified(v) || is_sdr_transfer(v);
+                    };
+                    const auto is_sdr_compatible_matrix = [&](uint16_t v) noexcept {
+                        return is_unspecified(v) || v == 1 || v == 4 || v == 5 || v == 6 || v == 7;
+                    };
+                    const bool benign_8bit_sdr_disagreement = allow_compatible_sdr_reconciliation &&
+                        output.bit_depth_luma == 8 && output.bit_depth_chroma == 8 &&
+                        output.has_hdr_static_metadata == 0 && output.has_dolby_vision_rpu == 0 &&
+                        is_sdr_compatible_primaries(output.color_primaries) &&
+                        is_sdr_compatible_primaries(output.bitstream_color_primaries) &&
+                        is_sdr_compatible_transfer(output.transfer_characteristics) &&
+                        is_sdr_compatible_transfer(output.bitstream_transfer_characteristics) &&
+                        is_sdr_compatible_matrix(output.matrix_coefficients) &&
+                        is_sdr_compatible_matrix(output.bitstream_matrix_coefficients);
+                    if (!benign_8bit_sdr_disagreement) {
+                        // 容器 colr 与码流 VUI 均显式声明且彼此冲突（例如 BT.601 vs BT.2020）时拒绝，避免输出严重偏色。
+                        failure = video_profile_failure::ambiguous;
+                        return false;
+                    }
                 }
             }
             // 8-bit SDR 若容器标为 0/2（未指定），默认按 BT.709 (1/1/1) 接纳。
@@ -1121,11 +1202,24 @@ bool parse_video_track(
             }
         }
     }
+    if (output.has_dolby_vision_rpu != 0) {
+        const bool dv_base_matches =
+            (output.dolby_vision_bl_compat_id == 1U && output.transfer_characteristics == 16U &&
+                output.bit_depth_luma >= 10U && output.bit_depth_chroma >= 10U) ||
+            (output.dolby_vision_bl_compat_id == 4U && output.transfer_characteristics == 18U &&
+                output.bit_depth_luma >= 10U && output.bit_depth_chroma >= 10U) ||
+            (output.dolby_vision_bl_compat_id == 2U && is_sdr_transfer(output.transfer_characteristics));
+        if (!dv_base_matches) {
+            failure = video_profile_failure::ambiguous;
+            return false;
+        }
+    }
     const bool hdr_transfer = output.transfer_characteristics == 14 ||
         output.transfer_characteristics == 15 || output.transfer_characteristics == 16 ||
         output.transfer_characteristics == 17 || output.transfer_characteristics == 18;
     if (diagnostic) *diagnostic = video_profile_diagnostic::classification;
-    output.classification = output.bit_depth_luma > 8 || output.bit_depth_chroma > 8 || hdr_transfer
+    output.classification = output.bit_depth_luma > 8 || output.bit_depth_chroma > 8 ||
+            hdr_transfer || output.has_hdr_static_metadata != 0 || output.has_dolby_vision_rpu != 0
         ? video_profile_class::preservation_critical
         : (output.bit_depth_luma == 8 && output.bit_depth_chroma == 8 &&
             is_sdr_transfer(output.transfer_characteristics)
@@ -1165,7 +1259,8 @@ static bool inspect_isobmff_video_profile_impl(
     isobmff_video_profile& output,
     video_profile_failure& failure,
     video_profile_diagnostic* diagnostic,
-    video_profile_box_layout* layout) noexcept
+    video_profile_box_layout* layout,
+    bool allow_compatible_sdr_reconciliation = false) noexcept
 {
     output = {};
     failure = video_profile_failure::none;
@@ -1182,6 +1277,7 @@ static bool inspect_isobmff_video_profile_impl(
         uint64_t next = 0;
         size_t moov_count = 0;
         size_t mdat_count = 0;
+        bool has_moof = false;
         const top_level_box* moov_box = nullptr;
         for (const auto& box : top) {
             if (box.offset != next || box.size == 0 || box.size > source.length - next) {
@@ -1191,8 +1287,17 @@ static bool inspect_isobmff_video_profile_impl(
             next += box.size;
             if (std::memcmp(box.type, "moov", 4) == 0) { ++moov_count; moov_box = &box; }
             if (std::memcmp(box.type, "mdat", 4) == 0) ++mdat_count;
+            if (std::memcmp(box.type, "moof", 4) == 0) has_moof = true;
         }
-        if (next != source.length || mdat_count == 0 || moov_count != 1 || moov_box == nullptr) {
+        if (next != source.length) {
+            failure = video_profile_failure::malformed;
+            return false;
+        }
+        if (has_moof) {
+            failure = video_profile_failure::unsupported;
+            return false;
+        }
+        if (mdat_count == 0 || moov_count != 1 || moov_box == nullptr) {
             failure = moov_count > 1 ? video_profile_failure::ambiguous : video_profile_failure::malformed;
             return false;
         }
@@ -1217,6 +1322,12 @@ static bool inspect_isobmff_video_profile_impl(
         if (diagnostic) *diagnostic = video_profile_diagnostic::moov_layout;
         std::vector<box_ref> children;
         if (!read_children(moov, moov_header.header_size, moov.size(), children)) { failure = video_profile_failure::malformed; return false; }
+        for (const auto& child : children) {
+            if (child.is("mvex")) {
+                failure = video_profile_failure::unsupported;
+                return false;
+            }
+        }
         size_t video_tracks = 0;
         for (const auto& trak : children) {
             if (!trak.is("trak")) continue;
@@ -1237,8 +1348,8 @@ static bool inspect_isobmff_video_profile_impl(
             if (!unique_child(mdia_children, "hdlr", hdlr, true, failure)) return false;
             if (hdlr.end() - hdlr.payload_start() < 12) { failure = video_profile_failure::malformed; return false; }
             if (std::memcmp(moov.data() + hdlr.payload_start() + 8, "vide", 4) == 0) {
-                if (++video_tracks > 1) { failure = video_profile_failure::ambiguous; return false; }
-                if (!parse_video_track(moov, trak, output, failure, diagnostic, layout)) return false;
+                if (++video_tracks > 1) { failure = video_profile_failure::unsupported; return false; }
+                if (!parse_video_track(moov, trak, output, failure, diagnostic, layout, allow_compatible_sdr_reconciliation)) return false;
             }
         }
         if (video_tracks != 1) { failure = video_profile_failure::unsupported; return false; }
@@ -1254,9 +1365,10 @@ bool inspect_isobmff_video_profile(
     const lpb::random_access_reader& source,
     isobmff_video_profile& output,
     video_profile_failure& failure,
-    video_profile_diagnostic* diagnostic) noexcept
+    video_profile_diagnostic* diagnostic,
+    bool allow_compatible_sdr_reconciliation) noexcept
 {
-    return inspect_isobmff_video_profile_impl(source, output, failure, diagnostic, nullptr);
+    return inspect_isobmff_video_profile_impl(source, output, failure, diagnostic, nullptr, allow_compatible_sdr_reconciliation);
 }
 
 namespace {

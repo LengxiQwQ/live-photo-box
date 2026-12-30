@@ -166,7 +166,9 @@ public sealed class P6NeutralTimingObservationTests
     [InlineData("oppo.jpg", null, 1332432L, true, -1)]
     [InlineData("一加.jpg", null, 1466388L, true, -1)]
     [InlineData("一加-改了封面照片.jpg", null, 2762000L, true, -1)]
-    [InlineData("vivo.jpg", null, 1450273L, false, -1)]
+    // vivo.jpg (X300 Ultra) carries com.android.camera.imageTime=41 (PTS 1366423 us) in MP4 vivoMediaExtInfo,
+    // which takes priority over XMP MotionPhotoPresentationTimestampUs (1450273) per vivo Gallery behavior.
+    [InlineData("vivo.jpg", null, 1366423L, false, 41)]
     [InlineData("三星.jpg", null, 1506914L, false, -1)]
     [InlineData("三星.heic", null, 4251628L, false, -1)]
     [InlineData("华为-Mate80.jpg", null, 1333693L, false, -1)]
@@ -493,6 +495,148 @@ public sealed class P6NeutralTimingObservationTests
         Assert.Equal(0u, result.Flags);
         Assert.Equal(0, result.Applicability);
         Assert.All(result.FinalHash, value => Assert.Equal(0, value));
+    }
+
+    [Fact]
+    [Trait("Category", "RealSamples")]
+    public async Task P6_Timing_DerivedVivoX300NewCoverTime_OverridesStaleXmpAndPreservesImageTimeAsPrimary()
+    {
+        using var fixture = new TestFixtureWorkspace();
+        string source = Cached("vivo.jpg");
+        string baselineFinal = await ExtractVideo(source, null, fixture);
+        using var context = NativeContext.Create(default);
+        Observation baseline = NewObservation();
+        Assert.Equal(NativeResult.Ok, Observe(context.Handle, source, null, baselineFinal, ref baseline));
+        Assert.Equal(41, baseline.CoverFrame);
+        Assert.Equal(1366423L, baseline.Cover);
+
+        long endMs = baseline.Duration / 1000;
+        foreach (var (tag, newCoverMs, expectedFrame) in new[]
+        {
+            ("first", 0L, 0),
+            ("end-sentinel", endMs, baseline.TotalFrames - 1)
+        })
+        {
+            byte[] full = File.ReadAllBytes(source);
+            var srcFacts = await new SourceInspector().InspectAsync(source);
+            int vidOff = checked((int)srcFacts.MotionVideo!.ByteOffset);
+            int vidLen = checked((int)srcFacts.MotionVideo.ByteLength);
+            byte[] origMp4 = full.AsSpan(vidOff, vidLen).ToArray();
+            byte[] editedMp4 = RewriteVivoModernUuid(origMp4, json =>
+                json[..^1] + ",\"com.vivo.gallery.livePhoto.newCoverTime\":" + newCoverMs + "}");
+            byte[] editedFull = ReplaceMotionPhotoVideoLength(full[..vidOff], editedMp4);
+            string editedPath = fixture.AllocateFilePath("vivo-x300-" + tag, ".jpg");
+            File.WriteAllBytes(editedPath, editedFull);
+            string editedFinal = await ExtractVideo(editedPath, null, fixture);
+
+            Observation observed = NewObservation();
+            Assert.Equal(NativeResult.Ok, Observe(context.Handle, editedPath, null, editedFinal, ref observed));
+            Assert.Equal(1, observed.SourceEvidence);
+            Assert.Equal(1, observed.Applicability);
+            Assert.Equal(expectedFrame, observed.CoverFrame);
+            Assert.NotEqual(0u, observed.Flags & 2u); // imageTime=41 preserved as primary capture timestamp
+            Assert.Equal(1366423L, observed.Primary);
+            if (newCoverMs == 0) Assert.Equal(0L, observed.Cover);
+            else Assert.True(observed.Cover < observed.Duration);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "RealSamples")]
+    public async Task P6_Timing_DerivedVivoX300WithoutUuidTiming_FallsBackToXmp()
+    {
+        using var fixture = new TestFixtureWorkspace();
+        string source = Cached("vivo.jpg");
+        byte[] full = File.ReadAllBytes(source);
+        var srcFacts = await new SourceInspector().InspectAsync(source);
+        int vidOff = checked((int)srcFacts.MotionVideo!.ByteOffset);
+        int vidLen = checked((int)srcFacts.MotionVideo.ByteLength);
+        byte[] origMp4 = full.AsSpan(vidOff, vidLen).ToArray();
+        // Replace vivoMediaExtInfo with compatibility-only {} JSON (no imageTime, no newCoverTime).
+        byte[] noTimingMp4 = RewriteVivoModernUuid(origMp4, _ => "{}", compatibilityOnly: true);
+        byte[] editedFull = ReplaceMotionPhotoVideoLength(full[..vidOff], noTimingMp4);
+        string editedPath = fixture.AllocateFilePath("vivo-x300-xmp-fallback", ".jpg");
+        File.WriteAllBytes(editedPath, editedFull);
+        string editedFinal = await ExtractVideo(editedPath, null, fixture);
+
+        using var context = NativeContext.Create(default);
+        Observation observed = NewObservation();
+        Assert.Equal(NativeResult.Ok, Observe(context.Handle, editedPath, null, editedFinal, ref observed));
+        Assert.Equal(1, observed.SourceEvidence);
+        Assert.Equal(1, observed.Applicability);
+        Assert.Equal(1450273L, observed.Cover); // Falls back cleanly to XMP MotionPhotoPresentationTimestampUs
+        Assert.Equal(0u, observed.Flags & 2u);
+    }
+
+    private static byte[] RewriteVivoModernUuid(byte[] mp4, Func<string, string> rewriteJson, bool compatibilityOnly = false)
+    {
+        for (int p = 0; p + 24 <= mp4.Length;)
+        {
+            int size = Size(mp4, p);
+            Assert.InRange(size, 8, mp4.Length - p);
+            if (mp4.AsSpan(p + 4, 4).SequenceEqual("uuid"u8) &&
+                mp4.AsSpan(p + 8, 16).SequenceEqual("vivoMediaExtInfo"u8))
+            {
+                Assert.True(mp4.AsSpan(p + 24, 4).SequenceEqual("vivo"u8));
+                byte[] body = mp4.AsSpan(p + 24, size - 24).ToArray();
+                int album = body.AsSpan().LastIndexOf("cameralbum!"u8);
+                Assert.True(album >= 8);
+                int oldJsonLen = checked((int)BinaryPrimitives.ReadUInt32BigEndian(body.AsSpan(album - 4, 4)));
+                string oldJson = Encoding.UTF8.GetString(body, 4, oldJsonLen);
+                string newJson = rewriteJson(oldJson);
+                byte[] newJsonBytes = Encoding.UTF8.GetBytes(newJson);
+                string id = compatibilityOnly ? "motionphoto00010000000000000" : "motionphoto00010000000000000";
+                byte[] idBytes = Encoding.ASCII.GetBytes(id);
+                byte[] tail = [255, 255, 255, 255, 0x1b, 0x2a, 0x39, 0x48, 0x57, 0x66, 0x75, 0x84, 0x93, 0xa2, 0xb3];
+                byte[] prefix = Encoding.ASCII.GetBytes("uuidvivoMediaExtInfovivo");
+                byte[] albumBytes = Encoding.ASCII.GetBytes("cameralbum!");
+                int boxLen = 4 + prefix.Length + newJsonBytes.Length + 4 + albumBytes.Length + 4 + idBytes.Length + tail.Length;
+                byte[] box = new byte[boxLen];
+                int at = 0;
+                BinaryPrimitives.WriteUInt32BigEndian(box.AsSpan(at, 4), (uint)boxLen); at += 4;
+                prefix.CopyTo(box, at); at += prefix.Length;
+                newJsonBytes.CopyTo(box, at); at += newJsonBytes.Length;
+                BinaryPrimitives.WriteUInt32BigEndian(box.AsSpan(at, 4), (uint)newJsonBytes.Length); at += 4;
+                albumBytes.CopyTo(box, at); at += albumBytes.Length;
+                BinaryPrimitives.WriteUInt32BigEndian(box.AsSpan(at, 4), (uint)(4 + idBytes.Length + tail.Length)); at += 4;
+                idBytes.CopyTo(box, at); at += idBytes.Length;
+                tail.CopyTo(box, at);
+                return [.. mp4[..p], .. box, .. mp4[(p + size)..]];
+            }
+            p += size;
+        }
+        throw new InvalidDataException("Expected vivoMediaExtInfo UUID box.");
+    }
+
+    private static byte[] ReplaceMotionPhotoVideoLength(byte[] prefix, byte[] newMp4)
+    {
+        for (int p = 2; p + 4 < prefix.Length;)
+        {
+            Assert.Equal(0xff, prefix[p++]);
+            byte marker = prefix[p++];
+            if (marker is 0xda or 0xd9) break;
+            int length = BinaryPrimitives.ReadUInt16BigEndian(prefix.AsSpan(p));
+            if (marker == 0xe1 && prefix.AsSpan(p + 2, Math.Min(29, length - 2)).SequenceEqual("http://ns.adobe.com/xap/1.0/\0"u8))
+            {
+                string body = Encoding.UTF8.GetString(prefix, p + 2, length - 2);
+                int motionIdx = body.IndexOf("MotionPhoto\"", StringComparison.Ordinal);
+                Assert.True(motionIdx >= 0);
+                int lenKey = body.IndexOf("Item:Length=\"", motionIdx, StringComparison.Ordinal);
+                Assert.True(lenKey >= 0);
+                int valStart = lenKey + "Item:Length=\"".Length;
+                int valEnd = body.IndexOf('"', valStart);
+                string updated = body[..valStart] + newMp4.Length + body[valEnd..];
+                byte[] changed = Encoding.UTF8.GetBytes(updated);
+                byte[] newPrefix = new byte[prefix.Length + changed.Length - (length - 2)];
+                prefix.AsSpan(0, p).CopyTo(newPrefix);
+                BinaryPrimitives.WriteUInt16BigEndian(newPrefix.AsSpan(p), checked((ushort)(changed.Length + 2)));
+                changed.CopyTo(newPrefix, p + 2);
+                prefix.AsSpan(p + length).CopyTo(newPrefix.AsSpan(p + 2 + changed.Length));
+                return [.. newPrefix, .. newMp4];
+            }
+            p += length;
+        }
+        throw new InvalidDataException("Expected standard XMP packet with MotionPhoto Length.");
     }
 
     private static Observation NewObservation() => new()

@@ -1,0 +1,327 @@
+---
+import appEn from '~/generated/app-strings.en.json';
+import appZh from '~/generated/app-strings.zh.json';
+import media from '~/generated/media.json';
+import { type Lang, useDict } from '~/i18n';
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = useDict(lang);
+const f = t.frame;
+const app = (lang === 'en' ? appEn : appZh) as Record<string, string>;
+const seagull = (media as { samples: { id: string; peaks: number[]; video: { duration: number; frames: number } }[] }).samples.find(
+  (s) => s.id === 'seagull',
+);
+const peaks = seagull?.peaks?.length ? seagull.peaks : Array.from({ length: 240 }, (_, i) => 0.3 + 0.5 * Math.abs(Math.sin(i * 0.37)));
+const CUT = 0.62;
+const cutIdx = Math.floor(peaks.length * CUT);
+const badgeFrame = app.EditPage_CanvasBadgeVideoFrame ?? '视频第 {0} 帧 · {1}';
+const badgeCover = app.EditPage_CanvasBadgeReplacedCover ?? '已替换封面 · {0}';
+---
+
+<section
+  id="frame"
+  class="scene"
+  data-label={t.labels.frame}
+  data-badge-frame={badgeFrame}
+  data-badge-cover={badgeCover}
+  data-duration={seagull?.video.duration ?? 1.9}
+  data-src-frames={seagull?.video.frames ?? 61}
+  data-cut={CUT}
+>
+  <div class="stage">
+    <div class="cols wrap">
+      <div class="copy">
+        <h2 class="headline">{f.h}</h2>
+        <p class="lede">{f.lede}</p>
+        <ul class="tools">
+          <li data-k="split">
+            <svg viewBox="0 0 20 20" aria-hidden="true"
+              ><circle cx="5" cy="5" r="2.5" fill="none" stroke="currentColor" stroke-width="1.5"></circle><circle
+                cx="5"
+                cy="15"
+                r="2.5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"></circle><path d="M7 6.5 17 15M7 13.5 17 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"
+              ></path></svg
+            >{f.split}
+          </li>
+          <li data-k="mute">
+            <svg viewBox="0 0 20 20" aria-hidden="true"
+              ><path d="M3 8h3l4-3.5v11L6 12H3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"></path><path
+                d="m13 8 4 4m0-4-4 4"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"></path></svg
+            >{f.mute}
+          </li>
+          <li data-k="export">
+            <svg viewBox="0 0 20 20" aria-hidden="true"
+              ><path d="M10 13V3m0 0L6 7m4-4 4 4M4 12v3.5A1.5 1.5 0 0 0 5.5 17h9a1.5 1.5 0 0 0 1.5-1.5V12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"
+              ></path></svg
+            >{f.export}
+          </li>
+        </ul>
+      </div>
+      <div class="preview">
+        <canvas class="big" aria-hidden="true"></canvas>
+        <div class="flashw" aria-hidden="true"></div>
+        <span class="fbadge mono">{badgeFrame.replace('{0}', '1').replace('{1}', '00:00.00')}</span>
+        <div class="menu" role="presentation">
+          {f.exportItems.map((it) => <span>{it}</span>)}
+        </div>
+      </div>
+    </div>
+
+    <div class="tline" aria-hidden="true">
+      <div class="mover">
+        <div class="strip"></div>
+        <div class="wave">
+          <div class="wl">{peaks.slice(0, cutIdx).map((v) => <i style={`--h:${Math.max(0.12, Math.sqrt(v)).toFixed(3)}`}></i>)}</div>
+          <div class="wr">{peaks.slice(cutIdx).map((v) => <i style={`--h:${Math.max(0.12, Math.sqrt(v)).toFixed(3)}`}></i>)}</div>
+        </div>
+      </div>
+      <div class="cut"></div>
+      <div class="playhead">
+        <svg class="star" viewBox="0 0 20 20"><path d="M10 1.8l2.5 5.2 5.7.8-4.1 4 1 5.6L10 14.7l-5.1 2.7 1-5.6-4.1-4 5.7-.8z"></path></svg>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .stage {
+    --tile-h: clamp(64px, 10vh, 104px);
+    --strip-w: calc(var(--tile-h) * 4 / 3 * 24);
+    display: flex;
+    flex-direction: column;
+    padding: 12vh 0 calc(var(--timeline-h) + 40px);
+    box-sizing: border-box;
+  }
+  .cols {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+    gap: 4vw;
+    align-items: center;
+  }
+  .copy .headline {
+    margin: 0 0 18px;
+    font-size: clamp(30px, 3.6vw, 56px);
+  }
+  .copy .lede {
+    margin: 0 0 28px;
+  }
+  .tools {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 10px;
+  }
+  .tools li {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: fit-content;
+    padding: 10px 16px 10px 12px;
+    border-radius: 12px;
+    background: rgb(255 255 255 / 0.05);
+    color: var(--fg-mid);
+    font-size: 15px;
+    transition:
+      background-color 0.3s,
+      color 0.3s,
+      box-shadow 0.3s;
+  }
+  .tools li.on {
+    background: rgb(236 78 53 / 0.14);
+    color: #fff;
+    box-shadow: inset 0 0 0 1px var(--live);
+  }
+  .tools svg {
+    width: 20px;
+    height: 20px;
+  }
+  .preview {
+    position: relative;
+    height: 100%;
+    max-height: 56vh;
+    aspect-ratio: 4 / 3;
+    justify-self: center;
+    border-radius: 20px;
+    overflow: hidden;
+    background: #000;
+    box-shadow:
+      0 0 0 1px var(--line),
+      0 40px 80px -30px rgb(0 0 0 / 0.8);
+  }
+  .big {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .flashw {
+    position: absolute;
+    inset: 0;
+    background: #fff;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .fbadge {
+    position: absolute;
+    left: 14px;
+    top: 14px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: rgb(0 0 0 / 0.55);
+    backdrop-filter: blur(10px);
+    font-size: 13px;
+    color: #fff;
+    transition: background-color 0.3s;
+  }
+  .fbadge.cover {
+    background: var(--live);
+  }
+  .menu {
+    position: absolute;
+    right: 14px;
+    bottom: 14px;
+    display: grid;
+    min-width: 168px;
+    padding: 6px;
+    border-radius: 12px;
+    background: rgb(28 28 32 / 0.9);
+    backdrop-filter: blur(16px);
+    box-shadow: 0 0 0 1px var(--line-strong);
+    opacity: 0;
+  }
+  .menu span {
+    padding: 8px 12px;
+    border-radius: 8px;
+    font-size: 14px;
+  }
+  .menu span:first-child {
+    background: rgb(255 255 255 / 0.08);
+  }
+  .tline {
+    position: relative;
+    height: calc(var(--tile-h) + 56px);
+    margin-top: 4vh;
+    overflow: hidden;
+    mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  }
+  .mover {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    width: var(--strip-w);
+    will-change: transform;
+  }
+  .strip {
+    height: var(--tile-h);
+    border-radius: 10px;
+    background: url('/media/filmstrip/seagull.webp') left / auto 100% no-repeat;
+    background-size: 100% 100%;
+    box-shadow: 0 0 0 2px rgb(255 255 255 / 0.16);
+  }
+  .wave {
+    display: flex;
+    height: 44px;
+    margin-top: 8px;
+    border-radius: 8px;
+    background: rgb(53 196 160 / 0.08);
+  }
+  .wl,
+  .wr {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0 1px;
+    transform-origin: center;
+  }
+  .wl {
+    flex: var(--cutflex, 62);
+  }
+  .wr {
+    flex: calc(100 - var(--cutflex, 62));
+    transition: opacity 0.4s;
+  }
+  .wave i {
+    flex: 1;
+    height: calc(var(--h) * 100%);
+    border-radius: 2px;
+    background: #35c4a0;
+    transition: transform 0.45s var(--ease-out);
+  }
+  .muted .wr i {
+    transform: scaleY(0.08);
+  }
+  .muted .wr {
+    opacity: 0.5;
+  }
+  .cut {
+    position: absolute;
+    left: 50%;
+    top: -4px;
+    width: 12px;
+    height: calc(var(--tile-h) + 8px);
+    margin-left: -6px;
+    background: var(--bg);
+    transform: scaleX(0);
+    box-shadow:
+      -2px 0 0 #fff,
+      2px 0 0 #fff;
+  }
+  .playhead {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    margin-left: -1px;
+    background: #fff;
+    box-shadow: 0 0 14px rgb(255 255 255 / 0.6);
+  }
+  .star {
+    position: absolute;
+    top: 2px;
+    left: 50%;
+    width: 22px;
+    height: 22px;
+    margin-left: -11px;
+    fill: var(--live);
+    opacity: 0;
+    filter: drop-shadow(0 0 8px var(--live-glow));
+  }
+  [data-calm] .stage {
+    height: auto;
+    min-height: 100vh;
+  }
+  [data-calm] .star,
+  [data-calm] .menu {
+    opacity: 1;
+  }
+  @media (max-width: 767px) {
+    .cols {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto 1fr;
+      gap: 16px;
+    }
+    .tools {
+      display: none;
+    }
+    .copy .lede {
+      margin-bottom: 0;
+    }
+    .preview {
+      max-height: 34vh;
+    }
+  }
+</style>

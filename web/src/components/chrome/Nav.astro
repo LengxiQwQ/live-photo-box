@@ -1,0 +1,105 @@
+---
+import { type Lang, useDict } from '~/i18n';
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = useDict(lang);
+---
+
+<header class="nav" id="site-nav">
+  <a class="brand" href="#prologue" data-scroll aria-label={t.nav.home}>
+    <img src="/app/icon.png" alt="" width="28" height="28" />
+    <span>Live Photo Box</span>
+  </a>
+  <nav class="links" aria-label="Primary">
+    <a href="#frame" data-scroll>{t.nav.features}</a>
+    <a href="#try" data-scroll>{t.nav.try}</a>
+    <a href="#cli" data-scroll>{t.nav.cli}</a>
+    <a href={t.nav.langHref} hreflang={lang === 'zh' ? 'en' : 'zh-CN'} class="lang">{t.nav.lang}</a>
+    <a href="#finale" class="cta" data-scroll>{t.nav.download}</a>
+  </nav>
+</header>
+
+<style>
+  .nav {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 85;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px clamp(16px, 3vw, 36px);
+    opacity: 0;
+    transform: translateY(-12px);
+    pointer-events: none;
+    transition:
+      opacity 0.5s var(--ease-out),
+      transform 0.5s var(--ease-out);
+  }
+  :global(html.nav-on) .nav,
+  :global(html[data-calm]) .nav {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+  .nav::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(to bottom, rgb(0 0 0 / 0.55), rgb(0 0 0 / 0));
+    pointer-events: none;
+    transition: opacity 0.4s;
+  }
+  :global(html.light-scene) .nav::before {
+    opacity: 0;
+  }
+  :global(html.light-scene) .nav {
+    color: var(--fg-ink);
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: inherit;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 15px;
+    letter-spacing: -0.01em;
+  }
+  .links {
+    display: flex;
+    align-items: center;
+    gap: clamp(12px, 2vw, 28px);
+    font-size: 14px;
+  }
+  .links a {
+    color: inherit;
+    text-decoration: none;
+    opacity: 0.78;
+    transition: opacity 0.2s;
+  }
+  .links a:hover {
+    opacity: 1;
+  }
+  .links .cta {
+    opacity: 1;
+    background: var(--live);
+    color: #fff;
+    padding: 7px 14px;
+    border-radius: 999px;
+    font-weight: 600;
+  }
+  @media (max-width: 767px) {
+    .links a:not(.cta):not(.lang) {
+      display: none;
+    }
+    .brand span {
+      display: none;
+    }
+  }
+</style>

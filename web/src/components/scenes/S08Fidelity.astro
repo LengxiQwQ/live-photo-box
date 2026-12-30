@@ -1,0 +1,240 @@
+---
+import media from '~/generated/media.json';
+import { type Lang, useDict } from '~/i18n';
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = useDict(lang);
+const f = t.fidelity;
+type Exif = {
+  make?: string;
+  model?: string;
+  lens?: string;
+  aperture?: number;
+  exposure?: number;
+  iso?: number;
+  focal?: number;
+  focal35?: number;
+  taken?: string;
+  offset?: string;
+  gps?: boolean;
+};
+const ex: Exif = (media as { samples: { id: string; exif: Exif }[] }).samples.find((s) => s.id === 'seagull')?.exif ?? {};
+const shutter = ex.exposure ? (ex.exposure >= 1 ? `${ex.exposure} s` : `1/${Math.round(1 / ex.exposure)} s`) : '—';
+const focal = ex.focal
+  ? `${ex.focal} mm${ex.focal35 ? (lang === 'en' ? ` (${ex.focal35} mm equiv.)` : `（等效 ${ex.focal35} mm）`) : ''}`
+  : '—';
+const rows: [string, string][] = [
+  [f.rows.device, [ex.make, ex.model].filter(Boolean).join(' ') || '—'],
+  [f.rows.lens, ex.lens ?? '—'],
+  [f.rows.aperture, ex.aperture ? `f/${ex.aperture}` : '—'],
+  [f.rows.shutter, shutter],
+  [f.rows.iso, ex.iso ? String(ex.iso) : '—'],
+  [f.rows.focal, focal],
+  [f.rows.taken, ex.taken ? `${ex.taken}${ex.offset ? ` ${ex.offset}` : ''}` : '—'],
+  [f.rows.color, f.colorP3],
+  [f.rows.gps, ex.gps ? f.gpsKept : '—'],
+];
+---
+
+<section id="fidelity" class="scene" data-label={t.labels.fidelity}>
+  <div class="stage">
+    <div class="grid wrap">
+      <div class="left">
+        <h2 class="headline">{f.h}</h2>
+        <p class="lede">{f.lede}</p>
+        <div class="photo">
+          <img src="/media/still/seagull.webp" alt="" />
+          <div class="sweep" aria-hidden="true"></div>
+        </div>
+      </div>
+      <div class="table" role="table">
+        <div class="thead" role="row">
+          <span role="columnheader"></span>
+          <span role="columnheader">{f.from}<em>{f.fromSub}</em></span>
+          <span aria-hidden="true"></span>
+          <span role="columnheader">{f.to}<em>{f.toSub}</em></span>
+        </div>
+        {
+          rows.map(([k, v], i) => (
+            <div class="tr" role="row" data-i={i}>
+              <span class="k" role="rowheader">
+                {k}
+              </span>
+              <span class="v from" role="cell">
+                {v}
+              </span>
+              <span class="arrow" aria-hidden="true">
+                <i />
+              </span>
+              <span class="v to" role="cell">
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="m3.5 8.5 3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                {v}
+                {i === rows.length - 1 && ex.gps ? <em class="note">{f.gpsNote}</em> : null}
+              </span>
+            </div>
+          ))
+        }
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .stage {
+    display: flex;
+    align-items: center;
+    padding: 10vh 0 calc(var(--timeline-h) + 30px);
+    box-sizing: border-box;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    gap: 5vw;
+    align-items: center;
+  }
+  .left .headline {
+    margin: 0 0 12px;
+    font-size: clamp(30px, 3.6vw, 56px);
+  }
+  .left .lede {
+    margin: 0 0 24px;
+  }
+  .photo {
+    position: relative;
+    aspect-ratio: 4 / 3;
+    max-height: 40vh;
+    border-radius: 18px;
+    overflow: hidden;
+    box-shadow: 0 0 0 1px var(--line);
+  }
+  .photo img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .sweep {
+    position: absolute;
+    inset: -20% -60%;
+    background: linear-gradient(105deg, transparent 40%, rgb(255 244 220 / 0.55) 50%, transparent 60%);
+    mix-blend-mode: soft-light;
+    transform: translateX(-60%);
+  }
+  @media (dynamic-range: high) {
+    .sweep {
+      mix-blend-mode: plus-lighter;
+      background: linear-gradient(105deg, transparent 42%, rgb(255 250 235 / 0.35) 50%, transparent 58%);
+    }
+  }
+  .table {
+    display: grid;
+    gap: 2px;
+    font-size: 14.5px;
+  }
+  .thead,
+  .tr {
+    display: grid;
+    grid-template-columns: 84px minmax(0, 1fr) 40px minmax(0, 1fr);
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    border-radius: 10px;
+  }
+  .thead {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--fg-mid);
+  }
+  .thead em {
+    display: block;
+    font-style: normal;
+    font-weight: 400;
+    font-size: 12px;
+    color: var(--fg-lo);
+  }
+  .tr {
+    opacity: 0.25;
+    transition:
+      opacity 0.35s,
+      background-color 0.35s;
+  }
+  .tr.on {
+    opacity: 1;
+    background: rgb(255 255 255 / 0.035);
+  }
+  .k {
+    color: var(--fg-mid);
+  }
+  .v {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .to {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    opacity: 0;
+    transition: opacity 0.35s;
+  }
+  .tr.done .to {
+    opacity: 1;
+  }
+  .to svg {
+    width: 15px;
+    height: 15px;
+    color: var(--ok);
+    flex: none;
+    align-self: center;
+  }
+  .note {
+    font-style: normal;
+    font-size: 12px;
+    color: var(--fg-lo);
+  }
+  .arrow {
+    position: relative;
+    height: 2px;
+    background: rgb(255 255 255 / 0.08);
+    overflow: hidden;
+    border-radius: 2px;
+  }
+  .arrow i {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, var(--live));
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 0.45s var(--ease-out);
+  }
+  .tr.on .arrow i {
+    transform: scaleX(1);
+  }
+  [data-calm] .stage {
+    height: auto;
+    min-height: 100vh;
+  }
+  [data-calm] .tr,
+  [data-calm] .to {
+    opacity: 1;
+  }
+  @media (max-width: 900px) {
+    .grid {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 20px;
+    }
+    .photo {
+      display: none;
+    }
+    .thead,
+    .tr {
+      grid-template-columns: 64px minmax(0, 1fr) 20px minmax(0, 1fr);
+      font-size: 13px;
+      padding: 7px 8px;
+    }
+  }
+</style>

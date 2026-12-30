@@ -1,0 +1,155 @@
+---
+import { type Lang, useDict } from '~/i18n';
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = useDict(lang);
+const n = t.neutral;
+---
+
+<section id="neutral" class="scene" data-label={t.labels.neutral} data-hub={n.hub} data-hubsub={n.hubSub}>
+  <div class="stage">
+    <canvas class="net" aria-hidden="true"></canvas>
+    <div class="say say1">
+      <h2 class="headline">{n.h1}</h2>
+      <p class="lede">{n.c1}</p>
+    </div>
+    <div class="say say2">
+      <h2 class="headline">{n.h2}</h2>
+      <p class="lede">{n.c2}</p>
+    </div>
+    <div class="table-wrap wrap">
+      <h3 class="title">{n.tableTitle}</h3>
+      <table>
+        <thead>
+          <tr>{n.cols.map((c) => <th scope="col">{c}</th>)}</tr>
+        </thead>
+        <tbody>
+          {
+            n.rows.map(([name, dev, st]) => (
+              <tr>
+                <th scope="row">{name}</th>
+                <td>{dev}</td>
+                <td>
+                  <span class:list={['st', st]}>{st === 'ok' ? n.ok : n.beta}</span>
+                </td>
+              </tr>
+            ))
+          }
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<style>
+  .net {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .say {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 9vh;
+    text-align: center;
+    padding: 0 24px;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .say .headline {
+    margin: 0 auto 12px;
+    max-width: 22em;
+    font-size: clamp(26px, 3.4vw, 50px);
+  }
+  .say .lede {
+    margin: 0 auto;
+    max-width: 34em;
+  }
+  .table-wrap {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    height: fit-content;
+    max-width: 880px;
+    opacity: 0;
+    padding: 32px;
+    border-radius: var(--radius-l);
+    background: rgb(14 14 18 / 0.82);
+    backdrop-filter: blur(16px);
+    box-shadow:
+      inset 0 0 0 1px var(--line),
+      0 40px 80px -30px rgb(0 0 0 / 0.8);
+  }
+  .table-wrap .title {
+    margin: 0 0 18px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 15px;
+  }
+  th,
+  td {
+    text-align: left;
+    padding: 11px 12px;
+    border-top: 1px solid var(--line);
+  }
+  thead th {
+    border-top: 0;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--fg-mid);
+  }
+  tbody th {
+    font-weight: 600;
+  }
+  td {
+    color: var(--fg-mid);
+  }
+  .st {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .st.ok {
+    background: rgb(53 196 106 / 0.14);
+    color: #6fe39a;
+  }
+  .st.beta {
+    background: rgb(245 177 61 / 0.14);
+    color: #f7c46a;
+  }
+  [data-calm] .stage {
+    height: auto;
+    display: grid;
+    gap: 40px;
+    padding: 12vh 0;
+  }
+  [data-calm] .net {
+    display: none;
+  }
+  [data-calm] .say,
+  [data-calm] .table-wrap {
+    position: static;
+    transform: none;
+    opacity: 1;
+  }
+  @media (max-width: 767px) {
+    .table-wrap {
+      padding: 18px;
+      width: calc(100% - 24px);
+    }
+    td:nth-child(2),
+    thead th:nth-child(2) {
+      display: none;
+    }
+  }
+</style>

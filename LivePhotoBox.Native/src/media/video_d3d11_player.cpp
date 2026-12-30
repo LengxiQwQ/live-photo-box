@@ -131,7 +131,10 @@ inline bool IsCancelFlagSet(const int32_t* cancel_flag) noexcept {
 }
 
 int64_t RescaleToUs(int64_t ts, AVRational tb) noexcept {
-    if (ts == AV_NOPTS_VALUE || tb.den <= 0) return 0;
+    if (ts == AV_NOPTS_VALUE || tb.den <= 0 || tb.num <= 0) return 0;
+    if (ts > 0) {
+        return av_rescale_q_rnd(ts, tb, AVRational{1, 1000000}, AV_ROUND_UP);
+    }
     return av_rescale_q(ts, tb, AVRational{1, 1000000});
 }
 

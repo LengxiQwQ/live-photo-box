@@ -21,7 +21,10 @@ struct inspector {
     std::vector<uint32_t> references;
     bool complete_graph_required{};
     target_covertime_observation* covertime{};
+    bool allow_vivo_target{};
     bool vivo_compatibility{};
+    bool saw_vivo_target{};
+    vivo_modern_inventory observed_vivo{};
     bool fail(target_video_failure f,size_t at,std::string why) {
         d={f,target_video_stage::metadata,origin+at,std::move(why)};return false;
     }
@@ -55,8 +58,26 @@ struct inspector {
             vivo_modern_inventory mixed;
             if(!observe_vivo_modern(data.subspan(b.at,b.end-b.at),mixed)||!mixed.found)
                 return fail(target_video_failure::unsupported,b.at,"Unclassified vivo mixed UUID ownership");
-            if(mixed.binding)return fail(target_video_failure::source_binding,b.at,"vivo UUID live binding remains");
-            vivo_compatibility=mixed.compatibility;
+            if(!allow_vivo_target) {
+                if(mixed.binding)return fail(target_video_failure::source_binding,b.at,"vivo UUID live binding remains");
+                if(mixed.has_gallery_edit_key)return fail(target_video_failure::source_binding,b.at,"vivo UUID gallery edit history remains");
+                vivo_compatibility=mixed.compatibility;
+                return true;
+            }
+            if(mixed.has_new_cover_time||mixed.has_best_time||mixed.has_first_frame||mixed.has_gallery_edit_key)
+                return fail(target_video_failure::source_binding,b.at,"vivo target UUID contains forbidden edit history or capture firstFrame");
+            if(mixed.binding) {
+                if(!mixed.has_livephoto_key||mixed.pairing!=vivo_json_detail::compatibility_id)
+                    return fail(target_video_failure::source_binding,b.at,"vivo target UUID pairing identifier mismatch");
+                saw_vivo_target=true;
+                observed_vivo=std::move(mixed);
+                return true;
+            }
+            if(mixed.compatibility) {
+                saw_vivo_target=true;
+                observed_vivo=std::move(mixed);
+                return true;
+            }
             return true;
         }
         // Registered Google spherical-video v1 UUID owns projection metadata,
@@ -254,9 +275,10 @@ struct inspector {
 };
 }
 bool observe_target_video_metadata(const lpb::random_access_reader& reader,target_video_diagnostic& d,
-    target_covertime_observation* covertime,bool require_vivo_compatibility) noexcept {
+    target_covertime_observation* covertime,bool require_vivo_compatibility,target_vivo_observation* vivo_out) noexcept {
     d={};
     if(covertime)covertime->properties.clear();
+    if(vivo_out)*vivo_out={};
     try {
         const auto boxes=scan_top_level_boxes(reader);
         if(boxes.empty()){d={target_video_failure::malformed,target_video_stage::metadata,0,"Invalid top-level box graph"};return false;}
@@ -291,14 +313,22 @@ bool observe_target_video_metadata(const lpb::random_access_reader& reader,targe
             if(!reader.read_exact(b.offset,bytes)){d={target_video_failure::io,target_video_stage::metadata,b.offset,"Metadata read failed"};return false;}
             inspector inspect{d,b.offset,bytes};
             inspect.covertime=covertime;
+            inspect.allow_vivo_target=require_vivo_compatibility;
             if(!std::memcmp(b.type,"uuid",4)) {
                 if(!inspect.uuid({0,bytes.size(),b.header_size,"uuid"}))return false;
                 if(inspect.vivo_compatibility) {
-                    if(!require_vivo_compatibility)
-                        return inspect.fail(target_video_failure::source_binding,0,"vivo single-file compatibility UUID remains in prepared video");
+                    return inspect.fail(target_video_failure::source_binding,0,"vivo single-file compatibility UUID remains in prepared video");
+                }
+                if(inspect.saw_vivo_target) {
                     if(end!=reader.length)
                         return inspect.fail(target_video_failure::malformed,0,"vivo compatibility UUID must end the target movie");
                     vivo_compatibility_found=true;
+                    if(vivo_out) {
+                        vivo_out->present=true;
+                        vivo_out->has_livephoto_key=inspect.observed_vivo.has_livephoto_key;
+                        vivo_out->has_image_time=inspect.observed_vivo.has_image_time;
+                        vivo_out->image_time=inspect.observed_vivo.image_time;
+                    }
                 }
             }
             else if(top_meta) {if(!inspect.meta({0,bytes.size(),b.header_size,"meta"},"top"))return false;}
@@ -326,7 +356,7 @@ bool observe_target_video_metadata(const lpb::random_access_reader& reader,targe
 }
 bool observe_target_video(const lpb::random_access_reader& reader,bool require_ftyp,target_video_observation& out,
     target_video_diagnostic& d,target_covertime_observation* covertime,bool require_vivo_compatibility) noexcept {
-    out={};if(!observe_target_video_metadata(reader,d,covertime,require_vivo_compatibility))return false;
+    out={};if(!observe_target_video_metadata(reader,d,covertime,require_vivo_compatibility,&out.vivo))return false;
     isobmff_reader_diagnostic media;
     if(!inspect_isobmff_reader(reader,require_ftyp,out.media,media)) {
         const auto f=media.failure==isobmff_reader_failure::io?target_video_failure::io:media.failure==isobmff_reader_failure::unsupported?target_video_failure::unsupported:target_video_failure::malformed;

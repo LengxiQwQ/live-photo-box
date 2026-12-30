@@ -97,13 +97,16 @@ bool rotate_frame(const AVFrame* src, AVFrame* dst, int rot_cw, unsigned int dep
 bool frame_hdr_matches_container(const AVFrame* frame, const AVCodecParameters* source,
     bool hevc_target, const std::array<bool, 145>& seen_sei,
     std::span<const lpb::media::preserved_sei_message> current_metadata,
-    bool hlg_to_sdr = false) noexcept {
+    bool hdr_to_sdr = false, bool allow_dovi_base_layer = false) noexcept {
     if ((frame->flags & AV_FRAME_FLAG_INTERLACED) != 0 || frame->repeat_pict != 0) return false;
     for (int i = 0; i < frame->nb_side_data; ++i) {
         const auto* side = frame->side_data[i];
-        if (side->type == AV_FRAME_DATA_DOVI_METADATA || side->type == AV_FRAME_DATA_DOVI_RPU_BUFFER) return false;
+        if (side->type == AV_FRAME_DATA_DOVI_METADATA || side->type == AV_FRAME_DATA_DOVI_RPU_BUFFER) {
+            if (!allow_dovi_base_layer) return false;
+            continue;
+        }
         if (side->type == AV_FRAME_DATA_DYNAMIC_HDR_PLUS || side->type == AV_FRAME_DATA_DYNAMIC_HDR_VIVID) {
-            if (hlg_to_sdr) continue;
+            if (hdr_to_sdr) continue;
             // Retain exact registered T.35 payload on its original picture.
             // H.264 is not an accepted dynamic-HDR delivery route here.
             if (!hevc_target || !std::any_of(current_metadata.begin(), current_metadata.end(), [&](const auto& item) {
@@ -117,7 +120,7 @@ bool frame_hdr_matches_container(const AVFrame* frame, const AVCodecParameters* 
         if (side->type == AV_FRAME_DATA_MASTERING_DISPLAY_METADATA) packet_type = AV_PKT_DATA_MASTERING_DISPLAY_METADATA;
         else if (side->type == AV_FRAME_DATA_CONTENT_LIGHT_LEVEL) packet_type = AV_PKT_DATA_CONTENT_LIGHT_LEVEL;
         else continue;
-        if (hlg_to_sdr) continue;
+        if (hdr_to_sdr) continue;
         const auto* declared = av_packet_side_data_get(source->coded_side_data, source->nb_coded_side_data, packet_type);
         if (declared == nullptr) {
             if (!seen_sei[packet_type == AV_PKT_DATA_MASTERING_DISPLAY_METADATA ? 137U : 144U]) return false;
@@ -1200,12 +1203,17 @@ int transcode_impl(
     {
         return LPB_VIDEO_SIDECAR_UNSUPPORTED;
     }
+    bool source_has_dovi_conf = false;
     for (int i = 0; i < input_video->codecpar->nb_coded_side_data; ++i) {
         const auto type = input_video->codecpar->coded_side_data[i].type;
         switch (type) {
         case AV_PKT_DATA_DISPLAYMATRIX: case AV_PKT_DATA_FRAME_CROPPING:
         case AV_PKT_DATA_MASTERING_DISPLAY_METADATA: case AV_PKT_DATA_CONTENT_LIGHT_LEVEL:
         case AV_PKT_DATA_ICC_PROFILE: case AV_PKT_DATA_STEREO3D: case AV_PKT_DATA_SPHERICAL:
+            break;
+        case AV_PKT_DATA_DOVI_CONF:
+            if (!compatible_profile || is_stream_copy) return LPB_VIDEO_SIDECAR_UNSUPPORTED;
+            source_has_dovi_conf = true;
             break;
         default: return LPB_VIDEO_SIDECAR_UNSUPPORTED;
         }
@@ -1251,32 +1259,53 @@ int transcode_impl(
         const auto compatible_color = [](int actual, int expected) noexcept {
             return expected > 0 && expected < 256 && expected != 2 && (actual == 2 || actual == expected);
         };
+        const auto is_sdr_compatible_primaries = [](int v) noexcept {
+            return v == 0 || v == 2 || v == 1 || v == 4 || v == 5 || v == 6 ||
+                v == 7 || v == 11 || v == 12 || v == 22;
+        };
+        const auto is_sdr_compatible_transfer = [](int v) noexcept {
+            return v == 0 || v == 2 || v == 1 || v == 4 || v == 5 || v == 6 ||
+                v == 7 || v == 8 || v == 9 || v == 10 || v == 11 || v == 12 || v == 13;
+        };
+        const auto is_sdr_compatible_matrix = [](int v) noexcept {
+            return v == 0 || v == 2 || v == 1 || v == 4 || v == 5 || v == 6 || v == 7;
+        };
+        const bool benign_8bit_sdr_compatible = compatible_profile && !is_stream_copy &&
+            source_depth == 8U && request->source_pixel_depth == 8U &&
+            is_sdr_compatible_primaries(request->source_color_primaries) &&
+            is_sdr_compatible_primaries(input_video->codecpar->color_primaries) &&
+            is_sdr_compatible_transfer(request->source_color_transfer) &&
+            is_sdr_compatible_transfer(input_video->codecpar->color_trc) &&
+            is_sdr_compatible_matrix(request->source_color_matrix) &&
+            is_sdr_compatible_matrix(input_video->codecpar->color_space);
         if (request->source_pixel_depth != source_depth ||
             (request->source_color_range != AVCOL_RANGE_MPEG && request->source_color_range != AVCOL_RANGE_JPEG) ||
-            (input_video->codecpar->color_range != AVCOL_RANGE_UNSPECIFIED &&
-                input_video->codecpar->color_range != request->source_color_range) ||
-            !compatible_color(input_video->codecpar->color_primaries, request->source_color_primaries) ||
-            !compatible_color(input_video->codecpar->color_trc, request->source_color_transfer) ||
-            !compatible_color(input_video->codecpar->color_space, request->source_color_matrix))
+            (!benign_8bit_sdr_compatible &&
+                ((input_video->codecpar->color_range != AVCOL_RANGE_UNSPECIFIED &&
+                    input_video->codecpar->color_range != request->source_color_range) ||
+                 !compatible_color(input_video->codecpar->color_primaries, request->source_color_primaries) ||
+                 !compatible_color(input_video->codecpar->color_trc, request->source_color_transfer) ||
+                 !compatible_color(input_video->codecpar->color_space, request->source_color_matrix))))
             return LPB_VIDEO_SIDECAR_UNSUPPORTED;
     }
     else if (request->source_color_range != 0 || request->source_color_primaries != 0 ||
         request->source_color_transfer != 0 || request->source_color_matrix != 0 || request->source_pixel_depth != 0U)
         return LPB_VIDEO_SIDECAR_INVALID_ARGUMENT;
     // H.264 High 10 is not a compatible delivery format on Windows. Use the
-    // packaged swscale color-managed API for standard HLG, never just truncate
-    // HDR samples or relabel their transfer function. Dynamic HDR stays gated.
-    const bool hlg_to_sdr = compatible_profile && !is_stream_copy &&
+    // packaged swscale color-managed API for standard HLG and HDR10 PQ, never
+    // just truncate HDR samples or relabel their transfer function.
+    const bool hdr_to_sdr = compatible_profile && !is_stream_copy &&
         request->target_codec == LPB_VIDEO_SIDECAR_CODEC_H264 && native_profile &&
         source_depth == 10U && request->source_color_primaries == AVCOL_PRI_BT2020 &&
-        request->source_color_transfer == AVCOL_TRC_ARIB_STD_B67 &&
+        (request->source_color_transfer == AVCOL_TRC_ARIB_STD_B67 ||
+         request->source_color_transfer == AVCOL_TRC_SMPTE2084) &&
         request->source_color_matrix == AVCOL_SPC_BT2020_NCL;
     const bool prefer_hardware = (request->flags & LPB_VIDEO_SIDECAR_REQUEST_PREFER_HARDWARE) != 0U;
     const bool all_intra = (request->flags & LPB_VIDEO_SIDECAR_REQUEST_ALL_INTRA) != 0U;
-    AVPixelFormat working_format = hlg_to_sdr
+    AVPixelFormat working_format = hdr_to_sdr
         ? AV_PIX_FMT_YUV420P
         : (source_depth == 10U ? AV_PIX_FMT_YUV420P10LE : AV_PIX_FMT_YUV420P);
-    if (!hlg_to_sdr && source_format != working_format)
+    if (!hdr_to_sdr && source_format != working_format)
     {
         const AVPixFmtDescriptor* source_descriptor = av_pix_fmt_desc_get(source_format);
         if (source_depth > 8U || source_descriptor == nullptr || source_descriptor->nb_components != 3 ||
@@ -1290,7 +1319,7 @@ int transcode_impl(
         }
     }
     const unsigned int working_depth = pixel_depth(working_format);
-    if (hlg_to_sdr) {
+    if (hdr_to_sdr) {
         const auto* crop = av_packet_side_data_get(input_video->codecpar->coded_side_data,
             input_video->codecpar->nb_coded_side_data, AV_PKT_DATA_FRAME_CROPPING);
         if (crop != nullptr) {
@@ -1308,7 +1337,7 @@ int transcode_impl(
         {
             return LPB_VIDEO_SIDECAR_UNSUPPORTED;
         }
-        if (working_depth < source_depth && !hlg_to_sdr)
+        if (working_depth < source_depth && !hdr_to_sdr)
         {
             return LPB_VIDEO_SIDECAR_UNSUPPORTED;
         }
@@ -1370,8 +1399,8 @@ int transcode_impl(
             const auto& side = input_video->codecpar->coded_side_data[i];
             if (side.type != AV_PKT_DATA_DISPLAYMATRIX || side.size < sizeof(int32_t) * 9) continue;
             const auto* m = reinterpret_cast<const int32_t*>(side.data);
-            if (m[0] == 0 && m[4] == 0 && m[1] == 65536 && m[3] == 65536) rot_cw = 90;
-            else if (m[0] == 0 && m[4] == 0 && m[1] == -65536 && m[3] == -65536) rot_cw = 270;
+            if (m[0] == 0 && m[4] == 0 && m[1] > 0 && m[3] > 0) rot_cw = 90;
+            else if (m[0] == 0 && m[4] == 0 && m[1] < 0 && m[3] < 0) rot_cw = 270;
         }
     }
     const bool display_area_policy = (request->flags & LPB_VIDEO_SIDECAR_REQUEST_DISPLAY_AREA) != 0;
@@ -1436,7 +1465,8 @@ int transcode_impl(
         output_video->time_base = input_video->time_base;
         output_video->avg_frame_rate = input_video->avg_frame_rate;
         output_video->sample_aspect_ratio = input_video->codecpar->sample_aspect_ratio;
-        output_video->codecpar->codec_tag = 0;
+        output_video->codecpar->codec_tag =
+            (output_video->codecpar->codec_id == AV_CODEC_ID_HEVC) ? MKTAG('h', 'v', 'c', '1') : 0;
         if (native_profile)
         {
             if (output_video->codecpar->color_range == AVCOL_RANGE_UNSPECIFIED && request->source_color_range != 0)
@@ -1473,7 +1503,7 @@ int transcode_impl(
             target_color_trc = static_cast<AVColorTransferCharacteristic>(request->source_color_transfer);
             target_colorspace = static_cast<AVColorSpace>(request->source_color_matrix);
         }
-        if (hlg_to_sdr)
+        if (hdr_to_sdr)
         {
             target_color_range = AVCOL_RANGE_MPEG;
             target_color_primaries = AVCOL_PRI_BT709;
@@ -1635,7 +1665,7 @@ int transcode_impl(
                                     std::pair{AV_PKT_DATA_CONTENT_LIGHT_LEVEL, AV_FRAME_DATA_CONTENT_LIGHT_LEVEL}}) {
                 const auto* side = av_packet_side_data_get(input_video->codecpar->coded_side_data,
                     input_video->codecpar->nb_coded_side_data, types.first);
-                if (side == nullptr || hlg_to_sdr) continue;
+                if (side == nullptr || hdr_to_sdr) continue;
                 const size_t minimum = types.first == AV_PKT_DATA_MASTERING_DISPLAY_METADATA
                     ? sizeof(AVMasteringDisplayMetadata) : sizeof(AVContentLightMetadata);
                 if (side->size < minimum)
@@ -1668,7 +1698,7 @@ int transcode_impl(
                 result_info->library_error = operation_result;
                 return map_error(operation_result, result_info);
             }
-            if (pixel_depth(candidate_ctx->pix_fmt) < source_depth && !hlg_to_sdr)
+            if (pixel_depth(candidate_ctx->pix_fmt) < source_depth && !hdr_to_sdr)
             {
                 if (candidate.kind != EncoderBackendKind::Software)
                 {
@@ -1708,7 +1738,8 @@ int transcode_impl(
         output_video->sample_aspect_ratio = input_video->sample_aspect_ratio;
         if ((rot_cw == 90 || rot_cw == 270) && output_video->sample_aspect_ratio.num > 0 && output_video->sample_aspect_ratio.den > 0)
             output_video->sample_aspect_ratio = av_inv_q(output_video->sample_aspect_ratio);
-        output_video->codecpar->codec_tag = 0;
+        output_video->codecpar->codec_tag =
+            (request->target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC) ? MKTAG('h', 'v', 'c', '1') : 0;
     }
     if (!compatible_profile)
     {
@@ -1729,7 +1760,8 @@ int transcode_impl(
             const auto* side = &input_video->codecpar->coded_side_data[index];
             if (display_area_policy && side->type == AV_PKT_DATA_FRAME_CROPPING) continue;
             if (transform_pixels && side->type == AV_PKT_DATA_DISPLAYMATRIX) continue;
-            if (hlg_to_sdr && (side->type == AV_PKT_DATA_MASTERING_DISPLAY_METADATA ||
+            if (side->type == AV_PKT_DATA_DOVI_CONF) continue;
+            if (hdr_to_sdr && (side->type == AV_PKT_DATA_MASTERING_DISPLAY_METADATA ||
                 side->type == AV_PKT_DATA_CONTENT_LIGHT_LEVEL || side->type == AV_PKT_DATA_ICC_PROFILE)) continue;
             AVPacketSideData* target_side = av_packet_side_data_new(
                 &output_video->codecpar->coded_side_data,
@@ -1765,8 +1797,7 @@ int transcode_impl(
         }
     }
 
-    if (!is_stream_copy && request->target_container == LPB_VIDEO_SIDECAR_CONTAINER_MOV &&
-        request->target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC)
+    if (output_video->codecpar->codec_id == AV_CODEC_ID_HEVC)
         output_video->codecpar->codec_tag = MKTAG('h', 'v', 'c', '1');
 
     std::vector<int> stream_map(input->nb_streams, -1);
@@ -1905,7 +1936,7 @@ int transcode_impl(
     ScaleContext pack_scaler(nullptr, free_scale);
     const bool needs_pack_scale = !is_stream_copy &&
         (encoder_context->pix_fmt != working_format) &&
-        (transform_pixels || hlg_to_sdr);
+        (transform_pixels || hdr_to_sdr);
     if (!is_stream_copy)
     {
         AVFrame* decoded_raw = av_frame_alloc();
@@ -1966,10 +1997,10 @@ int transcode_impl(
             return LPB_VIDEO_SIDECAR_INTERNAL_ERROR;
         }
 
-        const AVPixelFormat scaler_dst_fmt = (transform_pixels || hlg_to_sdr)
+        const AVPixelFormat scaler_dst_fmt = (transform_pixels || hdr_to_sdr)
             ? working_format
             : encoder_context->pix_fmt;
-        if (hlg_to_sdr)
+        if (hdr_to_sdr)
         {
             // An uninitialized context enables dynamic color management.
             scaler.reset(sws_alloc_context());
@@ -1994,7 +2025,12 @@ int transcode_impl(
             {
                 return LPB_VIDEO_SIDECAR_UNSUPPORTED;
             }
-            if (native_profile && !apply_sws_colorspace(scaler.get(), encoder_context->colorspace, encoder_context->color_range))
+            const int src_cs = input_video->codecpar->color_space != AVCOL_SPC_UNSPECIFIED
+                ? input_video->codecpar->color_space : encoder_context->colorspace;
+            const int src_rng = input_video->codecpar->color_range != AVCOL_RANGE_UNSPECIFIED
+                ? input_video->codecpar->color_range : encoder_context->color_range;
+            if (native_profile && !apply_sws_colorspace_src_dst(scaler.get(), src_cs, src_rng,
+                    encoder_context->colorspace, encoder_context->color_range))
             {
                 return LPB_VIDEO_SIDECAR_UNSUPPORTED;
             }
@@ -2102,7 +2138,7 @@ int transcode_impl(
             return false;
         });
     };
-    if (hlg_to_sdr) {
+    if (hdr_to_sdr) {
         strip_hdr_sei(header_sei);
     }
     std::array<std::vector<uint8_t>, 145> static_sei;
@@ -2132,7 +2168,7 @@ int transcode_impl(
         return true;
     };
     const auto scale_frame = [&](AVFrame* destination) {
-        if (!hlg_to_sdr)
+        if (!hdr_to_sdr)
             return sws_scale(scaler.get(), decoded->data, decoded->linesize, 0,
                 decoder_context->height, destination->data, destination->linesize) == destination->height;
         const auto agrees = [](int actual, int expected) { return actual == 2 || actual == expected; };
@@ -2152,12 +2188,12 @@ int transcode_impl(
         return sws_scale_frame(scaler.get(), destination, decoded.get()) >= 0;
     };
     const auto attach_header_sei = [&](int64_t pts) {
-        if (header_sei.empty() && !hlg_to_sdr) return true;
-        if (pts == AV_NOPTS_VALUE) return header_sei.empty() && !hlg_to_sdr;
+        if (header_sei.empty() && !hdr_to_sdr) return true;
+        if (pts == AV_NOPTS_VALUE) return header_sei.empty() && !hdr_to_sdr;
         auto& destination = pending_sei[pts];
         destination.insert(destination.begin(), std::make_move_iterator(header_sei.begin()), std::make_move_iterator(header_sei.end()));
         header_sei.clear();
-        if (hlg_to_sdr) {
+        if (hdr_to_sdr) {
             strip_hdr_sei(destination);
             if (destination.empty()) pending_sei.erase(pts);
         }
@@ -2171,7 +2207,8 @@ int transcode_impl(
             (decoded->chroma_location != AVCHROMA_LOC_UNSPECIFIED &&
              decoded->chroma_location != encoder_context->chroma_sample_location) ||
             !frame_hdr_matches_container(decoded.get(), input_video->codecpar,
-                request->target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC, seen_sei, frame_metadata, hlg_to_sdr))
+                request->target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC, seen_sei, frame_metadata,
+                hdr_to_sdr, source_has_dovi_conf && compatible_profile))
         {
             return LPB_VIDEO_SIDECAR_UNSUPPORTED;
         }
@@ -2281,10 +2318,31 @@ int transcode_impl(
                 continue;
             }
             std::vector<lpb::media::preserved_sei_message> metadata;
+            std::span<const uint8_t> sei_packet(input_packet->data, static_cast<size_t>(input_packet->size));
+            std::vector<uint8_t> filtered_dovi_packet;
+            if (source_has_dovi_conf && compatible_profile && source_hevc) {
+                size_t nal_pos = 0U;
+                bool packet_ok = true;
+                while (nal_pos < sei_packet.size()) {
+                    if (sei_packet.size() - nal_pos < length_bytes) { packet_ok = false; break; }
+                    uint32_t nal_len = 0U;
+                    for (unsigned b = 0U; b < length_bytes; ++b) nal_len = (nal_len << 8U) | sei_packet[nal_pos + b];
+                    if (nal_len < 2U || nal_len > sei_packet.size() - nal_pos - length_bytes) { packet_ok = false; break; }
+                    const uint8_t nal_type = static_cast<uint8_t>((sei_packet[nal_pos + length_bytes] >> 1U) & 0x3fU);
+                    if (nal_type != 62U) {
+                        filtered_dovi_packet.insert(filtered_dovi_packet.end(),
+                            sei_packet.begin() + static_cast<std::ptrdiff_t>(nal_pos),
+                            sei_packet.begin() + static_cast<std::ptrdiff_t>(nal_pos + length_bytes + nal_len));
+                    }
+                    nal_pos += length_bytes + nal_len;
+                }
+                if (!packet_ok) return LPB_VIDEO_SIDECAR_UNSUPPORTED;
+                sei_packet = filtered_dovi_packet;
+            }
             if (!lpb::media::collect_packet_sei(
-                    {input_packet->data, static_cast<size_t>(input_packet->size)}, length_bytes, source_hevc, metadata, false, verified_transfer))
+                    sei_packet, length_bytes, source_hevc, metadata, false, verified_transfer))
                 return LPB_VIDEO_SIDECAR_UNSUPPORTED;
-            if (hlg_to_sdr) {
+            if (hdr_to_sdr) {
                 strip_hdr_sei(metadata);
             }
             if (!lpb::media::sei_metadata_supports_target(metadata,
@@ -2852,7 +2910,12 @@ int32_t extract_frames_impl(
         if (raw_pts != AV_NOPTS_VALUE)
         {
             if (!has_base_pts) { has_base_pts = true; base_pts = raw_pts; }
-            pts_us = std::max<int64_t>(0, av_rescale_q(raw_pts - base_pts, input_video->time_base, us_tb));
+            // Round up to microsecond precision so SelectedPtsUs never lands
+            // sub-microsecond before the frame's ISOBMFF presentation interval
+            // (matching neutral_timing.cpp's ceiling_microseconds).
+            pts_us = raw_pts > base_pts
+                ? av_rescale_q_rnd(raw_pts - base_pts, input_video->time_base, us_tb, AV_ROUND_UP)
+                : 0;
         }
         else
         {
@@ -4645,7 +4708,7 @@ int32_t edit_video_common_impl(
     output_video->avg_frame_rate = input_video->avg_frame_rate;
     output_video->sample_aspect_ratio = encoder_context->sample_aspect_ratio;
     output_video->codecpar->codec_tag =
-        (request->target_container == LPB_VIDEO_SIDECAR_CONTAINER_MOV && target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC)
+        (target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC)
             ? MKTAG('h', 'v', 'c', '1')
             : 0;
 
@@ -6741,7 +6804,7 @@ int32_t encode_images_impl(
     output_video->time_base = encoder_context->time_base;
     output_video->avg_frame_rate = kFrameRate;
     output_video->codecpar->codec_tag =
-        (request->target_container == LPB_VIDEO_SIDECAR_CONTAINER_MOV && target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC)
+        (target_codec == LPB_VIDEO_SIDECAR_CODEC_HEVC)
             ? MKTAG('h', 'v', 'c', '1')
             : 0;
 

@@ -4,6 +4,7 @@
 #include "media/media_inspector.h"
 #include "media/target_video_observation.h"
 #include "media/target_primary_observation.h"
+#include "media/image_exif_mapping.h"
 #include "media/heic_backend.h"
 #include "media/compound_primary.h"
 #include "media/jpeg_gainmap_mpf.h"
@@ -167,9 +168,10 @@ lpb_result observe_extended_primary(lpb_context* context,lpb_target_writer_sessi
     }
     if(session.auxiliaries.size()>2)return LPB_RESULT_INVALID_ARGUMENT;
     if(session.request.target_profile>=LPB_TARGET_GOOGLE_V1&&session.request.target_profile<=LPB_TARGET_SAMSUNG&&
-        std::any_of(session.auxiliaries.begin(),session.auxiliaries.end(),[](const auto& a){return std::string_view(a.semantic)=="MpfAuxiliaryImage";})) {
+        std::any_of(facts.auxiliaries.begin(),facts.auxiliaries.end(),[](const auto& a){return a.semantic=="MpfAuxiliaryImage"||(a.semantic=="GainMap"&&a.selector_kind==4);})) {
         lpb::media::mpf_vendor_primary vendor;
-        if(session.auxiliaries.size()!=1||session.auxiliaries[0].representation!=1||facts.container!=LPB_IMAGE_CONTAINER_JPEG||
+        if(session.auxiliaries.size()!=1||(session.auxiliaries[0].representation!=1&&session.auxiliaries[0].representation!=3)||
+            facts.container!=LPB_IMAGE_CONTAINER_JPEG||
             facts.xmp.items.size()>1||!lpb::media::observe_cross_target_mpf_primary(primary,vendor,error)) {
             set_error(context,("Cross-target MPF ownership: "+error).c_str());return LPB_RESULT_UNSUPPORTED;
         }
@@ -282,6 +284,8 @@ lpb_result observe_inputs(lpb_context* context,lpb_target_writer_session& sessio
     const bool huawei=session.request.target_profile==LPB_TARGET_HUAWEI;
     const bool samsung=session.request.target_profile==LPB_TARGET_SAMSUNG;
     const bool pair=session.request.target_profile==LPB_TARGET_APPLE||session.request.target_profile==LPB_TARGET_VIVO_LEGACY;
+    const bool vivo_modern=session.request.target_profile==LPB_TARGET_VIVO_MODERN;
+    session.cover_frame=0;
     if(huawei&&(!session.extended||(format==4&&session.artifacts[1].video_codec!=3))) {
         set_error(context,"[Unsupported] Explicit Huawei HEVC profile requires prepared HEVC/AAC.");return LPB_RESULT_UNSUPPORTED;
     }
@@ -327,6 +331,18 @@ lpb_result observe_inputs(lpb_context* context,lpb_target_writer_session& sessio
     if(pair) {
         if(!session.extended||!session.request.cover_timestamp_present||session.primary_timestamp_present||session.ordinary_present)
             return LPB_RESULT_UNSUPPORTED;
+        uint32_t frame=0,hits=0;
+        for(const auto& sample:timeline.presentation_order)if(sample.visible) {
+            if(sample.normalized_time_100ns<0||sample.duration_100ns<=0)return LPB_RESULT_UNSUPPORTED;
+            const auto stamp=session.request.cover_timestamp_us*10;
+            if(stamp>=sample.normalized_time_100ns&&stamp-sample.normalized_time_100ns<sample.duration_100ns) {
+                session.cover_frame=frame;++hits;
+            }
+            ++frame;
+        }
+        if(hits!=1)return LPB_RESULT_INVALID_ARGUMENT;
+    }
+    if(vivo_modern&&session.request.cover_timestamp_present) {
         uint32_t frame=0,hits=0;
         for(const auto& sample:timeline.presentation_order)if(sample.visible) {
             if(sample.normalized_time_100ns<0||sample.duration_100ns<=0)return LPB_RESULT_UNSUPPORTED;
@@ -496,14 +512,14 @@ struct vivo_movie_plan {
     std::vector<uint8_t> suffix;
 };
 
-bool prepare_vivo_movie(const lpb::random_access_reader& source,vivo_movie_plan& plan) {
+bool prepare_vivo_movie(const lpb::random_access_reader& source,bool cover_present,uint32_t cover_frame,vivo_movie_plan& plan) {
     using namespace lpb::media;
     const auto boxes=scan_top_level_boxes(source);
     if(boxes.empty()||boxes.back().offset+boxes.back().size!=source.length)return false;
     plan.copy_length=source.length;
-    constexpr std::array<uint8_t,2> empty_json{'{','}'};
-    std::span<const uint8_t> json=empty_json;
     std::vector<uint8_t> ext_info;
+    vivo_modern_inventory inventory;
+    bool has_ordinary=false;
     for(const auto& box:boxes) {
         if(std::memcmp(box.type,"uuid",4)||box.size<box.header_size+16)continue;
         std::array<uint8_t,16> user{};
@@ -511,10 +527,9 @@ bool prepare_vivo_movie(const lpb::random_access_reader& source,vivo_movie_plan&
         if(std::memcmp(user.data(),"vivoMediaExtInfo",16))continue;
         if(!ext_info.empty()||box.size>vivo_json_detail::max_box_size)return false;
         ext_info.resize(static_cast<size_t>(box.size));
-        vivo_modern_inventory inventory;
         if(!source.read_exact(box.offset,ext_info)||!observe_vivo_modern(ext_info,inventory)||
-           !inventory.found||inventory.binding)return false;
-        json=std::span<const uint8_t>(ext_info).subspan(inventory.json_begin,inventory.json_end-inventory.json_begin);
+           !inventory.found||inventory.binding||inventory.compatibility||inventory.has_gallery_edit_key)return false;
+        has_ordinary=true;
         if(box.offset+box.size==source.length) {
             plan.copy_length=box.offset;
         } else {
@@ -538,7 +553,8 @@ bool prepare_vivo_movie(const lpb::random_access_reader& source,vivo_movie_plan&
             plan.patches.push_back({last.offset,std::move(explicit_size)});
         }
     }
-    return build_vivo_compatibility_box(json,plan.suffix)&&plan.copy_length<=UINT64_MAX-plan.suffix.size();
+    return build_vivo_modern_target_box(ext_info,has_ordinary?&inventory:nullptr,cover_present,cover_frame,plan.suffix)&&
+        plan.copy_length<=UINT64_MAX-plan.suffix.size();
 }
 
 lpb_result serialize_extended_primary(lpb_context* context,lpb_target_writer_session& session,
@@ -730,11 +746,12 @@ lpb_result serialize_extended_primary(lpb_context* context,lpb_target_writer_ses
         }
     }
     const bool ordinary_mpf=std::any_of(session.primary_facts.auxiliaries.begin(),session.primary_facts.auxiliaries.end(),
-        [](const auto& a){return a.semantic=="MpfAuxiliaryImage";});
+        [](const auto& a){return a.semantic=="MpfAuxiliaryImage"||(a.semantic=="GainMap"&&a.selector_kind==4);});
     if(ordinary_mpf||std::any_of(session.primary_facts.auxiliaries.begin(),session.primary_facts.auxiliaries.end(),
         [](const auto& a){return a.selector_kind==3;})) {
-        // MiCamera's JPEG/PNG assets retain their native XMPMeta graph and
-        // placement. They are primary padding, never invented Google items.
+        // MiCamera's JPEG/PNG assets and MPF-owned secondary JPEGs (including
+        // XMP-less ISO 21496-1 GainMaps with VLDMAGIC trailers) retain their
+        // native placement inside primary padding, never invented Google items.
         request.primary_padding=primary.size()-encoding_boundary;
     }
     // Bound ordinary MPF/MiCamera payloads remain part of the primary. Their
@@ -745,6 +762,7 @@ lpb_result serialize_extended_primary(lpb_context* context,lpb_target_writer_ses
     // and no-embedded-duplicate proof in observe_extended_primary.
     std::array<std::string_view,2> order{"GainMap","Original"};
     for(const auto semantic:order) {
+        if(ordinary_mpf&&semantic=="GainMap")continue;
         const auto found=std::find_if(session.auxiliaries.begin(),session.auxiliaries.end(),[&](const auto& asset){return std::string_view(asset.semantic)==semantic;});
         if(found==session.auxiliaries.end())continue;
         const size_t index=static_cast<size_t>(found-session.auxiliaries.begin());
@@ -883,6 +901,9 @@ lpb_result stage_pair(lpb_context* context,lpb_target_writer_session& s) {
     const auto result=lpb::target::serialize_dual_file(context,s.request.target_profile,image,video,
         s.artifacts[0].container==LPB_IMAGE_CONTAINER_HEIC,s.request.cover_timestamp_us,s.cover_frame,s.pairing_id,image_out,video_out);
     if(result!=LPB_RESULT_OK)return result;
+    if(s.artifacts[0].container==LPB_IMAGE_CONTAINER_JPEG&&s.primary_facts.jpeg.exif.orientation_unspecified) {
+        static_cast<void>(lpb::media::normalize_unspecified_zero_jpeg_orientation(image_out));
+    }
     auto write=[&](const std::vector<uint8_t>& bytes,uint32_t role,std::unique_ptr<windows_owned_output>& stage,lpb_target_writer_output_v1& output){
         stage=std::make_unique<windows_owned_output>();
         const auto path=utf8_to_path(s.request.staging_directory_utf8)/L"target-pair.bin";
@@ -1168,7 +1189,7 @@ lpb_result LPB_CALL lpb_target_writer_stage_v1(lpb_context* context,lpb_target_w
                 const bool samsung=session->request.target_profile==LPB_TARGET_SAMSUNG;
                 const bool vivo=session->request.target_profile==LPB_TARGET_VIVO_MODERN;
                 vivo_movie_plan vivo_movie;
-                if(vivo&&!prepare_vivo_movie(session->inputs[1].reader(),vivo_movie)) {
+                if(vivo&&!prepare_vivo_movie(session->inputs[1].reader(),session->request.cover_timestamp_present!=0,session->cover_frame,vivo_movie)) {
                     set_error(context,"[Stage] Cannot prepare the vivo single-file compatibility UUID.");
                     return finish(context,session,LPB_RESULT_UNSUPPORTED);
                 }
@@ -1176,7 +1197,11 @@ lpb_result LPB_CALL lpb_target_writer_stage_v1(lpb_context* context,lpb_target_w
                     vivo?vivo_movie.copy_length+vivo_movie.suffix.size():session->inputs[1].size();
                 const bool huawei_strip_sef = huawei && session->primary_facts.container == LPB_IMAGE_CONTAINER_JPEG &&
                     session->primary_facts.samsung_metadata.length > 0;
-                const bool huawei_stream_jpeg=huawei && session->primary_facts.container == LPB_IMAGE_CONTAINER_JPEG && !huawei_strip_sef;
+                const bool normalize_zero_jpeg_ori = !session->compound &&
+                    (session->extended
+                        ? (session->primary_facts.container == LPB_IMAGE_CONTAINER_JPEG && session->primary_facts.jpeg.exif.orientation_unspecified)
+                        : session->artifacts[0].container == LPB_IMAGE_CONTAINER_JPEG);
+                const bool huawei_stream_jpeg=huawei && session->primary_facts.container == LPB_IMAGE_CONTAINER_JPEG && !huawei_strip_sef && !normalize_zero_jpeg_ori;
                 bool patch_streamed_mpf=false;
                 size_t streamed_mpf_size_offset=0;
                 std::array<uint8_t,4> streamed_mpf_size_bytes{};
@@ -1269,7 +1294,7 @@ lpb_result LPB_CALL lpb_target_writer_stage_v1(lpb_context* context,lpb_target_w
                             }
                         }
                     } else if(!huawei_stream_jpeg &&
-                        !session->inputs[0].read_all_bounded(4,32ULL*1024*1024,serialized))result=LPB_RESULT_INTERNAL_ERROR;
+                        !session->inputs[0].read_all_bounded(4,64ULL*1024*1024,serialized))result=LPB_RESULT_INTERNAL_ERROR;
                 }
                 else if(session->extended)result=serialize_extended_primary(context,*session,movie_length,serialized);
                 else if(!session->inputs[0].read_all_bounded(4,32ULL*1024*1024,primary))result=LPB_RESULT_INTERNAL_ERROR;
@@ -1316,21 +1341,15 @@ lpb_result LPB_CALL lpb_target_writer_stage_v1(lpb_context* context,lpb_target_w
                         }
                     }
                 }
+                if(result==LPB_RESULT_OK&&normalize_zero_jpeg_ori) {
+                    static_cast<void>(lpb::media::normalize_unspecified_zero_jpeg_orientation(serialized));
+                }
                 if(result==LPB_RESULT_OK) {
-                    if(huawei&&(session->request.media_format==2||session->request.media_format==4)) {
-                        // Keep the complete HEIF a legal image container. Its
-                        // final explicit free box owns the independent MP4 and
-                        // fixed Huawei footer, so image decoders never parse a
-                        // second ftyp or the ASCII footer as HEIF box headers.
-                        // The footer still addresses exactly the MP4 payload.
-                        if(movie_length>UINT32_MAX-68ULL)result=LPB_RESULT_UNSUPPORTED;
-                        else {
-                            const uint32_t length=static_cast<uint32_t>(movie_length+68);
-                            const std::array<uint8_t,8> header{
-                                static_cast<uint8_t>(length>>24),static_cast<uint8_t>(length>>16),
-                                static_cast<uint8_t>(length>>8),static_cast<uint8_t>(length),'f','r','e','e'};
-                            serialized.insert(serialized.end(),header.begin(),header.end());
-                        }
+                    // Huawei HEIC matches real HarmonyOS device layout directly:
+                    // [HEIC][MP4][60B LIVE_], with no synthetic 8-byte free box header.
+                    if(huawei&&(session->request.media_format==2||session->request.media_format==4)&&
+                        movie_length>UINT64_MAX-60ULL) {
+                        result=LPB_RESULT_UNSUPPORTED;
                     }
                     if(result!=LPB_RESULT_OK)return finish(context,session,result);
                     session->stage=std::make_unique<windows_owned_output>();

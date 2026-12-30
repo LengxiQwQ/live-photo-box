@@ -25,6 +25,11 @@ namespace LivePhotoBox.Cli.Commands
 {
     internal static class CoverCommand
     {
+        internal static int ResolveReportedCoverFrameIndex(TimingFacts timing) =>
+            timing.CoverTimestampUs >= 0 && timing.CoverFrameIndex >= 0 && timing.TotalFrames > 0
+                ? timing.CoverFrameIndex
+                : -1;
+
         public static Command Create()
         {
             var filesArg = new Argument<string[]>("files") { Description = "Live photo file path. Single file: auto-detected as single-file live photo or dual-file image (auto-pair). Two files: image + video pair." };
@@ -246,6 +251,8 @@ namespace LivePhotoBox.Cli.Commands
                     if (totalFrames <= 0 && durationSeconds > 0 && fps > 0)
                         totalFrames = (int)Math.Max(1, Math.Round(durationSeconds * fps));
 
+                    int resolvedCoverFrameIndex = ResolveReportedCoverFrameIndex(facts.Timing);
+
                     if (json)
                     {
                         Console.WriteLine(JsonSerializer.Serialize(new
@@ -258,7 +265,7 @@ namespace LivePhotoBox.Cli.Commands
                             protocol = facts.Protocol.ToString(),
                             coverTimestampUs = facts.Timing.CoverTimestampUs,
                             coverTimestampSeconds = facts.Timing.CoverTimestampUs / 1_000_000.0,
-                            coverFrameIndex = facts.Timing.CoverFrameIndex,
+                            coverFrameIndex = resolvedCoverFrameIndex,
                             totalFrames,
                             durationSeconds,
                             fps
@@ -272,7 +279,7 @@ namespace LivePhotoBox.Cli.Commands
                         CliConsole.WriteField("Protocol", facts.Protocol.ToString(), width: 14, valueColor: CliConsole.Highlight);
                         CliConsole.WriteField("Type", resolution.LivePhotoType.ToString(), width: 14);
                         CliConsole.WriteField("Cover time", $"{facts.Timing.CoverTimestampUs / 1_000_000.0:F3}s ({facts.Timing.CoverTimestampUs} us)", width: 14, valueColor: CliConsole.Highlight);
-                        CliConsole.WriteField("Cover frame", facts.Timing.CoverFrameIndex >= 0 ? $"{facts.Timing.CoverFrameIndex + 1} (0-based: {facts.Timing.CoverFrameIndex})" : "unspecified", width: 14);
+                        CliConsole.WriteField("Cover frame", resolvedCoverFrameIndex >= 0 ? $"{resolvedCoverFrameIndex + 1} (0-based: {resolvedCoverFrameIndex})" : "unspecified", width: 14);
                         if (durationSeconds > 0)
                             CliConsole.WriteField("Duration", $"{durationSeconds:F3}s ({fps:F2} fps, {totalFrames} frames)", width: 14);
                     }

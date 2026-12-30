@@ -1,0 +1,25 @@
+<div class="lb lb-top" aria-hidden="true"></div>
+<div class="lb lb-bottom" aria-hidden="true"></div>
+
+<style>
+  /* Cinema bars at 2.39:1. --lb on :root drives them (1 = in, 0 = open); --lb-h is their height. */
+  .lb {
+    position: fixed;
+    left: 0;
+    right: 0;
+    z-index: 80;
+    height: var(--lb-h);
+    background: #000;
+    pointer-events: none;
+    transform: scaleY(var(--lb));
+    will-change: transform;
+  }
+  .lb-top {
+    top: 0;
+    transform-origin: top;
+  }
+  .lb-bottom {
+    bottom: 0;
+    transform-origin: bottom;
+  }
+</style>

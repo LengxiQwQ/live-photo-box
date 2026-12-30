@@ -111,7 +111,7 @@ public sealed class P9R8CrossSourceGenerationTests
         using var workspace = new MediaWorkspace();
         var profile = OutputProfile.Create(target, format);
         var bundle = await new NeutralMediaService().CreateNeutralBundleAsync(source, null, workspace, profile.MediaRequirement, PreservationPolicy.Strict);
-        var auxiliary = Assert.Single(bundle.Manifest, r => r.Semantic == "MpfAuxiliaryImage");
+        var auxiliary = Assert.Single(bundle.Manifest, r => r.Semantic == "GainMap");
         var carrier = Assert.Single(bundle.PreservationCarriers);
         Assert.Equal("CameraMetadata", carrier.Semantic);
         string output = Path.Combine(folder.Path, "huawei-cross-target.jpg");
@@ -121,7 +121,7 @@ public sealed class P9R8CrossSourceGenerationTests
         var expected = new TargetValidationExpectations(nativeTarget, (uint)format, (uint)bundle.MotionVideo!.VideoCodec, bundle.Semantics.Timing.CoverTimestampUs)
         {
             UseV2 = true, PrimaryTimestampUs = nativeTarget == 3 ? bundle.Semantics.Timing.PrimaryTimestampUs ?? bundle.Semantics.Timing.CoverTimestampUs : null,
-            Auxiliaries = new[] { new TargetAuxiliaryExpectation(5, 1, (ulong)auxiliary.ByteLength, auxiliary.Sha256) }
+            Auxiliaries = new[] { new TargetAuxiliaryExpectation(1, 1, (ulong)auxiliary.ByteLength, auxiliary.Sha256) }
         };
         using var reader = File.OpenRead(output);
         var observed = NativeTargetValidator.Observe(reader, expected, CancellationToken.None);

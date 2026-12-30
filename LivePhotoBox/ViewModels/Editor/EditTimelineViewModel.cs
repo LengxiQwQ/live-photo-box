@@ -768,7 +768,8 @@ public sealed partial class EditTimelineViewModel : ObservableObject, IDisposabl
             {
                 long coverPtsUs = doc.CurrentKeyPhoto?.TimestampUs ?? 0L;
                 sourceCoverIdx = TimelineMath.FindNearestFrameIndex(probe.FramePtsUs, Math.Max(0L, coverPtsUs));
-                if (doc.SourceProtocol == SourceProtocol.OppoLivePhoto && doc.OriginalKeyPhoto is { TimestampUs: >= 0 } origKey)
+                if (doc.SourceProtocol is SourceProtocol.OppoLivePhoto or SourceProtocol.VivoLivePhoto or SourceProtocol.VivoLegacyDualFile &&
+                    doc.OriginalKeyPhoto is { TimestampUs: >= 0 } origKey)
                     originalCoverIdx = TimelineMath.FindNearestFrameIndex(probe.FramePtsUs, Math.Max(0L, origKey.TimestampUs));
             }
 
@@ -857,7 +858,7 @@ public sealed partial class EditTimelineViewModel : ObservableObject, IDisposabl
                 SelectTimelineFrameProgrammatically(initialFrame);
                 if (_host.HasEffectiveCoverPhoto && !IsFrameGridMode)
                     _host.Cover.PreviewCover();
-                if (_host.IsOriginalCoverAvailable && !_host.Cover.HasOriginalCoverThumbnail)
+                if (_host.IsOriginalCoverAvailable && doc.SourceProtocol == SourceProtocol.OppoLivePhoto && !_host.Cover.HasOriginalCoverThumbnail)
                     _host.Cover.StartOriginalCoverThumbnailLoad(doc);
 
                 _host.NotifyDocumentMetadataAndLayoutChanged();

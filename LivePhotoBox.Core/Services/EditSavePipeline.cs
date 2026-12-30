@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -104,6 +105,262 @@ public static class EditSavePipeline
     internal static List<NativeMediaService.EditVideoFrameOp> BuildFrameEditOps(EditDraftState draft) =>
         TimelineEdlCompiler.BuildFrameEditOps(draft);
 
+    internal enum SniffedImageKind
+    {
+        Unknown = 0,
+        Jpeg = 1,
+        Heic = 2,
+        Other = 3
+    }
+
+    internal enum SniffedVideoKind
+    {
+        Unknown = 0,
+        IsoBmff = 1,
+        NonIsoBmff = 2
+    }
+
+    private const int MagicSniffHeaderBytes = 64;
+
+    private static int TryReadFileHeader(string path, Span<byte> buffer)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            int total = 0;
+            while (total < buffer.Length)
+            {
+                int read = fs.Read(buffer[total..]);
+                if (read <= 0)
+                    break;
+                total += read;
+            }
+            return total;
+        }
+        catch
+        {
+            return -1;
+        }
+    }
+
+    private static bool IsFourCc(ReadOnlySpan<byte> span, char a, char b, char c, char d) =>
+        span.Length >= 4 &&
+        span[0] == (byte)a &&
+        span[1] == (byte)b &&
+        span[2] == (byte)c &&
+        span[3] == (byte)d;
+
+    private static bool IsHeicSpecificBrand(ReadOnlySpan<byte> brand) =>
+        IsFourCc(brand, 'h', 'e', 'i', 'c') ||
+        IsFourCc(brand, 'h', 'e', 'i', 'x') ||
+        IsFourCc(brand, 'h', 'e', 'v', 'c') ||
+        IsFourCc(brand, 'h', 'e', 'v', 'x') ||
+        IsFourCc(brand, 'h', 'e', 'i', 'm') ||
+        IsFourCc(brand, 'h', 'e', 'i', 's');
+
+    private static bool IsHeifGenericBrand(ReadOnlySpan<byte> brand) =>
+        IsFourCc(brand, 'm', 'i', 'f', '1') ||
+        IsFourCc(brand, 'm', 's', 'f', '1');
+
+    internal static SniffedImageKind SniffImageContainer(ReadOnlySpan<byte> header)
+    {
+        if (header.Length < 2)
+            return SniffedImageKind.Unknown;
+
+        if (header.Length >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF)
+            return SniffedImageKind.Jpeg;
+
+        if (header.Length >= 12 && IsFourCc(header.Slice(4, 4), 'f', 't', 'y', 'p'))
+        {
+            uint boxSize = BinaryPrimitives.ReadUInt32BigEndian(header[..4]);
+            if (boxSize == 0 || (boxSize >= 12 && boxSize <= 1024 * 1024))
+            {
+                ReadOnlySpan<byte> majorBrand = header.Slice(8, 4);
+                if (IsHeicSpecificBrand(majorBrand) || IsHeifGenericBrand(majorBrand))
+                    return SniffedImageKind.Heic;
+
+                bool isAvifMajor = IsFourCc(majorBrand, 'a', 'v', 'i', 'f') ||
+                                   IsFourCc(majorBrand, 'a', 'v', 'i', 's');
+                int scanLimit = boxSize == 0
+                    ? header.Length
+                    : (int)Math.Min((uint)header.Length, boxSize);
+                for (int offset = 16; offset + 4 <= scanLimit; offset += 4)
+                {
+                    ReadOnlySpan<byte> compat = header.Slice(offset, 4);
+                    if (IsHeicSpecificBrand(compat) || (!isAvifMajor && IsHeifGenericBrand(compat)))
+                        return SniffedImageKind.Heic;
+                }
+            }
+        }
+
+        if (header.Length >= 4 || (header[0] == (byte)'B' && header[1] == (byte)'M'))
+            return SniffedImageKind.Other;
+
+        return SniffedImageKind.Unknown;
+    }
+
+    internal static SniffedImageKind SniffImageContainer(string path)
+    {
+        Span<byte> header = stackalloc byte[MagicSniffHeaderBytes];
+        int read = TryReadFileHeader(path, header);
+        return read <= 0 ? SniffedImageKind.Unknown : SniffImageContainer(header[..read]);
+    }
+
+    internal static SniffedVideoKind SniffVideoContainer(ReadOnlySpan<byte> header)
+    {
+        if (header.Length < 4)
+            return SniffedVideoKind.Unknown;
+
+        if (header.Length >= 8)
+        {
+            uint boxSize = BinaryPrimitives.ReadUInt32BigEndian(header[..4]);
+            ReadOnlySpan<byte> boxType = header.Slice(4, 4);
+
+            if (IsFourCc(boxType, 'f', 't', 'y', 'p'))
+            {
+                if (header.Length >= 12 && (boxSize == 0 || (boxSize >= 12 && boxSize <= 1024 * 1024)))
+                    return SniffedVideoKind.IsoBmff;
+            }
+            else if (IsFourCc(boxType, 'm', 'o', 'o', 'v') ||
+                     IsFourCc(boxType, 'm', 'd', 'a', 't') ||
+                     IsFourCc(boxType, 'w', 'i', 'd', 'e') ||
+                     IsFourCc(boxType, 'f', 'r', 'e', 'e') ||
+                     IsFourCc(boxType, 's', 'k', 'i', 'p') ||
+                     IsFourCc(boxType, 'p', 'd', 'i', 'n'))
+            {
+                bool validSize = boxSize == 0 ||
+                                 boxSize >= 8 ||
+                                 (boxSize == 1 && header.Length >= 16 &&
+                                  BinaryPrimitives.ReadUInt64BigEndian(header.Slice(8, 8)) >= 16);
+                if (validSize)
+                    return SniffedVideoKind.IsoBmff;
+            }
+        }
+
+        return SniffedVideoKind.NonIsoBmff;
+    }
+
+    internal static SniffedVideoKind SniffVideoContainer(string path)
+    {
+        Span<byte> header = stackalloc byte[MagicSniffHeaderBytes];
+        int read = TryReadFileHeader(path, header);
+        return read <= 0 ? SniffedVideoKind.Unknown : SniffVideoContainer(header[..read]);
+    }
+
+    private static ImageContainer InferImageContainerByContentOrPath(string path) =>
+        SniffImageContainer(path) switch
+        {
+            SniffedImageKind.Jpeg => ImageContainer.Jpeg,
+            SniffedImageKind.Heic => ImageContainer.Heic,
+            SniffedImageKind.Other => ImageContainer.Jpeg,
+            _ => OutputProfileResolver.InferImageContainerFromPath(path)
+        };
+
+    private static VideoContainer InferVideoContainerByContentOrPath(string path)
+    {
+        Span<byte> header = stackalloc byte[MagicSniffHeaderBytes];
+        int read = TryReadFileHeader(path, header);
+        if (read >= 12 &&
+            IsFourCc(header.Slice(4, 4), 'f', 't', 'y', 'p') &&
+            IsFourCc(header.Slice(8, 4), 'q', 't', ' ', ' '))
+        {
+            return VideoContainer.Mov;
+        }
+        return OutputProfileResolver.InferVideoContainerFromPath(path);
+    }
+
+    internal static MediaFormatRequirement BuildLiveSourcePrepRequirement(
+        MediaFormatRequirement baseRequirement,
+        bool keepVideoStabilizationEdges,
+        bool preferHardwareAcceleration,
+        bool discardSourceCoverImage)
+    {
+        ArgumentNullException.ThrowIfNull(baseRequirement);
+        return baseRequirement with
+        {
+            ImageContainer = discardSourceCoverImage ? ImageContainer.Unknown : baseRequirement.ImageContainer,
+            KeepVideoStabilizationEdges = keepVideoStabilizationEdges,
+            UnspecifiedImageOrientationHandling = UnspecifiedImageOrientationHandling.UseStoredPixels,
+            PreferHardwareAcceleration = preferHardwareAcceleration
+        };
+    }
+
+    internal static long? ResolveUnmodifiedSourceCoverTimestampUs(
+        NeutralTimingSemantics? neutralTiming,
+        TimingFacts? sourceTiming)
+    {
+        if (neutralTiming?.CoverTimestampUs is long verifiedCoverUs && verifiedCoverUs >= 0)
+            return verifiedCoverUs;
+
+        if (sourceTiming is null || sourceTiming.CoverTimestampUs < 0)
+            return null;
+
+        if (neutralTiming?.DurationUs is long knownDurationUs && knownDurationUs > 0 &&
+            sourceTiming.CoverTimestampUs >= knownDurationUs)
+        {
+            return null;
+        }
+
+        if (sourceTiming.CoverTimestampUs > 0)
+            return sourceTiming.CoverTimestampUs;
+
+        // CoverTimestampUs == 0: distinguish a valid frame-0 cover from zero-initialized / absent TimingFacts.
+        return (sourceTiming.CoverFrameIndex >= 0 && sourceTiming.TotalFrames > 0) ||
+               sourceTiming.HasPrimaryTimestamp
+            ? 0L
+            : null;
+    }
+
+    internal static long? ResolveFinalKeyPhotoTimestampUs(
+        EditDraftState draft,
+        EditCoverSelection effectiveCover,
+        long? keyPhotoTimestampUs,
+        bool coverExtractedFromCleanVideo,
+        bool videoTimelineEdited,
+        long? imageCoverUs,
+        bool hasReplacedCover,
+        long? finalEditedVideoDurationUs)
+    {
+        // When the cover image was extracted from a specific frame on an unmodified timeline and
+        // still follows that frame, keep Native's AV_ROUND_UP SelectedPtsUs authoritative instead
+        // of overwriting it with a potentially stale/cached LinkedTimelineUs from D3D11 preview.
+        bool preferExtractedCoverPts = coverExtractedFromCleanVideo &&
+                                       keyPhotoTimestampUs.HasValue &&
+                                       !videoTimelineEdited &&
+                                       effectiveCover.FollowsClip &&
+                                       draft.Position is not { FollowsFrame: false };
+
+        if (!preferExtractedCoverPts)
+        {
+            // The still can be an independent photo, or even a frame that has
+            // since been removed. Never reinterpret its source time as output time.
+            if (draft.Position is { } position)
+            {
+                keyPhotoTimestampUs = position.TimelineUs;
+            }
+            else if (draft.CoverSelection is { } coverSel &&
+                     (coverSel.LinkedTimelineUs.HasValue || !coverSel.FollowsClip))
+            {
+                keyPhotoTimestampUs = coverSel.LinkedTimelineUs;
+            }
+            else if (imageCoverUs.HasValue && !hasReplacedCover)
+            {
+                keyPhotoTimestampUs = imageCoverUs;
+            }
+        }
+
+        // Always clamp the final cover timestamp within the actual edited motion duration.
+        if (keyPhotoTimestampUs is long finalCoverUs)
+        {
+            finalCoverUs = Math.Max(0L, finalCoverUs);
+            if (finalEditedVideoDurationUs is > 0L)
+                finalCoverUs = Math.Min(finalCoverUs, Math.Max(0L, finalEditedVideoDurationUs.Value - 1L));
+            keyPhotoTimestampUs = finalCoverUs;
+        }
+
+        return keyPhotoTimestampUs;
+    }
+
     /// <summary>
     /// 基于当前文档与非破坏性草稿统一导出实况照片副本。
     /// 绝不覆写任何源文件或替换素材文件。
@@ -161,7 +418,11 @@ public static class EditSavePipeline
         bool isImageSequence = request.Document.MediaKind == EditMediaKind.ImageSequence;
         request.Draft.ValidateAssets(request.Document);
         bool encodeMotionFromImageSequence = request.Draft.UsesImageSequence(request.Document);
-        bool ordinaryImage = Path.GetExtension(fullSourceImage).ToLowerInvariant() is ".bmp" or ".png" or ".webp";
+        SniffedImageKind sourceImageKind = (!isSourceVideo && !isImageSequence)
+            ? SniffImageContainer(fullSourceImage)
+            : SniffedImageKind.Unknown;
+        bool ordinaryImage = !isSourceVideo && !isImageSequence &&
+                             sourceImageKind == SniffedImageKind.Other;
 
         Guid? selectedCoverClipId = effectiveCover.ClipId ?? request.Draft.SelectedCoverClipId;
         TimelineVideoClip? selectedImage = selectedCoverClipId is Guid coverCid
@@ -253,19 +514,19 @@ public static class EditSavePipeline
             effectiveRequestedProtocol = TargetProtocol.GoogleMotionPhotoV2;
 
         ImageContainer sourceImageContainer = fullReplacedCover is not null
-            ? OutputProfileResolver.InferImageContainerFromPath(fullReplacedCover)
+            ? InferImageContainerByContentOrPath(fullReplacedCover)
             : (isSourceVideo
                 ? ImageContainer.Jpeg
                 : (isImageSequence
-                    ? OutputProfileResolver.InferImageContainerFromPath(fullSourceImage)
-                    : facts?.PrimaryImage.Container ?? ImageContainer.Jpeg));
+                    ? InferImageContainerByContentOrPath(fullSourceImage)
+                    : facts?.PrimaryImage.Container ?? InferImageContainerByContentOrPath(fullSourceImage)));
 
         VideoContainer sourceVideoContainer = fullReplacedVideo is not null
-            ? OutputProfileResolver.InferVideoContainerFromPath(fullReplacedVideo)
+            ? InferVideoContainerByContentOrPath(fullReplacedVideo)
             : (isImageSequence
                 ? VideoContainer.Mp4
                 : (isSourceVideo
-                    ? OutputProfileResolver.InferVideoContainerFromPath(fullSourceImage)
+                    ? InferVideoContainerByContentOrPath(fullSourceImage)
                     : (facts?.MotionVideo?.Container ?? VideoContainer.Unknown)));
 
         VideoCodec sourceVideoCodec = fullReplacedVideo is not null || isImageSequence || isSourceVideo
@@ -308,16 +569,17 @@ public static class EditSavePipeline
             KeepVideoStabilizationEdges = structuredOptions.KeepVideoStabilizationEdges || keepEdges || metadataOnly
         };
 
-        var prepRequirement = profile.MediaRequirement with
-        {
-            KeepVideoStabilizationEdges = structuredOptions.KeepVideoStabilizationEdges,
-            UnspecifiedImageOrientationHandling = UnspecifiedImageOrientationHandling.UseStoredPixels,
-            PreferHardwareAcceleration = HardwareService.ShouldPreferHardwareAcceleration()
-        };
+        bool preferHardware = HardwareService.ShouldPreferHardwareAcceleration();
+        var prepRequirement = BuildLiveSourcePrepRequirement(
+            profile.MediaRequirement,
+            structuredOptions.KeepVideoStabilizationEdges,
+            preferHardware,
+            discardSourceCoverImage: false);
 
         string primaryImageInputPath;
         string cleanVideoPath;
         long? keyPhotoTimestampUs = null;
+        bool coverExtractedFromCleanVideo = false;
         long? finalEditedVideoDurationUs = null;
         bool videoAlreadyEncodedBySequence = false;
         bool preTranscodeReencoded = false;
@@ -420,8 +682,13 @@ public static class EditSavePipeline
                 string? metadata = null;
                 if (string.IsNullOrWhiteSpace(externalCoverVideoPath) && sourceIsLive && fullReplacedVideo == null)
                 {
+                    var retainedPrepRequirement = BuildLiveSourcePrepRequirement(
+                        profile.MediaRequirement,
+                        structuredOptions.KeepVideoStabilizationEdges,
+                        preferHardware,
+                        discardSourceCoverImage: true);
                     var original = await new NeutralMediaService().TryCreateNeutralBundleAsync(
-                        fullSourceImage, fullSourceVideo, workspace, prepRequirement,
+                        fullSourceImage, fullSourceVideo, workspace, retainedPrepRequirement,
                         PreservationPolicy.BestEffort, token).ConfigureAwait(false);
                     if (!original.Succeeded || original.Bundle == null)
                         throw original.Failure ?? new InvalidDataException("Cannot load retained cover source.");
@@ -469,86 +736,111 @@ public static class EditSavePipeline
         }
         else if (sourceIsLive)
         {
-            var prepAttempt = await new NeutralMediaService().TryCreateNeutralBundleAsync(
-                fullSourceImage,
-                fullSourceVideo,
-                workspace,
-                prepRequirement,
-                PreservationPolicy.BestEffort,
-                token).ConfigureAwait(false);
+            bool discardSourceCoverImage =
+                fullReplacedCover is not null ||
+                imageCover is not null ||
+                (evaluation.HasCoverChange &&
+                 (coverFrameIndex.HasValue || coverSourceUs.HasValue || !string.IsNullOrWhiteSpace(externalCoverVideoPath)));
 
-            if (!prepAttempt.Succeeded || prepAttempt.Bundle is not { } bundle)
+            if (fullReplacedCover is not null && fullReplacedVideo is not null)
             {
-                throw prepAttempt.Failure ?? new InvalidDataException(
-                    "Failed to prepare clean neutral media bundle from source live photo.");
-            }
-
-            if (bundle.PreparationExecution is { } prepExec)
-            {
-                if (prepExec.Image?.Truth.HdrGainMap == ConversionComponentOutcome.Degraded ||
-                    prepExec.Videos.Any(v => v.Truth.HdrGainMap == ConversionComponentOutcome.Degraded))
-                {
-                    preTranscodeHdrDegraded = true;
-                }
-                if (prepExec.Videos.Any(v => v.HardwareFallbackOccurred))
-                {
-                    preTranscodeHwFallback = true;
-                    string? rawReason = prepExec.Videos
-                        .Where(v => v.HardwareFallbackOccurred)
-                        .Select(v => v.HardwareFallbackReason)
-                        .FirstOrDefault(r => !string.IsNullOrWhiteSpace(r));
-                    preTranscodeFallbackReason = LocalInsights.NormalizeFallbackKey(rawReason);
-                }
-                var reencodedVid = prepExec.Videos.LastOrDefault(v => !v.RemuxUsed && !v.StreamCopied);
-                if (reencodedVid != null)
-                {
-                    preTranscodeReencoded = true;
-                    string norm = LocalInsights.NormalizeEncoder(reencodedVid.SelectedEncoder);
-                    if (!string.IsNullOrEmpty(norm)) preTranscodeEncoder = norm;
-                }
-            }
-
-            if (fullReplacedVideo is not null)
-            {
+                // Both cover and motion video are replaced; no neutral media from the original source is consumed.
                 cleanVideoPath = fullReplacedVideo;
-            }
-            else if (bundle.MotionVideo is { Path: { Length: > 0 } bundleVideoPath } && File.Exists(bundleVideoPath))
-            {
-                cleanVideoPath = bundleVideoPath;
-            }
-            else
-            {
-                throw new InvalidDataException("Prepared neutral bundle did not produce a valid motion video.");
-            }
-
-            string cleanImagePath = bundle.PrimaryImage is { Path: { Length: > 0 } bundleImagePath } &&
-                                    File.Exists(bundleImagePath)
-                ? bundleImagePath
-                : fullSourceImage;
-
-            if (fullReplacedCover is not null)
-            {
                 primaryImageInputPath = fullReplacedCover;
                 keyPhotoTimestampUs = null;
             }
-            else if (imageCover != null)
-            {
-                primaryImageInputPath = imageCover;
-            }
-            else if (evaluation.HasCoverChange &&
-                     (coverFrameIndex.HasValue || coverSourceUs.HasValue || !string.IsNullOrWhiteSpace(externalCoverVideoPath)))
-            {
-                bool externalCoverClip = !string.IsNullOrWhiteSpace(externalCoverVideoPath);
-                string coverSourceVideo = externalCoverClip ? externalCoverVideoPath! : cleanVideoPath;
-                string? coverMetadata = externalCoverClip ? null : cleanImagePath;
-                (primaryImageInputPath, keyPhotoTimestampUs) = await ExtractCoverAsync(coverSourceVideo, coverMetadata).ConfigureAwait(false);
-            }
             else
             {
-                primaryImageInputPath = cleanImagePath;
+                var livePrepRequirement = BuildLiveSourcePrepRequirement(
+                    profile.MediaRequirement,
+                    structuredOptions.KeepVideoStabilizationEdges,
+                    preferHardware,
+                    discardSourceCoverImage);
 
-                if (fullReplacedVideo is null && facts?.Timing.CoverTimestampUs > 0)
-                    keyPhotoTimestampUs = facts.Timing.CoverTimestampUs;
+                var prepAttempt = await new NeutralMediaService().TryCreateNeutralBundleAsync(
+                    fullSourceImage,
+                    fullSourceVideo,
+                    workspace,
+                    livePrepRequirement,
+                    PreservationPolicy.BestEffort,
+                    token).ConfigureAwait(false);
+
+                if (!prepAttempt.Succeeded || prepAttempt.Bundle is not { } bundle)
+                {
+                    throw prepAttempt.Failure ?? new InvalidDataException(
+                        "Failed to prepare clean neutral media bundle from source live photo.");
+                }
+
+                if (bundle.PreparationExecution is { } prepExec)
+                {
+                    if ((!discardSourceCoverImage && prepExec.Image?.Truth.HdrGainMap == ConversionComponentOutcome.Degraded) ||
+                        (fullReplacedVideo is null && prepExec.Videos.Any(v => v.Truth.HdrGainMap == ConversionComponentOutcome.Degraded)))
+                    {
+                        preTranscodeHdrDegraded = true;
+                    }
+                    if (fullReplacedVideo is null && prepExec.Videos.Any(v => v.HardwareFallbackOccurred))
+                    {
+                        preTranscodeHwFallback = true;
+                        string? rawReason = prepExec.Videos
+                            .Where(v => v.HardwareFallbackOccurred)
+                            .Select(v => v.HardwareFallbackReason)
+                            .FirstOrDefault(r => !string.IsNullOrWhiteSpace(r));
+                        preTranscodeFallbackReason = LocalInsights.NormalizeFallbackKey(rawReason);
+                    }
+                    var reencodedVid = fullReplacedVideo is null
+                        ? prepExec.Videos.LastOrDefault(v => !v.RemuxUsed && !v.StreamCopied)
+                        : null;
+                    if (reencodedVid != null)
+                    {
+                        preTranscodeReencoded = true;
+                        string norm = LocalInsights.NormalizeEncoder(reencodedVid.SelectedEncoder);
+                        if (!string.IsNullOrEmpty(norm)) preTranscodeEncoder = norm;
+                    }
+                }
+
+                if (fullReplacedVideo is not null)
+                {
+                    cleanVideoPath = fullReplacedVideo;
+                }
+                else if (bundle.MotionVideo is { Path: { Length: > 0 } bundleVideoPath } && File.Exists(bundleVideoPath))
+                {
+                    cleanVideoPath = bundleVideoPath;
+                }
+                else
+                {
+                    throw new InvalidDataException("Prepared neutral bundle did not produce a valid motion video.");
+                }
+
+                string cleanImagePath = bundle.PrimaryImage is { Path: { Length: > 0 } bundleImagePath } &&
+                                        File.Exists(bundleImagePath)
+                    ? bundleImagePath
+                    : fullSourceImage;
+
+                if (fullReplacedCover is not null)
+                {
+                    primaryImageInputPath = fullReplacedCover;
+                    keyPhotoTimestampUs = null;
+                }
+                else if (imageCover != null)
+                {
+                    primaryImageInputPath = imageCover;
+                }
+                else if (evaluation.HasCoverChange &&
+                         (coverFrameIndex.HasValue || coverSourceUs.HasValue || !string.IsNullOrWhiteSpace(externalCoverVideoPath)))
+                {
+                    bool externalCoverClip = !string.IsNullOrWhiteSpace(externalCoverVideoPath);
+                    string coverSourceVideo = externalCoverClip ? externalCoverVideoPath! : cleanVideoPath;
+                    string? coverMetadata = externalCoverClip ? null : cleanImagePath;
+                    (primaryImageInputPath, keyPhotoTimestampUs) = await ExtractCoverAsync(coverSourceVideo, coverMetadata).ConfigureAwait(false);
+                    coverExtractedFromCleanVideo = !externalCoverClip && keyPhotoTimestampUs.HasValue;
+                }
+                else
+                {
+                    primaryImageInputPath = cleanImagePath;
+
+                    if (fullReplacedVideo is null)
+                        keyPhotoTimestampUs = ResolveUnmodifiedSourceCoverTimestampUs(bundle.Semantics.Timing, facts?.Timing);
+                }
             }
         }
         else
@@ -572,6 +864,7 @@ public static class EditSavePipeline
                 string coverSourceVideo = externalCoverClip ? externalCoverVideoPath! : cleanVideoPath;
                 string? coverMetadata = externalCoverClip || isSourceVideo || ordinaryImage || isImageSequence ? null : fullSourceImage;
                 (primaryImageInputPath, keyPhotoTimestampUs) = await ExtractCoverAsync(coverSourceVideo, coverMetadata).ConfigureAwait(false);
+                coverExtractedFromCleanVideo = !externalCoverClip && keyPhotoTimestampUs.HasValue;
             }
             else
             {
@@ -580,9 +873,13 @@ public static class EditSavePipeline
             }
         }
 
+        bool needsVideoContainerNormalization = !videoAlreadyEncodedBySequence &&
+            !string.IsNullOrEmpty(cleanVideoPath) &&
+            SniffVideoContainer(cleanVideoPath) == SniffedVideoKind.NonIsoBmff;
+
         if (!videoAlreadyEncodedBySequence && !string.IsNullOrEmpty(cleanVideoPath) &&
             (evaluation.HasTrimChange || evaluation.HasTransformChange || evaluation.HasAudioChange ||
-             evaluation.HasFrameEdits || hasCanvasFitChange))
+             evaluation.HasFrameEdits || hasCanvasFitChange || needsVideoContainerNormalization))
         {
             VideoContainer targetVideoContainer = profile.MediaRequirement.VideoContainer == VideoContainer.Mov
                 ? VideoContainer.Mov
@@ -678,35 +975,27 @@ public static class EditSavePipeline
             }
         }
 
-        // The still can be an independent photo, or even a frame that has
-        // since been removed. Never reinterpret its source time as output time.
-        if (request.Draft.Position is { } position)
-        {
-            keyPhotoTimestampUs = position.TimelineUs;
-        }
-        else if (request.Draft.CoverSelection is { } coverSel &&
-                 (coverSel.LinkedTimelineUs.HasValue || !coverSel.FollowsClip))
-        {
-            keyPhotoTimestampUs = coverSel.LinkedTimelineUs;
-        }
-        else if (imageCoverUs.HasValue && fullReplacedCover == null)
-        {
-            keyPhotoTimestampUs = imageCoverUs;
-        }
+        bool videoTimelineEdited = videoAlreadyEncodedBySequence ||
+                                   evaluation.HasTrimChange ||
+                                   evaluation.HasFrameEdits ||
+                                   request.Draft.HasModifiedTimelineClips(request.Document);
 
-        // Always clamp the final cover timestamp within the actual edited motion duration.
-        if (keyPhotoTimestampUs is long finalCoverUs)
-        {
-            finalCoverUs = Math.Max(0L, finalCoverUs);
-            if (finalEditedVideoDurationUs is > 0L)
-                finalCoverUs = Math.Min(finalCoverUs, Math.Max(0L, finalEditedVideoDurationUs.Value - 1L));
-            keyPhotoTimestampUs = finalCoverUs;
-        }
+        keyPhotoTimestampUs = ResolveFinalKeyPhotoTimestampUs(
+            request.Draft,
+            effectiveCover,
+            keyPhotoTimestampUs,
+            coverExtractedFromCleanVideo,
+            videoTimelineEdited,
+            imageCoverUs,
+            fullReplacedCover != null,
+            finalEditedVideoDurationUs);
 
-        // Ensure non-JPEG/HEIC cover images (e.g. PNG/WebP/BMP from ImageSequence or manual replacement)
-        // are converted to a valid Live Photo primary container (JPEG/HEIC) before metadata/merge stages.
+        // Ensure non-JPEG/HEIC cover images (e.g. PNG/WebP/BMP from ImageSequence or manual replacement,
+        // including files disguised with a .jpg/.heic extension) are converted to a valid Live Photo
+        // primary container (JPEG/HEIC) before metadata/merge stages.
+        SniffedImageKind coverKind = SniffImageContainer(primaryImageInputPath);
         string coverExtLower = Path.GetExtension(primaryImageInputPath).ToLowerInvariant();
-        if (coverExtLower is not (".jpg" or ".jpeg" or ".heic" or ".heif"))
+        if (coverKind is not (SniffedImageKind.Jpeg or SniffedImageKind.Heic))
         {
             string targetCoverExt = profile.MediaRequirement.ImageContainer == ImageContainer.Heic ? ".heic" : ".jpg";
             string normalizedCover = workspace.AllocateFilePath("sequence-cover-normalized", targetCoverExt);
@@ -726,6 +1015,14 @@ public static class EditSavePipeline
                     convertAttempt.Diagnostic ?? "Failed to normalize cover image format.");
             }
             primaryImageInputPath = normalizedCover;
+        }
+        else if ((coverKind == SniffedImageKind.Jpeg && coverExtLower is not (".jpg" or ".jpeg")) ||
+                 (coverKind == SniffedImageKind.Heic && coverExtLower is not (".heic" or ".heif")))
+        {
+            string alignedExt = coverKind == SniffedImageKind.Heic ? ".heic" : ".jpg";
+            string alignedCover = workspace.AllocateFilePath("cover-container-aligned", alignedExt);
+            File.Copy(primaryImageInputPath, alignedCover, overwrite: false);
+            primaryImageInputPath = alignedCover;
         }
 
         primaryImageInputPath = await EditPhotoMetadataService.ApplyAsync(

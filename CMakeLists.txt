@@ -307,6 +307,38 @@ if(BUILD_TESTING)
   add_test(NAME MediaCandidateDiscovery COMMAND lpb_media_candidate_tests)
   set_tests_properties(MediaCandidateDiscovery PROPERTIES TIMEOUT 30
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:LivePhotoBoxNative>")
+
+  add_executable(lpb_heif_iso_compliance_tests tests/native/heif_iso_compliance_tests.cpp)
+  target_include_directories(lpb_heif_iso_compliance_tests PRIVATE LivePhotoBox.Native/include LivePhotoBox.Native/src)
+  target_compile_options(lpb_heif_iso_compliance_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
+  target_link_libraries(lpb_heif_iso_compliance_tests PRIVATE LivePhotoBoxNative livephotobox_portable_core)
+  add_test(NAME W1A_HeifIsoCompliance COMMAND lpb_heif_iso_compliance_tests)
+  set_tests_properties(W1A_HeifIsoCompliance PROPERTIES TIMEOUT 60
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:LivePhotoBoxNative>")
+
+  add_executable(lpb_huawei_honor_prefix_subcode_tests tests/native/huawei_honor_prefix_subcode_tests.cpp)
+  target_include_directories(lpb_huawei_honor_prefix_subcode_tests PRIVATE LivePhotoBox.Native/include LivePhotoBox.Native/src)
+  target_compile_options(lpb_huawei_honor_prefix_subcode_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
+  target_link_libraries(lpb_huawei_honor_prefix_subcode_tests PRIVATE LivePhotoBoxNative livephotobox_portable_core)
+  add_test(NAME W1A_HuaweiHonorPrefixSubcode COMMAND lpb_huawei_honor_prefix_subcode_tests)
+  set_tests_properties(W1A_HuaweiHonorPrefixSubcode PROPERTIES TIMEOUT 60
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:LivePhotoBoxNative>")
+
+  add_executable(lpb_google_xiaomi_micamera_tests tests/native/google_xiaomi_micamera_tests.cpp)
+  target_include_directories(lpb_google_xiaomi_micamera_tests PRIVATE LivePhotoBox.Native/include LivePhotoBox.Native/src)
+  target_compile_options(lpb_google_xiaomi_micamera_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
+  target_link_libraries(lpb_google_xiaomi_micamera_tests PRIVATE LivePhotoBoxNative)
+  add_test(NAME W1A_GoogleXiaomiMiCamera COMMAND lpb_google_xiaomi_micamera_tests)
+  set_tests_properties(W1A_GoogleXiaomiMiCamera PROPERTIES TIMEOUT 60
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:LivePhotoBoxNative>")
+
+  add_executable(lpb_iso21496_tmap_gainmap_tests tests/native/iso21496_tmap_gainmap_tests.cpp)
+  target_include_directories(lpb_iso21496_tmap_gainmap_tests PRIVATE LivePhotoBox.Native/include LivePhotoBox.Native/src)
+  target_compile_options(lpb_iso21496_tmap_gainmap_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
+  target_link_libraries(lpb_iso21496_tmap_gainmap_tests PRIVATE LivePhotoBoxNative livephotobox_portable_core)
+  add_test(NAME W2A_Iso21496TmapGainMap COMMAND lpb_iso21496_tmap_gainmap_tests)
+  set_tests_properties(W2A_Iso21496TmapGainMap PROPERTIES TIMEOUT 60
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:LivePhotoBoxNative>")
   add_executable(lpb_vivo_modern_inventory_tests tests/native/vivo_modern_inventory_tests.cpp)
   target_include_directories(lpb_vivo_modern_inventory_tests PRIVATE LivePhotoBox.Native/include LivePhotoBox.Native/src)
   target_compile_options(lpb_vivo_modern_inventory_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)

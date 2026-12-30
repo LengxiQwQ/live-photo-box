@@ -205,6 +205,7 @@ struct lpb_context
     std::mutex video_encoder_adapters_mutex;
     std::shared_ptr<const std::vector<lpb_video_encoder_adapter_v1>> video_encoder_adapters;
     lpb_inspection_status inspection_status{};
+    uint32_t last_inspection_subcode{0};
     lpb_extractor_test_hook extractor_hook{};
     lpb_cleaner_snapshot_callback cleaner_post_snapshot_callback{nullptr};
     void* cleaner_callback_user_data{nullptr};
@@ -361,6 +362,14 @@ void set_failure(lpb_context* context, lpb_failure_reason_v1 reason, const char*
     lpb_failure_reason_v1 original_reason = LPB_FAILURE_NONE, uint32_t system_error = 0) noexcept;
 void set_inspection_status(lpb_context* context, lpb_inspection_failure_category category,
     lpb_inspection_stage stage, uint64_t capability = 0) noexcept;
+inline void set_inspection_subcode(lpb_context* context, uint32_t subcode) noexcept
+{
+    if (context == nullptr) return;
+    try {
+        std::scoped_lock lock(context->error_mutex);
+        context->last_inspection_subcode = subcode;
+    } catch (...) { }
+}
 lpb_result lpb_media_capture_preservation_observation(
     lpb_context* context, const char* media_path, lpb_source_protocol protocol_hint,
     lpb_image_container container_hint, lpb_preservation_observation* out_observation,

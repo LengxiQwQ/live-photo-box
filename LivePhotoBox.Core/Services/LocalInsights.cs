@@ -857,7 +857,9 @@ internal static class LocalInsights
         }
         else if (baseError is SourceInspectionException sie)
         {
-            nativeCode = $"Inspect:{sie.Stage}:{sie.Category}";
+            nativeCode = sie.Subcode != SourceInspectionSubcode.None
+                ? $"Inspect:{sie.Stage}:{sie.Category}:{(Enum.IsDefined(sie.Subcode) ? sie.Subcode.ToString() : $"Code{(uint)sie.Subcode}")}"
+                : $"Inspect:{sie.Stage}:{sie.Category}";
         }
         else if (baseError is ExtractionException ee)
         {

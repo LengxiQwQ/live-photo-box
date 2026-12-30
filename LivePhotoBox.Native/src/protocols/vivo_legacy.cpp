@@ -419,11 +419,11 @@ lpb_result vivo_pair(lpb_context* ctx, const std::vector<uint8_t>& image,
     std::string ordinary;
     if(clean!=video) {
         lpb::media::vivo_modern_inventory metadata;
-        if(!lpb::media::observe_vivo_modern(video,metadata)||!metadata.found||metadata.binding) {
+        if(!lpb::media::observe_vivo_modern(video,metadata)||!metadata.found||metadata.binding||metadata.has_gallery_edit_key) {
             set_error(ctx,"Input contains an unverified or live-bound vivo UUID.");return LPB_RESULT_UNSUPPORTED;
         }
         for(const auto& member:metadata.members) {
-            if(member.key=="version"||member.key=="com.vivo.gallery.livePhoto.newCoverTime"||member.key=="com.vivo.gallery.livePhoto.bestTime")continue;
+            if(member.key=="version"||lpb::media::vivo_json_detail::live_key(member.key)||lpb::media::vivo_json_detail::gallery_edit_key(member.key))continue;
             ordinary.push_back(',');ordinary.append(reinterpret_cast<const char*>(video.data()+member.begin),member.end-member.begin);
         }
     }

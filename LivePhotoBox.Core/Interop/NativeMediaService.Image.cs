@@ -66,7 +66,8 @@ public static partial class NativeMediaService
         int quality,
         HdrOutputPolicy hdrOutputPolicy,
         ImageHdrGainMapTargetSemantic targetSemantic,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        PreservationPolicy preservationPolicy = PreservationPolicy.Strict)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
@@ -75,7 +76,7 @@ public static partial class NativeMediaService
         if (expectedFileSize <= 0 || quality is < 1 or > 100)
             return Task.FromResult(new HdrStageAttempt(null, new InvalidDataException("HDR/GainMap conversion requires a positive source size and quality in [1,100].")));
         if ((targetSemantic == ImageHdrGainMapTargetSemantic.JpegIsoGainMap && binding.SourceContainer != ImageContainer.Heic) ||
-            (targetSemantic == ImageHdrGainMapTargetSemantic.HeicGainMapAuxiliary && binding.SourceContainer != ImageContainer.Jpeg) ||
+            (targetSemantic == ImageHdrGainMapTargetSemantic.HeicGainMapAuxiliary && binding.SourceContainer is not (ImageContainer.Jpeg or ImageContainer.Heic)) ||
             targetSemantic is not ImageHdrGainMapTargetSemantic.JpegIsoGainMap and
                 not ImageHdrGainMapTargetSemantic.HeicGainMapAuxiliary)
             return Task.FromResult(new HdrStageAttempt(null, new InvalidDataException("The bound GainMap source and target semantic pair is unsupported.")));
@@ -99,6 +100,7 @@ public static partial class NativeMediaService
                 Representation = (int)binding.Representation,
                 Ownership = (int)binding.Ownership,
                 OwnerArtifactRole = (int)binding.OwnerArtifactRole,
+                Reserved = preservationPolicy == PreservationPolicy.BestEffort ? 1u : 0u,
                 SourceRange = new NativeMediaRange
                 {
                     Offset = checked((ulong)binding.ByteOffset),

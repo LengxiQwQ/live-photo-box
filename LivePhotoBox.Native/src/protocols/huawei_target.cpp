@@ -57,7 +57,9 @@ bool extend_meta(const bytes& in,const box& meta,int64_t us,bytes& out) {
     if(items.empty()||(handler&&!keys&&ilst&&ilst->body==ilst->end)) {out=new_meta(us);return true;}
     if(!keys||!ilst||!handler||keys->end-keys->body<8)return false;
     const uint32_t count=u32(in.data()+keys->body+4);if(count==UINT32_MAX)return false;
-    bytes body;raw(body,in,meta.body,first);
+    // ISO/IEC 14496-12 mp42 requires 'meta' to be a FullBox (4-byte version/flags header),
+    // even when extending a QuickTime-origin 'meta' box that omitted those 4 zero bytes.
+    bytes body(4,0);
     for(const auto& c:items) {
         if(c.type=="keys") {
             bytes k;raw(k,in,c.body,c.end);put32(k,4,count+1);append(k,key());append(body,wrap("keys",k));
@@ -66,6 +68,50 @@ bool extend_meta(const bytes& in,const box& meta,int64_t us,bytes& out) {
         }else raw(body,in,c.at,c.end);
     }
     out=wrap("meta",body);return true;
+}
+bool normalize_meta_fullbox(const bytes& in,const box& meta,bytes& out,bool& changed) {
+    if(meta.end-meta.body>=4&&u32(in.data()+meta.body)==0) {
+        changed=false;return true;
+    }
+    std::vector<box> fields;
+    if(!children(in,meta.body,meta.end,fields))return false;
+    bytes body(4,0);
+    raw(body,in,meta.body,meta.end);
+    out=wrap("meta",body);
+    changed=true;
+    return true;
+}
+bool normalize_trak_meta(const bytes& in,const box& trak,bytes& out,bool& changed) {
+    changed=false;
+    std::vector<box> kids;
+    if(!children(in,trak.body,trak.end,kids))return true;
+    bytes body;
+    for(const auto& k:kids) {
+        if(k.type=="meta") {
+            bytes fixed;bool meta_changed=false;
+            if(!normalize_meta_fullbox(in,k,fixed,meta_changed))return false;
+            if(meta_changed){changed=true;append(body,fixed);}
+            else raw(body,in,k.at,k.end);
+        }else if(k.type=="udta") {
+            std::vector<box> ukids;
+            if(!children(in,k.body,k.end,ukids)){raw(body,in,k.at,k.end);continue;}
+            bytes ub;bool udta_changed=false;
+            for(const auto& u:ukids) {
+                if(u.type=="meta") {
+                    bytes fixed;bool meta_changed=false;
+                    if(!normalize_meta_fullbox(in,u,fixed,meta_changed))return false;
+                    if(meta_changed){udta_changed=true;append(ub,fixed);}
+                    else raw(ub,in,u.at,u.end);
+                }else raw(ub,in,u.at,u.end);
+            }
+            if(udta_changed){changed=true;append(body,wrap("udta",ub));}
+            else raw(body,in,k.at,k.end);
+        }else {
+            raw(body,in,k.at,k.end);
+        }
+    }
+    if(changed)out=wrap("trak",body);
+    return true;
 }
 bool extend_movie(const bytes& in,int64_t us,bytes& out) {
     isobmff_box_header h{};
@@ -93,6 +139,12 @@ bool extend_movie(const bytes& in,int64_t us,bytes& out) {
             bytes rebuilt;if(!extend_meta(in,c,us,rebuilt))return false;append(body,rebuilt);continue;
         }
         if(use_direct&&c.type=="udta") {raw(body,in,c.at,c.end);udta_seen=true;continue;}
+        if(c.type=="trak") {
+            bytes normalized_trak;bool trak_changed=false;
+            if(!normalize_trak_meta(in,c,normalized_trak,trak_changed))return false;
+            if(trak_changed)append(body,normalized_trak);else raw(body,in,c.at,c.end);
+            continue;
+        }
         if(c.type!="udta") {raw(body,in,c.at,c.end);continue;}
         if(udta_seen)return false;udta_seen=true;
         std::vector<box> nested;if(!children(in,c.body,c.end,nested))return false;

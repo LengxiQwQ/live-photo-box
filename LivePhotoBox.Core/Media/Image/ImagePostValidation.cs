@@ -223,7 +223,7 @@ internal static class ImagePostValidator
         var before = await NativeMediaService.TryCapturePreservationObservationAsync(sourcePath, SourceProtocol.Unknown, sourceContainer, cancellationToken).ConfigureAwait(false);
         if (before.Failure is { } beforeFailure) return new(null, beforeFailure);
         PreservationObservation beforePreservation = before.Observation!;
-        if(sourceContainer==ImageContainer.Jpeg&&targetContainer==ImageContainer.Heic)
+        if((sourceContainer==ImageContainer.Jpeg||sourceContainer==ImageContainer.Heic)&&targetContainer==ImageContainer.Heic)
         {
             var completeAttempt=transaction.TryGetCompleteHdrImageProof();
             if(completeAttempt.Failure is { } completeFailure)return new(null, completeFailure);
@@ -239,7 +239,33 @@ internal static class ImagePostValidator
                 return new(null,new IOException($"Cannot verify HDR proof inputs (system error {identityError})."));
             var actualIdentity=identity!;
             var actual=new NativeMediaService.NativeRegisteredOutputEvidence(actualIdentity,stagedLength,outputSha);
-            uint expectedOrientation = beforePreservation.Orientation == 0 && allowUnspecifiedOrientation ? 1 : checked((uint)beforePreservation.Orientation);
+            uint expectedOrientation;
+            if (sourceContainer == ImageContainer.Heic)
+            {
+                var orientationAttempt = await NativeMediaService.TryObserveImageOrientationAsync(
+                    sourcePath, ImageContainer.Heic, cancellationToken).ConfigureAwait(false);
+                if (orientationAttempt.Failure is { } orientationFailure) return new(null, orientationFailure);
+                var obs = orientationAttempt.Observation!.Value;
+                bool reflected = obs.Reflection == NativeImageOrientationReflection.Horizontal;
+                expectedOrientation = (obs.ClockwiseRotationDegrees, reflected) switch
+                {
+                    (0, false) => 1U,
+                    (0, true) => 2U,
+                    (180, false) => 3U,
+                    (180, true) => 4U,
+                    (90, true) => 5U,
+                    (90, false) => 6U,
+                    (270, true) => 7U,
+                    (270, false) => 8U,
+                    _ => 0U
+                };
+            }
+            else
+            {
+                expectedOrientation = beforePreservation.Orientation == 0 && allowUnspecifiedOrientation
+                    ? 1U
+                    : checked((uint)beforePreservation.Orientation);
+            }
             var validation=NativeHdrImageProofValidator.TryValidate(completeProof,sourceSha,(ulong)sourceLength,expectedOrientation,actual);
             if(validation.Failure is { } validationFailure)return new(null,validationFailure);
             var complete=validation.Evidence!;

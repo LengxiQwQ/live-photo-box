@@ -91,10 +91,26 @@ public sealed class CoverChangeRegressionTests
                 toleranceUs);
         }
 
-        // Verify the newly synthesized primary image actually decodes cleanly via Native conversion.
+        // Verify the newly synthesized standalone primary image (extracted by inspected bounds,
+        // without appended live-photo video/footer bytes) decodes cleanly via Native conversion.
+        string probePrimaryPath = Path.Combine(ws.RootDirectory, "primary_probe" + outputExt);
+        await using (var src = File.OpenRead(result.OutputImagePath))
+        await using (var dst = File.Create(probePrimaryPath))
+        {
+            src.Position = reinspected.PrimaryImage.ByteOffset;
+            long remaining = reinspected.PrimaryImage.ByteLength;
+            byte[] buffer = new byte[64 * 1024];
+            while (remaining > 0)
+            {
+                int read = await src.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)));
+                Assert.True(read > 0, "Inspected primary image range ended unexpectedly.");
+                await dst.WriteAsync(buffer.AsMemory(0, read));
+                remaining -= read;
+            }
+        }
         string probeImageOut = Path.Combine(ws.RootDirectory, "decoded_check.jpg");
         var probe = await NativeMediaService.ConvertImageWithOutputEvidenceAsync(
-            result.OutputImagePath,
+            probePrimaryPath,
             probeImageOut,
             ImageContainer.Jpeg,
             quality: 90,

@@ -171,6 +171,49 @@ int main(){
   movie=atom("moov");append(movie,atom("uuid",mixed));require(check(movie,F::none),"full bounded neutral mixedUUID");
   append(movie,atom("uuid",mixed));require(check(movie,F::ambiguous),"duplicate top-level mixedUUID");
   require(check(atom("moov",atom("udta",atom("uuid",mixed))),F::malformed),"nested mixedUUID is not top-level authority");
+
+  // vivo X300+ target UUID observation (require_vivo_compatibility = true vs false)
+  auto make_vivo_box=[&](const std::string& json,const std::string& id){
+   bytes b=txt("vivoMediaExtInfovivo");append(b,txt(json.c_str()));put(b,uint32_t(json.size()));
+   append(b,txt("cameralbum!"));put(b,uint32_t(19+id.size()));append(b,txt(id.c_str()));
+   append(b,{255,255,255,255,0x1b,0x2a,0x39,0x48,0x57,0x66,0x75,0x84,0x93,0xa2,0xb3});
+   return atom("uuid",b);
+  };
+  auto check_vivo=[&](bytes b,F expected,lpb::media::target_vivo_observation* vout=nullptr){
+   lpb::memory_random_access memory{b};lpb::media::target_video_diagnostic d;
+   const bool ok=lpb::media::observe_target_video_metadata(memory.view(),d,nullptr,true,vout);
+   if(d.failure!=expected){std::cerr<<"vivo reason="<<d.reason<<" actual="<<static_cast<int>(d.failure)<<'\n';return false;}
+   return ok==(expected==F::none);
+  };
+  const std::string cid="motionphoto00010000000000000";
+  const bytes valid_target_uuid=make_vivo_box("{\"com.android.camera.livephoto\":\""+cid+"\",\"com.android.camera.imageTime\":36,\"version\":2202}",cid);
+  movie=atom("moov");append(movie,valid_target_uuid);
+  lpb::media::target_vivo_observation vobs{};
+  require(check_vivo(movie,F::none,&vobs)&&vobs.present&&vobs.has_livephoto_key&&vobs.has_image_time&&vobs.image_time==36,"vivo target UUID with imageTime");
+  require(check(movie,F::source_binding),"vivo target UUID rejected on Neutral path");
+  // Without imageTime
+  movie=atom("moov");append(movie,make_vivo_box("{\"com.android.camera.livephoto\":\""+cid+"\",\"version\":2202}",cid));
+  require(check_vivo(movie,F::none,&vobs)&&vobs.present&&vobs.has_livephoto_key&&!vobs.has_image_time,"vivo target UUID without imageTime");
+  // Legacy compatibility {} box still accepted when require_vivo_compatibility=true (validator checks cover rules)
+  movie=atom("moov");append(movie,make_vivo_box("{}",cid));
+  require(check_vivo(movie,F::none,&vobs)&&vobs.present&&!vobs.has_livephoto_key&&!vobs.has_image_time,"legacy compatibility box accepted");
+  // Must end at EOF
+  movie=atom("moov");append(movie,valid_target_uuid);append(movie,atom("free"));
+  require(check_vivo(movie,F::malformed),"non-EOF vivo target UUID rejected");
+  // Reject leaked edit history or capture firstFrame or wrong pairing id
+  movie=atom("moov");append(movie,make_vivo_box("{\"com.android.camera.livephoto\":\""+cid+"\",\"com.android.camera.imageTime\":36,\"com.vivo.gallery.livePhoto.newCoverTime\":1000}",cid));
+  require(check_vivo(movie,F::source_binding),"leaked newCoverTime rejected");
+  movie=atom("moov");append(movie,make_vivo_box("{\"com.android.camera.livephoto\":\""+cid+"\",\"com.android.camera.imageTime\":36,\"com.vivo.gallery.livePhoto.bestTime\":900}",cid));
+  require(check_vivo(movie,F::source_binding),"leaked bestTime rejected");
+  movie=atom("moov");append(movie,make_vivo_box("{\"com.android.camera.livephoto\":\""+cid+"\",\"com.android.camera.imageTime\":36,\"com.android.camera.livePhoto.firstFrame\":12345}",cid));
+  require(check_vivo(movie,F::source_binding),"leaked firstFrame rejected");
+  movie=atom("moov");append(movie,make_vivo_box("{\"com.android.camera.livephoto\":\"motionphoto00010001000000000\",\"com.android.camera.imageTime\":36}","motionphoto00010001000000000"));
+  require(check_vivo(movie,F::source_binding),"wrong pairing id rejected");
+  // P0-2: Reject leaked com.vivo.gallery.* edit history / private Android paths in both Neutral and vivo target MP4s.
+  movie=atom("moov");append(movie,make_vivo_box("{\"com.android.camera.takenmodel\":\"vivo X500 Pro\",\"com.vivo.gallery.photo.base.video.path\":\"/storage/emulated/0/a.mp4\"}",""));
+  require(check(movie,F::source_binding),"leaked gallery path rejected on Neutral path");
+  movie=atom("moov");append(movie,make_vivo_box("{\"com.android.camera.livephoto\":\""+cid+"\",\"com.android.camera.imageTime\":36,\"com.vivo.gallery.editSource\":\"edit\"}",cid));
+  require(check_vivo(movie,F::source_binding),"leaked gallery editSource rejected on vivo target path");
   std::cout<<"Target video metadata observation cases passed\n";return 0;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

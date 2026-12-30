@@ -1,0 +1,193 @@
+---
+import { type Lang, LINKS, useDict } from '~/i18n';
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = useDict(lang);
+const c = t.cli;
+const prompt = 'PS C:\\Users\\you\\Pictures>';
+const comment = lang === 'en' ? '# writes to .\\MyPhotos\\MyPhotos_huawei\\' : '# 输出到 .\\MyPhotos\\MyPhotos_huawei\\';
+// Lines typed in order. kind: p = prompt+command, c = comment, o = output
+const lines: { kind: 'p' | 'c' | 'o'; text: string }[] = [
+  { kind: 'p', text: 'winget install LengxiQwQ.LivePhotoBox' },
+  { kind: 'p', text: 'lpb merge -d .\\MyPhotos -p huawei -y' },
+  { kind: 'c', text: comment },
+  { kind: 'p', text: 'lpb repair .\\Photos --json' },
+  { kind: 'o', text: '{' },
+  { kind: 'o', text: '  "command": "repair",' },
+  { kind: 'o', text: '  "mode": "batch",' },
+  { kind: 'o', text: '  "scanned": 47,' },
+  { kind: 'o', text: '  "apple": 39,' },
+  { kind: 'o', text: '  "needsRepair": 27,' },
+  { kind: 'o', text: '  "repaired": 27,' },
+  { kind: 'o', text: '  "failed": 0,' },
+  { kind: 'o', text: '  "skipped": 20' },
+  { kind: 'o', text: '}' },
+];
+const aliases = ['livephotobox', 'livephoto', 'livebox', 'lpb'];
+---
+
+<section id="cli" class="scene" data-label={t.labels.cli}>
+  <div class="stage">
+    <div class="grid wrap">
+      <div class="copy">
+        <h2 class="headline">{c.h}</h2>
+        <p class="lede">{c.lede}</p>
+        <p class="small">{c.aliases}</p>
+        <div class="aliases">{aliases.map((a) => <code>{a}</code>)}</div>
+        <a class="guide" href={lang === 'en' ? LINKS.cliEn : LINKS.cliZh} target="_blank" rel="noopener">{c.guide}</a>
+      </div>
+      <figure class="term">
+        <div class="bar" aria-hidden="true"><i></i><i></i><i></i><span>Windows PowerShell</span></div>
+        <div class="mono body" role="img" aria-label={lines.map((l) => l.text).join('\n')}>
+          {
+            lines.map((l) => (
+              <span class:list={['ln', l.kind]} data-text={l.text}>
+                {l.kind === 'p' && <span class="ps">{prompt}</span>}
+                <span class="tx" />
+              </span>
+            ))
+          }
+          <span class="cursor" aria-hidden="true"></span>
+        </div>
+        <figcaption class="small">{c.sample}</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<style>
+  .stage {
+    display: flex;
+    align-items: center;
+    padding: 10vh 0 calc(var(--timeline-h) + 30px);
+    box-sizing: border-box;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+    gap: 5vw;
+    align-items: center;
+  }
+  .copy .headline {
+    margin: 0 0 16px;
+    font-size: clamp(30px, 3.6vw, 56px);
+  }
+  .copy .lede {
+    margin: 0 0 28px;
+  }
+  .aliases {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin: 10px 0 28px;
+  }
+  .aliases code {
+    padding: 6px 12px;
+    border-radius: 8px;
+    background: rgb(255 255 255 / 0.06);
+    box-shadow: inset 0 0 0 1px var(--line);
+    font: 500 14px/1 var(--font-mono);
+  }
+  .guide {
+    color: #fff;
+    font-weight: 600;
+    text-decoration: underline;
+    text-decoration-color: var(--live);
+    text-underline-offset: 6px;
+    text-decoration-thickness: 2px;
+  }
+  .term {
+    margin: 0;
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: 38px;
+    padding: 0 14px;
+    border-radius: 14px 14px 0 0;
+    background: #1d1d22;
+    box-shadow: inset 0 -1px 0 var(--line);
+  }
+  .bar i {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: #3a3a42;
+  }
+  .bar span {
+    margin-left: 10px;
+    font-size: 12px;
+    color: var(--fg-mid);
+  }
+  .body {
+    margin: 0;
+    min-height: 22em;
+    padding: 18px 20px;
+    border-radius: 0 0 14px 14px;
+    background: #0c0c0f;
+    box-shadow:
+      0 0 0 1px var(--line),
+      0 40px 80px -30px rgb(0 0 0 / 0.9);
+    font-size: clamp(12px, 1.05vw, 15px);
+    line-height: 1.75;
+    color: #e6e6ea;
+    white-space: normal;
+    overflow: hidden;
+  }
+  .ps,
+  .tx {
+    white-space: pre;
+  }
+  .ln {
+    display: block;
+    min-height: 1.75em;
+  }
+  :global(html.js) .ln:not(.shown) {
+    display: none;
+  }
+  .ps {
+    color: #6fb6ff;
+    margin-right: 0.6em;
+  }
+  .c .tx {
+    color: #7d8590;
+  }
+  .o .tx {
+    color: #c9e8b5;
+  }
+  .cursor {
+    display: inline-block;
+    width: 0.6em;
+    height: 1.2em;
+    vertical-align: -0.2em;
+    background: var(--live);
+    animation: blink 1s steps(1) infinite;
+  }
+  @keyframes blink {
+    50% {
+      opacity: 0;
+    }
+  }
+  figcaption {
+    margin-top: 10px;
+    font-size: 12px;
+    color: var(--fg-lo);
+  }
+  [data-calm] .stage {
+    height: auto;
+    min-height: 100vh;
+  }
+  @media (max-width: 900px) {
+    .grid {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 24px;
+    }
+    .body {
+      min-height: 16em;
+    }
+  }
+</style>

@@ -1,5 +1,6 @@
 #include "livephotobox_native.h"
 #include "media/jpeg_observation.h"
+#include "media/image_exif_mapping.h"
 #include "metadata/target_exif.h"
 #include "foundation/md5_core.h"
 #include <algorithm>
@@ -87,6 +88,35 @@ int main(){
   put32(unknown,20,100,big);
   const auto broken_bytes=image({unknown});lpb::memory_random_access broken_memory{broken_bytes};
   REQUIRE(!observe_jpeg(broken_memory.view(),out,failure,bad,{true,true,true,true}));
+ }
+ // P1-4: Orientation=0 (SHORT and LONG, Big-Endian and Little-Endian) normalizes cleanly to upright 1
+ // in-place for both Strict EXIF mapping (JPEG->HEIC) and JPEG target serialization, while Orientation=9
+ // and thumbnail Orientation=0 remain strictly rejected fail-closed.
+ for(bool big:{false,true}) for(uint16_t type:{uint16_t{3},uint16_t{4}}) {
+  bytes zero_exif(32,0);std::copy_n("Exif\0\0",6,zero_exif.begin());zero_exif[6]=zero_exif[7]=big?'M':'I';
+  put16(zero_exif,8,42,big);put32(zero_exif,10,8,big);put16(zero_exif,14,1,big);
+  put16(zero_exif,16,0x112,big);put16(zero_exif,18,type,big);put32(zero_exif,20,1,big);
+  const auto jpeg_zero=image({zero_exif});
+  target_primary_observation facts{};std::string obs_err;
+  REQUIRE(observe_target_primary(jpeg_zero,facts,obs_err)&&facts.orientation==1&&facts.jpeg.exif.orientation_unspecified);
+  bytes mapped=facts.exif_payload;
+  REQUIRE(map_image_exif_orientation(mapped,facts));
+  uint32_t strict_ori=0;exif_observation strict_exif{};
+  REQUIRE(observe_exif(mapped,strict_ori,strict_exif,failure,true,false)&&strict_ori==1&&!strict_exif.orientation_unspecified);
+
+  bytes target_jpeg=jpeg_zero;
+  REQUIRE(normalize_unspecified_zero_jpeg_orientation(target_jpeg)&&target_jpeg.size()==jpeg_zero.size());
+  jpeg_observation after_target{};
+  REQUIRE(observe(target_jpeg,after_target,false)&&after_target.orientation==1&&!after_target.exif.orientation_unspecified);
+
+  // Out-of-range Orientation=9 must still fail closed.
+  bytes invalid_exif=zero_exif;
+  if(type==3)put16(invalid_exif,24,9,big);else put32(invalid_exif,24,9,big);
+  bytes invalid_mapped=invalid_exif;
+  REQUIRE(!normalize_unspecified_zero_exif_orientation(invalid_mapped));
+  REQUIRE(!map_image_exif_orientation(invalid_mapped,facts));
+  bytes invalid_jpeg=image({invalid_exif});
+  REQUIRE(!normalize_unspecified_zero_jpeg_orientation(invalid_jpeg));
  }
  REQUIRE(observe(image(),out,false));REQUIRE(add_target_user_comment(image(),marker,result,failure));
  REQUIRE(observe(result,out)&&out.exif.user_comment==marker);

@@ -153,6 +153,36 @@
         internal static partial NativeResult GetLastInspectionStatus(
             nint context, ref NativeInspectionStatus status);
 
+        [LibraryImport(LibraryName, EntryPoint = "lpb_get_last_inspection_subcode_v1")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+        [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+        internal static partial NativeResult GetLastInspectionSubcodeV1(
+            nint context, out uint subcode);
+
+        private static int s_inspectionSubcodeV1Supported = -1;
+
+        // Additive privacy-free inspection subcode endpoint within ABI20. Probe once so
+        // older pre-rebuild Native DLLs cleanly report None without EntryPointNotFoundException.
+        internal static NativeResult TryGetLastInspectionSubcodeV1(nint context, out uint subcode)
+        {
+            subcode = 0;
+            int state = System.Threading.Volatile.Read(ref s_inspectionSubcodeV1Supported);
+            if (state == 0) return NativeResult.Unsupported;
+            if (state < 0)
+            {
+                bool supported = false;
+                if (NativeLibrary.TryLoad(LibraryName, typeof(NativeMethods).Assembly,
+                    DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32, out nint library))
+                {
+                    try { supported = NativeLibrary.TryGetExport(library, "lpb_get_last_inspection_subcode_v1", out _); }
+                    finally { NativeLibrary.Free(library); }
+                }
+                System.Threading.Volatile.Write(ref s_inspectionSubcodeV1Supported, supported ? 1 : 0);
+                if (!supported) return NativeResult.Unsupported;
+            }
+            return GetLastInspectionSubcodeV1(context, out subcode);
+        }
+
         [LibraryImport(LibraryName, EntryPoint = "lpb_vivo_rewrite_image_metadata")]
         [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
         [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]

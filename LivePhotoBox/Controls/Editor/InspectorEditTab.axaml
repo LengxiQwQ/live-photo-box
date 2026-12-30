@@ -208,7 +208,7 @@
           </Grid>
         </Border>
 
-        <!-- OPPO 原始封面基准行（仅 OPPO 协议展示） -->
+        <!-- 原始封面基准行（OPPO 与已改封面的 vivo 展示） -->
         <StackPanel Spacing="8" IsVisible="{Binding IsOriginalCoverAvailable}">
           <Border Classes="lpb-divider" Opacity="0.6" />
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
@@ -234,6 +234,7 @@
                     Width="48"
                     Height="48"
                     Padding="0"
+                    IsVisible="{Binding ShowOriginalCoverThumbnailButton}"
                     Command="{Binding Timeline.GoToOriginalPhotoCommand}"
                     IsEnabled="{Binding Timeline.IsGoToOriginalPhotoEnabled}"
                     ToolTip.Tip="{loc:Loc EditPage_Tip_JumpOriginalCover}"

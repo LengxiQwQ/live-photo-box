@@ -37,12 +37,24 @@ inline void hdr_image_metadata_hash(const hdr_image_metadata_inventory& value,ui
 inline bool capture_hdr_jpeg_image_metadata(std::span<const uint8_t> source,lpb_media_range gainmap_range,
     const jpeg_rgb_image& primary_decoded,const jpeg_rgb_image& gainmap_decoded,
     target_primary_observation& observed_primary,jpeg_observation& observed_gainmap,hdr_image_metadata_inventory& output,
-    std::string& error) noexcept {
+    std::string& error,bool allow_trailing_vendor_suffix=false) noexcept {
     output={};observed_primary={};observed_gainmap={};error.clear();
     try {
         target_primary_observation primary;jpeg_observation gainmap;
         if(source.size()>32ULL*1024*1024) { error="source size > 32MB"; return false; }
-        if(!observe_target_primary(source,primary,error)) { error="observe_target_primary failed: " + error; return false; }
+        if(!gainmap_range.length) { error="gainmap_range length 0"; return false; }
+        if(gainmap_range.offset>source.size()||gainmap_range.length>source.size()-gainmap_range.offset) { error="gainmap range exceeds source size"; return false; }
+        const uint64_t gainmap_end=gainmap_range.offset+gainmap_range.length;
+        if(gainmap_end!=source.size()&&!allow_trailing_vendor_suffix) {
+            error="gainmap length != source.size - offset (" + std::to_string(gainmap_range.length) + " vs " + std::to_string(source.size() - gainmap_range.offset) + ")";
+            return false;
+        }
+        const auto bounded_source=source.first(static_cast<size_t>(gainmap_end));
+        if(!observe_target_primary(source,primary,error)) {
+            if(!allow_trailing_vendor_suffix||gainmap_end==source.size()||!observe_target_primary(bounded_source,primary,error)) {
+                error="observe_target_primary failed: " + error; return false;
+            }
+        }
         if(primary.container!=LPB_IMAGE_CONTAINER_JPEG) { error="container != JPEG"; return false; }
         if(primary.has_video) { error="primary has_video"; return false; }
         if(primary.auxiliaries.size()!=1) { error="auxiliaries size != 1 (" + std::to_string(primary.auxiliaries.size()) + ")"; return false; }
@@ -55,16 +67,13 @@ inline bool capture_hdr_jpeg_image_metadata(std::span<const uint8_t> source,lpb_
         if(!primary.extended_xml.empty()) { error="extended_xml not empty"; return false; }
         if(primary.orientation<1||primary.orientation>8) { error="primary orientation invalid: " + std::to_string(primary.orientation); return false; }
         if(primary.width!=primary_decoded.width||primary.height!=primary_decoded.height) { error="dimensions mismatch"; return false; }
-        if(!gainmap_range.length) { error="gainmap_range length 0"; return false; }
         if(gainmap_range.offset<primary.jpeg.eoi_end) { error="gainmap offset < eoi_end"; return false; }
-        if(gainmap_range.offset>source.size()) { error="gainmap offset > source size"; return false; }
-        if(gainmap_range.length!=source.size()-gainmap_range.offset) { error="gainmap length != source.size - offset (" + std::to_string(gainmap_range.length) + " vs " + std::to_string(source.size() - gainmap_range.offset) + ")"; return false; }
         const auto auxiliary=source.subspan(static_cast<size_t>(gainmap_range.offset),static_cast<size_t>(gainmap_range.length));
         lpb::memory_random_access aux_reader{auxiliary};jpeg_observation_failure why{};uint64_t bad{};
-        if(!observe_jpeg(aux_reader.view(),gainmap,why,bad,{true,false,true,false,true})||gainmap.metadata_after_scan||gainmap.extended||
+        if(!observe_jpeg(aux_reader.view(),gainmap,why,bad,{true,false,true,allow_trailing_vendor_suffix,true})||gainmap.metadata_after_scan||gainmap.extended||
             gainmap.width!=gainmap_decoded.width||gainmap.height!=gainmap_decoded.height||gainmap.eoi_end>auxiliary.size())return false;
         hdr_image_metadata_inventory captured;
-        if(!original_jpeg_padding::encode(source,gainmap_range.offset+gainmap.eoi_end,captured.original_padding_record))return false;
+        if(!original_jpeg_padding::encode(bounded_source,gainmap_range.offset+gainmap.eoi_end,captured.original_padding_record))return false;
         captured.primary_exif=primary.exif_payload;captured.primary_xmp=primary.standard_xml;captured.primary_icc=primary_decoded.icc_profile;
         captured.gainmap_exif=gainmap.exif_payload;captured.gainmap_xmp=gainmap.xmp;captured.gainmap_icc=gainmap_decoded.icc_profile;
         if((!captured.primary_exif.empty()&&observe_target_neutral_exif(captured.primary_exif)!=LPB_RESULT_OK)||

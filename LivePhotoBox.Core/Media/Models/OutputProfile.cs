@@ -51,6 +51,9 @@ public sealed record OutputProfile
             MediaRequirement = MediaRequirement with { RequireAacAudio = true };
         if (targetProtocol == TargetProtocol.AppleLivePhoto)
             MediaRequirement = MediaRequirement with { RequireAllIntra = true };
+        if (targetProtocol != TargetProtocol.AppleLivePhoto &&
+            MediaRequirement.ImageContainer == ImageContainer.Heic)
+            MediaRequirement = MediaRequirement with { RequireIsoGainMap = true };
     }
 
     public static OutputProfile Create(TargetProtocol targetProtocol, OutputMediaFormat format)

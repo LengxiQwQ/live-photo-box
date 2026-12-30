@@ -735,7 +735,10 @@ public sealed class ImageConverter : IImageConverter
         bool jpegToHeic = binding.SourceContainer == ImageContainer.Jpeg &&
             request.TargetContainer == ImageContainer.Heic &&
             request.TargetHdrGainMapSemantic == ImageHdrGainMapTargetSemantic.HeicGainMapAuxiliary;
-        if ((!heicToJpeg && !jpegToHeic) ||
+        bool heicToIsoHeic = binding.SourceContainer == ImageContainer.Heic &&
+            request.TargetContainer == ImageContainer.Heic &&
+            request.TargetHdrGainMapSemantic == ImageHdrGainMapTargetSemantic.HeicGainMapAuxiliary;
+        if ((!heicToJpeg && !jpegToHeic && !heicToIsoHeic) ||
             request.SourceArtifact.ImageContainer != binding.SourceContainer ||
             request.Transform != ImageTransformKind.None ||
             request.HdrOutputPolicy is not HdrOutputPolicy.PreserveHdr and not HdrOutputPolicy.AllowSdrDegradation)
@@ -766,7 +769,8 @@ public sealed class ImageConverter : IImageConverter
         {
             var staging = await NativeMediaService.TryStageBoundHdrGainMapAsync(
                     request.SourceArtifact.Path, outputPath, binding, request.SourceArtifact.ByteLength,
-                    request.Quality, request.HdrOutputPolicy, request.TargetHdrGainMapSemantic, cancellationToken).ConfigureAwait(false);
+                    request.Quality, request.HdrOutputPolicy, request.TargetHdrGainMapSemantic, cancellationToken,
+                    request.PreservationPolicy).ConfigureAwait(false);
             if (staging.Failure is { } stagingFailure)
                 return HdrGainMapFailure(request, factsOrigin, stagingFailure.Message,
                     stagingFailure is OperationCanceledException ? ConversionFailureStage.Cancelled : ConversionFailureStage.BackendExecution,

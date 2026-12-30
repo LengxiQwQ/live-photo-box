@@ -1,0 +1,60 @@
+/* Design tokens. Every colour and font in the site goes through these. */
+@import "@fontsource-variable/inter";
+@import "@fontsource/noto-sans-sc/400.css";
+@import "@fontsource/noto-sans-sc/500.css";
+@import "@fontsource/noto-sans-sc/700.css";
+@import "@fontsource/noto-sans-sc/900.css";
+
+:root {
+  --ink-0: #000000;
+  --ink-1: #0a0a0c;
+  --ink-2: #141418;
+  --ink-3: #1f1f25;
+  --ink-4: #2c2c34;
+  --paper-0: #f5f5f7;
+  --paper-1: #ffffff;
+  --paper-2: #e8e8ed;
+
+  --fg-hi: #f5f5f7;
+  --fg-mid: #a1a1a6;
+  --fg-lo: #6e6e73;
+  --fg-ink: #1d1d1f;
+  --fg-ink-mid: #6e6e73;
+  --line: rgb(255 255 255 / 0.09);
+  --line-strong: rgb(255 255 255 / 0.18);
+  --glass: rgb(22 22 26 / 0.62);
+
+  /* Sampled from the app icon ring and dots. The only accent. */
+  --live: #ec4e35;
+  --live-soft: #ec4e3529;
+  --live-glow: #ec4e3566;
+  --ok: #35c46a;
+  --warn: #f5b13d;
+
+  --grade-dawn: #f3b27a;
+  --grade-day: #f5f5f7;
+  --grade-dusk: #d86a4a;
+  --grade-night: #0b1226;
+
+  --bg: var(--ink-0);
+
+  --font-sans: "Inter Variable", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+
+  --ease-film: cubic-bezier(0.22, 0.8, 0.16, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --radius-s: 8px;
+  --radius-m: 14px;
+  --radius-l: 24px;
+
+  --timeline-h: 46px;
+  --lb: 1; /* letterbox: 1 = cinema bars fully in, 0 = open */
+  --lb-h: clamp(0px, calc((100vh - 100vw / 2.39) / 2), 14vh);
+  --max-w: 1240px;
+}
+@media (max-aspect-ratio: 1 / 1) {
+  :root {
+    --lb-h: 5vh;
+  }
+}

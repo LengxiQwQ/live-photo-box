@@ -1,0 +1,217 @@
+---
+import { type Lang, useDict } from '~/i18n';
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = useDict(lang);
+const r = t.repair;
+const still = '/media/still/seagull.webp';
+---
+
+<section id="repair" class="scene" data-label={t.labels.repair}>
+  <div class="stage">
+    <div class="head wrap">
+      <h2 class="headline">{r.h}</h2>
+      <p class="lede">{r.lede}</p>
+    </div>
+    <div class="cmp-area">
+      <div class="cmp" style="--x:100%">
+        <div class="pane p1">
+          <img class="fixed" src={still} alt="" />
+          <div class="broken"><img class="stretch" src={still} alt="" /></div>
+        </div>
+        <div class="pane p2">
+          <img class="fixed" src={still} alt="" />
+          <div class="broken"><img class="rotated" src={still} alt="" /></div>
+        </div>
+        <span class="tag tl">{r.before}</span>
+        <span class="tag tr">{r.after}</span>
+        <div class="divider" role="slider" tabindex="0" aria-label={`${r.before} / ${r.after}`} aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+          <span class="knob"
+            ><svg viewBox="0 0 20 20" aria-hidden="true"
+              ><path d="M7 5 2 10l5 5M13 5l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
+              ></path></svg
+            ></span
+          >
+        </div>
+      </div>
+    </div>
+    <div class="cards wrap">
+      {
+        r.cards.map((c, i) => (
+          <article class="card" data-i={i}>
+            <h3>{c.t}</h3>
+            <p>{c.d}</p>
+          </article>
+        ))
+      }
+    </div>
+  </div>
+</section>
+
+<style>
+  .stage {
+    display: flex;
+    flex-direction: column;
+    padding: 11vh 0 calc(var(--timeline-h) + 36px);
+    box-sizing: border-box;
+    gap: 3vh;
+  }
+  .head {
+    text-align: center;
+  }
+  .head .headline {
+    margin: 0 0 10px;
+    font-size: clamp(30px, 3.8vw, 58px);
+  }
+  .head .lede {
+    margin: 0 auto;
+    max-width: 34em;
+  }
+  .cmp-area {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    place-items: center;
+  }
+  .cmp {
+    position: relative;
+    height: 100%;
+    max-width: 92vw;
+    aspect-ratio: 4 / 3;
+    border-radius: 20px;
+    overflow: hidden;
+    background: #111;
+    box-shadow:
+      0 0 0 1px var(--line),
+      0 40px 80px -30px rgb(0 0 0 / 0.8);
+    touch-action: pan-y;
+  }
+  .pane {
+    position: absolute;
+    inset: 0;
+  }
+  .p2 {
+    opacity: 0;
+  }
+  .pane img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .broken {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    background: #111;
+    clip-path: inset(0 calc(100% - var(--x)) 0 0);
+  }
+  .stretch {
+    transform: scaleX(1.38);
+  }
+  .rotated {
+    transform: rotate(90deg) scale(1.34);
+  }
+  .tag {
+    position: absolute;
+    top: 14px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: rgb(0 0 0 / 0.55);
+    backdrop-filter: blur(8px);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .tl {
+    left: 14px;
+  }
+  .tr {
+    right: 14px;
+  }
+  .divider {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: var(--x);
+    width: 2px;
+    margin-left: -1px;
+    background: #fff;
+    box-shadow: 0 0 18px rgb(255 255 255 / 0.5);
+    cursor: ew-resize;
+  }
+  .knob {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: #fff;
+    color: #111;
+    display: grid;
+    place-items: center;
+    box-shadow: 0 6px 20px rgb(0 0 0 / 0.4);
+  }
+  .knob svg {
+    width: 20px;
+    height: 20px;
+  }
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .card {
+    padding: 16px 18px;
+    border-radius: 16px;
+    background: rgb(255 255 255 / 0.04);
+    box-shadow: inset 0 0 0 1px var(--line);
+    opacity: 0.45;
+    transition:
+      opacity 0.4s,
+      box-shadow 0.4s,
+      background-color 0.4s;
+  }
+  .card.on {
+    opacity: 1;
+    background: rgb(236 78 53 / 0.08);
+    box-shadow: inset 0 0 0 1px rgb(236 78 53 / 0.6);
+  }
+  .card h3 {
+    margin: 0 0 6px;
+    font-size: 16px;
+  }
+  .card p {
+    margin: 0;
+    font-size: 13.5px;
+    line-height: 1.55;
+    color: var(--fg-mid);
+  }
+  [data-calm] .stage {
+    height: auto;
+    min-height: 100vh;
+  }
+  [data-calm] .cmp {
+    height: 60vh;
+  }
+  [data-calm] .card {
+    opacity: 1;
+  }
+  @media (max-width: 767px) {
+    .cards {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .card:not(.on) {
+      display: none;
+    }
+    .cmp {
+      height: auto;
+      width: 92vw;
+    }
+  }
+</style>

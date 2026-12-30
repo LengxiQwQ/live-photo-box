@@ -660,7 +660,8 @@ public static partial class NativeMediaService
             audioTranscodedToAac,
             streamCopied,
             identityValid && minimalLibavSelected && fields[0] == "s1v" &&
-                fields[3] is "iH10.10.9.18.9.L" or "iH10.10.9.18.9.F" or "iA10.10.9.18.9.L" or "iA10.10.9.18.9.F" &&
+                fields[3] is "iH10.10.9.18.9.L" or "iH10.10.9.18.9.F" or "iA10.10.9.18.9.L" or "iA10.10.9.18.9.F"
+                    or "iH10.10.9.16.9.L" or "iH10.10.9.16.9.F" or "iA10.10.9.16.9.L" or "iA10.10.9.16.9.F" &&
                 fields[4] == "oA8.8.1.1.1.L");
     }
 

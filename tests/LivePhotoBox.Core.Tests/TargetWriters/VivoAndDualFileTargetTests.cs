@@ -21,10 +21,11 @@ namespace LivePhotoBox.Core.Tests.Media
     public sealed class P9R7StructuredVivoTests
     {
         [Theory]
-        [InlineData(0L)]
-        [InlineData(599999L)]
-        [InlineData(null)]
-        public async Task ExperimentalSdrHasRawCommentFreshValidationAndNoInventedCameraHistory(long? cover)
+        [InlineData(0L, 0u)]
+        [InlineData(599999L, 5u)]
+        [InlineData(1500000L, 15u)]
+        [InlineData(null, null)]
+        public async Task ExperimentalSdrHasRawCommentFreshValidationAndNoInventedCameraHistory(long? cover, uint? expectedFrame)
         {
             using var folder = new P9TargetTestInputs.Folder(nameof(ExperimentalSdrHasRawCommentFreshValidationAndNoInventedCameraHistory) + cover);
             var bundle = P9TargetTestInputs.Bundle(folder.Path, cover);
@@ -35,12 +36,11 @@ namespace LivePhotoBox.Core.Tests.Media
             using (var reader = File.OpenRead(final))
                 NativeTargetValidator.RequirePass(NativeTargetValidator.Observe(reader, expected, CancellationToken.None), expected);
             byte[] original = File.ReadAllBytes(final);
-            byte[] issueBox = Convert.FromHexString(
-                "0000005C757569647669766F4D65646961457874496E666F" +
-                "7669766F7B7D0000000263616D6572616C62756D210000002F" +
-                "6D6F74696F6E70686F746F3030303130303030303030303030303030" +
-                "FFFFFFFF1B2A39485766758493A2B3");
-            Assert.Equal(issueBox, original[^issueBox.Length..]);
+            string expectedJson = expectedFrame.HasValue
+                ? $"{{\"com.android.camera.livephoto\":\"motionphoto00010000000000000\",\"com.android.camera.imageTime\":{expectedFrame.Value},\"version\":2202}}"
+                : "{\"com.android.camera.livephoto\":\"motionphoto00010000000000000\",\"version\":2202}";
+            byte[] targetBox = BuildModernVivoTargetUuid(expectedJson);
+            Assert.Equal(targetBox, original[^targetBox.Length..]);
             string bytes = Encoding.UTF8.GetString(original);
             Assert.Contains("VMotionPhotoVersion", bytes);
             Assert.Contains("multi-frame: 1;\nispap:1;\nmodule: photo;\0", bytes);
@@ -48,6 +48,29 @@ namespace LivePhotoBox.Core.Tests.Media
             Assert.DoesNotContain("VMediaKitVersion", bytes);
             Assert.DoesNotContain("papproctime", bytes);
             Assert.DoesNotContain("GainMap", bytes);
+            Assert.DoesNotContain("newCoverTime", bytes);
+            Assert.DoesNotContain("bestTime", bytes);
+            Assert.DoesNotContain("firstFrame", bytes);
+
+            // Round-trip back through inspect_vivo_x300 -> Neutral clean.
+            var inspected = await new SourceInspector().InspectAsync(final);
+            Assert.Equal(SourceProtocol.VivoLivePhoto, inspected.Protocol);
+            if (expectedFrame.HasValue)
+            {
+                Assert.Equal((int)expectedFrame.Value, inspected.Timing.CoverFrameIndex);
+                Assert.Equal(16, inspected.Timing.TotalFrames);
+            }
+            using (var rtWs = new MediaWorkspace())
+            {
+                var rtNeutral = await new NeutralMediaService().CreateNeutralBundleAsync(final, null, rtWs,
+                    profile.MediaRequirement, PreservationPolicy.Strict);
+                Assert.Equal(SourceProtocol.NonLive, (await new SourceInspector().InspectAsync(rtNeutral.PrimaryImage.Path)).Protocol);
+                // Synthetic-only target UUID must be completely omitted after Neutral clean.
+                Assert.DoesNotContain("vivoMediaExtInfo", Encoding.Latin1.GetString(File.ReadAllBytes(rtNeutral.MotionVideo!.Path)));
+                if (expectedFrame.HasValue)
+                    Assert.Equal((int)expectedFrame.Value, rtNeutral.Semantics.Timing.CoverFrameIndex);
+            }
+
             string evidence = Environment.GetEnvironmentVariable("LIVEPHOTOBOX_P9_R7_OUTPUTS")
                 ?? Path.Combine(Path.GetTempPath(), "LivePhotoBox", "test-workspaces", "p9-r7-outputs", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(evidence);
@@ -75,23 +98,78 @@ namespace LivePhotoBox.Core.Tests.Media
                 File.WriteAllText(Path.Combine(evidence,"comment-negatives.json"),JsonSerializer.Serialize(results,new JsonSerializerOptions{WriteIndented=true}));
 
                 XNamespace itemNamespace = "http://ns.google.com/photos/1.0/container/item/";
-                byte[] withoutBox = RewritePacket(original[..^issueBox.Length], document =>
-                {
-                    var motion = document.Descendants().Single(node => node.Attribute(itemNamespace + "Semantic")?.Value == "MotionPhoto");
-                    var length = motion.Attribute(itemNamespace + "Length")!;
-                    length.SetValue((long)length - issueBox.Length);
-                });
+                byte[] ReplaceTailUuid(byte[] replacementBox) => RewritePacket(
+                    [.. original[..^targetBox.Length], .. replacementBox], document =>
+                    {
+                        var motion = document.Descendants().Single(node => node.Attribute(itemNamespace + "Semantic")?.Value == "MotionPhoto");
+                        var length = motion.Attribute(itemNamespace + "Length")!;
+                        length.SetValue((long)length - targetBox.Length + replacementBox.Length);
+                    });
+
+                byte[] withoutBox = ReplaceTailUuid([]);
                 string missingPath = Path.Combine(evidence, "missing-vivo-compatibility.jpg");
                 File.WriteAllBytes(missingPath, withoutBox);
-                using var missing = File.OpenRead(missingPath);
-                var rejectedMissing = NativeTargetValidator.Observe(missing, expected, CancellationToken.None);
-                Assert.False(rejectedMissing.CanPublish);
-                Assert.Equal(126u, rejectedMissing.Observed.RuleId);
+                using (var missing = File.OpenRead(missingPath))
+                {
+                    var rejectedMissing = NativeTargetValidator.Observe(missing, expected, CancellationToken.None);
+                    Assert.False(rejectedMissing.CanPublish);
+                    Assert.Equal(126u, rejectedMissing.Observed.RuleId);
+                }
+
+                // Wrong imageTime frame must reject with rule 164 (stage 6).
+                byte[] wrongFrame = ReplaceTailUuid(BuildModernVivoTargetUuid(
+                    "{\"com.android.camera.livephoto\":\"motionphoto00010000000000000\",\"com.android.camera.imageTime\":5,\"version\":2202}"));
+                string wrongFramePath = Path.Combine(evidence, "wrong-vivo-imagetime.jpg");
+                File.WriteAllBytes(wrongFramePath, wrongFrame);
+                using (var wf = File.OpenRead(wrongFramePath))
+                {
+                    var rejectedFrame = NativeTargetValidator.Observe(wf, expected, CancellationToken.None);
+                    Assert.False(rejectedFrame.CanPublish);
+                    Assert.Equal(164u, rejectedFrame.Observed.RuleId);
+                    Assert.Equal(6u, rejectedFrame.Observed.FailureStage);
+                }
+
+                // Leaked newCoverTime or bestTime must reject at video observation (rule 126).
+                foreach (var (leakName, leakJson) in new[]
+                {
+                    ("leaked-newcovertime", "{\"com.android.camera.livephoto\":\"motionphoto00010000000000000\",\"com.android.camera.imageTime\":0,\"com.vivo.gallery.livePhoto.newCoverTime\":0,\"version\":2202}"),
+                    ("leaked-besttime", "{\"com.android.camera.livephoto\":\"motionphoto00010000000000000\",\"com.android.camera.imageTime\":0,\"com.vivo.gallery.livePhoto.bestTime\":900,\"version\":2202}")
+                })
+                {
+                    byte[] leaked = ReplaceTailUuid(BuildModernVivoTargetUuid(leakJson));
+                    string leakPath = Path.Combine(evidence, leakName + ".jpg");
+                    File.WriteAllBytes(leakPath, leaked);
+                    using var lk = File.OpenRead(leakPath);
+                    var rejectedLeak = NativeTargetValidator.Observe(lk, expected, CancellationToken.None);
+                    Assert.False(rejectedLeak.CanPublish);
+                    Assert.Equal(126u, rejectedLeak.Observed.RuleId);
+                }
             }
 
             // A generic V2 claim cannot silently approve a private vivo owner.
             using (var reader = File.OpenRead(final))
                 Assert.False(NativeTargetValidator.Observe(reader, expected with { TargetProfile = 2 }, CancellationToken.None).CanPublish);
+        }
+
+        private static byte[] BuildModernVivoTargetUuid(string json)
+        {
+            byte[] jsonBytes = Encoding.UTF8.GetBytes(json);
+            byte[] prefix = Encoding.ASCII.GetBytes("uuidvivoMediaExtInfovivo");
+            byte[] album = Encoding.ASCII.GetBytes("cameralbum!");
+            byte[] id = Encoding.ASCII.GetBytes("motionphoto00010000000000000");
+            byte[] tail = [255, 255, 255, 255, 0x1b, 0x2a, 0x39, 0x48, 0x57, 0x66, 0x75, 0x84, 0x93, 0xa2, 0xb3];
+            int total = 4 + prefix.Length + jsonBytes.Length + 4 + album.Length + 4 + id.Length + tail.Length;
+            byte[] box = new byte[total];
+            int pos = 0;
+            BinaryPrimitives.WriteUInt32BigEndian(box.AsSpan(pos, 4), (uint)total); pos += 4;
+            prefix.CopyTo(box, pos); pos += prefix.Length;
+            jsonBytes.CopyTo(box, pos); pos += jsonBytes.Length;
+            BinaryPrimitives.WriteUInt32BigEndian(box.AsSpan(pos, 4), (uint)jsonBytes.Length); pos += 4;
+            album.CopyTo(box, pos); pos += album.Length;
+            BinaryPrimitives.WriteUInt32BigEndian(box.AsSpan(pos, 4), (uint)(4 + id.Length + tail.Length)); pos += 4;
+            id.CopyTo(box, pos); pos += id.Length;
+            tail.CopyTo(box, pos);
+            return box;
         }
         [Theory]
         [InlineData("version",160u)] [InlineData("source",160u)]
@@ -172,6 +250,89 @@ namespace LivePhotoBox.Core.Tests.Media
             Assert.Equal(P9TargetTestInputs.Video,File.ReadAllBytes(bundle.MotionVideo!.Path));
             if(condition=="output-conflict")Assert.Equal(foreign,File.ReadAllBytes(final));else Assert.False(File.Exists(final));
             Assert.Empty(Directory.EnumerateFiles(folder.Path,"*.stage",SearchOption.AllDirectories));
+        }
+
+        [Fact]
+        public async Task ModernVivoGalleryEditPathsAndFlags_AreStrippedFromNeutralAndTargetOutputs()
+        {
+            using var folder = new P9TargetTestInputs.Folder(nameof(ModernVivoGalleryEditPathsAndFlags_AreStrippedFromNeutralAndTargetOutputs));
+            var baseBundle = P9TargetTestInputs.Bundle(folder.Path, cover: 599999L);
+            var vivoProfile = OutputProfile.Create(TargetProtocol.VivoLivePhoto, OutputMediaFormat.JpegMp4);
+            string basePath = Path.Combine(folder.Path, "base_vivo.jpg");
+            await StructuredTargetWriterService.WriteAsync(baseBundle, vivoProfile, basePath, folder.Path, false, CancellationToken.None);
+
+            byte[] original = File.ReadAllBytes(basePath);
+            byte[] baseBox = BuildModernVivoTargetUuid(
+                "{\"com.android.camera.livephoto\":\"motionphoto00010000000000000\",\"com.android.camera.imageTime\":5,\"version\":2202}");
+            Assert.Equal(baseBox, original[^baseBox.Length..]);
+
+            const string galleryEditedJson =
+                "{\"com.android.camera.livephoto\":\"motionphoto00010000000000000\"," +
+                "\"com.android.camera.imageTime\":5," +
+                "\"com.vivo.gallery.livePhoto.newCoverTime\":0," +
+                "\"com.vivo.gallery.livePhoto.bestTime\":900," +
+                "\"com.vivo.gallery.photo.base.video.path\":\"/storage/emulated/0/.hide/base.mp4\"," +
+                "\"com.vivo.gallery.photo.original.image.path\":\"/storage/emulated/0/.hide/orig.jpg\"," +
+                "\"com.vivo.gallery.photo.base.image.path\":\"/storage/emulated/0/.hide/base.jpg\"," +
+                "\"com.vivo.gallery.photo.original.orientation\":90," +
+                "\"com.vivo.gallery.editSource\":\"gallery\"," +
+                "\"com.vivo.gallery.editedFBtn\":1," +
+                "\"com.vivo.gallery.editedSourceInfo\":\"{\\\"src\\\":\\\"local\\\"}\"," +
+                "\"com.android.camera.takenmodel\":\"vivo X500 Pro\"," +
+                "\"version\":2203}";
+            byte[] editedBox = BuildModernVivoTargetUuid(galleryEditedJson);
+            XNamespace itemNamespace = "http://ns.google.com/photos/1.0/container/item/";
+            byte[] editedBytes = RewritePacket(
+                [.. original[..^baseBox.Length], .. editedBox], document =>
+                {
+                    var motion = document.Descendants().Single(node => node.Attribute(itemNamespace + "Semantic")?.Value == "MotionPhoto");
+                    var length = motion.Attribute(itemNamespace + "Length")!;
+                    length.SetValue((long)length - baseBox.Length + editedBox.Length);
+                });
+            string editedSourcePath = Path.Combine(folder.Path, "gallery_edited_vivo.jpg");
+            File.WriteAllBytes(editedSourcePath, editedBytes);
+
+            var inspected = await new SourceInspector().InspectAsync(editedSourcePath);
+            Assert.Equal(SourceProtocol.VivoLivePhoto, inspected.Protocol);
+            Assert.Equal(0, inspected.Timing.CoverFrameIndex);
+            Assert.Equal(0L, inspected.Timing.CoverTimestampUs);
+            Assert.True(inspected.Timing.HasPrimaryTimestamp);
+            Assert.True(inspected.Timing.PrimaryTimestampUs > 0);
+
+            using var ws = new MediaWorkspace();
+            var neutral = await new NeutralMediaService().CreateNeutralBundleAsync(
+                editedSourcePath, null, ws, vivoProfile.MediaRequirement, PreservationPolicy.Strict);
+
+            string neutralVideoText = Encoding.Latin1.GetString(File.ReadAllBytes(neutral.MotionVideo!.Path));
+            Assert.DoesNotContain("com.vivo.gallery.", neutralVideoText, StringComparison.Ordinal);
+            Assert.DoesNotContain("/.hide/", neutralVideoText, StringComparison.Ordinal);
+            Assert.DoesNotContain("editedFBtn", neutralVideoText, StringComparison.Ordinal);
+            Assert.DoesNotContain("editSource", neutralVideoText, StringComparison.Ordinal);
+            Assert.DoesNotContain("newCoverTime", neutralVideoText, StringComparison.Ordinal);
+            Assert.DoesNotContain("bestTime", neutralVideoText, StringComparison.Ordinal);
+            Assert.Contains("\"com.android.camera.takenmodel\":\"vivo X500 Pro\"", neutralVideoText, StringComparison.Ordinal);
+
+            // Re-exporting to VivoLivePhoto must validate cleanly and stay free of com.vivo.gallery.* leaks.
+            string vivoTarget = Path.Combine(folder.Path, "reexported_vivo.jpg");
+            await StructuredTargetWriterService.WriteAsync(neutral, vivoProfile, vivoTarget, ws.RootDirectory, false, CancellationToken.None);
+            var vivoExpected = new TargetValidationExpectations(4, 0, 2, 0L) { UseV2 = true };
+            using (var reader = File.OpenRead(vivoTarget))
+                NativeTargetValidator.RequirePass(NativeTargetValidator.Observe(reader, vivoExpected, CancellationToken.None), vivoExpected);
+            string vivoTargetText = Encoding.Latin1.GetString(File.ReadAllBytes(vivoTarget));
+            Assert.DoesNotContain("com.vivo.gallery.", vivoTargetText, StringComparison.Ordinal);
+            Assert.DoesNotContain("/.hide/", vivoTargetText, StringComparison.Ordinal);
+            Assert.Contains("\"com.android.camera.takenmodel\":\"vivo X500 Pro\"", vivoTargetText, StringComparison.Ordinal);
+
+            // Cross-vendor export (GoogleMotionPhotoV2) must also stay completely free of com.vivo.gallery.* leaks.
+            var googleProfile = OutputProfile.Create(TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.JpegMp4);
+            string googleTarget = Path.Combine(folder.Path, "reexported_google_v2.jpg");
+            await StructuredTargetWriterService.WriteAsync(neutral, googleProfile, googleTarget, ws.RootDirectory, false, CancellationToken.None);
+            var googleExpected = new TargetValidationExpectations(2, 0, 2, 0L) { UseV2 = true };
+            using (var reader = File.OpenRead(googleTarget))
+                NativeTargetValidator.RequirePass(NativeTargetValidator.Observe(reader, googleExpected, CancellationToken.None), googleExpected);
+            string googleTargetText = Encoding.Latin1.GetString(File.ReadAllBytes(googleTarget));
+            Assert.DoesNotContain("com.vivo.gallery.", googleTargetText, StringComparison.Ordinal);
+            Assert.DoesNotContain("/.hide/", googleTargetText, StringComparison.Ordinal);
         }
 
         private static (int At,int Length) CommentRange(byte[] data) {

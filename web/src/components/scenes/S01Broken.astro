@@ -1,0 +1,325 @@
+---
+import Laptop from '~/components/devices/Laptop.astro';
+import Phone from '~/components/devices/Phone.astro';
+import { type Lang, useDict } from '~/i18n';
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = useDict(lang);
+const b = t.broken;
+const lastFrame = '/media/seq/hero/960/f0001.webp';
+---
+
+<section id="broken" class="scene" data-label={t.labels.broken}>
+  <div class="stage">
+    <h2 class="headline head head-a">{b.h}</h2>
+    <h2 class="headline head head-b">{b.end}</h2>
+
+    <div class="track">
+      <div class="dev dev-a">
+        <Phone>
+          <canvas class="mini" data-play aria-hidden="true"></canvas>
+          <span class="live-badge on">LIVE</span>
+        </Phone>
+      </div>
+      <div class="dev dev-b">
+        <Laptop>
+          <div class="viewer">
+            <div class="vbar"><span class="vdot"></span>IMG_2407.HEIC</div>
+            <div class="vimg">
+              <div class="stretch">
+                <img src={lastFrame} alt="" />
+                <img class="g g1" src={lastFrame} alt="" />
+                <img class="g g2" src={lastFrame} alt="" />
+              </div>
+            </div>
+            <span class="live-badge off">LIVE</span>
+          </div>
+        </Laptop>
+        <span class="mark">{b.frozen}</span>
+      </div>
+      <div class="dev dev-c">
+        <Phone>
+          <div class="rot"><canvas class="mini" data-play aria-hidden="true"></canvas></div>
+        </Phone>
+        <span class="mark">90°</span>
+      </div>
+    </div>
+
+    <div class="card" aria-hidden="true">
+      <canvas class="mini" data-last></canvas>
+    </div>
+    <div class="streak" aria-hidden="true"></div>
+
+    <div class="caps wrap">
+      <div class="cap cap1"><p class="cap-t">{b.phone.t}</p><p class="title">{b.phone.d}</p></div>
+      <div class="cap cap2"><p class="cap-t">{b.pc.t}</p><p class="title">{b.pc.d}</p><p class="small">{b.pc.note}</p></div>
+      <div class="cap cap3">
+        <p class="cap-t">{b.android.t}</p><p class="title">{b.android.d}</p><p class="small">{b.android.note}</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .stage {
+    --phone-h: min(52vh, 500px);
+    --laptop-w: min(50vw, 820px, calc((100vh - 280px) * 1.45));
+    /* the protagonist card is held above this section while it scrolls in */
+    overflow: visible;
+  }
+  .head {
+    position: absolute;
+    top: 12vh;
+    left: 0;
+    right: 0;
+    margin: 0;
+    text-align: center;
+    padding: 0 24px;
+    font-size: clamp(30px, 4.2vw, 64px);
+  }
+  .head-b {
+    opacity: 0;
+  }
+  .track {
+    position: absolute;
+    left: 0;
+    top: 12vh;
+    bottom: 0;
+    height: max-content;
+    margin: auto 0;
+    display: flex;
+    align-items: center;
+    gap: 24vw;
+    padding: 0 10vw;
+    will-change: transform;
+  }
+  .dev {
+    position: relative;
+    flex: none;
+  }
+  .mini {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .live-badge {
+    position: absolute;
+    top: 9%;
+    left: 8%;
+    z-index: 2;
+  }
+  .live-badge.on {
+    background: rgb(0 0 0 / 0.35);
+  }
+  .live-badge.off {
+    top: 52px;
+    left: 18px;
+    color: rgb(255 255 255 / 0.55);
+    text-decoration: line-through;
+    text-decoration-thickness: 2px;
+  }
+  .viewer {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    background: #1c1c1f;
+  }
+  .vbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 12px;
+    font-size: 12px;
+    color: rgb(255 255 255 / 0.75);
+    background: #2a2a2e;
+    flex: none;
+  }
+  .vdot {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    background: #4a8fe7;
+  }
+  .vimg {
+    position: relative;
+    flex: 1;
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+  }
+  .stretch {
+    position: relative;
+    width: 72%;
+    aspect-ratio: 4 / 3;
+    transform-origin: center;
+    will-change: transform;
+  }
+  .stretch img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .g {
+    opacity: 0;
+    mix-blend-mode: screen;
+  }
+  .g1 {
+    filter: sepia(1) saturate(5) hue-rotate(-50deg) brightness(0.8);
+    clip-path: inset(31% 0 63% 0);
+  }
+  .g2 {
+    filter: sepia(1) saturate(5) hue-rotate(150deg) brightness(0.8);
+    clip-path: inset(71% 0 25% 0);
+  }
+  :global(.glitching) .g {
+    opacity: 0.75;
+    animation: jitter 0.16s steps(2) infinite;
+  }
+  :global(.glitching) .g2 {
+    animation-delay: -0.09s;
+  }
+  @keyframes jitter {
+    0% {
+      transform: translateX(-4%);
+    }
+    50% {
+      transform: translateX(5%);
+    }
+    100% {
+      transform: translateX(-2%);
+    }
+  }
+  .rot {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: calc(var(--phone-h) * 0.9);
+    height: calc(var(--phone-h) * 0.415);
+    transform: translate(-50%, -50%);
+  }
+  .rot .mini {
+    border-radius: 0;
+  }
+  .mark {
+    position: absolute;
+    top: -14px;
+    right: -14px;
+    z-index: 3;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: var(--live);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 700;
+    opacity: 0;
+    box-shadow: 0 10px 30px -8px var(--live-glow);
+  }
+  .card {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: min(40vw, 560px);
+    aspect-ratio: 4 / 3;
+    border-radius: 28px;
+    overflow: hidden;
+    background: #000;
+  }
+  .streak {
+    position: absolute;
+    left: 20vw;
+    right: 20vw;
+    top: 56%;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, #fff 40%, var(--live) 60%, transparent);
+    box-shadow: 0 0 24px 4px rgb(255 255 255 / 0.35);
+    transform: scaleX(0);
+    transform-origin: left;
+    opacity: 0;
+  }
+  .caps {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: calc(var(--timeline-h) + 52px);
+  }
+  .cap {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    max-width: min(25vw, 380px);
+    opacity: 0;
+  }
+  .cap .title {
+    font-size: clamp(22px, 2vw, 32px);
+  }
+  .cap p {
+    margin: 0;
+  }
+  .cap-t {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--live);
+    margin-bottom: 6px !important;
+  }
+  .cap .small {
+    margin-top: 10px !important;
+    max-width: 36ch;
+  }
+  [data-calm] .stage {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    padding: 12vh 0;
+  }
+  [data-calm] .head,
+  [data-calm] .track,
+  [data-calm] .caps,
+  [data-calm] .cap {
+    position: static;
+    transform: none;
+    opacity: 1;
+  }
+  [data-calm] .head-b,
+  [data-calm] .card,
+  [data-calm] .streak {
+    display: none;
+  }
+  [data-calm] .track {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 40px;
+  }
+  [data-calm] .caps {
+    display: grid;
+    gap: 24px;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  }
+  @media (max-width: 767px) {
+    .stage {
+      --phone-h: 40vh;
+      --laptop-w: 84vw;
+    }
+    .cap {
+      max-width: none;
+      right: 0;
+    }
+    .card {
+      width: 78vw;
+    }
+    .head {
+      top: 10vh;
+    }
+    .caps {
+      bottom: 12vh;
+    }
+  }
+</style>

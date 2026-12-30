@@ -16,7 +16,9 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -30,6 +32,32 @@ namespace LivePhotoBox.Cli.Infrastructure
             "https://github.com/lengxiqwq/live-photo-box/releases";
 
         private static readonly HttpClient _http = CreateHttpClient();
+        private static readonly object _cacheLock = new();
+        private const int MaxCacheEntries = 8;
+        private const long MaxCacheFileBytes = 8L * 1024 * 1024;
+        private const int MaxCachedPayloadChars = 4 * 1024 * 1024;
+        private static readonly string DefaultUpdateCachePath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "LivePhotoBox",
+            "update-cache.json");
+
+        private sealed class UpdateCacheStore
+        {
+            [JsonPropertyName("entries")]
+            public Dictionary<string, UpdateCacheEntry> Entries { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        }
+
+        private sealed class UpdateCacheEntry
+        {
+            [JsonPropertyName("etag")]
+            public string? Etag { get; set; }
+
+            [JsonPropertyName("fetchedAtUtc")]
+            public DateTimeOffset FetchedAtUtc { get; set; }
+
+            [JsonPropertyName("payloadJson")]
+            public string PayloadJson { get; set; } = string.Empty;
+        }
 
         private static HttpClient CreateHttpClient()
         {
@@ -178,17 +206,34 @@ namespace LivePhotoBox.Cli.Infrastructure
         /// 获取 GitHub 最新 Release（含资产列表）。网络失败返回 null，原因见 <see cref="LastFetchError"/>。
         /// </summary>
         public static async Task<LatestRelease?> FetchLatestReleaseAsync(
-            int maxAttempts = 3, Action<int, int>? onRetry = null, bool includeBeta = true, string? requestedTag = null, CancellationToken ct = default)
+            int maxAttempts = 3,
+            Action<int, int>? onRetry = null,
+            bool includeBeta = true,
+            string? requestedTag = null,
+            CancellationToken ct = default,
+            HttpMessageInvoker? customInvoker = null,
+            string? requestUrlOverride = null,
+            string? cacheFilePath = null)
         {
             string? debugOverride = null;
 #if DEBUG
             debugOverride = Environment.GetEnvironmentVariable("LPB_GITHUB_RELEASES_API_URL");
 #endif
-            string requestUrl = !string.IsNullOrWhiteSpace(debugOverride)
-                ? debugOverride
-                : ReleasesApiUrl + (includeBeta ? "?per_page=100" : "/latest");
+            string requestUrl = !string.IsNullOrWhiteSpace(requestUrlOverride)
+                ? requestUrlOverride
+                : (!string.IsNullOrWhiteSpace(debugOverride)
+                    ? debugOverride
+                    : ReleasesApiUrl + (includeBeta ? "?per_page=100" : "/latest"));
+            string? effectiveCachePath = cacheFilePath ??
+                (customInvoker == null && string.IsNullOrWhiteSpace(requestUrlOverride) && string.IsNullOrWhiteSpace(debugOverride)
+                    ? DefaultUpdateCachePath
+                    : null);
+            HttpMessageInvoker invoker = customInvoker ?? _http;
+            UpdateCacheEntry? cached = effectiveCachePath != null ? TryReadCacheEntry(effectiveCachePath, requestUrl) : null;
             string? token = TryReadGitHubToken();
+            bool retriedAfterCorruptCache = false;
             string json;
+            string? responseEtag = null;
             for (var attempt = 1; ; attempt++)
             {
                 ct.ThrowIfCancellationRequested();
@@ -203,8 +248,43 @@ namespace LivePhotoBox.Cli.Infrastructure
                         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
                     }
 
-                    using var response = await _http.SendAsync(request, ct);
+                    if (cached is { PayloadJson.Length: > 0 } &&
+                        !string.IsNullOrWhiteSpace(cached.Etag) &&
+                        EntityTagHeaderValue.TryParse(cached.Etag, out var parsedEtag))
+                    {
+                        request.Headers.IfNoneMatch.Add(parsedEtag);
+                    }
+
+                    using var response = await invoker.SendAsync(request, ct);
                     int statusCode = (int)response.StatusCode;
+                    if (response.StatusCode == HttpStatusCode.NotModified && cached is { PayloadJson.Length: > 0 })
+                    {
+                        if (TryParseLatestRelease(cached.PayloadJson, includeBeta, requestedTag, out var cachedRelease, out var cachedError))
+                        {
+                            string? updatedEtag = TryGetResponseEtag(response) ?? cached.Etag;
+                            if (effectiveCachePath != null)
+                                TryWriteCacheEntry(effectiveCachePath, requestUrl, updatedEtag, cached.PayloadJson);
+                            if (cachedRelease == null)
+                            {
+                                _lastFetchError = cachedError ?? "no compatible published release";
+                                return null;
+                            }
+                            return cachedRelease;
+                        }
+
+                        // Cached payload is corrupt; evict and immediately perform an unconditional fetch once.
+                        cached = null;
+                        if (effectiveCachePath != null)
+                            TryRemoveCacheEntry(effectiveCachePath, requestUrl);
+                        if (!retriedAfterCorruptCache)
+                        {
+                            retriedAfterCorruptCache = true;
+                            attempt--;
+                            continue;
+                        }
+                        _lastFetchError = "invalid response";
+                        return null;
+                    }
                     if (statusCode is 403 or 429)
                     {
                         _lastFetchError = $"rate limited (HTTP {statusCode})";
@@ -219,6 +299,7 @@ namespace LivePhotoBox.Cli.Infrastructure
                     else
                     {
                         json = await response.Content.ReadAsStringAsync(ct);
+                        responseEtag = TryGetResponseEtag(response);
                         break;
                     }
                 }
@@ -243,23 +324,50 @@ namespace LivePhotoBox.Cli.Infrastructure
                 await Task.Delay(attempt * 1000, ct);
             }
 
+            if (!TryParseLatestRelease(json, includeBeta, requestedTag, out var parsed, out var parseError))
+            {
+                _lastFetchError = parseError ?? "invalid response";
+                return null;
+            }
+
+            if (effectiveCachePath != null)
+                TryWriteCacheEntry(effectiveCachePath, requestUrl, responseEtag, json);
+
+            if (parsed == null)
+            {
+                _lastFetchError = parseError ?? "no compatible published release";
+                return null;
+            }
+
+            return parsed;
+        }
+
+        private static bool TryParseLatestRelease(
+            string json,
+            bool includeBeta,
+            string? requestedTag,
+            out LatestRelease? release,
+            out string? error)
+        {
+            release = null;
+            error = null;
             try
             {
                 using var doc = JsonDocument.Parse(json);
                 JsonElement[] releases = doc.RootElement.ValueKind == JsonValueKind.Array
                     ? doc.RootElement.EnumerateArray().ToArray() : [doc.RootElement];
-                string Tag(JsonElement release) => release.TryGetProperty("tag_name", out var value) ? value.GetString() ?? "" : "";
-                bool Flag(JsonElement release, string field) => release.TryGetProperty(field, out var value)
+                string Tag(JsonElement r) => r.TryGetProperty("tag_name", out var value) ? value.GetString() ?? "" : "";
+                bool Flag(JsonElement r, string field) => r.TryGetProperty(field, out var value)
                     && value.ValueKind == JsonValueKind.True;
-                var selection = ReleaseChannel.SelectLatest(releases.Where(release => release.ValueKind == JsonValueKind.Object)
-                    .Select(release => new { Release = release, Tag = Tag(release) })
+                var selection = ReleaseChannel.SelectLatest(releases.Where(r => r.ValueKind == JsonValueKind.Object)
+                    .Select(r => new { Release = r, Tag = Tag(r) })
                     .Where(entry => requestedTag == null || entry.Tag == requestedTag),
                     entry => entry.Tag, entry => Flag(entry.Release, "prerelease"),
                     entry => Flag(entry.Release, "draft"), includeBeta);
                 if (selection == null)
                 {
-                    _lastFetchError = "no compatible published release";
-                    return null;
+                    error = "no compatible published release";
+                    return true;
                 }
                 var root = selection.Release;
                 var latestTag = selection.Tag;
@@ -291,17 +399,134 @@ namespace LivePhotoBox.Cli.Infrastructure
                     }
                 }
 
-                return new LatestRelease
+                release = new LatestRelease
                 {
                     TagName = latestTag,
                     Version = latestVersion,
                     Assets = assets
                 };
+                return true;
             }
             catch (JsonException)
             {
-                _lastFetchError = "invalid response";
-                return null;
+                error = "invalid response";
+                return false;
+            }
+        }
+
+        private static string? TryGetResponseEtag(HttpResponseMessage response)
+        {
+            if (response.Headers.ETag is { } etag)
+                return etag.ToString();
+            if (response.Headers.TryGetValues("ETag", out var values))
+            {
+                foreach (string value in values)
+                {
+                    if (!string.IsNullOrWhiteSpace(value))
+                        return value.Trim();
+                }
+            }
+            return null;
+        }
+
+        private static UpdateCacheStore ReadCacheStoreLocked(string cachePath)
+        {
+            try
+            {
+                var info = new FileInfo(cachePath);
+                if (!info.Exists || info.Length <= 0 || info.Length > MaxCacheFileBytes)
+                    return new UpdateCacheStore();
+
+                string raw = File.ReadAllText(cachePath, Encoding.UTF8);
+                var store = JsonSerializer.Deserialize<UpdateCacheStore>(raw);
+                if (store?.Entries == null)
+                    return new UpdateCacheStore();
+
+                var normalized = new Dictionary<string, UpdateCacheEntry>(StringComparer.OrdinalIgnoreCase);
+                foreach (var kv in store.Entries)
+                {
+                    if (!string.IsNullOrWhiteSpace(kv.Key) && kv.Value != null)
+                        normalized[kv.Key.Trim()] = kv.Value;
+                }
+                return new UpdateCacheStore { Entries = normalized };
+            }
+            catch
+            {
+                return new UpdateCacheStore();
+            }
+        }
+
+        private static void WriteCacheStoreLocked(string cachePath, UpdateCacheStore store)
+        {
+            string? tmpPath = null;
+            try
+            {
+                string? dir = Path.GetDirectoryName(cachePath);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
+
+                if (store.Entries.Count > MaxCacheEntries)
+                {
+                    var trimmed = store.Entries
+                        .OrderByDescending(kv => kv.Value.FetchedAtUtc)
+                        .Take(MaxCacheEntries)
+                        .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+                    store.Entries = trimmed;
+                }
+
+                string serialized = JsonSerializer.Serialize(store);
+                tmpPath = $"{cachePath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+                File.WriteAllText(tmpPath, serialized, Encoding.UTF8);
+                File.Move(tmpPath, cachePath, overwrite: true);
+                tmpPath = null;
+            }
+            catch
+            {
+                // Best-effort cache persistence; never break update checks on disk errors.
+            }
+            finally
+            {
+                if (tmpPath != null)
+                {
+                    try { File.Delete(tmpPath); } catch { }
+                }
+            }
+        }
+
+        private static UpdateCacheEntry? TryReadCacheEntry(string cachePath, string url)
+        {
+            lock (_cacheLock)
+            {
+                var store = ReadCacheStoreLocked(cachePath);
+                return store.Entries.TryGetValue(url.Trim(), out var entry) ? entry : null;
+            }
+        }
+
+        private static void TryWriteCacheEntry(string cachePath, string url, string? etag, string payloadJson)
+        {
+            if (string.IsNullOrEmpty(payloadJson) || payloadJson.Length > MaxCachedPayloadChars)
+                return;
+
+            lock (_cacheLock)
+            {
+                var store = ReadCacheStoreLocked(cachePath);
+                store.Entries[url.Trim()] = new UpdateCacheEntry
+                {
+                    Etag = string.IsNullOrWhiteSpace(etag) ? null : etag.Trim(),
+                    FetchedAtUtc = DateTimeOffset.UtcNow,
+                    PayloadJson = payloadJson
+                };
+                WriteCacheStoreLocked(cachePath, store);
+            }
+        }
+
+        private static void TryRemoveCacheEntry(string cachePath, string url)
+        {
+            lock (_cacheLock)
+            {
+                var store = ReadCacheStoreLocked(cachePath);
+                if (store.Entries.Remove(url.Trim()))
+                    WriteCacheStoreLocked(cachePath, store);
             }
         }
 

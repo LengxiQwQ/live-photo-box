@@ -452,6 +452,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         if (isFull || areas.HasFlag(EditDraftChangeArea.Video))
         {
             OnPropertyChanged(nameof(IsOriginalCoverAvailable));
+            OnPropertyChanged(nameof(ShowOriginalCoverThumbnailButton));
             Timeline.RefreshFilmstripThumbnail();
             Timeline.ScheduleTimelineSyncForDraftVideo();
         }
@@ -585,9 +586,16 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
     public bool ShowEmptyState => !HasDocument;
 
     public bool IsOriginalCoverAvailable =>
-        CurrentDocument is { SourceProtocol: SourceProtocol.OppoLivePhoto, OriginalKeyPhoto.TimestampUs: >= 0 } &&
+        CurrentDocument is { OriginalKeyPhoto: { TimestampUs: >= 0 } orig } doc &&
+        (doc.SourceProtocol == SourceProtocol.OppoLivePhoto ||
+         (doc.SourceProtocol is SourceProtocol.VivoLivePhoto or SourceProtocol.VivoLegacyDualFile &&
+          doc.CurrentKeyPhoto is { } cur && cur.TimestampUs != orig.TimestampUs)) &&
         CurrentDraft.ReplacedVideoPath == null &&
         Timeline.OriginalCoverFrameIndex >= 0;
+
+    public bool ShowOriginalCoverThumbnailButton =>
+        IsOriginalCoverAvailable &&
+        CurrentDocument?.SourceProtocol == SourceProtocol.OppoLivePhoto;
 
     partial void OnCurrentDocumentChanged(EditDocument? value)
     {
@@ -1473,6 +1481,7 @@ public sealed partial class EditViewModel : ObservableObject, IEditExportProgres
         OnPropertyChanged(nameof(HasDocument));
         OnPropertyChanged(nameof(ShowEmptyState));
         OnPropertyChanged(nameof(IsOriginalCoverAvailable));
+        OnPropertyChanged(nameof(ShowOriginalCoverThumbnailButton));
         OnPropertyChanged(nameof(IsSelectedFileVideo));
         OnPropertyChanged(nameof(IsImageSequenceDocument));
         OnPropertyChanged(nameof(IsSelectedLivePhoto));

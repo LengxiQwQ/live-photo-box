@@ -532,6 +532,190 @@ public sealed class EditDocumentMapperTests
         Assert.Equal(1_500_000L, document.CurrentKeyPhoto?.TimestampUs);
     }
 
+    [Fact]
+    public void VivoX300GalleryEdited_PreservesOriginalKeyPhotoAndZeroCurrentCover()
+    {
+        var facts = new SourceMediaFacts
+        {
+            Protocol = SourceProtocol.VivoLivePhoto,
+            PrimaryImage = new ImageFacts { IsPresent = true, Container = ImageContainer.Jpeg, Width = 4096, Height = 3072 },
+            MotionVideo = new VideoFacts
+            {
+                IsPresent = true,
+                Container = VideoContainer.Mp4,
+                Codec = VideoCodec.Hevc,
+                Width = 1920,
+                Height = 1440,
+                DurationSeconds = 3.0,
+                Fps = 25.0
+            },
+            Timing = new TimingFacts
+            {
+                CoverFrameIndex = 0,
+                CoverTimestampUs = 0,
+                HasPrimaryTimestamp = true,
+                PrimaryTimestampUs = 1_560_000,
+                TotalFrames = 75
+            }
+        };
+
+        var doc = EditDocumentMapper.FromInspectedFacts(
+            "IMG_20261229_150104.jpg",
+            null,
+            LivePhotoType.SingleFileJpeg,
+            EditPairState.NotApplicable,
+            facts);
+
+        Assert.NotNull(doc.OriginalKeyPhoto);
+        Assert.True(doc.OriginalKeyPhoto!.IsOriginal);
+        Assert.Equal(1_560_000L, doc.OriginalKeyPhoto.TimestampUs);
+        Assert.Equal(1.56, doc.OriginalKeyPhoto.TimestampSeconds, precision: 6);
+        Assert.Equal(-1, doc.OriginalKeyPhoto.FrameIndex);
+
+        Assert.NotNull(doc.CurrentKeyPhoto);
+        Assert.False(doc.CurrentKeyPhoto!.IsOriginal);
+        Assert.Equal(0, doc.CurrentKeyPhoto.FrameIndex);
+        Assert.Equal(0L, doc.CurrentKeyPhoto.TimestampUs);
+        Assert.Equal(0.0, doc.CurrentKeyPhoto.TimestampSeconds, precision: 6);
+    }
+
+    [Theory]
+    [InlineData(SourceProtocol.VivoLivePhoto, 74, 2_999_000L, 1_560_000L, false, -1)]
+    [InlineData(SourceProtocol.VivoLivePhoto, 39, 1_560_000L, 1_560_000L, true, 39)]
+    [InlineData(SourceProtocol.VivoLegacyDualFile, 0, 0L, 1_560_000L, false, -1)]
+    public void VivoGalleryEdited_ModernAndLegacy_PreserveSeparateOriginalKeyPhoto(
+        SourceProtocol protocol,
+        int coverFrameIndex,
+        long coverTimestampUs,
+        long primaryTimestampUs,
+        bool expectedCurrentIsOriginal,
+        int expectedOriginalFrameIndex)
+    {
+        bool isDual = protocol == SourceProtocol.VivoLegacyDualFile;
+        var facts = new SourceMediaFacts
+        {
+            Protocol = protocol,
+            PrimaryImage = new ImageFacts { IsPresent = true, Container = ImageContainer.Jpeg },
+            MotionVideo = new VideoFacts { IsPresent = true, Container = VideoContainer.Mp4, DurationSeconds = 3.0, Fps = 25.0 },
+            Timing = new TimingFacts
+            {
+                CoverFrameIndex = coverFrameIndex,
+                CoverTimestampUs = coverTimestampUs,
+                HasPrimaryTimestamp = true,
+                PrimaryTimestampUs = primaryTimestampUs,
+                TotalFrames = 75
+            }
+        };
+
+        var doc = EditDocumentMapper.FromInspectedFacts(
+            "vivo_edited.jpg",
+            isDual ? "vivo_edited.mp4" : null,
+            isDual ? LivePhotoType.DualFile : LivePhotoType.SingleFileJpeg,
+            isDual ? EditPairState.Complete : EditPairState.NotApplicable,
+            facts);
+
+        Assert.NotNull(doc.OriginalKeyPhoto);
+        Assert.True(doc.OriginalKeyPhoto!.IsOriginal);
+        Assert.Equal(primaryTimestampUs, doc.OriginalKeyPhoto.TimestampUs);
+        Assert.Equal(expectedOriginalFrameIndex, doc.OriginalKeyPhoto.FrameIndex);
+
+        Assert.NotNull(doc.CurrentKeyPhoto);
+        Assert.Equal(expectedCurrentIsOriginal, doc.CurrentKeyPhoto!.IsOriginal);
+        Assert.Equal(coverFrameIndex, doc.CurrentKeyPhoto.FrameIndex);
+        Assert.Equal(coverTimestampUs, doc.CurrentKeyPhoto.TimestampUs);
+    }
+
+    [Theory]
+    [InlineData(SourceProtocol.VivoLivePhoto, 41, 1_366_423L)]
+    [InlineData(SourceProtocol.VivoLivePhoto, 0, 0L)]
+    [InlineData(SourceProtocol.VivoLegacyDualFile, 39, 1_560_000L)]
+    public void VivoUnedited_WithoutPrimaryTimestamp_SetsOriginalAndCurrentToCurrentCover(
+        SourceProtocol protocol,
+        int coverFrameIndex,
+        long coverTimestampUs)
+    {
+        bool isDual = protocol == SourceProtocol.VivoLegacyDualFile;
+        var facts = new SourceMediaFacts
+        {
+            Protocol = protocol,
+            PrimaryImage = new ImageFacts { IsPresent = true, Container = ImageContainer.Jpeg },
+            MotionVideo = new VideoFacts { IsPresent = true, Container = VideoContainer.Mp4, DurationSeconds = 3.0, Fps = 30.0 },
+            Timing = new TimingFacts
+            {
+                CoverFrameIndex = coverFrameIndex,
+                CoverTimestampUs = coverTimestampUs,
+                HasPrimaryTimestamp = false,
+                PrimaryTimestampUs = 0,
+                TotalFrames = 75
+            }
+        };
+
+        var doc = EditDocumentMapper.FromInspectedFacts(
+            "vivo_unedited.jpg",
+            isDual ? "vivo_unedited.mp4" : null,
+            isDual ? LivePhotoType.DualFile : LivePhotoType.SingleFileJpeg,
+            isDual ? EditPairState.Complete : EditPairState.NotApplicable,
+            facts);
+
+        Assert.NotNull(doc.CurrentKeyPhoto);
+        Assert.NotNull(doc.OriginalKeyPhoto);
+        Assert.Equal(doc.CurrentKeyPhoto, doc.OriginalKeyPhoto);
+        Assert.True(doc.CurrentKeyPhoto!.IsOriginal);
+        Assert.True(doc.OriginalKeyPhoto!.IsOriginal);
+        Assert.Equal(coverFrameIndex, doc.CurrentKeyPhoto.FrameIndex);
+        Assert.Equal(coverTimestampUs, doc.CurrentKeyPhoto.TimestampUs);
+    }
+
+    [Fact]
+    public void EditViewModel_OriginalCoverVisibilityAndDetail_DifferentiateOppoEditedVivoAndUneditedVivo()
+    {
+        var dispatcher = new InlineUiDispatcher();
+        using var vm = new LivePhotoBox.ViewModels.EditViewModel(dispatcher);
+        vm.SessionState = EditSessionState.Loading;
+
+        // 1. Unedited vivo: CurrentKeyPhoto == OriginalKeyPhoto -> hide OriginalCoverDetail, IsOriginalCoverAvailable, and thumbnail button.
+        vm.CurrentDocument = EditDocument.FromLivePhoto(
+            primaryPath: @"C:\Photos\vivo_unedited.jpg",
+            motionPath: null,
+            livePhotoType: LivePhotoType.SingleFileJpeg,
+            protocol: LivePhotoProtocolType.Vivo,
+            sourceProtocol: SourceProtocol.VivoLivePhoto,
+            originalKeyPhoto: new EditKeyPhotoInfo { FrameIndex = 41, TimestampUs = 1_366_423L, TimestampSeconds = 1.366423, IsOriginal = true });
+        Assert.Equal(string.Empty, vm.PhotoInfo.OriginalCoverDetail);
+        Assert.False(vm.IsOriginalCoverAvailable);
+        Assert.False(vm.ShowOriginalCoverThumbnailButton);
+
+        // 2. Gallery-edited vivo: CurrentKeyPhoto != OriginalKeyPhoto -> show OriginalCoverDetail, never show OPPO-only thumbnail button.
+        vm.CurrentDocument = EditDocument.FromLivePhoto(
+            primaryPath: @"C:\Photos\IMG_20261229_150104.jpg",
+            motionPath: null,
+            livePhotoType: LivePhotoType.SingleFileJpeg,
+            protocol: LivePhotoProtocolType.Vivo,
+            sourceProtocol: SourceProtocol.VivoLivePhoto,
+            originalKeyPhoto: new EditKeyPhotoInfo { FrameIndex = -1, TimestampUs = 1_560_000L, TimestampSeconds = 1.56, IsOriginal = true },
+            currentKeyPhoto: new EditKeyPhotoInfo { FrameIndex = 0, TimestampUs = 0L, TimestampSeconds = 0.0, IsOriginal = false });
+        Assert.False(string.IsNullOrEmpty(vm.PhotoInfo.OriginalCoverDetail));
+        Assert.False(vm.ShowOriginalCoverThumbnailButton);
+
+        // 3. OPPO: always populates OriginalCoverDetail when OriginalKeyPhoto is present.
+        vm.CurrentDocument = EditDocument.FromLivePhoto(
+            primaryPath: @"C:\Photos\oppo.jpg",
+            motionPath: null,
+            livePhotoType: LivePhotoType.SingleFileJpeg,
+            protocol: LivePhotoProtocolType.OPPO,
+            sourceProtocol: SourceProtocol.OppoLivePhoto,
+            originalKeyPhoto: new EditKeyPhotoInfo { FrameIndex = 40, TimestampUs = 1_332_432L, TimestampSeconds = 1.332432, IsOriginal = true });
+        Assert.False(string.IsNullOrEmpty(vm.PhotoInfo.OriginalCoverDetail));
+    }
+
+    private sealed class InlineUiDispatcher : LivePhotoBox.Services.IUiDispatcher
+    {
+        public bool CheckAccess() => true;
+        public void Post(Action action) => action();
+        public System.Threading.Tasks.Task InvokeAsync(Action action) { action(); return System.Threading.Tasks.Task.CompletedTask; }
+        public System.Threading.Tasks.Task<T> InvokeAsync<T>(Func<T> func) => System.Threading.Tasks.Task.FromResult(func());
+    }
+
     [Theory]
     [InlineData(SourceProtocol.AppleLivePhoto, LivePhotoProtocolType.Apple)]
     [InlineData(SourceProtocol.GoogleMicroVideoV1, LivePhotoProtocolType.GoogleV1)]

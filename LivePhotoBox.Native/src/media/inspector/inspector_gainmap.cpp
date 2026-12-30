@@ -1,4 +1,9 @@
 #include "media/inspector/inspector_internal.h"
+#include "media/iso21496_gainmap.h"
+
+namespace lpb::containers {
+uint32_t last_heif_graph_subcode() noexcept;
+} // namespace lpb::containers
 
 namespace lpb::media {
 
@@ -22,6 +27,7 @@ bool bind_gainmap_from_heif_auxiliary(lpb_context* context,
             relationship != iso_gainmap_relationship) continue;
         if (gainmap_index != std::numeric_limits<size_t>::max()) {
             set_error(context, "HEIF contains duplicate GainMap auxiliary relationships.");
+            set_inspection_subcode(context, LPB_INSPECTION_SUBCODE_HEIF_DUP_GAINMAP_BIND);
             return false;
         }
         gainmap_index = i;
@@ -60,6 +66,7 @@ bool populate_heif_auxiliary(lpb_context* context, std::span<const uint8_t> data
         set_error(context, diagnostic.message.c_str());
         set_inspection_status(context, lpb::containers::inspection_category(diagnostic.code),
             LPB_INSPECTION_STAGE_CONTAINER, capability);
+        set_inspection_subcode(context, lpb::containers::last_heif_graph_subcode());
         return false;
     }
     if (items.size() > std::size(facts->auxiliary_items)) {
@@ -197,6 +204,7 @@ lpb_result inspect_gainmap_metadata(lpb_context* context, const char* primary_pa
             }
             if (!packet.empty()) inspect_packet(packet);
             bool inspected_embedded_gainmap = false;
+            std::vector<uint8_t> gainmap_jpeg_bytes;
             if (source_facts.gain_map.representation == LPB_AUX_REPRESENTATION_EMBEDDED &&
                 source_facts.gain_map.file_range.length > 0 &&
                 source_facts.gain_map.file_range.offset <= primary_bytes.size() &&
@@ -208,9 +216,9 @@ lpb_result inspect_gainmap_metadata(lpb_context* context, const char* primary_pa
                     set_error(context, "Embedded GainMap range is not one complete JPEG codestream.");
                     return LPB_RESULT_INVALID_ARGUMENT;
                 }
-                std::vector<uint8_t> map_bytes(primary_bytes.begin() + static_cast<std::ptrdiff_t>(offset),
+                gainmap_jpeg_bytes.assign(primary_bytes.begin() + static_cast<std::ptrdiff_t>(offset),
                     primary_bytes.begin() + static_cast<std::ptrdiff_t>(offset + length));
-                std::string map_packet = extract_xmp_string(context, map_bytes,
+                std::string map_packet = extract_xmp_string(context, gainmap_jpeg_bytes,
                     LPB_IMAGE_CONTAINER_JPEG, &invalid_xmp);
                 if (invalid_xmp) {
                     set_error(context, "Embedded GainMap XMP is malformed or ambiguous.");
@@ -220,18 +228,31 @@ lpb_result inspect_gainmap_metadata(lpb_context* context, const char* primary_pa
                 inspected_embedded_gainmap = true;
             }
             if (!inspected_embedded_gainmap && materialized_gainmap_path && materialized_gainmap_path[0] != '\0') {
-                std::vector<uint8_t> map_bytes;
-                if (!load_bounded(materialized_gainmap_path, map_bytes) ||
-                    detect_image_container(map_bytes) != LPB_IMAGE_CONTAINER_JPEG) {
+                if (!load_bounded(materialized_gainmap_path, gainmap_jpeg_bytes) ||
+                    detect_image_container(gainmap_jpeg_bytes) != LPB_IMAGE_CONTAINER_JPEG) {
                     set_error(context, "Materialized GainMap metadata source is not a bounded JPEG artifact.");
                     return LPB_RESULT_INVALID_ARGUMENT;
                 }
-                std::string map_packet = extract_xmp_string(context, map_bytes, LPB_IMAGE_CONTAINER_JPEG, &invalid_xmp);
+                std::string map_packet = extract_xmp_string(context, gainmap_jpeg_bytes, LPB_IMAGE_CONTAINER_JPEG, &invalid_xmp);
                 if (invalid_xmp) {
                     set_error(context, "Materialized GainMap XMP is malformed or ambiguous.");
                     return LPB_RESULT_INVALID_ARGUMENT;
                 }
                 if (!map_packet.empty()) inspect_packet(map_packet);
+            }
+            if (iso_candidates.empty() && !saw_malformed_iso && !gainmap_jpeg_bytes.empty()) {
+                std::vector<uint8_t> iso_payload;
+                const auto iso_extract = extract_jpeg_iso21496_payload(gainmap_jpeg_bytes, iso_payload);
+                if (iso_extract == jpeg_iso21496_extract_result::malformed) {
+                    saw_malformed_iso = true;
+                } else if (iso_extract == jpeg_iso21496_extract_result::payload_present) {
+                    iso_gainmap_metadata parsed{};
+                    if (parse_iso21496_payload(iso_payload, false, parsed)) {
+                        iso_candidates.push_back(parsed);
+                    } else {
+                        saw_malformed_iso = true;
+                    }
+                }
             }
         } else {
             std::vector<lpb_media_range> ranges;
@@ -239,9 +260,9 @@ lpb_result inspect_gainmap_metadata(lpb_context* context, const char* primary_pa
             if (std::string_view(source_facts.gain_map.relationship) == iso_relationship) {
                 std::string relationship_error;
                 if (!containers::enumerate_xmp_ranges_describing_item(primary_bytes,
-                        source_facts.gain_map.item_id, ranges, relationship_error) || ranges.size() != 1) {
+                        source_facts.gain_map.item_id, ranges, relationship_error) || ranges.size() > 1) {
                     set_error(context, relationship_error.empty()
-                        ? "ISO HEIF GainMap requires exactly one XMP packet related to its exact item."
+                        ? "ISO HEIF GainMap XMP item relationship is malformed or duplicated."
                         : relationship_error.c_str());
                     return LPB_RESULT_INVALID_ARGUMENT;
                 }
@@ -276,6 +297,33 @@ lpb_result inspect_gainmap_metadata(lpb_context* context, const char* primary_pa
                     reinterpret_cast<const char*>(primary_bytes.data() + static_cast<size_t>(range.offset)),
                     static_cast<size_t>(range.length)));
                 inspect_packet(packet);
+            }
+            if (iso_candidates.empty() && !saw_malformed_iso && !saw_apple_version) {
+                containers::heif_tmap_gainmap_info tmap_info{};
+                std::string tmap_error;
+                if (!containers::observe_heif_tmap_gainmap(primary_bytes, tmap_info, tmap_error)) {
+                    set_error(context, tmap_error.empty() ? "HEIF tmap GainMap graph is malformed." : tmap_error.c_str());
+                    return LPB_RESULT_INVALID_ARGUMENT;
+                }
+                if (tmap_info.present && tmap_info.gainmap_item_id == source_facts.gain_map.item_id) {
+                    if (tmap_info.payload_range.offset > primary_bytes.size() ||
+                        tmap_info.payload_range.length > primary_bytes.size() - static_cast<size_t>(tmap_info.payload_range.offset)) {
+                        saw_malformed_iso = true;
+                    } else {
+                        const auto tmap_span = std::span<const uint8_t>(primary_bytes).subspan(
+                            static_cast<size_t>(tmap_info.payload_range.offset),
+                            static_cast<size_t>(tmap_info.payload_range.length));
+                        iso_gainmap_metadata parsed{};
+                        if (parse_iso21496_payload(tmap_span, true, parsed)) {
+                            iso_candidates.push_back(parsed);
+                        } else {
+                            saw_malformed_iso = true;
+                        }
+                    }
+                } else if (std::string_view(source_facts.gain_map.relationship) == iso_relationship && ranges.empty()) {
+                    set_error(context, "ISO HEIF GainMap requires either an XMP packet or a valid ISO/IEC 21496-1 tmap payload.");
+                    return LPB_RESULT_INVALID_ARGUMENT;
+                }
             }
         }
 

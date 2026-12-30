@@ -6,9 +6,30 @@ using lpb::containers::heif_graph_error;
 
 using namespace lpb::containers::heif_detail;
 
+namespace lpb::containers {
+namespace {
+thread_local uint32_t g_last_heif_graph_subcode = LPB_INSPECTION_SUBCODE_NONE;
+
+bool is_heif_gainmap_relationship(std::string_view relationship) noexcept {
+    return relationship == "urn:com:apple:photo:2020:aux:hdrgainmap" ||
+           relationship == "urn:com:samsung:photo:2024:aux:hdrgainmap" ||
+           relationship == "urn:com:photo:aux:hdrgainmap";
+}
+} // namespace
+
+uint32_t last_heif_graph_subcode() noexcept {
+    return g_last_heif_graph_subcode;
+}
+
+void set_last_heif_graph_subcode(uint32_t subcode) noexcept {
+    g_last_heif_graph_subcode = subcode;
+}
+} // namespace lpb::containers
+
 namespace lpb::containers::heif_detail {
     bool parse_auxiliary_graph(const uint8_t* input, size_t input_size,
         std::vector<lpb_auxiliary_item_facts>& output, std::string& error, heif_graph_error& failure) {
+        lpb::containers::set_last_heif_graph_subcode(LPB_INSPECTION_SUBCODE_NONE);
         failure = heif_graph_error::malformed;
         output.clear();
         std::vector<locator_box> top;
@@ -20,7 +41,12 @@ namespace lpb::containers::heif_detail {
         const locator_box* meta = nullptr;
         for (const auto& box : top) {
             if (!is_type(box, "meta")) continue;
-            if (meta != nullptr) { failure = heif_graph_error::duplicate_identity; error = "Duplicate HEIF meta box."; return false; }
+            if (meta != nullptr) {
+                lpb::containers::set_last_heif_graph_subcode(LPB_INSPECTION_SUBCODE_HEIF_DUP_META);
+                failure = heif_graph_error::duplicate_identity;
+                error = "Duplicate HEIF meta box.";
+                return false;
+            }
             meta = &box;
         }
         if (meta == nullptr || meta->body_size < 4) {
@@ -49,7 +75,12 @@ namespace lpb::containers::heif_detail {
                 is_type(box, "idat") ? &idat :
                 is_type(box, "iprp") ? &iprp : nullptr;
             if (slot != nullptr) {
-                if (*slot != nullptr) { failure = heif_graph_error::duplicate_identity; error = "Duplicate HEIF authoritative child box."; return false; }
+                if (*slot != nullptr) {
+                    lpb::containers::set_last_heif_graph_subcode(LPB_INSPECTION_SUBCODE_HEIF_DUP_META_CHILD);
+                    failure = heif_graph_error::duplicate_identity;
+                    error = "Duplicate HEIF authoritative child box.";
+                    return false;
+                }
                 *slot = &box;
             }
         }
@@ -153,7 +184,9 @@ namespace lpb::containers::heif_detail {
                 return false;
             }
             if (!located_ids.insert(item_id).second) {
-                failure = heif_graph_error::duplicate_identity; error = "Duplicate HEIF iloc item.";
+                lpb::containers::set_last_heif_graph_subcode(LPB_INSPECTION_SUBCODE_HEIF_DUP_ILOC_ID);
+                failure = heif_graph_error::duplicate_identity;
+                error = "Duplicate HEIF iloc item.";
                 return false;
             }
 
@@ -314,10 +347,12 @@ namespace lpb::containers::heif_detail {
                 if (!read_id(reference.from)) { error = "Truncated HEIF relationship source."; return false; }
                 uint16_t count = read_be16u(input + position);
                 position += 2;
-                if (count == 0 || find_item(items, reference.from) == nullptr) {
+                const locator_item* from_item = find_item(items, reference.from);
+                if (count == 0 || from_item == nullptr) {
                     error = "HEIF relationship has an unknown or empty source.";
                     return false;
                 }
+                const bool is_grid_dimg = reference.type == "dimg" && from_item->type == 0x67726964u;
                 std::set<uint32_t> relation_targets;
                 for (uint16_t i = 0; i < count; ++i) {
                     uint32_t target = 0;
@@ -327,7 +362,13 @@ namespace lpb::containers::heif_detail {
                         return false;
                     }
                     if (!relation_targets.insert(target).second) {
-                        failure = heif_graph_error::duplicate_identity; error = "Duplicate HEIF relationship dependency edge.";
+                        if (is_grid_dimg) {
+                            // ISO/IEC 23008-12 §6.6.2.3.1 permits repeated tile IDs inside grid dimg.
+                            continue;
+                        }
+                        lpb::containers::set_last_heif_graph_subcode(LPB_INSPECTION_SUBCODE_HEIF_DUP_IREF_TARGET);
+                        failure = heif_graph_error::duplicate_identity;
+                        error = "Duplicate HEIF relationship dependency edge.";
                         return false;
                     }
                     reference.targets.push_back(target);
@@ -343,7 +384,8 @@ namespace lpb::containers::heif_detail {
         std::map<uint32_t, std::vector<uint32_t>> dimg_dependencies;
         std::map<uint32_t, std::vector<uint32_t>> primary_auxiliary_owners;
         std::set<uint32_t> primary_owned_auxiliary;
-        std::set<std::string> primary_relationships;
+        std::set<uint32_t> tmap_gainmap_items;
+        bool saw_primary_gainmap = false;
         for (const heif_reference& reference : references) {
             const locator_item* source_item = find_item(items, reference.from);
             if (reference.type == "dimg") {
@@ -352,35 +394,92 @@ namespace lpb::containers::heif_detail {
                     return false;
                 }
                 if (!dimg_dependencies.emplace(reference.from, reference.targets).second) {
-                    failure = heif_graph_error::duplicate_identity; error = "Shadow HEIF dimg relationship for derived item.";
+                    lpb::containers::set_last_heif_graph_subcode(LPB_INSPECTION_SUBCODE_HEIF_DUP_DIMG_SOURCE);
+                    failure = heif_graph_error::duplicate_identity;
+                    error = "Shadow HEIF dimg relationship for derived item.";
                     return false;
                 }
             } else if (reference.type == "auxl") {
                 uint32_t auxiliary_id = 0;
-                if (reference.from == primary_id && reference.targets.size() == 1) {
-                    auxiliary_id = reference.targets.front();
-                } else if (reference.targets.size() == 1 && reference.targets.front() == primary_id) {
-                    auxiliary_id = reference.from;
-                } else if (reference.from == primary_id ||
-                    std::find(reference.targets.begin(), reference.targets.end(), primary_id) != reference.targets.end()) {
-                    failure = heif_graph_error::duplicate_identity; error = "Shadow or ambiguous HEIF auxiliary relationship to primary.";
+                const bool targets_primary = std::find(
+                    reference.targets.begin(), reference.targets.end(), primary_id) != reference.targets.end();
+                if (reference.from == primary_id) {
+                    lpb::containers::set_last_heif_graph_subcode(LPB_INSPECTION_SUBCODE_HEIF_AUXL_MULTI_TARGET);
+                    failure = heif_graph_error::duplicate_identity;
+                    error = "Shadow or ambiguous HEIF auxiliary relationship from primary.";
                     return false;
+                }
+                if (targets_primary) {
+                    // ISO/IEC 23008-12 §6.5.8 permits an auxiliary item to reference multiple master/derived items.
+                    auxiliary_id = reference.from;
                 }
                 if (auxiliary_id != 0) {
                     if (!primary_owned_auxiliary.insert(auxiliary_id).second) {
-                        failure = heif_graph_error::duplicate_identity; error = "Shadow HEIF auxiliary relationship has multiple primary owners.";
+                        lpb::containers::set_last_heif_graph_subcode(LPB_INSPECTION_SUBCODE_HEIF_AUXL_DUP_ITEM);
+                        failure = heif_graph_error::duplicate_identity;
+                        error = "Shadow HEIF auxiliary relationship has multiple primary owners.";
                         return false;
                     }
                     const auto property = std::find_if(auxiliary_properties.begin(), auxiliary_properties.end(),
                         [auxiliary_id](const auxiliary_property& value) { return value.item_id == auxiliary_id; });
                     const std::string relationship = property == auxiliary_properties.end()
                         ? "auxl" : property->type;
-                    if (!primary_relationships.insert(relationship).second) {
-                        failure = heif_graph_error::duplicate_identity; error = "Shadow HEIF auxiliary relationship is not unique.";
-                        return false;
+                    if (lpb::containers::is_heif_gainmap_relationship(relationship)) {
+                        if (saw_primary_gainmap) {
+                            lpb::containers::set_last_heif_graph_subcode(LPB_INSPECTION_SUBCODE_HEIF_AUXL_DUP_REL_TYPE);
+                            failure = heif_graph_error::duplicate_identity;
+                            error = "Shadow HEIF GainMap auxiliary relationship is not unique.";
+                            return false;
+                        }
+                        saw_primary_gainmap = true;
                     }
                     primary_auxiliary_owners[auxiliary_id].push_back(primary_id);
                 }
+            }
+        }
+
+        // ISO/IEC 21496-1 HEIF derived tone-map ('tmap') items bind
+        // dimg(tmap_id -> [primary_id, gainmap_id]) with optional grpl/altr.
+        // Deduplicate cleanly when a file (e.g. Samsung HEIC or dual-compat output)
+        // carries BOTH auxl+auxC AND tmap pointing to the same gainmap_id.
+        for (const auto& [derived_id, targets] : dimg_dependencies) {
+            const locator_item* derived_item = find_item(items, derived_id);
+            if (derived_item == nullptr || derived_item->type != 0x746D6170u /* 'tmap' */ ||
+                derived_id == primary_id || targets.size() != 2 || targets[0] != primary_id) {
+                continue;
+            }
+            const uint32_t gainmap_id = targets[1];
+            if (gainmap_id == primary_id || find_item(items, gainmap_id) == nullptr ||
+                find_location(locations, gainmap_id) == nullptr ||
+                find_location(locations, derived_id) == nullptr) {
+                continue;
+            }
+            if (primary_owned_auxiliary.count(gainmap_id) != 0) {
+                const auto property = std::find_if(auxiliary_properties.begin(), auxiliary_properties.end(),
+                    [gainmap_id](const auxiliary_property& value) { return value.item_id == gainmap_id; });
+                const std::string relationship = property == auxiliary_properties.end()
+                    ? "auxl" : property->type;
+                if (!lpb::containers::is_heif_gainmap_relationship(relationship)) {
+                    if (saw_primary_gainmap) {
+                        lpb::containers::set_last_heif_graph_subcode(LPB_INSPECTION_SUBCODE_HEIF_AUXL_DUP_REL_TYPE);
+                        failure = heif_graph_error::duplicate_identity;
+                        error = "Shadow HEIF GainMap auxiliary relationship is not unique.";
+                        return false;
+                    }
+                    saw_primary_gainmap = true;
+                    tmap_gainmap_items.insert(gainmap_id);
+                }
+            } else {
+                if (saw_primary_gainmap) {
+                    lpb::containers::set_last_heif_graph_subcode(LPB_INSPECTION_SUBCODE_HEIF_AUXL_DUP_REL_TYPE);
+                    failure = heif_graph_error::duplicate_identity;
+                    error = "Shadow HEIF GainMap auxiliary relationship is not unique.";
+                    return false;
+                }
+                saw_primary_gainmap = true;
+                primary_owned_auxiliary.insert(gainmap_id);
+                tmap_gainmap_items.insert(gainmap_id);
+                primary_auxiliary_owners[gainmap_id].push_back(primary_id);
             }
         }
 
@@ -388,7 +487,12 @@ namespace lpb::containers::heif_detail {
         std::map<uint32_t, std::vector<uint32_t>> transitive_dependencies;
         std::function<bool(uint32_t, size_t)> visit = [&](uint32_t item_id, size_t depth) {
             uint8_t& state = visit_state[item_id];
-            if (state == 1) { failure = heif_graph_error::reference_cycle; error = "HEIF dimg dependency cycle detected."; return false; }
+            if (state == 1) {
+                lpb::containers::set_last_heif_graph_subcode(LPB_INSPECTION_SUBCODE_HEIF_DIMG_CYCLE);
+                failure = heif_graph_error::reference_cycle;
+                error = "HEIF dimg dependency cycle detected.";
+                return false;
+            }
             if (state == 2) return true;
             if (depth > LPB_HEIF_MAX_DEPENDENCIES) {
                 failure = heif_graph_error::capacity_exceeded;
@@ -412,28 +516,24 @@ namespace lpb::containers::heif_detail {
                 const size_t dep_cap = is_aux_item ? LPB_HEIF_MAX_DEPENDENCIES : 4096U;
                 std::unordered_set<uint32_t> seen_deps;
                 for (uint32_t dependency_id : dependency_it->second) {
-                    if (!seen_deps.insert(dependency_id).second) {
-                        failure = heif_graph_error::duplicate_identity; error = "Duplicate HEIF dimg dependency edge.";
-                        return false;
-                    }
                     if (!visit(dependency_id, depth + 1)) return false;
-                    if (flattened.size() >= dep_cap) {
-                        failure = heif_graph_error::capacity_exceeded; error = "HEIF derived dependency graph exceeds the supported capacity.";
-                        return false;
+                    if (seen_deps.insert(dependency_id).second) {
+                        if (flattened.size() >= dep_cap) {
+                            failure = heif_graph_error::capacity_exceeded; error = "HEIF derived dependency graph exceeds the supported capacity.";
+                            return false;
+                        }
+                        flattened.push_back(dependency_id);
                     }
-                    flattened.push_back(dependency_id);
                     const auto child_it = transitive_dependencies.find(dependency_id);
                     if (child_it != transitive_dependencies.end()) {
                         for (uint32_t nested_id : child_it->second) {
-                            if (!seen_deps.insert(nested_id).second) {
-                                failure = heif_graph_error::duplicate_identity; error = "Duplicate HEIF dimg dependency edge.";
-                                return false;
+                            if (seen_deps.insert(nested_id).second) {
+                                if (flattened.size() >= dep_cap) {
+                                    failure = heif_graph_error::capacity_exceeded; error = "HEIF derived dependency graph exceeds the supported capacity.";
+                                    return false;
+                                }
+                                flattened.push_back(nested_id);
                             }
-                            if (flattened.size() >= dep_cap) {
-                                failure = heif_graph_error::capacity_exceeded; error = "HEIF derived dependency graph exceeds the supported capacity.";
-                                return false;
-                            }
-                            flattened.push_back(nested_id);
                         }
                     }
                 }
@@ -458,8 +558,12 @@ namespace lpb::containers::heif_detail {
                 ? nullptr : &dependency_it->second;
             const auto property = std::find_if(auxiliary_properties.begin(), auxiliary_properties.end(),
                 [auxiliary_id](const auxiliary_property& value) { return value.item_id == auxiliary_id; });
-            const std::string relationship = property == auxiliary_properties.end()
-                ? "auxl" : property->type;
+            const std::string relationship =
+                (property != auxiliary_properties.end() && lpb::containers::is_heif_gainmap_relationship(property->type))
+                    ? property->type
+                    : (tmap_gainmap_items.count(auxiliary_id) != 0
+                        ? std::string("urn:com:photo:aux:hdrgainmap")
+                        : (property == auxiliary_properties.end() ? std::string("auxl") : property->type));
             if (relationship.size() >= sizeof(lpb_auxiliary_item_facts::relationship)) {
                 failure = heif_graph_error::capacity_exceeded; error = "HEIF auxiliary relationship exceeds the source-facts ABI capacity.";
                 return false;
@@ -524,6 +628,143 @@ lpb_inspection_failure_category inspection_category(heif_graph_error error) noex
     case heif_graph_error::unsupported_layout:
     case heif_graph_error::capacity_exceeded: return LPB_INSPECTION_FAILURE_UNSUPPORTED;
     default: return LPB_INSPECTION_FAILURE_MALFORMED;
+    }
+}
+
+bool observe_heif_tmap_gainmap(std::span<const uint8_t> input,
+    heif_tmap_gainmap_info& out, std::string& error) noexcept {
+    out = {};
+    error.clear();
+    if (input.empty()) return true;
+    try {
+        std::vector<locator_box> top;
+        if (!parse_children_strict(input.data(), 0, input.size(), top)) {
+            error = "Malformed HEIF top-level box region.";
+            return false;
+        }
+        bool has_ftyp_tmap = false;
+        const locator_box* meta = nullptr;
+        for (const auto& box : top) {
+            if (is_type(box, "ftyp") && box.body_size >= 8) {
+                if (std::memcmp(input.data() + box.body_start, "tmap", 4) == 0) has_ftyp_tmap = true;
+                for (size_t off = box.body_start + 8; off + 4 <= box.start + box.size; off += 4) {
+                    if (std::memcmp(input.data() + off, "tmap", 4) == 0) has_ftyp_tmap = true;
+                }
+            }
+            if (is_type(box, "meta")) {
+                if (meta) { error = "Duplicate HEIF meta box."; return false; }
+                meta = &box;
+            }
+        }
+        if (!meta || meta->body_size < 4) return true;
+        std::vector<locator_box> children;
+        if (!parse_children_strict(input.data(), meta->body_start + 4, meta->start + meta->size, children)) {
+            error = "Malformed HEIF meta children.";
+            return false;
+        }
+        const locator_box *pitm = nullptr, *iinf = nullptr, *iloc = nullptr, *iref = nullptr, *idat = nullptr, *grpl = nullptr;
+        for (const auto& box : children) {
+            if (is_type(box, "pitm")) pitm = &box;
+            else if (is_type(box, "iinf")) iinf = &box;
+            else if (is_type(box, "iloc")) iloc = &box;
+            else if (is_type(box, "iref")) iref = &box;
+            else if (is_type(box, "idat")) idat = &box;
+            else if (is_type(box, "grpl")) grpl = &box;
+        }
+        if (!pitm || !iinf || !iloc || !iref || pitm->body_size < 6 || iref->body_size < 4) return true;
+        const uint8_t pitm_ver = input[pitm->body_start];
+        if (pitm_ver > 1 || (pitm_ver == 1 && pitm->body_size < 8)) {
+            error = "Malformed HEIF pitm box.";
+            return false;
+        }
+        const uint32_t primary_id = pitm_ver == 0
+            ? read_be16u(input.data() + pitm->body_start + 4)
+            : read_be32u(input.data() + pitm->body_start + 4);
+
+        std::vector<locator_item> items;
+        if (!parse_iinf(input.data(), *iinf, items, &error)) return false;
+
+        const uint8_t iref_ver = input[iref->body_start];
+        if (iref_ver > 1) { error = "Unsupported HEIF iref version."; return false; }
+        std::vector<locator_box> refs;
+        if (!parse_children_strict(input.data(), iref->body_start + 4, iref->start + iref->size, refs)) {
+            error = "Malformed HEIF iref children.";
+            return false;
+        }
+        const size_t id_w = iref_ver == 0 ? 2u : 4u;
+        uint32_t found_tmap = 0, found_gm = 0;
+        for (const auto& ref : refs) {
+            if (!is_type(ref, "dimg")) continue;
+            size_t p = ref.body_start;
+            const size_t end = ref.start + ref.size;
+            if (p + id_w + 2 > end) { error = "Truncated HEIF dimg reference."; return false; }
+            const uint32_t from = id_w == 2 ? read_be16u(input.data() + p) : read_be32u(input.data() + p);
+            p += id_w;
+            const uint16_t count = read_be16u(input.data() + p);
+            p += 2;
+            const locator_item* from_item = find_item(items, from);
+            if (!from_item || from_item->type != 0x746D6170u || from == primary_id || count != 2) continue;
+            if (p + 2 * id_w != end) { error = "Malformed HEIF tmap dimg reference."; return false; }
+            const uint32_t t0 = id_w == 2 ? read_be16u(input.data() + p) : read_be32u(input.data() + p);
+            p += id_w;
+            const uint32_t t1 = id_w == 2 ? read_be16u(input.data() + p) : read_be32u(input.data() + p);
+            if (t0 != primary_id || t1 == primary_id || !find_item(items, t1)) continue;
+            if (found_tmap != 0) {
+                error = "Duplicate HEIF tmap derived items referencing primary.";
+                return false;
+            }
+            found_tmap = from;
+            found_gm = t1;
+        }
+        if (found_tmap == 0) return true;
+
+        binary_reader reader(input.data(), input.size());
+        uint64_t offset = 0, length = 0;
+        bool located = false;
+        const uint64_t idat_body = idat ? static_cast<uint64_t>(idat->body_start) : 0;
+        const uint64_t idat_size = idat ? static_cast<uint64_t>(idat->body_size) : 0;
+        if (!parse_iloc_for_item(reader, iloc->body_start, iloc->start + iloc->size,
+                found_tmap, input.size(), idat_body, idat_size, idat != nullptr,
+                &offset, &length, &located) || !located || length == 0) {
+            error = "HEIF tmap item lacks a valid contiguous iloc extent.";
+            return false;
+        }
+
+        bool has_altr = false;
+        if (grpl) {
+            std::vector<locator_box> groups;
+            if (parse_children_strict(input.data(), grpl->body_start, grpl->start + grpl->size, groups)) {
+                for (const auto& grp : groups) {
+                    if (!is_type(grp, "altr") || grp.body_size < 12) continue;
+                    const uint32_t entity_count = read_be32u(input.data() + grp.body_start + 8);
+                    if (grp.body_size != 12 + static_cast<size_t>(entity_count) * 4u) continue;
+                    bool has_tmap_ent = false, has_prim_ent = false;
+                    for (uint32_t i = 0; i < entity_count; ++i) {
+                        const uint32_t ent = read_be32u(input.data() + grp.body_start + 12 + static_cast<size_t>(i) * 4u);
+                        if (ent == found_tmap) has_tmap_ent = true;
+                        if (ent == primary_id) has_prim_ent = true;
+                    }
+                    if (has_tmap_ent && has_prim_ent) has_altr = true;
+                }
+            }
+        }
+
+        out.present = true;
+        out.tmap_item_id = found_tmap;
+        out.base_item_id = primary_id;
+        out.gainmap_item_id = found_gm;
+        out.payload_range = { offset, length };
+        out.has_altr_group = has_altr;
+        out.has_ftyp_tmap_brand = has_ftyp_tmap;
+        return true;
+    } catch (const std::exception& ex) {
+        out = {};
+        error = ex.what();
+        return false;
+    } catch (...) {
+        out = {};
+        error = "HEIF tmap inspection failed.";
+        return false;
     }
 }
 

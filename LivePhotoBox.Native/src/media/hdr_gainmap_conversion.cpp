@@ -12,6 +12,8 @@
 
 #include "media/hdr_image_exif_mapping.h"
 
+#include "media/iso21496_gainmap.h"
+
 #include "media/pixel_orientation.h"
 
 #include "containers/heif_internal.h"
@@ -974,7 +976,7 @@ lpb_result convert_heic_gainmap_to_jpeg_ultrahdr(lpb_context* context,
 
         request.quality < 1 || request.quality > 100 || request.hdr_output_policy < 0 || request.hdr_output_policy > 1 ||
 
-        request.item_id == 0 || request.expected_file_size == 0 || request.reserved != 0 ||
+        request.item_id == 0 || request.expected_file_size == 0 || request.reserved > 1 ||
 
         request.expected_link_count == 0 || !request_field_valid(request.stable_identity, sizeof(request.stable_identity)) ||
 
@@ -1334,6 +1336,18 @@ lpb_result convert_heic_gainmap_to_jpeg_ultrahdr(lpb_context* context,
 
         return fail(context, "Native could not structurally attach complete ISO metadata to the GainMap JPEG.", LPB_RESULT_INTERNAL_ERROR);
 
+    std::vector<uint8_t> iso21496_gainmap_payload;
+
+    std::vector<uint8_t> gainmap_with_iso;
+
+    if (!serialize_iso21496_payload(target_metadata, false, iso21496_gainmap_payload) ||
+
+        !insert_jpeg_iso21496_app2(gainmap_with_xmp, iso21496_gainmap_payload, gainmap_with_iso))
+
+        return fail(context, "Native could not structurally attach ISO/IEC 21496-1 APP2 metadata to the GainMap JPEG.", LPB_RESULT_INTERNAL_ERROR);
+
+    gainmap_with_xmp = std::move(gainmap_with_iso);
+
     std::vector<uint8_t> ordinary_padding;
 
     const auto sef_range=primary_properties.ordinary_sef_range;
@@ -1405,6 +1419,16 @@ lpb_result convert_heic_gainmap_to_jpeg_ultrahdr(lpb_context* context,
     if (!insert_xmp(primary_jpeg, primary_xml, primary_with_xmp))
 
         return fail(context, "Native could not structurally attach the target GainMap directory to the primary JPEG.", LPB_RESULT_INTERNAL_ERROR);
+
+    constexpr std::array<uint8_t, 4> kIso21496VersionMarker{ 0, 0, 0, 0 };
+
+    std::vector<uint8_t> primary_with_iso;
+
+    if (!insert_jpeg_iso21496_app2(primary_with_xmp, kIso21496VersionMarker, primary_with_iso))
+
+        return fail(context, "Native could not structurally attach ISO/IEC 21496-1 version marker to the primary JPEG.", LPB_RESULT_INTERNAL_ERROR);
+
+    primary_with_xmp = std::move(primary_with_iso);
 
     std::vector<uint8_t> primary_with_mpf;
 
@@ -1702,7 +1726,7 @@ lpb_result convert_jpeg_gainmap_to_heic_auxiliary(lpb_context* context,
 
         request.quality < 1 || request.quality > 100 || request.hdr_output_policy < 0 || request.hdr_output_policy > 1 ||
 
-        request.item_id == 0 || request.expected_file_size == 0 || request.reserved != 0 ||
+        request.item_id == 0 || request.expected_file_size == 0 || request.reserved > 1 ||
 
         request.expected_link_count == 0 || !request_field_valid(request.stable_identity, sizeof(request.stable_identity)) ||
 
@@ -1928,13 +1952,37 @@ lpb_result convert_jpeg_gainmap_to_heic_auxiliary(lpb_context* context,
 
     std::string image_error;
 
+    const bool allow_best_effort = (request.reserved == 1);
+
     if(!capture_hdr_jpeg_image_metadata(source_bytes,request.source_range,primary_jpeg,gainmap_jpeg,
 
-        primary_observation,gainmap_observation,mapped_metadata,image_error))
+        primary_observation,gainmap_observation,mapped_metadata,image_error,allow_best_effort))
 
         return fail(context,("[Unsupported] JPEG HDR ordinary metadata or container padding has no complete mapped image inventory: " + image_error).c_str(),LPB_RESULT_UNSUPPORTED);
 
-    if(!map_hdr_image_exif(context,mapped_metadata.primary_exif,primary_observation))
+    const auto map_exif_for_hdr = [&](std::vector<uint8_t>& exif, const target_primary_observation& obs) -> bool {
+
+        if (exif.empty()) return true;
+
+        if (map_hdr_image_exif(context, exif, obs)) return true;
+
+        if (!allow_best_effort) return false;
+
+        auto fallback = exif;
+
+        if (map_image_exif_orientation_best_effort(fallback, obs)) {
+
+            exif = std::move(fallback);
+
+            return true;
+
+        }
+
+        return false;
+
+    };
+
+    if(!map_exif_for_hdr(mapped_metadata.primary_exif,primary_observation))
 
         return fail(context,"[Unsupported] JPEG HDR primary Exif or thumbnail cannot be physically normalized.",LPB_RESULT_UNSUPPORTED);
 
@@ -1942,44 +1990,85 @@ lpb_result convert_jpeg_gainmap_to_heic_auxiliary(lpb_context* context,
 
     // ISO relationship. A separately declared contradictory transform is not
 
-    // an instruction to rotate it twice.
+    // an instruction to rotate it twice. In BestEffort mode, tolerate a benign
 
-    if(!gainmap_observation.exif_payload.empty()&&gainmap_observation.orientation!=primary_observation.orientation)
+    // upright/unspecified default (1 or 0) on the auxiliary EXIF when aspect aligns.
+
+    const bool gainmap_ori_differs = !gainmap_observation.exif_payload.empty() &&
+
+        gainmap_observation.orientation != primary_observation.orientation;
+
+    const bool benign_aux_default_ori = allow_best_effort && gainmap_ori_differs &&
+
+        (gainmap_observation.orientation == 1 || gainmap_observation.exif.orientation_unspecified) &&
+
+        ((gainmap_jpeg.width <= gainmap_jpeg.height) == (primary_jpeg.width <= primary_jpeg.height) ||
+
+         gainmap_jpeg.width == gainmap_jpeg.height || primary_jpeg.width == primary_jpeg.height);
+
+    if(gainmap_ori_differs && !benign_aux_default_ori)
 
         return fail(context,"[Unsupported] JPEG HDR GainMap declares a conflicting image coordinate direction.",LPB_RESULT_UNSUPPORTED);
 
     target_primary_observation map_observation;map_observation.width=gainmap_jpeg.width;
 
-    map_observation.height=gainmap_jpeg.height;map_observation.orientation=primary_observation.orientation;
+    map_observation.height=gainmap_jpeg.height;
 
-    if(!mapped_metadata.gainmap_exif.empty()&&!map_hdr_image_exif(context,mapped_metadata.gainmap_exif,map_observation))
+    map_observation.orientation = benign_aux_default_ori ? gainmap_observation.orientation : primary_observation.orientation;
+
+    if(!mapped_metadata.gainmap_exif.empty()&&!map_exif_for_hdr(mapped_metadata.gainmap_exif,map_observation))
 
         return fail(context,"[Unsupported] JPEG HDR GainMap Exif or thumbnail cannot be physically normalized.",LPB_RESULT_UNSUPPORTED);
 
-    std::string mapped_primary_xml;xmp_observation_failure xml_failure{};
-    std::string primary_xmp_normalized;
-    if(!normalize_bound_primary_subject(mapped_metadata.primary_xmp,primary_xmp_normalized,xml_failure))
-        return fail(context,"[Unsupported] Bound primary XMP subject is ambiguous or malformed.",LPB_RESULT_UNSUPPORTED);
+    xmp_observation_failure xml_failure{};
 
-    if(!rewrite_jpeg_gainmap_primary_xmp_to_heif(primary_xmp_normalized,request.source_range.length,
+    if (!mapped_metadata.primary_xmp.empty()) {
 
-        primary_observation.xmp.items[0].padding,primary_observation.orientation,primary_observation.width,
+        std::string mapped_primary_xml;
 
-        primary_observation.height,mapped_primary_xml,xml_failure))
+        std::string primary_xmp_normalized;
 
-        return fail(context,"[Unsupported] JPEG HDR primary metadata cannot map to the exact HEIF owner without loss.",LPB_RESULT_UNSUPPORTED);
+        if(!normalize_bound_primary_subject(mapped_metadata.primary_xmp,primary_xmp_normalized,xml_failure))
 
-    mapped_metadata.primary_xmp=std::move(mapped_primary_xml);
+            return fail(context,"[Unsupported] Bound primary XMP subject is ambiguous or malformed.",LPB_RESULT_UNSUPPORTED);
 
-    std::string mapped_gainmap_xml;
+        const uint64_t source_primary_padding = primary_observation.xmp.items.empty()
 
-    if(!rewrite_hdr_gainmap_owner_xmp(mapped_metadata.gainmap_xmp,primary_observation.orientation,
+            ? 0ULL : primary_observation.xmp.items[0].padding;
 
-        gainmap_jpeg.width,gainmap_jpeg.height,mapped_gainmap_xml,xml_failure))
+        if(!rewrite_jpeg_gainmap_primary_xmp_to_heif(primary_xmp_normalized,request.source_range.length,
 
-        return fail(context,"[Unsupported] JPEG HDR GainMap XML has an unmapped direction, geometry or active recipe.",LPB_RESULT_UNSUPPORTED);
+            source_primary_padding,primary_observation.orientation,primary_observation.width,
 
-    mapped_metadata.gainmap_xmp=std::move(mapped_gainmap_xml);
+            primary_observation.height,mapped_primary_xml,xml_failure))
+
+            return fail(context,"[Unsupported] JPEG HDR primary metadata cannot map to the exact HEIF owner without loss.",LPB_RESULT_UNSUPPORTED);
+
+        mapped_metadata.primary_xmp=std::move(mapped_primary_xml);
+
+    }
+
+    if (!mapped_metadata.gainmap_xmp.empty()) {
+
+        std::string mapped_gainmap_xml;
+
+        if(!rewrite_hdr_gainmap_owner_xmp(mapped_metadata.gainmap_xmp,primary_observation.orientation,
+
+            gainmap_jpeg.width,gainmap_jpeg.height,mapped_gainmap_xml,xml_failure))
+
+            return fail(context,"[Unsupported] JPEG HDR GainMap XML has an unmapped direction, geometry or active recipe.",LPB_RESULT_UNSUPPORTED);
+
+        mapped_metadata.gainmap_xmp=std::move(mapped_gainmap_xml);
+
+    } else {
+
+        // Pure ISO/IEC 21496-1 APP2 source (e.g. Huawei Mate 80 JPEG) carries no hdrgm: XMP.
+
+        if (!create_gainmap_xmp(target_metadata, mapped_metadata.gainmap_xmp))
+
+            return fail(context, "Mapped ISO GainMap metadata cannot be serialized to XMP.", LPB_RESULT_INTERNAL_ERROR);
+
+    }
 
     if (lpb_context_check_cancelled(context) == LPB_RESULT_CANCELLED)
 
@@ -2021,9 +2110,23 @@ lpb_result convert_jpeg_gainmap_to_heic_auxiliary(lpb_context* context,
 
     gainmap_pixels.stride = static_cast<uint64_t>(gainmap_pixels.width) * 3;
 
-    gainmap_pixels.color.has_icc = !gainmap_jpeg.icc_profile.empty();
+    if (allow_best_effort) {
 
-    gainmap_pixels.color.icc_profile = std::move(gainmap_jpeg.icc_profile);
+        // Keep gainmap auxiliary item color unmapped rather than copying a color ICC profile onto the gainmap.
+
+        gainmap_pixels.color.has_icc = false;
+
+        gainmap_pixels.color.icc_profile.clear();
+
+        mapped_metadata.gainmap_icc.clear();
+
+    } else {
+
+        gainmap_pixels.color.has_icc = !gainmap_jpeg.icc_profile.empty();
+
+        gainmap_pixels.color.icc_profile = std::move(gainmap_jpeg.icc_profile);
+
+    }
 
     gainmap_pixels.pixels = std::move(gainmap_jpeg.pixels);
 
@@ -2055,15 +2158,25 @@ lpb_result convert_jpeg_gainmap_to_heic_auxiliary(lpb_context* context,
 
     if (heic_encoded != LPB_RESULT_OK) return heic_encoded;
 
+    std::vector<uint8_t> tmap_payload;
+
+    if (!serialize_iso21496_payload(target_metadata, true, tmap_payload)) {
+
+        return fail(context, "ISO/IEC 21496-1 tmap binary payload serialization failed.", LPB_RESULT_INTERNAL_ERROR);
+
+    }
+
     std::vector<uint8_t> output_bytes;
 
     std::string graph_error;
 
     if (!containers::attach_gainmap_auxiliary_graph(codec_heif, encoded_facts.primary_item_id,
 
-            encoded_facts.secondary_item_id, output_bytes, graph_error)) {
+            encoded_facts.secondary_item_id, tmap_payload, primary_pixels.width, primary_pixels.height,
 
-        return fail(context, graph_error.empty() ? "Native HEIF GainMap graph assembly failed." : graph_error.c_str(),
+            output_bytes, graph_error)) {
+
+        return fail(context, graph_error.empty() ? "Native HEIF ISO tmap GainMap graph assembly failed." : graph_error.c_str(),
 
             LPB_RESULT_INVALID_ARGUMENT);
 
@@ -2096,6 +2209,32 @@ lpb_result convert_jpeg_gainmap_to_heic_auxiliary(lpb_context* context,
     containers::heif_primary_properties actual_primary,actual_map;
 
     heic_image_facts actual_images;
+
+    containers::heif_tmap_gainmap_info actual_tmap{};
+
+    iso_gainmap_metadata actual_tmap_iso{};
+
+    if (!containers::observe_heif_tmap_gainmap(output_bytes, actual_tmap, image_error) ||
+
+        !actual_tmap.present || !actual_tmap.has_altr_group || !actual_tmap.has_ftyp_tmap_brand ||
+
+        actual_tmap.base_item_id != encoded_facts.primary_item_id ||
+
+        actual_tmap.gainmap_item_id != encoded_facts.secondary_item_id ||
+
+        actual_tmap.payload_range.offset > output_bytes.size() ||
+
+        actual_tmap.payload_range.length > output_bytes.size() - actual_tmap.payload_range.offset ||
+
+        !parse_iso21496_payload(std::span<const uint8_t>(output_bytes).subspan(
+
+            static_cast<size_t>(actual_tmap.payload_range.offset),
+
+            static_cast<size_t>(actual_tmap.payload_range.length)), true, actual_tmap_iso)) {
+
+        return fail(context, "Emitted HEIF ISO/IEC 21496-1 tmap/dimg/altr/ftyp self-verification failed.");
+
+    }
 
     if(!containers::observe_item_properties(output_bytes,encoded_facts.primary_item_id,actual_primary,image_error)||
 
@@ -2413,6 +2552,727 @@ lpb_result convert_jpeg_gainmap_to_heic_auxiliary(lpb_context* context,
 
 
 
+lpb_result convert_heic_apple_gainmap_to_iso_heic(lpb_context* context,
+
+    const char* source_path, const char* output_path,
+
+    const lpb_hdr_gainmap_conversion_request_v1& request,
+
+    lpb_hdr_gainmap_conversion_result_v1& result) {
+
+    if (!context || !source_path || !output_path || source_path[0] == '\0' || output_path[0] == '\0' ||
+
+        paths_alias(source_path, output_path) || request.struct_size != sizeof(request) || request.api_version != 1 ||
+
+        request.source_container != LPB_IMAGE_CONTAINER_HEIC ||
+
+        request.target_semantic != LPB_HDR_GAINMAP_TARGET_HEIC_GAINMAP_AUXILIARY ||
+
+        request.quality < 1 || request.quality > 100 || request.hdr_output_policy < 0 || request.hdr_output_policy > 1 ||
+
+        request.item_id == 0 || request.expected_file_size == 0 || request.reserved > 1 ||
+
+        request.expected_link_count == 0 || !request_field_valid(request.stable_identity, sizeof(request.stable_identity)) ||
+
+        !request_field_valid(request.inspected_stable_identity, sizeof(request.inspected_stable_identity)) ||
+
+        !request_field_valid(request.semantic, sizeof(request.semantic)) ||
+
+        !request_field_valid(request.owner_identity, sizeof(request.owner_identity)) ||
+
+        !request_field_valid(request.inspected_owner_identity, sizeof(request.inspected_owner_identity)) ||
+
+        !request_field_valid(request.relationship, sizeof(request.relationship)) ||
+
+        request.source_range.length == 0 || request.source_range.offset > request.expected_file_size ||
+
+        request.source_range.length > request.expected_file_size - request.source_range.offset) {
+
+        return fail(context, "HDR/GainMap conversion request is malformed, unsupported, or does not identify an Apple-HEIC-to-ISO-HEIC route.");
+
+    }
+
+    if (lpb_context_check_cancelled(context) == LPB_RESULT_CANCELLED)
+
+        return fail(context, "HDR/GainMap conversion cancelled before source inspection.", LPB_RESULT_CANCELLED);
+
+
+
+    const bool allow_best_effort = (request.reserved == 1);
+
+    const std::filesystem::path source_native = utf8_to_path(source_path);
+
+    const std::filesystem::path output_native = utf8_to_path(output_path);
+
+    if (source_native.empty() || output_native.empty())
+
+        return fail(context, "HDR/GainMap source or target path is not valid UTF-8.");
+
+    unique_handle source_handle(CreateFileW(source_native.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+
+    if (source_handle.get() == INVALID_HANDLE_VALUE)
+
+        return fail(context, "Could not lock the exact Apple HEIC source for ISO tmap conversion.", LPB_RESULT_INTERNAL_ERROR);
+
+    lpb_file_identity source_identity{};
+
+    std::wstring source_final_path;
+
+    if (!capture_file_identity_from_handle(source_handle.get(), source_identity, source_final_path) ||
+
+        !valid_file_identity(source_identity, request)) {
+
+        return fail(context, "Apple HEIC source filesystem identity changed after its GainMap binding was created.");
+
+    }
+
+    uint8_t source_hash[32]{};
+
+    if (!lpb::crypto::sha256_file(source_handle.get(), source_hash) || !same_hash(source_hash, request.source_sha256))
+
+        return fail(context, "Apple HEIC source SHA-256 no longer matches the bound artifact.");
+
+
+
+    std::vector<uint8_t> neutral_bytes;
+
+    if (!read_locked_file(source_handle.get(), source_identity.file_size, neutral_bytes))
+
+        return fail(context, "Apple HEIC source bytes could not be read through the retained file identity.", LPB_RESULT_INTERNAL_ERROR);
+
+    uint8_t neutral_hash[32]{};
+
+    lpb::crypto::sha256_buffer(neutral_bytes.data(), neutral_bytes.size(), neutral_hash);
+
+    if (!same_hash(neutral_hash, source_hash))
+
+        return fail(context, "Locked Apple HEIC bytes changed after source binding validation.");
+
+
+
+    auto metadata_source = std::make_unique<windows_readonly_source>();
+
+    lpb_file_identity metadata_source_identity{};
+
+    if (!metadata_source->open(source_native) || !metadata_source->capture_identity(metadata_source_identity) ||
+
+        !valid_file_identity(metadata_source_identity, request) || metadata_source_identity.link_count != 1)
+
+        return fail(context, "Complete HDR image metadata requires a pinned source and every ancestor.", LPB_RESULT_SOURCE_CHANGED);
+
+
+
+    lpb::containers::heif_original_file_resource original_file{};
+
+    std::string property_error;
+
+    if (!lpb::containers::observe_original_file_resource(neutral_bytes, original_file, property_error))
+
+        return fail(context, "HEIC Original file resource graph is malformed.");
+
+    if (original_file.present)
+
+        return fail(context, "Apple-HEIC-to-ISO-HEIC conversion does not carry an Original file resource.", LPB_RESULT_UNSUPPORTED);
+
+
+
+    lpb::containers::heif_primary_properties primary_properties{};
+
+    std::string ordinary_primary_xmp;
+
+    uint32_t metadata_primary = 0;
+
+    if (!lpb::containers::observe_primary_item_properties(neutral_bytes, primary_properties, property_error) ||
+
+        !lpb::containers::read_primary_xmp(neutral_bytes, metadata_primary, ordinary_primary_xmp, property_error) ||
+
+        primary_properties.item_id != metadata_primary)
+
+        return fail(context, "Apple HEIC metadata does not have an unambiguous primary owner.");
+
+
+
+    lpb_source_media_facts source_facts{};
+
+    source_facts.struct_size = sizeof(source_facts);
+
+    const lpb_result inspected = inspect_source(context, source_path, nullptr, &source_facts);
+
+    if (inspected != LPB_RESULT_OK) return inspected;
+
+    if (!valid_gainmap_graph(context, source_facts) ||
+
+        source_facts.primary_image.container != LPB_IMAGE_CONTAINER_HEIC ||
+
+        source_facts.gain_map.is_present != 1 ||
+
+        source_facts.gain_map.container != LPB_IMAGE_CONTAINER_HEIC ||
+
+        source_facts.gain_map.item_id != request.item_id ||
+
+        source_facts.gain_map.auxiliary_index != request.auxiliary_index ||
+
+        source_facts.gain_map.file_range.offset != request.source_range.offset ||
+
+        source_facts.gain_map.file_range.length != request.source_range.length ||
+
+        source_facts.gain_map.representation != request.representation ||
+
+        source_facts.gain_map.ownership != request.ownership ||
+
+        source_facts.gain_map.owner_artifact_role != request.owner_artifact_role ||
+
+        !same_hash(source_facts.primary_sha256, request.primary_sha256)) {
+
+        return fail(context, "Fresh Apple HEIF item graph no longer matches the bound primary and GainMap identity.");
+
+    }
+
+    const auto& source_gainmap = source_facts.auxiliary_items[source_facts.gain_map.auxiliary_index];
+
+    if (!source_gainmap.is_present || source_gainmap.item_id != request.item_id ||
+
+        !same_hash(source_gainmap.sha256, request.gainmap_sha256) ||
+
+        std::string_view(source_gainmap.relationship) != "urn:com:apple:photo:2020:aux:hdrgainmap" ||
+
+        !fixed_field_equals(request.relationship, sizeof(request.relationship),
+
+            source_gainmap.relationship, sizeof(source_gainmap.relationship)) ||
+
+        source_gainmap.representation != LPB_AUX_REPRESENTATION_EMBEDDED ||
+
+        source_gainmap.ownership != LPB_AUX_OWNER_PRIMARY ||
+
+        !representable_heif_gainmap_graph(source_gainmap, source_identity.file_size)) {
+
+        return fail(context, "Apple HEIF GainMap is not a valid representable Apple GainMap item.");
+
+    }
+
+
+
+    gainmap_metadata_facts source_metadata{};
+
+    const lpb_result metadata_result = inspect_gainmap_metadata(context, source_path, nullptr, source_metadata);
+
+    if (metadata_result != LPB_RESULT_OK) return metadata_result;
+
+    if (source_metadata.kind != gainmap_metadata_kind::apple ||
+
+        !std::isfinite(source_metadata.apple_maker_note_33) ||
+
+        !std::isfinite(source_metadata.apple_maker_note_48)) {
+
+        return fail(context, "Apple-HEIC-to-ISO-HEIC conversion requires valid Apple MakerNote GainMap metadata.");
+
+    }
+
+
+
+    heic_image_facts heic_facts{};
+
+    pixel_surface primary_pixels{};
+
+    const lpb_result primary_decoded = decode_heic_primary_file(context, source_path, primary_pixels, &heic_facts, false);
+
+    if (primary_decoded != LPB_RESULT_OK) return primary_decoded;
+
+    if (heic_facts.has_alpha || !safe_rgb_surface(primary_pixels, false))
+
+        return fail(context, "Apple HEIC primary rendition is not an 8-bit RGB image representable by ISO tmap HEIC.");
+
+    // Prefer embedded ICC profile over accompanying nclx when both exist on Apple HEICs.
+
+    if (primary_pixels.color.has_icc) {
+
+        primary_pixels.color.has_nclx = false;
+
+    }
+
+
+
+    pixel_surface gainmap_pixels{};
+
+    heic_auxiliary_facts gainmap_facts{};
+
+    const lpb_result gainmap_decoded = decode_heic_auxiliary_file(context, source_path,
+
+        request.item_id, gainmap_pixels, &gainmap_facts, false);
+
+    if (gainmap_decoded != LPB_RESULT_OK) return gainmap_decoded;
+
+    if (gainmap_facts.item_id != request.item_id || !safe_rgb_surface(gainmap_pixels, false))
+
+        return fail(context, "Bound Apple HEIF GainMap item did not decode to an 8-bit RGB surface.");
+
+
+
+    iso_gainmap_metadata target_metadata{};
+
+    std::vector<uint8_t> converted_gainmap(gainmap_pixels.pixels.size());
+
+    if (!convert_apple_gainmap_rgb_to_iso(gainmap_pixels.pixels,
+
+            source_metadata.apple_maker_note_33, source_metadata.apple_maker_note_48,
+
+            converted_gainmap, target_metadata) || !valid_iso_metadata(target_metadata)) {
+
+        return fail(context, "Apple GainMap samples or metadata cannot be converted to ISO/IEC 21496-1.");
+
+    }
+
+    gainmap_pixels.pixels = std::move(converted_gainmap);
+
+    gainmap_pixels.color = {}; // Clean unmapped GainMap item color.
+
+
+
+    hdr_image_metadata_inventory mapped_metadata{};
+
+    mapped_metadata.primary_exif = primary_properties.exif_payload;
+
+    mapped_metadata.primary_icc = primary_pixels.color.icc_profile;
+
+    target_primary_observation exif_obs{};
+
+    exif_obs.width = primary_properties.width;
+
+    exif_obs.height = primary_properties.height;
+
+    exif_obs.orientation = primary_properties.orientation;
+
+    if (!mapped_metadata.primary_exif.empty()) {
+
+        if (!map_hdr_image_exif(context, mapped_metadata.primary_exif, exif_obs)) {
+
+            auto fallback = mapped_metadata.primary_exif;
+
+            // In HEIC, irot/imir is authoritative and EXIF 0x0112 may be omitted or differ from irot.
+            if (!allow_best_effort || !map_image_exif_orientation_best_effort(fallback, exif_obs, SIZE_MAX, true))
+
+                return fail(context, "[Unsupported] Apple HEIC primary Exif cannot be physically normalized.", LPB_RESULT_UNSUPPORTED);
+
+            mapped_metadata.primary_exif = std::move(fallback);
+
+        }
+
+    }
+
+    if (!ordinary_primary_xmp.empty()) {
+
+        xmp_observation_failure xml_failure{};
+
+        if (!rewrite_neutral_image_xmp(ordinary_primary_xmp, "image/heic", "image/heic",
+
+                primary_properties.orientation, primary_properties.width, primary_properties.height,
+
+                mapped_metadata.primary_xmp, xml_failure)) {
+
+            if (!allow_best_effort)
+
+                return fail(context, "[Unsupported] Apple HEIC primary XMP cannot be mapped.", LPB_RESULT_UNSUPPORTED);
+
+            mapped_metadata.primary_xmp.clear();
+
+        }
+
+    }
+
+    if (!create_gainmap_xmp(target_metadata, mapped_metadata.gainmap_xmp))
+
+        return fail(context, "Converted ISO GainMap metadata cannot be serialized to XMP.", LPB_RESULT_INTERNAL_ERROR);
+
+
+
+    if (lpb_context_check_cancelled(context) == LPB_RESULT_CANCELLED)
+
+        return fail(context, "HDR/GainMap conversion cancelled before ISO tmap HEIF encoding.", LPB_RESULT_CANCELLED);
+
+
+
+    std::vector<uint8_t> codec_heif;
+
+    heic_encoded_image_facts encoded_facts{};
+
+    const auto tiff = [](const auto& exif) { return exif.empty() ? std::span<const uint8_t>{} : std::span<const uint8_t>(exif).subspan(6); };
+
+    const auto xml_bytes = [](const std::string& text) { return std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()); };
+
+    const lpb_result heic_encoded = encode_heic_primary_and_gainmap_metadata_bytes(context,
+
+        primary_pixels, gainmap_pixels, request.quality,
+
+        tiff(mapped_metadata.primary_exif), xml_bytes(mapped_metadata.primary_xmp),
+
+        {}, xml_bytes(mapped_metadata.gainmap_xmp), codec_heif, encoded_facts);
+
+    if (heic_encoded != LPB_RESULT_OK) return heic_encoded;
+
+
+
+    std::vector<uint8_t> tmap_payload;
+
+    if (!serialize_iso21496_payload(target_metadata, true, tmap_payload))
+
+        return fail(context, "ISO/IEC 21496-1 tmap binary payload serialization failed.", LPB_RESULT_INTERNAL_ERROR);
+
+    std::vector<uint8_t> output_bytes;
+
+    std::string graph_error;
+
+    if (!containers::attach_gainmap_auxiliary_graph(codec_heif, encoded_facts.primary_item_id,
+
+            encoded_facts.secondary_item_id, tmap_payload, primary_pixels.width, primary_pixels.height,
+
+            output_bytes, graph_error)) {
+
+        return fail(context, graph_error.empty() ? "Native ISO tmap HEIF assembly failed." : graph_error.c_str(),
+
+            LPB_RESULT_INVALID_ARGUMENT);
+
+    }
+
+
+
+    std::string image_error;
+
+    containers::heif_tmap_gainmap_info actual_tmap{};
+
+    iso_gainmap_metadata actual_tmap_iso{};
+
+    if (!containers::observe_heif_tmap_gainmap(output_bytes, actual_tmap, image_error) ||
+
+        !actual_tmap.present || !actual_tmap.has_altr_group || !actual_tmap.has_ftyp_tmap_brand ||
+
+        actual_tmap.base_item_id != encoded_facts.primary_item_id ||
+
+        actual_tmap.gainmap_item_id != encoded_facts.secondary_item_id ||
+
+        actual_tmap.payload_range.offset > output_bytes.size() ||
+
+        actual_tmap.payload_range.length > output_bytes.size() - actual_tmap.payload_range.offset ||
+
+        !parse_iso21496_payload(std::span<const uint8_t>(output_bytes).subspan(
+
+            static_cast<size_t>(actual_tmap.payload_range.offset),
+
+            static_cast<size_t>(actual_tmap.payload_range.length)), true, actual_tmap_iso)) {
+
+        return fail(context, "Emitted ISO tmap HEIF self-verification failed.");
+
+    }
+
+
+
+    hdr_image_metadata_inventory actual_metadata{};
+
+    containers::heif_primary_properties actual_primary{}, actual_map{};
+
+    heic_image_facts actual_images{};
+
+    if (!containers::observe_item_properties(output_bytes, encoded_facts.primary_item_id, actual_primary, image_error) ||
+
+        !containers::observe_item_properties(output_bytes, encoded_facts.secondary_item_id, actual_map, image_error) ||
+
+        !actual_primary.stored_geometry_compatible || !actual_map.stored_geometry_compatible ||
+
+        actual_primary.orientation != 1 || actual_map.orientation != 1 ||
+
+        actual_primary.has_clean_aperture || actual_map.has_clean_aperture ||
+
+        actual_primary.width != primary_pixels.width || actual_primary.height != primary_pixels.height ||
+
+        actual_map.width != gainmap_pixels.width || actual_map.height != gainmap_pixels.height ||
+
+        !containers::read_image_item_metadata(output_bytes, encoded_facts.primary_item_id, actual_metadata.primary_exif, actual_metadata.primary_xmp, image_error) ||
+
+        !containers::read_image_item_metadata(output_bytes, encoded_facts.secondary_item_id, actual_metadata.gainmap_exif, actual_metadata.gainmap_xmp, image_error) ||
+
+        inspect_heic_bytes(context, output_bytes, actual_images) != LPB_RESULT_OK || actual_images.auxiliaries.size() != 1 ||
+
+        actual_images.auxiliaries[0].item_id != encoded_facts.secondary_item_id ||
+
+        actual_images.color.has_nclx != primary_pixels.color.has_nclx ||
+
+        (primary_pixels.color.has_nclx &&
+
+            (actual_images.color.primaries != primary_pixels.color.primaries ||
+
+             actual_images.color.transfer != primary_pixels.color.transfer ||
+
+             actual_images.color.matrix != primary_pixels.color.matrix ||
+
+             actual_images.color.full_range != primary_pixels.color.full_range)) ||
+
+        actual_images.auxiliaries[0].color.has_nclx ||
+
+        validate_heic_bytes(context, output_bytes) != LPB_RESULT_OK) {
+
+        return fail(context, "Converted ISO tmap HEIF owner, geometry, color, or full decode validation failed.");
+
+    }
+
+    actual_metadata.primary_icc = actual_images.color.icc_profile;
+
+    actual_metadata.gainmap_icc = actual_images.auxiliaries[0].color.icc_profile;
+
+    uint8_t expected_metadata_hash[32]{}, observed_metadata_hash[32]{};
+
+    hdr_image_metadata_hash(mapped_metadata, expected_metadata_hash);
+
+    hdr_image_metadata_hash(actual_metadata, observed_metadata_hash);
+
+    if (!same_hash(expected_metadata_hash, observed_metadata_hash))
+
+        return fail(context, "Converted ISO tmap HEIF metadata differs from the expected owner-bound inventory.");
+
+
+
+    auto staged = std::make_shared<hdr_gainmap_stage>();
+
+    staged->metadata_source_lease = std::move(metadata_source);
+
+    staged->metadata_source_path = source_native;
+
+    staged->metadata_source_identity = metadata_source_identity;
+
+    std::copy(std::begin(source_hash), std::end(source_hash), staged->metadata_source_sha256.begin());
+
+    staged->destination = output_native;
+
+    staged->target_semantic = LPB_HDR_GAINMAP_TARGET_HEIC_GAINMAP_AUXILIARY;
+
+    staged->actual_container = LPB_IMAGE_CONTAINER_HEIC;
+
+    if (!staged->output.create(output_native, L"lpb-hdr-heic", L".tmp", true) ||
+
+        !staged->output.write_all(output_bytes) || !staged->output.ready_to_consume()) {
+
+        return abort_and_fail(context, staged->output,
+
+            "Native could not stage the complete ISO tmap HEIF.", LPB_RESULT_INTERNAL_ERROR);
+
+    }
+
+    const std::string staged_path = path_to_utf8(staged->output.path());
+
+    if (staged_path.empty())
+
+        return abort_and_fail(context, staged->output, "Native HEIF staging path is not valid UTF-8.", LPB_RESULT_INTERNAL_ERROR);
+
+
+
+    lpb_source_media_facts output_facts{};
+
+    output_facts.struct_size = sizeof(output_facts);
+
+    const lpb_result output_inspected = inspect_source(context, staged_path.c_str(), nullptr, &output_facts, nullptr, true);
+
+    if (output_inspected != LPB_RESULT_OK) {
+
+        std::string diagnostic = "Staged ISO tmap HEIF inspection failed: ";
+
+        { std::scoped_lock lock(context->error_mutex); diagnostic += context->last_error; }
+
+        return abort_and_fail(context, staged->output, diagnostic.c_str(), output_inspected);
+
+    }
+
+    if (output_facts.primary_image.container != LPB_IMAGE_CONTAINER_HEIC ||
+
+        output_facts.gain_map.container != LPB_IMAGE_CONTAINER_HEIC || !output_facts.gain_map.is_present ||
+
+        output_facts.gain_map.item_id != encoded_facts.secondary_item_id ||
+
+        output_facts.auxiliary_count != 1 || output_facts.gain_map.auxiliary_index >= output_facts.auxiliary_count ||
+
+        !valid_gainmap_graph(context, output_facts)) {
+
+        return abort_and_fail(context, staged->output,
+
+            "Staged ISO tmap HEIF does not contain one embedded Primary-owned ISO GainMap item.", LPB_RESULT_INTERNAL_ERROR);
+
+    }
+
+    const auto& output_gainmap = output_facts.auxiliary_items[output_facts.gain_map.auxiliary_index];
+
+    const uint64_t map_offset = output_facts.gain_map.file_range.offset;
+
+    const uint64_t map_length = output_facts.gain_map.file_range.length;
+
+    if (output_gainmap.item_id != encoded_facts.secondary_item_id ||
+
+        std::string_view(output_gainmap.relationship) != "urn:com:photo:aux:hdrgainmap" ||
+
+        std::string_view(output_gainmap.semantic) != "GainMap" || map_length == 0 ||
+
+        map_offset > output_bytes.size() || map_length > output_bytes.size() - map_offset) {
+
+        return abort_and_fail(context, staged->output,
+
+            "Staged ISO tmap HEIF GainMap item identity or range changed.", LPB_RESULT_INTERNAL_ERROR);
+
+    }
+
+    uint8_t expected_gainmap_hash[32]{};
+
+    lpb::crypto::sha256_buffer(output_bytes.data() + static_cast<size_t>(map_offset),
+
+        static_cast<size_t>(map_length), expected_gainmap_hash);
+
+    if (!same_hash(output_gainmap.sha256, expected_gainmap_hash))
+
+        return abort_and_fail(context, staged->output, "Staged ISO tmap HEIF GainMap bytes changed.", LPB_RESULT_INTERNAL_ERROR);
+
+
+
+    gainmap_metadata_facts output_metadata{};
+
+    const lpb_result output_metadata_result = inspect_gainmap_metadata(context, staged_path.c_str(), nullptr, output_metadata, true);
+
+    if (output_metadata_result != LPB_RESULT_OK || !same_metadata(target_metadata, output_metadata)) {
+
+        return abort_and_fail(context, staged->output,
+
+            "Staged ISO tmap HEIF GainMap metadata failed complete re-read validation.",
+
+            output_metadata_result == LPB_RESULT_OK ? LPB_RESULT_INTERNAL_ERROR : output_metadata_result);
+
+    }
+
+    uint8_t output_sha[32]{}, expected_output_hash[32]{};
+
+    lpb::crypto::sha256_buffer(output_bytes.data(), output_bytes.size(), expected_output_hash);
+
+    if (!staged->output.ready_to_consume() || !staged->output.compute_sha256(output_sha) ||
+
+        !same_hash(output_sha, expected_output_hash)) {
+
+        return abort_and_fail(context, staged->output,
+
+            "Staged ISO tmap HEIF bytes changed after validation.", LPB_RESULT_INTERNAL_ERROR);
+
+    }
+
+    if (lpb_context_check_cancelled(context) == LPB_RESULT_CANCELLED) {
+
+        return abort_and_fail(context, staged->output,
+
+            "[Cancelled] HDR/GainMap conversion cancelled before managed post-validation.", LPB_RESULT_CANCELLED);
+
+    }
+
+
+
+    auto& image_proof = staged->image_metadata_proof;
+
+    image_proof.struct_size = sizeof(image_proof); image_proof.api_version = 1;
+
+    image_proof.source_length = neutral_bytes.size(); image_proof.output_length = output_bytes.size();
+
+    image_proof.source_orientation = primary_properties.orientation; image_proof.output_orientation = 1;
+
+    image_proof.operation = 3; image_proof.metadata_status = 1; image_proof.orientation_status = 1;
+
+    image_proof.icc_status = mapped_metadata.primary_icc.empty() ? 2U : 1U;
+
+    image_proof.source_width = primary_properties.width; image_proof.source_height = primary_properties.height;
+
+    image_proof.output_width = primary_pixels.width; image_proof.output_height = primary_pixels.height;
+
+    for (const auto part : hdr_image_metadata_parts(mapped_metadata)) if (!part.empty()) ++image_proof.metadata_count;
+
+    std::memcpy(image_proof.source_sha256, source_hash, 32);
+
+    std::memcpy(image_proof.output_sha256, output_sha, 32);
+
+    std::memcpy(image_proof.mapped_source_metadata_sha256, expected_metadata_hash, 32);
+
+    std::memcpy(image_proof.output_metadata_sha256, observed_metadata_hash, 32);
+
+    if (!staged->output.capture_identity(image_proof.output_identity) || image_proof.output_identity.link_count != 1 ||
+
+        image_proof.output_identity.file_size != image_proof.output_length ||
+
+        !staged->metadata_source_lease->verify_same_identity(source_native)) {
+
+        return abort_and_fail(context, staged->output,
+
+            "Complete HDR image source or stage identity changed before proof.", LPB_RESULT_SOURCE_CHANGED);
+
+    }
+
+    image_proof.proof_kind = 2; image_proof.proof_flags = 1;
+
+
+
+    result.target_semantic = LPB_HDR_GAINMAP_TARGET_HEIC_GAINMAP_AUXILIARY;
+
+    result.actual_container = LPB_IMAGE_CONTAINER_HEIC;
+
+    result.gainmap_outcome = LPB_HDR_GAINMAP_OUTCOME_REENCODED;
+
+    result.metadata_complete = 1;
+
+    result.primary_width = encoded_facts.primary_width;
+
+    result.primary_height = encoded_facts.primary_height;
+
+    result.gainmap_width = encoded_facts.secondary_width;
+
+    result.gainmap_height = encoded_facts.secondary_height;
+
+    result.gainmap_range = output_facts.gain_map.file_range;
+
+    std::copy(std::begin(output_sha), std::end(output_sha), std::begin(result.output_sha256));
+
+    std::copy(std::begin(expected_gainmap_hash), std::end(expected_gainmap_hash), std::begin(result.gainmap_sha256));
+
+    result.hdr_capacity_min = target_metadata.hdr_capacity_min;
+
+    result.hdr_capacity_max = target_metadata.hdr_capacity_max;
+
+    std::copy(target_metadata.gain_map_min.begin(), target_metadata.gain_map_min.end(), result.gain_map_min);
+
+    std::copy(target_metadata.gain_map_max.begin(), target_metadata.gain_map_max.end(), result.gain_map_max);
+
+    std::copy(target_metadata.gamma.begin(), target_metadata.gamma.end(), result.gamma);
+
+    std::copy(target_metadata.offset_sdr.begin(), target_metadata.offset_sdr.end(), result.offset_sdr);
+
+    std::copy(target_metadata.offset_hdr.begin(), target_metadata.offset_hdr.end(), result.offset_hdr);
+
+    const std::string stable_staging_path = path_to_utf8(staged->output.path());
+
+    if (stable_staging_path.empty() || stable_staging_path.size() >= sizeof(result.staging_path)) {
+
+        return abort_and_fail(context, staged->output,
+
+            "Native staging path exceeds the versioned conversion result capacity.", LPB_RESULT_INTERNAL_ERROR);
+
+    }
+
+    std::copy(std::begin(expected_output_hash), std::end(expected_output_hash), staged->expected_sha256.begin());
+
+    if (!register_stage(context, staged, result.transaction_token)) {
+
+        return abort_and_fail(context, staged->output,
+
+            "Native could not register the owned ISO tmap HEIF stage.", LPB_RESULT_INTERNAL_ERROR);
+
+    }
+
+    std::memcpy(result.staging_path, stable_staging_path.data(), stable_staging_path.size());
+
+    return LPB_RESULT_OK;
+
+}
+
+
+
 lpb_result convert_bound_gainmap(lpb_context* context, const char* source_path, const char* output_path,
 
     const lpb_hdr_gainmap_conversion_request_v1& request,
@@ -2432,6 +3292,14 @@ lpb_result convert_bound_gainmap(lpb_context* context, const char* source_path, 
         request.target_semantic == LPB_HDR_GAINMAP_TARGET_HEIC_GAINMAP_AUXILIARY) {
 
         return convert_jpeg_gainmap_to_heic_auxiliary(context, source_path, output_path, request, result);
+
+    }
+
+    if (request.source_container == LPB_IMAGE_CONTAINER_HEIC &&
+
+        request.target_semantic == LPB_HDR_GAINMAP_TARGET_HEIC_GAINMAP_AUXILIARY) {
+
+        return convert_heic_apple_gainmap_to_iso_heic(context, source_path, output_path, request, result);
 
     }
 

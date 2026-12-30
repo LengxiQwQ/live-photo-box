@@ -132,11 +132,11 @@ static lpb_result validate_target_extended(lpb_context* context,const lpb_target
     return reject(2,4,140,"Huawei footer variant, numeric fields or LIVE length is invalid");
    video_length=footer.movie_length;prefix_length=video_offset=full.length-60-video_length;
    if(heif) {
-    if(!lpb::media::observe_huawei_heif_motion_envelope(full,video_offset,video_length,prefix_length)) {
+    if(!lpb::media::observe_huawei_heif_direct_motion_layout(full,video_offset,video_length,prefix_length)) {
      if(io())return source.error;
-     return reject(2,3,140,"Huawei HEIC requires an explicit final free envelope owning the movie and footer");
+     return reject(2,3,140,"Huawei HEIC requires direct [HEIC][MP4][60B LIVE_] adjacency without a synthetic free envelope");
     }
-    video_header=8;
+    video_header=0;
    }
   }else if(!heif) {
    lpb::media::jpeg_observation_failure why;uint64_t bad=0;
@@ -196,7 +196,7 @@ static lpb_result validate_target_extended(lpb_context* context,const lpb_target
    !heif&&!v1&&!huawei?lpb::media::observe_target_jpeg_prefix(prefix,full.length,primary,error):lpb::media::observe_target_primary(known,primary,error,false,huawei?known.size():full.length);
   if(!observed)return reject(2,3,111,error.c_str());
   if(((expected.target_profile>=LPB_TARGET_GOOGLE_V1&&expected.target_profile<=LPB_TARGET_VIVO_MODERN)||expected.target_profile==LPB_TARGET_SAMSUNG)&&
-     std::any_of(primary.auxiliaries.begin(),primary.auxiliaries.end(),[](const auto& a){return a.semantic=="MpfAuxiliaryImage";})) {
+     std::any_of(primary.auxiliaries.begin(),primary.auxiliaries.end(),[](const auto& a){return a.semantic=="MpfAuxiliaryImage"||(a.semantic=="GainMap"&&a.selector_kind==4);})) {
    lpb::media::mpf_vendor_primary vendor;
    if(primary.auxiliaries.size()!=1||!lpb::media::observe_cross_target_mpf_primary(prefix,vendor,error))
     return reject(2,3,111,("Cross-target MPF secondary ownership: "+error).c_str());
@@ -316,6 +316,24 @@ static lpb_result validate_target_extended(lpb_context* context,const lpb_target
      media.profile.classification!=lpb::media::video_profile_class::preservation_critical)
    return reject(4,5,127,"Observed video color/HDR profile classification is unsupported",true);
   if(expected.cover_timestamp_present&&!selects(media.media.timeline,expected.cover_timestamp_us))return reject(2,6,128,"Current cover does not select an observed visible sample");
+  if(vivo) {
+   if(expected.cover_timestamp_present) {
+    uint32_t expected_frame=0,hits=0,idx=0;
+    const int64_t stamp=expected.cover_timestamp_us*10;
+    for(const auto& s:media.media.timeline.presentation_order)if(s.visible) {
+     if(s.normalized_time_100ns>=0&&s.duration_100ns>0&&
+        stamp>=s.normalized_time_100ns&&stamp-s.normalized_time_100ns<s.duration_100ns) {
+      expected_frame=idx;++hits;
+     }
+     ++idx;
+    }
+    if(hits!=1||!media.vivo.present||!media.vivo.has_livephoto_key||!media.vivo.has_image_time||media.vivo.image_time!=expected_frame)
+     return reject(2,6,164,"Vivo target UUID livephoto key or imageTime frame disagrees with expected cover");
+   }else {
+    if(!media.vivo.present||media.vivo.has_image_time)
+     return reject(2,6,164,"Vivo target UUID must not declare imageTime when cover timestamp is absent");
+   }
+  }
   if(oppo&&!selects(media.media.timeline,request->primary_timestamp_us))return reject(2,6,129,"Original timestamp does not select an observed visible sample");
   if(huawei) {
    int64_t observed_time=0;uint32_t frame_index=0,frame_count=0;

@@ -1,0 +1,58 @@
+---
+interface Props {
+  class?: string;
+}
+const { class: cls = '' } = Astro.props;
+---
+
+<div class:list={['laptop', cls]}>
+  <div class="lid">
+    <div class="screen"><slot /></div>
+  </div>
+  <div class="base" aria-hidden="true"></div>
+</div>
+
+<style>
+  .laptop {
+    position: relative;
+    width: var(--laptop-w, min(62vw, 880px));
+    flex: none;
+  }
+  .lid {
+    position: relative;
+    aspect-ratio: 16 / 10.4;
+    border-radius: 14px 14px 6px 6px;
+    padding: 1.6%;
+    background: linear-gradient(160deg, #34343b, #121216);
+    box-shadow:
+      inset 0 0 0 1px rgb(255 255 255 / 0.12),
+      0 40px 80px -30px rgb(0 0 0 / 0.8);
+  }
+  .screen {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #202024;
+  }
+  .base {
+    position: relative;
+    left: -7%;
+    width: 114%;
+    height: calc(var(--laptop-w, min(62vw, 880px)) * 0.028);
+    border-radius: 0 0 18px 18px;
+    background: linear-gradient(to bottom, #4a4a52, #1c1c20);
+    box-shadow: 0 30px 60px -20px rgb(0 0 0 / 0.7);
+  }
+  .base::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 42%;
+    width: 16%;
+    height: 40%;
+    border-radius: 0 0 8px 8px;
+    background: #1a1a1e;
+  }
+</style>

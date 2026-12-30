@@ -79,7 +79,19 @@ public sealed class VideoConverter : IVideoConverter
             // as a malformed source video.
             if (probe.Result == NativeResult.Cancelled) return CancelledResult();
             sw.Stop();
-            var category = ConversionFailureCategory.SourceInspection;
+            var category = probe.Result == NativeResult.Unsupported ||
+                (probe.Diagnostic?.StartsWith("Unsupported:", StringComparison.Ordinal) == true)
+                ? ConversionFailureCategory.Unsupported
+                : probe.Result == NativeResult.AbiMismatch ||
+                  (probe.Diagnostic?.StartsWith("BackendUnavailable:", StringComparison.Ordinal) == true)
+                    ? ConversionFailureCategory.BackendUnavailable
+                    : ConversionFailureCategory.SourceInspection;
+            var failureStage = category switch
+            {
+                ConversionFailureCategory.Unsupported => ConversionFailureStage.PolicyRejection,
+                ConversionFailureCategory.BackendUnavailable => ConversionFailureStage.BackendUnavailable,
+                _ => ConversionFailureStage.SourceInspection
+            };
             return new VideoConversionResult
             {
                 Success = false,
@@ -102,9 +114,7 @@ public sealed class VideoConverter : IVideoConverter
                         ConversionCapability.Unknown,
                         request,
                         ConversionFactsOrigin.CompatibilityInspectionOrProbe,
-                        category == ConversionFailureCategory.BackendUnavailable
-                            ? ConversionFailureStage.BackendUnavailable
-                            : ConversionFailureStage.SourceInspection,
+                        failureStage,
                         category),
                     Duration = sw.Elapsed
                 }

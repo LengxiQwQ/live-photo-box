@@ -1,0 +1,387 @@
+---
+import { type Lang, useDict } from '~/i18n';
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = useDict(lang);
+const dots = Array.from({ length: 16 }, (_, i) => {
+  const a = (i / 16) * Math.PI * 2 - Math.PI / 2;
+  return { a: +a.toFixed(4), x: +(Math.cos(a) * 68).toFixed(2), y: +(Math.sin(a) * 68).toFixed(2) };
+});
+// Camera body (negative of the app icon) with the lens cut out, so the photo shows through it.
+const body =
+  'M-24.5 -17.5 H-13 L-10 -24 Q-9.2 -25.6 -7.4 -25.6 H7.4 Q9.2 -25.6 10 -24 L13 -17.5 H24.5 Q30.5 -17.5 30.5 -11.5 V17 Q30.5 23 24.5 23 H-24.5 Q-30.5 23 -30.5 17 V-11.5 Q-30.5 -17.5 -24.5 -17.5 Z M0 -16 A16 16 0 1 0 0.001 -16 Z';
+const blades = Array.from({ length: 6 }, (_, i) => i * 60);
+const title = 'Live Photo Box';
+---
+
+<section id="prologue" class="scene" data-label={t.labels.prologue}>
+  <div class="stage">
+    <div class="film-wrap">
+      <img class="poster" src="/media/seq/hero/1920/f0001.webp" alt="" fetchpriority="high" />
+      <canvas class="film" aria-hidden="true"></canvas>
+    </div>
+
+    <div class="intro" aria-hidden="true">
+      <svg class="logo" viewBox="-100 -100 200 200">
+        <defs>
+          <radialGradient id="lpb-dot" cx="36%" cy="30%" r="75%">
+            <stop offset="0%" stop-color="#ffb4a2"></stop>
+            <stop offset="38%" stop-color="#f4644a"></stop>
+            <stop offset="100%" stop-color="#b52a18"></stop>
+          </radialGradient>
+          <linearGradient id="lpb-ring" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#ff8a6c"></stop>
+            <stop offset="55%" stop-color="#ec4e35"></stop>
+            <stop offset="100%" stop-color="#c63a24"></stop>
+          </linearGradient>
+          <clipPath id="lpb-lens"><circle r="12.9"></circle></clipPath>
+        </defs>
+
+        <g class="l-dots">
+          <circle class="seed" r="8.2" fill="url(#lpb-dot)"></circle>
+          {dots.map((d) => <circle class="dot" r="8.2" cx="0" cy="0" data-x={d.x} data-y={d.y} data-a={d.a} fill="url(#lpb-dot)" />)}
+        </g>
+        <g class="l-ring">
+          <circle class="ring-line" r="53" pathLength="1" transform="rotate(-90)"></circle>
+        </g>
+        <g class="l-cam">
+          <path class="cam-body" d={body} fill-rule="evenodd"></path>
+          <circle class="cam-lens" r="14.45"></circle>
+          <path class="cam-glint" d="M-7.6 -4.6 A9 9 0 0 1 -2.6 -8.6"></path>
+          <circle class="cam-flash" cx="23.4" cy="-11.2" r="2.1"></circle>
+          <g class="blades" clip-path="url(#lpb-lens)">
+            {
+              blades.map((r) => (
+                <g transform={`rotate(${r})`}>
+                  <rect class="blade" x="-30" y="-44" width="60" height="30" transform="rotate(24) translate(0 0)" />
+                </g>
+              ))
+            }
+          </g>
+        </g>
+      </svg>
+      <div class="wordmark">
+        <p class="wm-title">{[...title].map((c) => <span class="ch">{c === ' ' ? '\u00a0' : c}</span>)}</p>
+        <p class="wm-sub">{lang === 'en' ? 'Live Photos, everywhere' : '实况照片工具箱'}</p>
+      </div>
+      <div class="flash"></div>
+      <button class="skip" type="button" tabindex="-1">{lang === 'en' ? 'Skip' : '跳过'}</button>
+    </div>
+
+    <div class="badge-pos">
+      <span class="live-badge">
+        <svg class="live-icon" viewBox="0 0 24 24" aria-hidden="true"
+          ><circle cx="12" cy="12" r="3.2" fill="currentColor"></circle><circle
+            cx="12"
+            cy="12"
+            r="6.4"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"></circle><circle
+            cx="12"
+            cy="12"
+            r="10"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-dasharray="1.6 2.6"></circle></svg
+        >
+        LIVE
+      </span>
+    </div>
+
+    <div class="hero-copy">
+      <h1 class="display" aria-label={title}>
+        {
+          title.split(' ').map((w) => (
+            <span class="word" aria-hidden="true">
+              {[...w].map((c) => (
+                <span class="clip">
+                  <span class="ch">{c}</span>
+                </span>
+              ))}
+            </span>
+          ))
+        }
+      </h1>
+      <p class="lede">{t.prologue.tagline}</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="#finale" data-scroll>{t.prologue.download}</a>
+        <a class="btn btn-ghost" href="#broken" data-scroll>{t.prologue.watch}</a>
+      </div>
+    </div>
+
+    <div class="hint" aria-hidden="true"><span>{t.prologue.hint}</span><i></i></div>
+
+    <p class="sub sub1 headline">{t.prologue.sub1}</p>
+    <p class="sub sub2 headline">{t.prologue.sub2}</p>
+  </div>
+</section>
+
+<style>
+  .film-wrap {
+    position: absolute;
+    inset: 0;
+    background: #000;
+    will-change: clip-path;
+  }
+  .film,
+  .poster {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .poster {
+    opacity: 1;
+  }
+  :global(html.js) .poster {
+    opacity: 0;
+  }
+  [data-calm] .poster {
+    opacity: 1;
+  }
+  [data-calm] .film,
+  [data-calm] .intro,
+  [data-calm] .sub,
+  [data-calm] .hint {
+    display: none;
+  }
+
+  /* ---- logo intro ---- */
+  .intro {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    pointer-events: none;
+    display: none;
+  }
+  :global(html.js) .intro {
+    display: block;
+  }
+  .logo {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: min(46vmin, 440px);
+    height: min(46vmin, 440px);
+    overflow: visible;
+  }
+  .l-dots,
+  .l-ring,
+  .l-cam {
+    transform-box: view-box;
+    transform-origin: 50% 50%;
+  }
+  .dot,
+  .seed {
+    opacity: 0;
+  }
+  .l-dots {
+    filter: drop-shadow(0 0 5px rgb(236 78 53 / 0.55));
+  }
+  .ring-line {
+    fill: none;
+    stroke: url(#lpb-ring);
+    stroke-width: 11.7;
+    stroke-linecap: round;
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    opacity: 0;
+    filter: drop-shadow(0 0 7px rgb(236 78 53 / 0.6));
+  }
+  .cam-body {
+    fill: #f5f5f7;
+  }
+  .cam-lens {
+    fill: none;
+    stroke: #f5f5f7;
+    stroke-width: 3.1;
+  }
+  .cam-glint {
+    fill: none;
+    stroke: rgb(255 255 255 / 0.85);
+    stroke-width: 1.6;
+    stroke-linecap: round;
+  }
+  .cam-flash {
+    fill: #111;
+  }
+  .l-cam {
+    opacity: 0;
+  }
+  .blade {
+    fill: #1b1b20;
+    stroke: #3a3a42;
+    stroke-width: 0.5;
+  }
+  .wordmark {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(50% + min(23vmin, 220px) + 3vh);
+    text-align: center;
+  }
+  .wm-title {
+    margin: 0;
+    font-size: clamp(26px, 3.2vw, 44px);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: #f5f5f7;
+  }
+  .wm-title .ch {
+    display: inline-block;
+    opacity: 0;
+  }
+  .wm-sub {
+    margin: 8px 0 0;
+    font-size: 14px;
+    color: var(--fg-mid);
+    opacity: 0;
+  }
+  .flash {
+    position: absolute;
+    inset: 0;
+    background: #fff;
+    opacity: 0;
+  }
+  .skip {
+    position: absolute;
+    right: 24px;
+    bottom: calc(var(--lb-h) + 18px);
+    padding: 6px 12px;
+    border: 0;
+    border-radius: 999px;
+    background: rgb(255 255 255 / 0.08);
+    color: var(--fg-mid);
+    font: 500 12px/1 var(--font-sans);
+    cursor: pointer;
+    pointer-events: auto;
+    opacity: 0;
+    transition: opacity 0.4s;
+  }
+  .skip.on {
+    opacity: 1;
+  }
+  .skip:hover {
+    color: #fff;
+  }
+
+  /* ---- hero ---- */
+  .badge-pos {
+    position: absolute;
+    left: 0;
+    top: 0;
+    opacity: 0;
+    transform: translate(28px, 86px);
+  }
+  .hero-copy {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 0 24px;
+    text-shadow: 0 2px 40px rgb(0 0 0 / 0.45);
+  }
+  .hero-copy h1 {
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    column-gap: 0.26em;
+    /* shadow the composited title, not each clipped letter (which leaves boxes) */
+    text-shadow: none;
+    filter: drop-shadow(0 2px 30px rgb(0 0 0 / 0.4));
+  }
+  .word {
+    display: inline-flex;
+  }
+  .clip {
+    display: inline-block;
+    overflow: hidden;
+    padding: 0.04em 0 0.08em;
+    margin: -0.04em 0 -0.08em;
+  }
+  .clip .ch {
+    display: inline-block;
+  }
+  /* hidden before the intro runs, so the title never flashes ahead of the logo */
+  :global(html.js) .clip .ch {
+    transform: translateY(115%);
+  }
+  :global(html.js) .hero-copy .lede,
+  :global(html.js) .hero-copy .actions,
+  :global(html.js) .hint {
+    opacity: 0;
+  }
+  [data-calm] .clip .ch {
+    transform: none !important;
+  }
+  [data-calm] .hero-copy .lede,
+  [data-calm] .hero-copy .actions {
+    opacity: 1 !important;
+  }
+  .hero-copy .lede {
+    color: rgb(255 255 255 / 0.86);
+    margin: 18px 0 32px;
+    max-width: 32ch;
+  }
+  .actions {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .hint {
+    position: absolute;
+    left: 50%;
+    bottom: calc(var(--lb-h) + 22px);
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+    color: rgb(255 255 255 / 0.7);
+  }
+  .hint i {
+    width: 1px;
+    height: 34px;
+    background: linear-gradient(to bottom, #fff, transparent);
+    animation: hint 1.8s var(--ease-film) infinite;
+    transform-origin: top;
+  }
+  @keyframes hint {
+    0% {
+      transform: scaleY(0);
+      opacity: 1;
+    }
+    60% {
+      transform: scaleY(1);
+      opacity: 1;
+    }
+    100% {
+      transform: scaleY(1);
+      opacity: 0;
+    }
+  }
+  .sub {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 16vh;
+    margin: 0;
+    text-align: center;
+    padding: 0 24px;
+    opacity: 0;
+    text-shadow: 0 2px 30px rgb(0 0 0 / 0.5);
+  }
+</style>

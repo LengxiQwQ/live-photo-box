@@ -5,6 +5,10 @@ using lpb::containers::heif_graph_error;
 
 using namespace lpb::containers::heif_detail;
 
+namespace lpb::containers {
+void set_last_heif_graph_subcode(uint32_t subcode) noexcept;
+} // namespace lpb::containers
+
 namespace lpb::containers::heif_detail {
     bool parse_children_strict(const uint8_t* data, size_t start, size_t end,
         std::vector<locator_box>& out) {
@@ -59,12 +63,22 @@ namespace lpb::containers::heif_detail {
         if (!parse_children_strict(data, iprp.body_start, iprp.start + iprp.size, children)) {
             error = "Malformed HEIF iprp children."; return false;
         }
-        const locator_box* ipco = nullptr; const locator_box* ipma = nullptr;
+        const locator_box* ipco = nullptr;
+        std::vector<const locator_box*> ipma_boxes;
         for (const auto& child : children) {
-            if (is_type(child, "ipco")) { if (ipco) { failure = heif_graph_error::duplicate_identity; error = "Duplicate HEIF ipco box."; return false; } ipco = &child; }
-            else if (is_type(child, "ipma")) { if (ipma) { failure = heif_graph_error::duplicate_identity; error = "Duplicate HEIF ipma box."; return false; } ipma = &child; }
+            if (is_type(child, "ipco")) {
+                if (ipco) {
+                    lpb::containers::set_last_heif_graph_subcode(LPB_INSPECTION_SUBCODE_HEIF_DUP_IPCO);
+                    failure = heif_graph_error::duplicate_identity;
+                    error = "Duplicate HEIF ipco box.";
+                    return false;
+                }
+                ipco = &child;
+            } else if (is_type(child, "ipma")) {
+                ipma_boxes.push_back(&child);
+            }
         }
-        if (!ipco || !ipma || ipco->body_size == 0) { error = "HEIF auxiliary properties are incomplete."; return false; }
+        if (!ipco || ipco->body_size == 0) { error = "HEIF auxiliary properties are incomplete."; return false; }
         std::vector<std::string> auxiliary_types(1);
         std::vector<locator_box> properties;
         if (!parse_children_strict(data, ipco->body_start, ipco->start + ipco->size, properties)) {
@@ -79,6 +93,7 @@ namespace lpb::containers::heif_detail {
                 }
                 size_t p = property.body_start + 4;
                 std::string aux_type;
+                // ISO/IEC 23008-12 §6.5.8 permits optional aux_subtype[] bytes after the NUL terminator.
                 if (!read_c_string(data, p, property.start + property.size, aux_type) || aux_type.empty()) {
                     error = "HEIF auxC property has no auxiliary type."; return false;
                 }
@@ -86,59 +101,99 @@ namespace lpb::containers::heif_detail {
             }
             auxiliary_types.push_back(std::move(auxiliary_type));
         }
-        if (ipma->body_size < 8) { error = "HEIF ipma box is truncated."; return false; }
-        const uint8_t version = data[ipma->body_start];
-        const uint32_t flags = (static_cast<uint32_t>(data[ipma->body_start + 1]) << 16) |
-            (static_cast<uint32_t>(data[ipma->body_start + 2]) << 8) | data[ipma->body_start + 3];
-        if (version > 1 || (flags & ~1u) != 0) { failure = heif_graph_error::unsupported_layout; error = "Unsupported HEIF ipma version or flags."; return false; }
-        size_t p = ipma->body_start + 4;
-        uint32_t entry_count = 0;
-        if (p + 4 > ipma->start + ipma->size) {
-            error = "HEIF ipma entry count is truncated.";
-            return false;
-        }
-        entry_count = read_be32u(data + p);
-        p += 4;
-        std::vector<uint32_t> seen_items;
-        for (uint32_t i = 0; i < entry_count; ++i) {
+        // ISO/IEC 14496-12 §8.11.14 permits 0..N ipma boxes in iprp with distinct (version, flags).
+        std::set<std::pair<uint8_t, uint32_t>> seen_version_flags;
+        std::set<uint64_t> seen_item_property_pairs;
+        for (const locator_box* ipma : ipma_boxes) {
+            if (ipma->body_size < 8) { error = "HEIF ipma box is truncated."; return false; }
+            const uint8_t version = data[ipma->body_start];
+            const uint32_t flags = (static_cast<uint32_t>(data[ipma->body_start + 1]) << 16) |
+                (static_cast<uint32_t>(data[ipma->body_start + 2]) << 8) | data[ipma->body_start + 3];
+            if (version > 1 || (flags & ~1u) != 0) {
+                failure = heif_graph_error::unsupported_layout;
+                error = "Unsupported HEIF ipma version or flags.";
+                return false;
+            }
+            if (!seen_version_flags.emplace(version, flags).second) {
+                lpb::containers::set_last_heif_graph_subcode(LPB_INSPECTION_SUBCODE_HEIF_DUP_IPMA);
+                failure = heif_graph_error::duplicate_identity;
+                error = "Duplicate HEIF ipma box with identical version and flags.";
+                return false;
+            }
+            size_t p = ipma->body_start + 4;
             const size_t end = ipma->start + ipma->size;
-            uint32_t item_id = 0;
-            if (version == 0) { if (p + 2 > end) { error = "Truncated HEIF ipma field."; return false; } item_id = read_be16u(data + p); p += 2; }
-            else { if (p + 4 > end) { error = "Truncated HEIF ipma field."; return false; } item_id = read_be32u(data + p); p += 4; }
-            if (item_id == 0 || std::find_if(items.begin(), items.end(), [&](const locator_item& item) { return item.id == item_id; }) == items.end()) {
-                failure = heif_graph_error::missing_reference;
-                error = "HEIF ipma references an unknown item."; return false;
+            if (p + 4 > end) {
+                error = "HEIF ipma entry count is truncated.";
+                return false;
             }
-            if (std::find(seen_items.begin(), seen_items.end(), item_id) != seen_items.end()) {
-                failure = heif_graph_error::duplicate_identity; error = "Duplicate HEIF ipma item."; return false;
+            const uint32_t entry_count = read_be32u(data + p);
+            p += 4;
+            const size_t id_size = version == 0 ? 2u : 4u;
+            if (entry_count > (end - p) / (id_size + 1u)) {
+                error = "HEIF ipma entry table is truncated.";
+                return false;
             }
-            if (p >= end) { error = "Truncated HEIF ipma association count."; return false; }
-            seen_items.push_back(item_id);
-            const uint8_t association_count = data[p++];
-            std::vector<uint32_t> seen_properties;
-            for (uint8_t a = 0; a < association_count; ++a) {
-                uint32_t association = 0;
-                if (flags & 1u) { if (p + 2 > end) { error = "Truncated HEIF ipma field."; return false; } association = read_be16u(data + p) & 0x7FFFu; p += 2; }
-                else { if (p >= end) { error = "Truncated HEIF ipma association."; return false; } association = data[p++] & 0x7Fu; }
-                if (association == 0 || association >= auxiliary_types.size()) {
-                    error = "HEIF ipma has an invalid property association."; return false;
+            std::set<uint32_t> seen_items_in_box;
+            for (uint32_t i = 0; i < entry_count; ++i) {
+                uint32_t item_id = 0;
+                if (version == 0) {
+                    if (p + 2 > end) { error = "Truncated HEIF ipma field."; return false; }
+                    item_id = read_be16u(data + p);
+                    p += 2;
+                } else {
+                    if (p + 4 > end) { error = "Truncated HEIF ipma field."; return false; }
+                    item_id = read_be32u(data + p);
+                    p += 4;
                 }
-                if (std::find(seen_properties.begin(), seen_properties.end(), association) != seen_properties.end()) {
-                    failure = heif_graph_error::duplicate_identity; error = "Duplicate HEIF ipma property association."; return false;
+                if (item_id == 0 || std::find_if(items.begin(), items.end(), [&](const locator_item& item) { return item.id == item_id; }) == items.end()) {
+                    failure = heif_graph_error::missing_reference;
+                    error = "HEIF ipma references an unknown item.";
+                    return false;
                 }
-                seen_properties.push_back(association);
-                if (!auxiliary_types[association].empty()) {
-                    const auto prior = std::find_if(auxc_items.begin(), auxc_items.end(),
-                        [&](const auxiliary_property& value) { return value.item_id == item_id; });
-                    if (prior != auxc_items.end()) {
-                        failure = heif_graph_error::duplicate_identity; error = "HEIF item has multiple auxiliary type properties.";
+                if (!seen_items_in_box.insert(item_id).second) {
+                    lpb::containers::set_last_heif_graph_subcode(LPB_INSPECTION_SUBCODE_HEIF_DUP_IPMA_ITEM);
+                    failure = heif_graph_error::duplicate_identity;
+                    error = "Duplicate HEIF ipma item.";
+                    return false;
+                }
+                if (p >= end) { error = "Truncated HEIF ipma association count."; return false; }
+                const uint8_t association_count = data[p++];
+                for (uint8_t a = 0; a < association_count; ++a) {
+                    uint32_t association = 0;
+                    if (flags & 1u) {
+                        if (p + 2 > end) { error = "Truncated HEIF ipma field."; return false; }
+                        association = read_be16u(data + p) & 0x7FFFu;
+                        p += 2;
+                    } else {
+                        if (p >= end) { error = "Truncated HEIF ipma association."; return false; }
+                        association = data[p++] & 0x7Fu;
+                    }
+                    if (association == 0 || association >= auxiliary_types.size()) {
+                        error = "HEIF ipma has an invalid property association.";
                         return false;
                     }
-                    auxc_items.push_back({ item_id, auxiliary_types[association] });
+                    const uint64_t assoc_key = (static_cast<uint64_t>(item_id) << 32) | association;
+                    if (!seen_item_property_pairs.insert(assoc_key).second) {
+                        lpb::containers::set_last_heif_graph_subcode(LPB_INSPECTION_SUBCODE_HEIF_DUP_IPMA_ASSOC);
+                        failure = heif_graph_error::duplicate_identity;
+                        error = "Duplicate HEIF ipma property association.";
+                        return false;
+                    }
+                    if (!auxiliary_types[association].empty()) {
+                        const auto prior = std::find_if(auxc_items.begin(), auxc_items.end(),
+                            [&](const auxiliary_property& value) { return value.item_id == item_id; });
+                        if (prior != auxc_items.end()) {
+                            lpb::containers::set_last_heif_graph_subcode(LPB_INSPECTION_SUBCODE_HEIF_MULTI_AUXC);
+                            failure = heif_graph_error::duplicate_identity;
+                            error = "HEIF item has multiple auxiliary type properties.";
+                            return false;
+                        }
+                        auxc_items.push_back({ item_id, auxiliary_types[association] });
+                    }
                 }
             }
+            if (p != end) { error = "HEIF ipma has trailing bytes."; return false; }
         }
-        if (p != ipma->start + ipma->size) { error = "HEIF ipma has trailing bytes."; return false; }
         return true;
     }
 
@@ -196,8 +251,10 @@ namespace lpb::containers::heif_detail {
                 q += 4;
             }
             if (item_id == 0) return fail("zero infe item id");
-            if (std::find(seen_ids.begin(), seen_ids.end(), item_id) != seen_ids.end())
+            if (std::find(seen_ids.begin(), seen_ids.end(), item_id) != seen_ids.end()) {
+                lpb::containers::set_last_heif_graph_subcode(LPB_INSPECTION_SUBCODE_HEIF_DUP_INFE_ID);
                 return fail("duplicate infe item id", heif_graph_error::duplicate_identity);
+            }
             seen_ids.push_back(item_id);
             if (q + 2 + 4 > child_end) return fail("infe type truncated");
             q += 2; // item_protection_index
