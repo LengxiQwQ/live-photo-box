@@ -341,7 +341,20 @@ async function buildSampleSeq(s, video, info, hero) {
     ensure(wdir);
     log(`sample sequence ${s.id} ${w}w (native ${info.fps}fps)…`);
     const vf = [colorChain(info), `scale=${w}:-2:flags=lanczos`].join(',');
-    ffmpeg(['-i', video, '-an', '-vf', vf, '-c:v', 'libwebp', '-quality', w > 1000 ? '78' : '72', '-compression_level', '3', join(wdir, 'f%04d.webp')]);
+    ffmpeg([
+      '-i',
+      video,
+      '-an',
+      '-vf',
+      vf,
+      '-c:v',
+      'libwebp',
+      '-quality',
+      w > 1000 ? '78' : '72',
+      '-compression_level',
+      '3',
+      join(wdir, 'f%04d.webp'),
+    ]);
     frames = readdirSync(wdir).filter((f) => f.endsWith('.webp')).length;
     writeFileSync(marker, String(frames));
   }

@@ -2,7 +2,7 @@ import type { SceneDef } from '~/lib/director';
 import { ease, lerp, range, whileVisible } from '~/lib/motion';
 
 const BRANDS = ['Apple', 'Google', 'Samsung', 'HUAWEI', 'Honor', 'OPPO', 'vivo', 'Xiaomi'];
-const LIVE = '236, 78, 53';
+const LIVE = '205, 64, 37';
 
 interface Pt {
   x: number;
@@ -19,9 +19,9 @@ function cubic(a: Pt, b: Pt, c: Pt, d: Pt, t: number): Pt {
 
 export const neutral: SceneDef = {
   id: 'neutral',
-  length: 380,
+  length: 215,
   anchor: 0.65,
-  bg: '#040405',
+  bg: '#f2efe8',
   init(root, ctx) {
     const canvas = root.querySelector<HTMLCanvasElement>('.net')!;
     const g = canvas.getContext('2d')!;
@@ -45,8 +45,8 @@ export const neutral: SceneDef = {
       const mobile = W < 768;
       const lx = mobile ? Math.max(70, W * 0.19) : W * 0.2;
       const rx = W - lx;
-      const top = H * (mobile ? 0.36 : 0.3);
-      const bot = H * 0.82;
+      const top = Math.max(192, H * (mobile ? 0.36 : 0.33));
+      const bot = H * 0.83;
       L = BRANDS.map((_, i) => ({ x: lx, y: lerp(top, bot, i / (BRANDS.length - 1)) }));
       R = BRANDS.map((_, i) => ({ x: rx, y: lerp(top, bot, i / (BRANDS.length - 1)) }));
       hub = { x: W / 2, y: (top + bot) / 2 };
@@ -84,12 +84,22 @@ export const neutral: SceneDef = {
       return { x: lerp(direct.x, via.x, m), y: lerp(direct.y, via.y, m) };
     };
 
+    let lastDraw = -100;
+    let cleared = false;
     const draw = (time: number) => {
+      if (time - lastDraw < 32) return;
+      lastDraw = time;
       const p = ctx.calm ? 1 : state.p;
+      if (p >= 0.88) {
+        if (!cleared) g.clearRect(0, 0, canvas.width, canvas.height);
+        cleared = true;
+        return;
+      }
+      cleared = false;
       const a = 0.18 + 0.82 * range(p, 0, 0.28);
       const m = ease.inOut(range(p, 0.38, 0.62));
       const c = range(p, 0.56, 0.82);
-      const dim = 1 - 0.75 * range(p, 0.8, 0.88);
+      const dim = 1 - 1 * range(p, 0.8, 0.88);
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, W, H);
       g.globalAlpha = dim;
@@ -105,7 +115,7 @@ export const neutral: SceneDef = {
         const fade = Math.min(1, shown - k);
         // after the morph, duplicates overlap; keep their sum readable
         const alpha = lerp(0.32, 0.09, m) * fade;
-        g.strokeStyle = m > 0.5 ? `rgba(255,255,255,${alpha + 0.04})` : `rgba(${LIVE},${alpha + 0.08})`;
+        g.strokeStyle = m > 0.5 ? `rgba(44,57,68,${alpha + 0.04})` : `rgba(${LIVE},${alpha + 0.08})`;
         g.beginPath();
         for (let s = 0; s <= 24; s++) {
           const pt = pathPoint(i, j, m, s / 24);
@@ -137,12 +147,12 @@ export const neutral: SceneDef = {
         }
         g.restore();
         g.globalAlpha = dim * s;
-        g.fillStyle = '#fff';
+        g.fillStyle = '#27343f';
         g.textAlign = 'center';
-        g.font = `600 ${Math.max(14, hubR * 0.24)}px Inter Variable, Noto Sans SC, sans-serif`;
+        g.font = `600 ${Math.max(14, hubR * 0.24)}px Inter Variable, PingFang SC, Microsoft YaHei UI, Noto Sans SC, sans-serif`;
         g.fillText(hubLabel, hub.x, hub.y + hubR * 1.75);
-        g.fillStyle = 'rgba(255,255,255,0.55)';
-        g.font = `400 ${Math.max(12, hubR * 0.17)}px Inter Variable, Noto Sans SC, sans-serif`;
+        g.fillStyle = 'rgba(44,57,68,0.8)';
+        g.font = `400 ${Math.max(12, hubR * 0.17)}px Inter Variable, PingFang SC, Microsoft YaHei UI, Noto Sans SC, sans-serif`;
         g.fillText(hubSub, hub.x, hub.y + hubR * 2.1);
         g.globalAlpha = dim;
       }
@@ -155,7 +165,7 @@ export const neutral: SceneDef = {
           const t = (q.off + (time / 1000) * q.sp) % 1;
           const pt = pathPoint(q.i, q.j, 1, t);
           const near = Math.max(0, 1 - Math.abs(t - 0.5) * 8);
-          g.fillStyle = near > 0 ? `rgba(${LIVE},${0.6 + near * 0.4})` : 'rgba(255,255,255,0.85)';
+          g.fillStyle = near > 0 ? `rgba(${LIVE},${0.6 + near * 0.4})` : 'rgba(44,57,68,0.85)';
           g.beginPath();
           g.arc(pt.x, pt.y, 1.6 + near * 2.2, 0, Math.PI * 2);
           g.fill();
@@ -171,11 +181,11 @@ export const neutral: SceneDef = {
           [L[i], -1],
           [R[i], 1],
         ] as const) {
-          g.fillStyle = '#fff';
+          g.fillStyle = '#27343f';
           g.beginPath();
           g.arc(pt.x, pt.y, 4, 0, Math.PI * 2);
           g.fill();
-          g.fillStyle = 'rgba(255,255,255,0.82)';
+          g.fillStyle = 'rgba(44,57,68,0.82)';
           g.textAlign = side < 0 ? 'right' : 'left';
           g.fillText(BRANDS[i], pt.x + side * 14, pt.y + 5);
         }
@@ -187,7 +197,7 @@ export const neutral: SceneDef = {
   },
   build(tl, root) {
     const q = (s: string) => root.querySelector<HTMLElement>(s)!;
-    tl.fromTo(q('.say1'), { opacity: 0.25, y: 18 }, { opacity: 1, y: 0, duration: 0.04, ease: 'power2.out' }, 0)
+    tl.fromTo(q('.say1'), { opacity: 1, y: 18 }, { opacity: 1, y: 0, duration: 0.04, ease: 'power2.out' }, 0)
       .to(q('.say1'), { opacity: 0, y: -30, duration: 0.04 }, 0.34)
       .fromTo(q('.say2'), { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.05 }, 0.41)
       .to(q('.say2'), { opacity: 0, y: -30, duration: 0.04 }, 0.76)

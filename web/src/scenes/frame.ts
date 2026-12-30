@@ -9,11 +9,11 @@ const fmt = (s: number) => `00:${s.toFixed(2).padStart(5, '0')}`;
 
 export const frame: SceneDef = {
   id: 'frame',
-  length: 340,
+  length: 190,
   anchor: 0.35,
-  bg: '#060608',
+  bg: '#1c2630',
   init(root, ctx) {
-    const size = ctx.mobile ? 'lo' : 'hi';
+    const size = 'lo';
     const store = heroStore(size);
     if (store) film = new MiniFilm(root.querySelector<HTMLCanvasElement>('.big')!, store);
     onSampleChange(() => {
@@ -26,7 +26,13 @@ export const frame: SceneDef = {
     root.querySelectorAll<HTMLButtonElement>('.tool-btn[data-target]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const target = btn.dataset.target;
-        if (target) nav.scrollTo(target);
+        if (!target) return;
+        if (ctx.calm) {
+          const p = Number(target.split('@')[1]);
+          frame.progress?.(p, root, ctx);
+          return;
+        }
+        nav.scrollTo(target);
       });
     });
   },
@@ -34,9 +40,9 @@ export const frame: SceneDef = {
     const q = (s: string) => root.querySelector<HTMLElement>(s)!;
     const cut = Number(root.dataset.cut ?? 0.62);
     const stripW = () => q('.mover').offsetWidth;
-    tl.fromTo(q('.copy'), { opacity: 0.3, x: -24 }, { opacity: 1, x: 0, duration: 0.04, ease: 'power2.out' }, 0)
-      .fromTo(q('.preview'), { opacity: 0.3, scale: 0.96 }, { opacity: 1, scale: 1, duration: 0.045, ease: 'power2.out' }, 0)
-      .fromTo(q('.tline'), { opacity: 0.3, y: 24 }, { opacity: 1, y: 0, duration: 0.045, ease: 'power2.out' }, 0.01)
+    tl.fromTo(q('.copy'), { opacity: 1, x: -24 }, { opacity: 1, x: 0, duration: 0.04, ease: 'power2.out' }, 0)
+      .fromTo(q('.preview'), { opacity: 1, scale: 0.96 }, { opacity: 1, scale: 1, duration: 0.045, ease: 'power2.out' }, 0)
+      .fromTo(q('.tline'), { opacity: 1, y: 24 }, { opacity: 1, y: 0, duration: 0.045, ease: 'power2.out' }, 0.01)
       .fromTo(q('.mover'), { x: 0 }, { x: () => -stripW() * cut, duration: 0.51, ease: 'power1.inOut' }, 0.04)
       // set the cover
       .fromTo(q('.star'), { opacity: 0, y: -40, scale: 0.4 }, { opacity: 1, y: 0, scale: 1, duration: 0.04, ease: 'back.out(3)' }, 0.55)
@@ -48,7 +54,8 @@ export const frame: SceneDef = {
       .fromTo(q('.menu'), { opacity: 0, y: 20, scale: 0.94 }, { opacity: 1, y: 0, scale: 1, duration: 0.035, ease: 'power3.out' }, 0.84)
       .fromTo(root.querySelectorAll('.menu span'), { opacity: 0, x: 10 }, { opacity: 1, x: 0, duration: 0.025, stagger: 0.008 }, 0.85);
   },
-  progress(p, root) {
+  progress(p, root, ctx) {
+    if (ctx.calm && p === 1) p = 0.35;
     const cut = Number(root.dataset.cut ?? 0.62);
     const ps = range(p, 0.04, 0.55) * cut;
     const store = heroStore();
@@ -67,8 +74,14 @@ export const frame: SceneDef = {
     }
     root.querySelector('.tline')?.classList.toggle('muted', p > 0.74);
     const tool = p > 0.84 ? 'export' : p > 0.74 ? 'mute' : p > 0.62 ? 'split' : '';
+    if (ctx.calm) {
+      root.dataset.tool = tool;
+      const mover = root.querySelector<HTMLElement>('.mover')!;
+      mover.style.transform = `translateX(${-ps * 100}%)`;
+    }
     root.querySelectorAll<HTMLElement>('.tools li').forEach((li) => {
       li.classList.toggle('on', li.dataset.k === tool);
+      li.querySelector('button')?.setAttribute('aria-pressed', String(li.dataset.k === tool));
     });
   },
 };

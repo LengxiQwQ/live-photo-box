@@ -85,9 +85,14 @@ let drag: { mode: 'scrub' | 'cover'; x0: number; moved: boolean; clipId: number 
 let coverDragTf = $state<number | null>(null);
 let hoverTf = $state<number | null>(null);
 
+// Convert from viewport CSS pixels to the lane's own coordinate system.
+function localX(el: HTMLElement, clientX: number) {
+  const r = el.getBoundingClientRect();
+  return ((clientX - r.left) * el.offsetWidth) / Math.max(1, r.width);
+}
+
 function tfAt(e: PointerEvent): number {
-  const r = lane!.getBoundingClientRect();
-  return Math.min(total - 1, Math.max(0, Math.floor((e.clientX - r.left - PAD) / ppf)));
+  return Math.min(total - 1, Math.max(0, Math.floor((localX(lane!, e.clientX) - PAD) / ppf)));
 }
 
 function onLaneDown(e: PointerEvent) {
@@ -152,8 +157,7 @@ function onWheel(e: WheelEvent) {
   if (!vp || !total) return;
   if (e.ctrlKey) {
     e.preventDefault();
-    const r = vp.getBoundingClientRect();
-    const px = e.clientX - r.left;
+    const px = localX(vp, e.clientX);
     const frameUnder = (vp.scrollLeft + px - PAD) / ppf;
     setZoom(edit.zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15), () => {
       vp.scrollLeft = PAD + frameUnder * ppf - px;
@@ -306,6 +310,7 @@ const pct = $derived(Math.round(edit.zoom * 100));
         class:on={isCoverHere}
         class:wide={labels}
         data-coach="cover"
+        aria-pressed={isCoverHere}
         disabled={!s}
         title={isCoverHere ? t('EditPage_CoverActionAlreadySet') : t('EditPage_Tip_SetCover')}
         aria-label={t('EditPage_TimelineSetAsCover')}
@@ -413,6 +418,9 @@ const pct = $derived(Math.round(edit.zoom * 100));
     <div class="empty"><Icon name="filmstrip" size={16} />{t('EditPage_TimelineEmptyHint')}</div>
   {:else if edit.view === 'time'}
     <div class="viewport" bind:this={viewport} bind:clientWidth={vpW}>
+      <input class="seek" type="range" aria-label={t('EditPage_TimelineTitle')} min="0" max={Math.max(0,total-1)}
+        value={edit.tf} aria-valuetext={t('EditPage_PlaybackFrameFmt',edit.tf+1)}
+        oninput={(e)=>{edit.pause();edit.viewCover=false;edit.seek(+e.currentTarget.value)}} />
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="lane"
@@ -421,7 +429,11 @@ const pct = $derived(Math.round(edit.zoom * 100));
         onpointerdown={onLaneDown}
         onpointermove={onLaneMove}
         onpointerup={onLaneUp}
-        onpointercancel={onLaneUp}
+        onpointercancel={() => {
+          if (drag?.mode === 'cover' && edit.coverTf !== null) edit.seek(edit.coverTf);
+          coverDragTf = null;
+          drag = null;
+        }}
         onpointerleave={() => (hoverTf = null)}
       >
         <div class="ruler">
@@ -473,6 +485,7 @@ const pct = $derived(Math.round(edit.zoom * 100));
             title={t('EditTimeline_HoverPinCurrentCover') + t('EditTimeline_HoverPinHintSuffix')}
             aria-label={t('EditPage_TimelineCurrentCoverMarker')}
             onpointerdown={onCoverDown}
+            onclick={(e) => { if (e.detail === 0 && edit.coverTf !== null) edit.seek(edit.coverTf); }}
           >
             <Icon name="starFilled" size={10} />
           </button>
@@ -512,6 +525,10 @@ const pct = $derived(Math.round(edit.zoom * 100));
 </section>
 
 <style>
+  .seek { position:absolute; width:1px; height:1px; opacity:0; }
+  .seek:focus-visible + .lane {outline: 2px solid var(--cover);outline-offset:-3px}
+  .cover-pin::before {content:"";position:absolute;inset:-7px;}
+
   .tl {
     flex: none;
     display: flex;

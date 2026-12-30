@@ -30,9 +30,9 @@ let handoffDone = false;
 
 export const broken: SceneDef = {
   id: 'broken',
-  length: 380,
+  length: 295,
   anchor: 0.25,
-  bg: '#050506',
+  bg: '#1b2029',
   init(root, ctx) {
     const minis = mountMinis(root);
     const canvases = [...root.querySelectorAll<HTMLCanvasElement>('canvas.mini')];
@@ -42,6 +42,8 @@ export const broken: SceneDef = {
   },
   build(tl, root) {
     const q = (s: string) => root.querySelector<HTMLElement>(s)!;
+    handoffActive = false;
+    handoffDone = false;
     const stage = q('.stage');
     const track = q('.track');
     const card = q('.card');
@@ -160,7 +162,7 @@ export const broken: SceneDef = {
       )
       .fromTo(track, { x: center('.dev-a') }, { x: center('.dev-a'), duration: 0.001 }, 0)
       .set(track, { transformOrigin: () => `${devB.offsetLeft + devB.offsetWidth / 2}px 50%` }, 0)
-      .fromTo(q('.head-a'), { opacity: 0.2, y: 20 }, { opacity: 1, y: 0, duration: 0.055, ease: 'power2.out' }, 0)
+      .fromTo(q('.head-a'), { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.055, ease: 'power2.out' }, 0)
       // Act 1: iPhone bezel wraps seamlessly over the identical frozen frame
       .fromTo(devA, { opacity: 0 }, { opacity: 1, duration: 0.045, ease: 'power2.out' }, 0.13)
       .fromTo(devABadge, { opacity: 0, scale: 0.9 }, { opacity: 1, scale: 1, duration: 0.03, ease: 'power2.out' }, 0.175)

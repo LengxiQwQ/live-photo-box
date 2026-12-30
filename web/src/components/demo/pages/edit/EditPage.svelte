@@ -51,7 +51,7 @@ let host: HTMLDivElement | undefined = $state();
     {/if}
   </div>
   {#if !edit.maximized}<Timeline />{/if}
-  {#if edit.sample && !edit.loading && !edit.maximized && demo.page === 'edit'}
+  {#if (demo.standalone || demo.isFullscreen) && edit.sample && !edit.loading && !edit.maximized && demo.page === 'edit'}
     <CoachMarks {host} />
   {/if}
 </div>

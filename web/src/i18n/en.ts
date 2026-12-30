@@ -22,15 +22,15 @@ const en: Dict = {
     credits: 'Credits',
   },
   prologue: {
-    tagline: 'Every Live Photo, moving again on every device.',
+    tagline: 'Keep your Live Photos moving across devices.',
     download: 'Download free',
-    watch: 'Watch',
+    watch: 'Try it',
     hint: 'Scroll',
     sub1: 'A photo keeps a moment.',
     sub2: 'A Live Photo also keeps what came before and after.',
   },
   broken: {
-    h: 'Then it leaves the iPhone, and stops moving.',
+    h: 'Why did the photo stop moving?',
     phone: { t: 'On iPhone', d: 'Press and hold, and the moment comes alive.' },
     pc: {
       t: 'Copied to Windows',
@@ -46,7 +46,7 @@ const en: Dict = {
     frozen: 'Still',
   },
   anatomy: {
-    h: 'A Live Photo is really a bundle.',
+    h: 'Inside a Live Photo.',
     layers: [
       { t: 'Cover photo', d: 'HEIC / JPEG' },
       { t: 'Motion video', d: 'MOV / MP4, usually one to three seconds' },
@@ -63,10 +63,10 @@ const en: Dict = {
     ],
   },
   neutral: {
-    h1: 'If you wrote a converter for every pair of formats…',
-    c1: 'Eight formats means 64 paths. Every new brand multiplies them.',
-    h2: 'Rebuild it as a neutral model first. Then write any format.',
-    c2: 'Any source in, any target out. Eight plus eight: just 16 paths.',
+    h1: 'A converter for every pair?',
+    c1: 'Eight formats make 64 possible combinations.',
+    h2: 'Pair the photo and video again.',
+    c2: 'One reader and one writer per format. Just 16 paths.',
     hub: 'Neutral model',
     hubSub: 'Image, video, cover time, metadata',
     tableTitle: 'Supported today',
@@ -86,14 +86,14 @@ const en: Dict = {
   },
   try: {
     h: 'Try it yourself.',
-    lede: 'Explore the interface rebuilt for the web. Open a built-in sample, scrub the playhead frame by frame, and pick a new cover.',
+    lede: 'Drag to a frame. Select the star to set the cover.',
     fullscreen: 'Full screen',
     exit: 'Exit full screen',
     hint: '',
   },
   frame: {
     h: 'Pick the best frame out of the video.',
-    lede: 'Scrub the timeline frame by frame. Wherever you stop becomes the new cover.',
+    lede: 'Preview each frame, then set your favourite as the cover.',
     split: 'Split at playhead',
     mute: 'Mute this clip',
     export: 'Export',
@@ -159,7 +159,7 @@ const en: Dict = {
     guide: 'Read the CLI guide',
   },
   finale: {
-    h: 'Now, let them move again.',
+    h: 'Same moment. Different screens.',
     lede: 'Open source. Windows 10 and Windows 11.',
     store: 'Get it from Microsoft Store',
     github: 'GitHub Releases',

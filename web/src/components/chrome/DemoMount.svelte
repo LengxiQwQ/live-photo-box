@@ -61,7 +61,7 @@ onMount(() => {
       io.disconnect();
       void loadBundle();
     },
-    { rootMargin: '180% 0px' },
+    { rootMargin: '85% 0px' },
   );
   io.observe(host);
 
@@ -84,7 +84,7 @@ onMount(() => {
       onMinimizeInline={minimizeInline}
     />
   {:else}
-    <div class="ph" aria-busy={!failed}>
+    <div class="ph" role="status" aria-busy={!failed}>
       {#if isFullscreen}
         <button type="button" class="ph-exit" onclick={requestExitFs}>
           {lang === 'en' ? 'Exit Fullscreen (Esc)' : '返回网页 (Esc)'}
@@ -107,6 +107,7 @@ onMount(() => {
     height: 100%;
   }
   .ph {
+    color-scheme:light;
     position: relative;
     width: 100%;
     height: 100%;

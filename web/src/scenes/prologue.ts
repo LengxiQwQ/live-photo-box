@@ -1,10 +1,10 @@
 import { gsap } from 'gsap';
 import { cardRect } from '~/lib/card';
 import type { SceneDef } from '~/lib/director';
-import { Film, TINTS } from '~/lib/film';
+import { Film } from '~/lib/film';
 import { getActiveHeroInfo, heroStore, onSampleChange } from '~/lib/frames';
-import { clamp, range } from '~/lib/motion';
-import { nav, setLetterbox, ui } from '~/lib/progress';
+import { clamp, range, reducedMotion } from '~/lib/motion';
+import { nav, ui } from '~/lib/progress';
 
 let film: Film | null = null;
 const SEEN_KEY = 'lpb-intro-seen';
@@ -26,6 +26,7 @@ function heroLetters(root: HTMLElement) {
 
 function finishIntro(root: HTMLElement) {
   nav.finishIntro = noop;
+  document.documentElement.classList.add('intro-ready');
   nav.start();
   gsap.set(root.querySelectorAll('.intro, .skip'), { display: 'none' });
   ui.update((u) => (u.introDone ? u : { ...u, introDone: true }));
@@ -65,7 +66,7 @@ function playIntro(root: HTMLElement) {
   const iris0 = Math.max(0.01, lensPx / halfDiag);
   const push = 1.22 / iris0;
 
-  film?.set({ iris: 0, grade: 0.55, tint: TINTS.dawn });
+  film?.set({ iris: 0, grade: 0.55 });
   gsap.set(letters, { y: 0, yPercent: 115 });
   gsap.set(rest, { opacity: 0, y: 24 });
   gsap.set(hint, { opacity: 0 });
@@ -203,7 +204,7 @@ function playIntro(root: HTMLElement) {
   try {
     seen = sessionStorage.getItem(SEEN_KEY) === '1';
   } catch {}
-  if (seen) tl.timeScale(2.2);
+  tl.timeScale(seen ? 9 : 3.4);
 
   skip.addEventListener('click', onSkip);
   window.addEventListener('wheel', onWheel, { capture: true, passive: true });
@@ -213,21 +214,29 @@ function playIntro(root: HTMLElement) {
 
 export const prologue: SceneDef = {
   id: 'prologue',
-  length: 320,
+  length: 220,
   anchor: 0,
-  bg: '#000000',
+  bg: '#1b2029',
   init(root, ctx) {
-    if (ctx.calm) return;
+    if (reducedMotion()) {
+      revealHeroReady(root);
+      return;
+    }
     const size = ctx.mobile ? 'lo' : 'hi';
     const store = heroStore(size);
     const canvas = root.querySelector<HTMLCanvasElement>('.film')!;
-    if (!store) return;
+    if (!store) {
+      revealHeroReady(root);
+      return;
+    }
     film = new Film(canvas, store);
     onSampleChange(() => {
       const next = heroStore(size);
       if (film && next) film.setStore(next);
     });
-    const hasTargetHash = Boolean(window.location.hash && window.location.hash.length > 1 && window.location.hash !== '#prologue');
+    const hasTargetHash = Boolean(
+      document.documentElement.dataset.destination || window.location.hash || ctx.calm || history.state?.film?.fraction,
+    );
     if (window.scrollY < 40 && !hasTargetHash) playIntro(root);
     else revealHeroReady(root);
   },
@@ -269,22 +278,18 @@ export const prologue: SceneDef = {
     if (ctx.mobile) tl.set({}, {}, 1);
   },
   progress(p) {
-    if (!film) return;
+    if (!film || document.documentElement.hasAttribute('data-calm')) return;
     const n = (heroStore()?.count ?? 1) - 1;
     film.setFrame(range(p, 0.05, 0.79) * n);
-    // while the frame shrinks into the card, zoom out cleanly and neutralise grade/grain/vignette
+    // while the frame shrinks into the card, zoom out cleanly and neutralise grade and vignette
     // so the card matches #broken's 2D canvas pixel-for-pixel at the handoff seam.
     const k = inOut2(range(p, 0.81, 0.96));
     const z = 1 + (cardZoom() - 1) * k;
     film.set({
       grade: 0.55 * (1 - range(p, 0, 0.6)),
       vignette: 0.55 * (1 - k),
-      grain: 0.045 * (1 - k),
       zoom: z,
       focus: [0.5, 0.66 - 0.16 * clamp(k)],
     });
-    setLetterbox('prologue', 1 - range(p, 0, 0.25));
-    document.documentElement.classList.toggle('nav-on', p > 0.08);
-    ui.update((u) => (u.timeline === p > 0.14 ? u : { ...u, timeline: p > 0.14 }));
   },
 };

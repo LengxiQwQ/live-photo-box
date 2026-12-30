@@ -2,7 +2,7 @@ import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import Lenis from 'lenis';
 import { isMobile, reducedMotion } from './motion';
-import { active, type ClipLayout, layout, nav, scroll, ui } from './progress';
+import { active, layout, nav, scroll, ui } from './progress';
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -28,323 +28,384 @@ export interface SceneDef {
   progress?(p: number, root: HTMLElement, ctx: SceneCtx): void;
 }
 
-type Rgb = [number, number, number];
-
-function parseHexRgb(hex?: string): Rgb {
-  const h = (hex ?? '#000000').trim().replace(/^#/, '');
-  if (h.length === 3) {
-    return [Number.parseInt(h[0] + h[0], 16) || 0, Number.parseInt(h[1] + h[1], 16) || 0, Number.parseInt(h[2] + h[2], 16) || 0];
-  }
-  if (h.length >= 6) {
-    return [Number.parseInt(h.slice(0, 2), 16) || 0, Number.parseInt(h.slice(2, 4), 16) || 0, Number.parseInt(h.slice(4, 6), 16) || 0];
-  }
-  return [0, 0, 0];
-}
+// Only settle inside a transition. The long, readable intervals are free to scroll.
+const transitions: Record<string, number[][]> = {
+  prologue: [
+    [0, 0.26],
+    [0.39, 0.56],
+    [0.69, 0.77],
+    [0.81, 0.97],
+  ],
+  broken: [
+    [0, 0.22],
+    [0.31, 0.575],
+    [0.6, 0.79],
+    [0.83, 0.95],
+  ],
+  anatomy: [
+    [0, 0.12],
+    [0.43, 0.58],
+    [0.59, 0.66],
+    [0.68, 0.75],
+    [0.77, 0.84],
+    [0.86, 0.93],
+  ],
+  neutral: [
+    [0, 0.06],
+    [0.33, 0.47],
+    [0.75, 0.91],
+  ],
+  batch: [
+    [0, 0.05],
+    [0.63, 0.96],
+  ],
+  frame: [
+    [0, 0.06],
+    [0.54, 0.61],
+    [0.84, 0.91],
+  ],
+  credits: [[0.64, 0.99]],
+};
 
 export function direct(scenes: SceneDef[]) {
-  if ('scrollRestoration' in history) {
-    history.scrollRestoration = 'manual';
-  }
-
-  const calm = reducedMotion();
-  const ctx: SceneCtx = {
-    mobile: isMobile(),
-    calm,
-    lang: (document.documentElement.lang.startsWith('en') ? 'en' : 'zh') as 'zh' | 'en',
-  };
-  const backdrop = document.querySelector<HTMLElement>('.backdrop');
-
-  let lenis: Lenis | null = null;
-  if (calm) {
-    // static film: navigation always visible, no cinema bars over the content
-    document.documentElement.dataset.calm = '';
-    document.documentElement.style.setProperty('--lb', '0');
-  }
-  if (!calm) {
-    // Crisp, responsive wheel damping paired with 1:1 ScrollTrigger scrub (zero double-smoothing lag).
-    lenis = new Lenis({ lerp: 0.13, wheelMultiplier: 1.0, smoothWheel: true, syncTouch: false });
+  const html = document.documentElement;
+  const initial = html.dataset.destination || location.hash;
+  const reduced = reducedMotion();
+  html.toggleAttribute('data-reading', reduced);
+  if (history.state?.lpbDemoFs) history.replaceState({ ...history.state, lpbDemoFs: false }, '');
+  const compact = matchMedia('(max-width: 900px), (max-height: 539px)');
+  const ctx: SceneCtx = { mobile: isMobile(), calm: reduced || compact.matches, lang: html.lang.startsWith('en') ? 'en' : 'zh' };
+  const lenis = reduced
+    ? null
+    : new Lenis({ lerp: 0.29, smoothWheel: true, syncTouch: false, autoResize: false, virtualScroll: handleFling });
+  if (lenis) {
+    gsap.ticker.add((t) => lenis.raf(t * 1000));
     lenis.on('scroll', ScrollTrigger.update);
-    gsap.ticker.add((t) => lenis!.raf(t * 1000));
-    gsap.ticker.lagSmoothing(0);
   }
-
-  // Must be wired BEFORE scene.init() so prologue.init() -> playIntro() -> nav.stop() locks Lenis properly.
   nav.stop = () => lenis?.stop();
   nav.start = () => lenis?.start();
+  const items = scenes.map((scene) => ({
+    scene,
+    root: document.getElementById(scene.id)!,
+    start: 0,
+    end: 0,
+    span: 0,
+    pinned: false,
+    st: null as ScrollTrigger | null,
+  }));
+  let limit = 0;
 
-  const triggers: { id: string; label: string; anchor: number; rgb: Rgb; st: ScrollTrigger }[] = [];
-  let prevRgb: Rgb = parseHexRgb(scenes[0]?.bg ?? '#000000');
-  let lastBgCss = '';
-  if (backdrop) {
-    lastBgCss = `rgb(${prevRgb[0]}, ${prevRgb[1]}, ${prevRgb[2]})`;
-    backdrop.style.backgroundColor = lastBgCss;
+  let rebuilding = true;
+  let current = items[0];
+  let viewport = [innerWidth, innerHeight];
+  let position = { id: 'prologue', fraction: 0 };
+  let animations: gsap.Context | undefined;
+  let snapTimer = 0;
+  let moving = false;
+  let cut: Animation | undefined;
+  let resizeTimer = 0;
+  let navigationLocked = false;
+  let saveTimer = 0;
+  let lastY = 0;
+  let direction = 1;
+  const hint = items[0].root.querySelector<HTMLElement>('.hint')!;
+  const copy = items[0].root.querySelector<HTMLElement>('.hero-copy')!;
+  const brands = document.querySelector<HTMLElement>('#anatomy .part-b')!;
+  // Reinstating a fragment before load lets Chrome apply scroll-padding
+  // a second time after we have already placed the requested chapter.
+  let loadingFragment = !!initial && document.readyState !== 'complete';
+  function remember() {
+    if (history.state?.lpbDemoFs || rebuilding || resizeTimer) return;
+    const hash = loadingFragment || position.id === 'prologue' ? '' : `#${position.id}`;
+    history.replaceState({ ...history.state, film: position }, '', location.pathname + location.search + hash);
+  }
+  const clamp = (v: number) => Math.min(1, Math.max(0, v));
+  const pick = (y: number) => items.reduce((a, b) => (y >= b.start - 1 ? b : a), items[0]);
+  const progress = (item: typeof current, y: number) => clamp((y - item.start) / Math.max(1, item.span));
+
+  function publish() {
+    lenis?.resize();
+    for (const item of items) {
+      item.start = Math.max(0, Math.round(item.st?.start ?? item.root.getBoundingClientRect().top + scrollY));
+    }
+    limit = Math.max(0, html.scrollHeight - innerHeight);
+    const bottom = limit;
+    layout.set(
+      items.map((item, i) => {
+        item.end = items[i + 1]?.start ?? bottom;
+        item.span = item.st ? item.st.end - item.st.start : Math.max(0, item.end - item.start);
+        return { id: item.scene.id, label: item.root.dataset.label ?? item.scene.id, start: item.start, end: item.end };
+      }),
+    );
   }
 
-  for (const s of scenes) {
-    const root = document.getElementById(s.id);
-    if (!root) continue;
-    const label = root.dataset.label ?? s.id;
-    const anchor = s.anchor ?? (s.id === 'try' ? 0.5 : s.length > 0 ? 0.35 : 0);
-    const rgb: Rgb = s.bg ? parseHexRgb(s.bg) : prevRgb;
-    prevRgb = rgb;
-
-    s.init?.(root, ctx);
-
-    if (calm) {
-      root.dataset.calm = '';
-      s.progress?.(1, root, ctx);
-      const st = ScrollTrigger.create({ trigger: root, start: 'top top', end: 'bottom top' });
-      triggers.push({ id: s.id, label, anchor: 0, rgb, st });
-      continue;
-    }
-
-    if (s.length > 0) {
-      const tl = gsap.timeline({
-        defaults: { ease: 'none' },
-        scrollTrigger: {
-          trigger: root,
-          start: 'top top',
-          end: `+=${s.length}%`,
-          pin: true,
-          scrub: true,
-          invalidateOnRefresh: true,
-        },
-      });
-      tl.to({}, { duration: 1 }, 0);
-      if (s.progress) {
-        const proxy = { p: 0 };
-        tl.to(proxy, { p: 1, duration: 1, onUpdate: () => s.progress!(proxy.p, root, ctx) }, 0);
-      }
-      s.build?.(tl, root, ctx);
-      triggers.push({ id: s.id, label, anchor, rgb, st: tl.scrollTrigger! });
-    } else {
-      const tl = gsap.timeline({
-        defaults: { ease: 'none' },
-        scrollTrigger: { trigger: root, start: 'top top', end: 'bottom bottom', scrub: true, invalidateOnRefresh: true },
-      });
-      tl.to({}, { duration: 1 }, 0);
-      if (s.progress) {
-        const proxy = { p: 0 };
-        tl.to(proxy, { p: 1, duration: 1, onUpdate: () => s.progress!(proxy.p, root, ctx) }, 0);
-      }
-      s.build?.(tl, root, ctx);
-      triggers.push({ id: s.id, label, anchor, rgb, st: tl.scrollTrigger! });
+  function update() {
+    if (rebuilding || resizeTimer || viewport[0] !== innerWidth || viewport[1] !== innerHeight) return;
+    const y = scrollY;
+    if (y !== lastY) direction = y > lastY ? 1 : -1;
+    lastY = y;
+    clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(remember, 380);
+    const item = pick(y);
+    // Switch the chapter when the incoming natural page is predominantly visible.
+    const next = items[items.indexOf(item) + 1];
+    current = next && y > item.end - innerHeight * 0.38 ? next : item;
+    const id = current.scene.id;
+    position = { id, fraction: progress(current, y) };
+    scroll.set({ y, max: limit });
+    active.set(id);
+    const opening = id === 'prologue' && y < (ctx.calm ? 70 : current.span * 0.1);
+    html.classList.add('nav-on');
+    html.toggleAttribute('data-opening', opening);
+    hint.inert = ctx.calm || id !== 'prologue' || position.fraction > 0.035;
+    html.classList.toggle('light-scene', ['neutral', 'try', 'repair', 'fidelity'].includes(id));
+    if (html.dataset.scene !== id) html.dataset.scene = id;
+    const p = position.fraction;
+    const bars = ctx.calm ? 0 : id === 'prologue' ? clamp(1 - p * 4) : id === 'credits' ? clamp(p * 6) : 0;
+    const barScale = bars.toFixed(3);
+    if (html.style.getPropertyValue('--lb') !== barScale) html.style.setProperty('--lb', barScale);
+    ui.update((u) =>
+      u.calm === ctx.calm && u.timeline === !opening && u.immersive === (id === 'try')
+        ? u
+        : { ...u, calm: ctx.calm, timeline: !opening, immersive: id === 'try' },
+    );
+    copy.inert = !ctx.calm && (id !== 'prologue' || p > 0.11);
+    brands.inert = !ctx.calm && (id !== 'anatomy' || p < 0.5);
+    if (!moving && !ctx.calm && !navigationLocked) {
+      clearTimeout(snapTimer);
+      snapTimer = window.setTimeout(settle, 135);
     }
   }
+  function readableStop(y: number, sign: number) {
+    const item = pick(y);
+    if (!item.st) return y;
+    const p = progress(item, y);
+    const range = transitions[item.scene.id]?.find(([a, b]) => p > a + 0.002 && p < b - 0.002);
+    if (!range) return y;
+    return Math.round(item.start + item.span * range[sign > 0 ? 1 : 0]);
+  }
 
-  const gradeBackdrop = (y: number) => {
-    if (triggers.length === 0) return;
-    const vh = Math.max(1, window.innerHeight);
-    let r = triggers[0].rgb[0];
-    let g = triggers[0].rgb[1];
-    let b = triggers[0].rgb[2];
-    for (let i = 1; i < triggers.length; i++) {
-      const stStart = triggers[i].st.start;
-      const y0 = stStart - vh * 0.85;
-      const y1 = stStart - vh * 0.05;
-      if (y <= y0) break;
-      const next = triggers[i].rgb;
-      if (y >= y1) {
-        r = next[0];
-        g = next[1];
-        b = next[2];
-      } else {
-        const k = (y - y0) / Math.max(1, y1 - y0);
-        r += (next[0] - r) * k;
-        g += (next[1] - g) * k;
-        b += (next[2] - b) * k;
-      }
-    }
-    const ri = Math.round(r);
-    const gi = Math.round(g);
-    const bi = Math.round(b);
-    if (backdrop) {
-      const css = `rgb(${ri}, ${gi}, ${bi})`;
-      if (css !== lastBgCss) {
-        lastBgCss = css;
-        backdrop.style.backgroundColor = css;
-      }
-    }
-    if (!calm) {
-      const lum = 0.2126 * ri + 0.7152 * gi + 0.0722 * bi;
-      document.documentElement.classList.toggle('light-scene', lum > 140);
-    }
-  };
+  // Page-sized wheel impulses skip intervening shots just like chapter jumps.
+  // Leave ordinary wheel ticks, native touch, zoom and nested scrollers alone.
+  function handleFling({ event, deltaY }: { event: Event; deltaY: number }): boolean {
+    if (
+      !(event instanceof WheelEvent) ||
+      Math.abs(deltaY) < innerHeight * 1.5 ||
+      event.ctrlKey ||
+      !event.cancelable ||
+      event.defaultPrevented ||
+      ctx.calm ||
+      rebuilding ||
+      resizeTimer ||
+      navigationLocked ||
+      lenis?.isStopped ||
+      (event.target instanceof Element && event.target.closest('[data-lenis-prevent], [data-lenis-prevent-wheel], dialog, .tl'))
+    )
+      return true;
+    event.preventDefault();
+    const y = Math.min(limit, Math.max(0, scrollY + deltaY));
+    nav.scrollTo(readableStop(y, deltaY));
+    return false;
+  }
 
-  const publish = () => {
-    const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-    const list: ClipLayout[] = triggers.map(({ id, label, st }, i) => {
-      const next = triggers[i + 1]?.st;
-      return { id, label, start: Math.max(0, st.start), end: next ? Math.max(st.start + 1, next.start) : max };
+  function settle() {
+    if (rebuilding || navigationLocked || moving || resizeTimer || ctx.calm || !lenis || lenis.isStopped || lenis.isScrolling) return;
+    const target = readableStop(scrollY, direction);
+    if (Math.abs(target - scrollY) < 2) return;
+    moving = true;
+    lenis.scrollTo(target, {
+      duration: 0.19,
+      easing: (t) => 1 - (1 - t) ** 3,
+      onComplete: () => {
+        moving = false;
+      },
     });
-    layout.set(list);
-  };
-  ScrollTrigger.addEventListener('refresh', () => {
-    publish();
-    gradeBackdrop(window.scrollY);
-  });
+  }
 
-  const onScroll = () => {
-    const y = window.scrollY;
-    const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-    scroll.set({ y, max });
-    let cur = triggers[0]?.id ?? '';
-    for (const t of triggers) if (y >= t.st.start - 2) cur = t.id;
-    active.set(cur);
-    gradeBackdrop(y);
-    if (!calm) {
-      if (cur !== 'prologue') {
-        document.documentElement.classList.add('nav-on');
-        ui.update((u) => (u.timeline ? u : { ...u, timeline: true }));
-      }
-      if (cur !== 'try') {
-        ui.update((u) => (u.immersive ? { ...u, immersive: false } : u));
-      }
-    } else {
-      ui.update((u) => (u.timeline ? u : { ...u, timeline: true }));
-    }
-  };
-
-  const resolveTargetY = (target: string | number): number | null => {
-    const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-    if (typeof target === 'number') {
-      return Math.min(max, Math.max(0, target));
-    }
-    const trimmed = target.trim();
-    if (!trimmed) return null;
-    const raw = trimmed.startsWith('#') ? trimmed.slice(1) : trimmed;
-    const [sceneId, atStr] = raw.split('@');
-    const explicitFrac = atStr !== undefined ? Number.parseFloat(atStr) : Number.NaN;
-    if (sceneId === 'prologue' && Number.isNaN(explicitFrac)) {
-      return 0;
-    }
-    const found = triggers.find((t) => t.id === sceneId);
-    if (found) {
-      const frac = calm ? 0 : !Number.isNaN(explicitFrac) ? Math.min(1, Math.max(0, explicitFrac)) : found.anchor;
-      const span = Math.max(0, found.st.end - found.st.start);
-      return Math.min(max, Math.max(0, found.st.start + span * frac));
-    }
-    const el = document.getElementById(sceneId) ?? document.querySelector<HTMLElement>(trimmed);
-    if (el) {
-      return Math.min(max, Math.max(0, el.getBoundingClientRect().top + window.scrollY));
-    }
-    return null;
-  };
-
+  function resolve(target: string | number) {
+    if (typeof target === 'number') return Math.min(limit, Math.max(0, target));
+    const [id, fraction] = target.replace(/^#/, '').split('@');
+    const item = items.find((i) => i.scene.id === id);
+    if (!item) return null;
+    const f = fraction !== undefined && Number.isFinite(+fraction) ? clamp(+fraction) : item.st ? (item.scene.anchor ?? 0.35) : 0;
+    return Math.min(limit, Math.round(item.start + item.span * f));
+  }
+  function place(y: number) {
+    if (lenis) lenis.scrollTo(y, { immediate: true, force: true });
+    else window.scrollTo({ top: y, behavior: 'instant' });
+    ScrollTrigger.update();
+    update();
+  }
+  function cancel() {
+    clearTimeout(snapTimer);
+    if (moving && lenis) lenis.scrollTo(scrollY, { immediate: true, force: true });
+    cut?.cancel();
+    moving = false;
+  }
   nav.scrollTo = (target, immediate = false) => {
     nav.finishIntro();
-    const y = resolveTargetY(target);
+    cancel();
+    const y = resolve(target);
     if (y === null) return;
-    if (lenis) {
+    const chapter = typeof target === 'string' ? target.split('@')[0].replace(/^#/, '') : '';
+    if (chapter && !immediate && chapter !== current.scene.id) {
+      history.replaceState({ ...history.state, film: position }, '');
+      history.pushState({ film: { id: chapter } }, '', `#${chapter}`);
+    }
+    if (!immediate && !reduced && Math.abs(y - scrollY) > innerHeight * 0.85) {
+      // A cut never plays the scenes that were skipped.
+      cut = document.querySelector('body > main')?.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: 270, easing: 'ease-out' });
+    }
+    if (!immediate && lenis && Math.abs(y - scrollY) < innerHeight * 0.85 && y !== scrollY) {
+      moving = true;
       lenis.scrollTo(y, {
-        duration: immediate ? 0 : 1.05,
-        immediate,
-        force: true,
-        easing: (t: number) => 1 - (1 - t) ** 4,
+        duration: 0.24,
+        easing: (t) => 1 - (1 - t) ** 3,
+        onComplete: () => {
+          moving = false;
+          update();
+        },
       });
-      if (immediate) {
-        ScrollTrigger.update();
-        onScroll();
-      }
-    } else {
-      window.scrollTo({ top: y, behavior: immediate ? 'auto' : 'smooth' });
-      if (immediate) {
-        ScrollTrigger.update();
-        onScroll();
-      }
-    }
+    } else place(y);
   };
-
-  if (lenis) lenis.on('scroll', onScroll);
-  else window.addEventListener('scroll', onScroll, { passive: true });
-
-  if (typeof window.matchMedia !== 'undefined') {
-    const mqMobile = window.matchMedia('(max-width: 767px)');
-    mqMobile.addEventListener('change', (e) => {
-      ctx.mobile = e.matches;
-      ScrollTrigger.refresh();
-      onScroll();
-    });
-  }
-
-  // Keep cold-boot #hash navigation locked onto the target chapter's anchor across native browser
-  // fragment jumps, font metric settlement, and window load refreshes until the user interacts.
-  const initialHash = window.location.hash;
-  let userInteracted = false;
-  if (initialHash.length > 1) {
-    const markInteracted = () => {
-      userInteracted = true;
-      window.removeEventListener('wheel', markInteracted);
-      window.removeEventListener('touchstart', markInteracted);
-      window.removeEventListener('pointerdown', markInteracted);
-      window.removeEventListener('keydown', markInteracted);
-    };
-    window.addEventListener('wheel', markInteracted, { passive: true });
-    window.addEventListener('touchstart', markInteracted, { passive: true });
-    window.addEventListener('pointerdown', markInteracted, { passive: true });
-    window.addEventListener('keydown', markInteracted, { passive: true });
-  }
-
-  const alignInitialHash = () => {
-    if (initialHash.length > 1 && !userInteracted) {
-      nav.scrollTo(initialHash, true);
+  function build() {
+    rebuilding = true;
+    animations?.revert();
+    ctx.mobile = isMobile();
+    ctx.calm = reduced || compact.matches;
+    html.toggleAttribute('data-calm', ctx.calm);
+    for (const item of items) {
+      const { scene, root } = item;
+      item.pinned = !ctx.calm && scene.length > 0;
+      item.st = null;
+      root.toggleAttribute('data-calm', !item.pinned && (scene.id !== 'credits' || ctx.calm));
+      root.style.setProperty('--scene-bg', scene.bg ?? '#151820');
     }
-  };
-
-  ScrollTrigger.refresh();
-  publish();
-
-  if (initialHash.length > 1) {
-    alignInitialHash();
-    requestAnimationFrame(() => {
-      requestAnimationFrame(alignInitialHash);
+    animations = gsap.context(() => {
+      for (const item of items) {
+        const { scene, root, pinned } = item;
+        if (!pinned && (scene.id !== 'credits' || ctx.calm)) {
+          scene.progress?.(1, root, { ...ctx, calm: true });
+          continue;
+        }
+        const tl = gsap.timeline({
+          defaults: { ease: 'none' },
+          scrollTrigger: {
+            trigger: root,
+            start: 'top top',
+            end: pinned ? `+=${scene.length}%` : 'bottom bottom',
+            pin: pinned,
+            scrub: true,
+            invalidateOnRefresh: true,
+          },
+        });
+        tl.to({}, { duration: 1 }, 0);
+        if (scene.progress) {
+          const proxy = { p: 0 };
+          tl.to(proxy, { p: 1, duration: 1, onUpdate: () => scene.progress!(proxy.p, root, ctx) }, 0);
+        }
+        scene.build?.(tl, root, ctx);
+        item.st = tl.scrollTrigger!;
+      }
     });
-    setTimeout(alignInitialHash, 120);
-  } else {
-    onScroll();
-  }
-
-  document.fonts?.ready.then(() => {
     ScrollTrigger.refresh();
-    alignInitialHash();
+    publish();
+    rebuilding = false;
+  }
+  ScrollTrigger.config({ autoRefreshEvents: 'none' });
+  html.toggleAttribute('data-calm', ctx.calm);
+  for (const { scene, root } of items) scene.init?.(root, scene.length === 0 && scene.id !== 'credits' ? { ...ctx, calm: true } : ctx);
+  build();
+  const format = (pos: { id: string; fraction?: number }) => pos.id + (pos.fraction === undefined ? '' : `@${pos.fraction}`);
+  const restore = (fragment = location.hash) => {
+    clearTimeout(saveTimer);
+    const saved = history.state?.film;
+    const target = saved?.id ? format(saved) : fragment || 'prologue';
+    nav.scrollTo(target, true);
+  };
+  if (initial || history.state?.film) restore(initial);
+  else update();
+  delete html.dataset.destination;
+  if (loadingFragment) {
+    window.addEventListener(
+      'load',
+      () =>
+        requestAnimationFrame(() => {
+          loadingFragment = false;
+          remember();
+        }),
+      { once: true },
+    );
+  } else if (initial) remember();
+  window.addEventListener('lpb:remember', remember);
+  window.addEventListener('scroll', update, { passive: true });
+  for (const key of ['wheel', 'touchstart', 'pointerdown', 'keydown'])
+    window.addEventListener(key, cancel, { passive: true, capture: true });
+  window.addEventListener('popstate', (event) => {
+    if (event.defaultPrevented || document.querySelector('dialog[open]') || history.state?.lpbDemoFs) return;
+    restore();
   });
-
-  const onWindowLoad = () => {
-    ScrollTrigger.refresh();
-    alignInitialHash();
-    if (initialHash.length > 1 && !userInteracted) {
-      setTimeout(alignInitialHash, 120);
-    }
-  };
-  if (document.readyState === 'complete') {
-    setTimeout(alignInitialHash, 120);
-  } else {
-    window.addEventListener('load', onWindowLoad, { once: true });
-  }
-
   window.addEventListener('hashchange', () => {
-    userInteracted = true;
-    if (window.location.hash && window.location.hash.length > 1) {
-      nav.scrollTo(window.location.hash);
-    }
+    if (location.hash && !history.state?.film) nav.scrollTo(location.hash, true);
   });
-
-  if (import.meta.env.DEV) {
+  function refresh() {
+    if (rebuilding) return;
+    const saved = position;
+    // On mobile, showing or hiding the browser bars changes only the height.
+    const keepOffset = ctx.calm && viewport[0] === innerWidth && viewport[1] !== innerHeight;
+    const offset = scrollY;
+    const changed = ctx.calm !== (reduced || compact.matches);
+    clearTimeout(resizeTimer);
+    resizeTimer = 0;
+    viewport = [innerWidth, innerHeight];
+    cancel();
+    if (changed) {
+      nav.finishIntro();
+      build();
+    } else {
+      rebuilding = true;
+      ScrollTrigger.refresh();
+      publish();
+      rebuilding = false;
+    }
+    const target = changed && items.find((i) => i.scene.id === saved.id)?.st ? saved.id : format(saved);
+    place(keepOffset && !changed ? offset : (resolve(target) ?? 0));
+  }
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = window.setTimeout(refresh, 110);
+  });
+  // Font swaps can move a section. Skip re-pinning the entire story if its
+  // boundaries did not change, and let the observer handle later resizes.
+  document.fonts?.ready.then(() => {
+    if (!resizeTimer && items.some((item) => !item.st && Math.abs(item.root.getBoundingClientRect().top + scrollY - item.start) > 2))
+      refresh();
+  });
+  const ro = new ResizeObserver(() => {
+    if (
+      !rebuilding &&
+      !resizeTimer &&
+      items.some((i) => !i.st && Math.abs(i.root.offsetHeight - (i.end - i.start)) > 2 && i !== items.at(-1))
+    )
+      refresh();
+  });
+  for (const item of items) ro.observe(item.root);
+  window.addEventListener('lpb:scrub', (e) => {
+    navigationLocked = (e as CustomEvent<boolean>).detail;
+    if (!navigationLocked) update();
+  });
+  if (import.meta.env.DEV)
     Object.assign(window, {
       __ST: ScrollTrigger,
       __lenis: lenis,
       __gsap: gsap,
-      // dev helper: jump to a fraction (or default anchor) of a scene
       __go: async (id: string, f?: number) => {
-        const t = triggers.find((x) => x.id === id);
-        if (!t) return -1;
-        const frac = f ?? t.anchor;
-        const y = t.st.start + (t.st.end - t.st.start) * frac;
+        const y = resolve(format({ id, fraction: f }));
+        if (y === null) return -1;
         nav.scrollTo(y, true);
         await new Promise((r) => setTimeout(r, 120));
-        return Math.round(y);
+        return y;
       },
     });
-  }
   return { lenis, ctx };
 }

@@ -44,124 +44,60 @@ const t = useDict(lang);
 </section>
 
 <style>
-  .light {
-    color: var(--fg-ink);
-  }
   .stage {
-    display: flex;
-    flex-direction: column;
-    padding: 11vh 0 calc(var(--timeline-h) + 34px);
-    box-sizing: border-box;
+    height: auto;
+    display:grid;
+    align-content:center;
+    gap:18px;
+    padding: 82px 0 88px;
+    background: linear-gradient(155deg,#f8f6f1 16%, #e6edf1);
   }
-  .top {
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 32px;
-    margin-bottom: 3vh;
+  .top, .win-area {
+    width:min(1320px, 92%);
+    margin-inline:auto;
   }
-  .top .headline {
-    margin: 0 0 8px;
-    font-size: clamp(32px, 4vw, 60px);
+  .top {display:flex;align-items:center;justify-content:space-between;gap:18px;}
+  .top .headline {margin:0 0 4px;font-size:clamp(24px,2.2vw,32px);}
+  .top .lede {margin:0;font-size:15px;color:#50535b}
+  .row {flex:none}
+  .btn-dark {background:#26282e;color:white;height:42px;padding:0 18px;font-size:15px}
+  .btn-dark:hover {background:#454951}
+  .frame-slot {height:clamp(390px,calc(100svh - 209px),820px);}
+  @media(max-height:680px) and (min-width:768px){
+    .stage {padding:76px 0 28px;gap:12px;}
+    .frame-slot {height:max(382px,calc(100svh - 166px))}
+    .top > div:first-child {display:flex;gap:14px;align-items:center}
+    .top .headline {flex:none;margin:0}
   }
-  .top .lede {
-    margin: 0;
-    color: var(--fg-ink-mid);
-    max-width: 40em;
-  }
-  .row {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 8px;
-    flex: none;
-  }
-  .row .small {
-    color: var(--fg-ink-mid);
-    font-size: 13px;
-  }
-  .btn-dark {
-    background: #1d1d1f;
-    color: #fff;
-    height: 42px;
-    padding: 0 18px;
-    font-size: 15px;
-  }
-  .btn-dark:hover {
-    background: #000;
-  }
-  .win-area {
-    position: relative;
-    flex: 1;
-    min-height: 0;
-    perspective: 2200px;
-  }
-  .win-wrap {
-    position: absolute;
-    inset: 0;
-    transform-origin: 50% 100%;
-    will-change: transform;
-  }
-  .frame-slot {
-    position: absolute;
-    left: 50%;
-    top: 0;
-    width: 1200px;
-    height: 750px;
-    transform: translateX(-50%) scale(var(--s, 1));
-    transform-origin: 50% 0;
-  }
-
-  /* In-place <dialog>: preserves original 1200x750 window card when closed; promotes to Top Layer on showModal() without unmounting! */
   .frame {
-    margin: 0;
-    padding: 0;
-    border: 0;
-    background: #f3f3f3;
-    overflow: hidden;
-    box-sizing: border-box;
+    margin:0;
+    padding:0;
+    border:0;
+    background:#f3f3f3;
+    overflow:hidden;
+    box-sizing:border-box;
   }
   .frame:not([open]) {
-    display: block;
-    position: relative;
-    width: 100%;
-    height: 100%;
-    max-width: none;
-    max-height: none;
-    border-radius: 12px;
-    box-shadow:
-      0 0 0 1px rgb(0 0 0 / 0.1),
-      0 50px 120px -40px rgb(0 0 0 / 0.45),
-      0 20px 40px -20px rgb(0 0 0 / 0.25);
+    display:block;
+    position:relative;
+    width:100%;
+    height:100%;
+    max-width:none;
+    max-height:none;
+    border-radius:14px;
+    box-shadow:0 0 0 1px #1f283426,0 26px 52px -22px #1c2d4445;
   }
   .frame:modal {
-    display: block;
-    position: fixed;
-    inset: 0;
-    width: 100vw;
-    height: 100vh;
-    height: 100dvh;
-    max-width: none;
-    max-height: none;
-    border-radius: 0;
-    box-shadow: none;
-    transform: none !important;
+    position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;
+    overflow:auto;overscroll-behavior:contain;
   }
-  .frame::backdrop {
-    background: rgb(0 0 0 / 0.6);
-  }
-
-  [data-calm] .stage {
-    height: 100vh;
-  }
-  @media (max-width: 767px) {
-    .top {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 12px;
-    }
-    .row {
-      align-items: flex-start;
-    }
+  .frame:modal :global(.mount) {min-height:440px}
+  @media(max-width:767px){
+    .stage {padding-block:68px 36px;gap:12px}
+    .top {width:calc(100% - 36px);align-items:flex-start;gap:10px;}
+    .top .lede {font-size:14px;}
+    .btn-dark {font-size:13px;padding:0 12px;height:38px}
+    .win-area {width:calc(100% - 16px)}
+    .frame-slot {height:clamp(354px,calc(100svh - 174px),650px)}
   }
 </style>

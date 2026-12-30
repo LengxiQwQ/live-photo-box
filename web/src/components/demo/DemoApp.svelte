@@ -2,6 +2,7 @@
 import { onMount } from 'svelte';
 import { MediaQuery } from 'svelte/reactivity';
 import { activeSampleId } from '~/lib/frames';
+import { nav } from '~/lib/progress';
 import { samples } from './data';
 import About from './pages/About.svelte';
 import EditPage from './pages/edit/EditPage.svelte';
@@ -77,6 +78,16 @@ onMount(() => {
   demo.root = root ?? null;
 
   // Sync built-in sample with landing page SampleSwitcher when no unsaved edits exist
+  const beforeSwitch = (event: Event) => {
+    const id = (event as CustomEvent<string>).detail;
+    const next = samples.find((s) => s.id === id);
+    if (!next || !edit.pending || edit.sample?.id === id) return;
+    event.preventDefault();
+    if (demo.confirmReq) return;
+    if (!demo.isFullscreen && !demo.standalone) nav.scrollTo('#try', true);
+    void edit.requestOpen(next);
+  };
+  window.addEventListener('lpb:sample-request', beforeSwitch);
   const unsubSample = activeSampleId.subscribe((id) => {
     const matched = samples.find((s) => s.id === id);
     if (matched && edit.sample?.id !== matched.id && edit.pending === 0) {
@@ -84,15 +95,15 @@ onMount(() => {
     }
   });
 
-  // Auto-collapse sidebar & inspector when layout width < 820px (e.g. mobile fullscreen)
+  // Auto-collapse sidebar & inspector when layout width < 1080px (e.g. mobile fullscreen)
   let wasNarrow = false;
   const ro = new ResizeObserver(([entry]) => {
     const w = entry?.contentRect.width ?? 1200;
-    if (w > 0 && w < 820 && !wasNarrow) {
+    if (w > 0 && w < 1080 && !wasNarrow) {
       wasNarrow = true;
       demo.navCollapsed = true;
       edit.inspectorOpen = false;
-    } else if (w >= 960 && wasNarrow) {
+    } else if (w >= 1120 && wasNarrow) {
       wasNarrow = false;
       demo.navCollapsed = false;
       edit.inspectorOpen = true;
@@ -116,6 +127,7 @@ onMount(() => {
   }
 
   return () => {
+    window.removeEventListener('lpb:sample-request', beforeSwitch);
     unsubSample();
     ro.disconnect();
     io.disconnect();
@@ -149,7 +161,7 @@ function onKeyDown(e: KeyboardEvent) {
   if (e.key === 'Escape' && performance.now() - demo.lastEscapeConsumedAt < 160) return;
   if (demo.confirmReq || demo.progress) return;
   if (demo.pickerOpen) return; // the picker handles its own keys
-  if (isTyping(e.target)) return;
+  if (isTyping(e.target) || (e.key === ' ' && e.target instanceof HTMLButtonElement)) return;
   const key = e.key;
   const ctrl = e.ctrlKey || e.metaKey;
 
@@ -255,6 +267,7 @@ function onKeyUp(e: KeyboardEvent) {
 <div
   bind:this={root}
   class="lpb"
+  class:inline-edit={!demo.standalone && !demo.isFullscreen && demo.page === "edit" && !!edit.sample}
   class:dark={demo.theme === 'dark'}
   class:maxed={edit.maximized && demo.page === 'edit'}
   data-theme={demo.theme}
@@ -356,7 +369,7 @@ function onKeyUp(e: KeyboardEvent) {
       radial-gradient(1200px 700px at 12% -10%, rgba(214, 222, 240, 0.55), transparent 60%),
       radial-gradient(900px 600px at 100% 110%, rgba(232, 226, 240, 0.5), transparent 60%), var(--bg);
     color: var(--text);
-    font-family: 'Inter Variable', 'Inter', 'Noto Sans SC', 'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
+    font-family: 'Inter Variable', 'Inter', 'Segoe UI Variable', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Noto Sans CJK SC', 'Noto Sans SC', system-ui, sans-serif;
     font-size: 13px;
     line-height: 1.4;
     color-scheme: light;

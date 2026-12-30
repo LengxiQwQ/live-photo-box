@@ -63,7 +63,7 @@ writeFileSync(join(gen, 'app-strings.zh.json'), JSON.stringify(zh));
 writeFileSync(join(gen, 'app-strings.en.json'), JSON.stringify(en));
 
 const copies = [
-  ['Icons/AppIcon-full.png', 'icon.png'],
+  ['Icons/AppIcon-2D-Translucence.png', 'icon.png'],
   ['Banners/banner_01.jpg', 'banner_01.jpg'],
   ['Banners/banner_02.jpg', 'banner_02.jpg'],
   ['Banners/banner_03.jpg', 'banner_03.jpg'],

@@ -10,7 +10,7 @@ const t = demo.t;
 
 let videoEl: HTMLVideoElement | undefined = $state();
 let readyId = $state('');
-let minDelayDone = $state(false);
+let failedId = $state('');
 
 const s = $derived(edit.sample!);
 const ratio = $derived(s ? s.video.width / s.video.height : 4 / 3);
@@ -21,11 +21,8 @@ const stillRes = $derived(s ? `${s.image.width} × ${s.image.height}` : '');
 $effect(() => {
   const id = s?.id;
   if (!id) return;
-  minDelayDone = false;
-  const timer = setTimeout(() => {
-    minDelayDone = true;
-  }, 450);
-  return () => clearTimeout(timer);
+  failedId = '';
+  readyId = '';
 });
 
 $effect(() => {
@@ -34,7 +31,7 @@ $effect(() => {
 });
 
 $effect(() => {
-  edit.loading = !(readyId === s?.id && minDelayDone);
+  edit.loading = readyId !== s?.id;
 });
 
 $effect(() => {
@@ -139,7 +136,7 @@ const transform = $derived(
           preload="auto"
           disablepictureinpicture
           onloadeddata={onLoaded}
-          onerror={() => (readyId = s.id)}
+          onerror={() => {edit.pause(); failedId = s.id;}}
         ></video>
         <img class="still" class:show={edit.showStill} src={mediaUrl.still(s.id)} alt={s.displayName} draggable="false" />
       </div>
@@ -159,6 +156,8 @@ const transform = $derived(
         data-coach="compare"
         aria-label={t('EditPage_CompareOriginalShortcutLabel')}
         title={t('EditPage_Tip_CompareOriginal')}
+        onkeydown={(e)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();edit.comparing=true}}}
+        onkeyup={(e)=>{if(e.key==='Enter'||e.key===' ')edit.comparing=false}}
         onpointerdown={compareOn}
         onpointerup={compareOff}
         onpointerleave={compareOff}
@@ -193,8 +192,13 @@ const transform = $derived(
       <div class="sync"><span class="spin small"></span>{t('EditTimeline_SyncingProxy')}</div>
     {/if}
 
-    {#if edit.loading}
-      <div class="loading"><span class="spin"></span>{t('EditTimeline_Loading')}</div>
+    {#if failedId === s.id}
+      <div class="loading retry-media" role="alert">
+        {demo.lang === 'en' ? 'Video failed to load.' : '样片视频加载失败'}
+        <button type="button" class="btn" onclick={()=>{failedId='';videoEl?.load()}}>{demo.lang === 'en' ? 'Retry' : '重试'}</button>
+      </div>
+    {:else if edit.loading}
+      <div class="loading" role="status"><span class="spin"></span>{t('EditTimeline_Loading')}</div>
     {/if}
   </div>
 
@@ -207,7 +211,7 @@ const transform = $derived(
       <button type="button" class="btn subtle icon sm" title={t('EditTimeline_PrevFrame')} aria-label={t('EditPage_PrevFrame')} onclick={() => edit.step(-1)}>
         <Icon name="previous" size={17} />
       </button>
-      <button type="button" class="btn play" title={t('EditTimeline_PlayPause')} aria-label={t('EditPage_TimelinePlay')} onclick={() => edit.togglePlay()}>
+      <button type="button" class="btn play" disabled={edit.loading} aria-pressed={edit.playing} title={t('EditTimeline_PlayPause')} aria-label={t('EditPage_TimelinePlay')} onclick={() => edit.togglePlay()}>
         <Icon name={edit.playing ? 'pause' : 'play'} size={17} />
       </button>
       <button type="button" class="btn subtle icon sm" title={t('EditTimeline_NextFrame')} aria-label={t('EditPage_NextFrame')} onclick={() => edit.step(1)}>
@@ -237,10 +241,10 @@ const transform = $derived(
     </div>
     <div class="right">
       <div class="seg">
-        <button type="button" class:on={edit.viewCover} title={t('EditPage_ViewCoverHint')} onclick={() => edit.setViewCover(true)}>
+        <button type="button" class:on={edit.viewCover} aria-pressed={edit.viewCover} title={t('EditPage_ViewCoverHint')} onclick={() => edit.setViewCover(true)}>
           <Icon name="image" size={14} />{t('EditTimeline_CoverBadge')}
         </button>
-        <button type="button" class:on={!edit.viewCover} title={t('EditPage_ViewFrameHint')} onclick={() => edit.setViewCover(false)}>
+        <button type="button" class:on={!edit.viewCover} aria-pressed={!edit.viewCover} title={t('EditPage_ViewFrameHint')} onclick={() => edit.setViewCover(false)}>
           <Icon name="filmstrip" size={14} />{t('EditPage_PlaybackFrameFmt', edit.currentSrc + 1)}
         </button>
       </div>
@@ -249,6 +253,8 @@ const transform = $derived(
 </section>
 
 <style>
+  .stage .retry-media { pointer-events:auto; z-index:8; color:var(--text);background:var(--surface);padding:10px;flex-wrap:wrap;justify-content:center; }
+
   .cv {
     flex: 1;
     min-width: 0;

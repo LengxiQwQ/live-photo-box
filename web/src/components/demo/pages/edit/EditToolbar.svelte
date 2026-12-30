@@ -107,7 +107,7 @@ $effect(() => {
   <div class="qsamples" role="group" aria-label={t('EditPage_QuickSamples')}>
     {#each samples as s (s.id)}
       {@const active = edit.sample?.id === s.id}
-      <button type="button" class="qchip" class:on={active} aria-pressed={active} onclick={() => edit.requestOpen(s)}>
+      <button type="button" class="qchip" aria-label={sampleTitle(s,demo.lang)} title={sampleTitle(s,demo.lang)} class:on={active} aria-pressed={active} onclick={() => edit.requestOpen(s)}>
         <img src={mediaUrl.still(s.id)} alt="" draggable="false" />
         <span>{sampleTitle(s, demo.lang)}</span>
       </button>

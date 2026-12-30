@@ -1,5 +1,4 @@
 ---
-import Grain from '~/components/chrome/Grain.astro';
 import Letterbox from '~/components/chrome/Letterbox.astro';
 import Nav from '~/components/chrome/Nav.astro';
 import SampleSwitcher from '~/components/chrome/SampleSwitcher.svelte';
@@ -16,14 +15,13 @@ import S08Fidelity from '~/components/scenes/S08Fidelity.astro';
 import S09Cli from '~/components/scenes/S09Cli.astro';
 import S10Finale from '~/components/scenes/S10Finale.astro';
 import S11Credits from '~/components/scenes/S11Credits.astro';
-import media from '~/generated/media.json';
+
 import { type Lang, latestRelease } from '~/i18n';
 
 interface Props {
   lang: Lang;
 }
 const { lang } = Astro.props;
-const hero = (media as { hero: { path: string; frames: number } | null }).hero;
 
 const g = globalThis as { __lpbVersion?: Promise<string | null> };
 g.__lpbVersion ??= latestRelease();
@@ -31,7 +29,7 @@ const version = await g.__lpbVersion;
 ---
 
 <div class="backdrop" aria-hidden="true"></div>
-<Grain />
+
 <Letterbox />
 <Nav lang={lang} />
 
@@ -51,7 +49,7 @@ const version = await g.__lpbVersion;
 </main>
 
 <SampleSwitcher client:load lang={lang} />
-<ScrollTimeline client:load lang={lang} seq={hero ? `${hero.path}/960` : ''} frames={hero?.frames ?? 0} />
+<ScrollTimeline client:load lang={lang} />
 
 <script>
   import '~/scripts/main';

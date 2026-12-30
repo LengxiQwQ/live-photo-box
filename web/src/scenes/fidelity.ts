@@ -3,15 +3,9 @@ import { range } from '~/lib/motion';
 
 export const fidelity: SceneDef = {
   id: 'fidelity',
-  length: 260,
+  length: 0,
   anchor: 0.72,
-  bg: '#0c0806',
-  build(tl, root) {
-    const q = (s: string) => root.querySelector<HTMLElement>(s)!;
-    tl.fromTo(q('.left'), { opacity: 0.3, x: -24 }, { opacity: 1, x: 0, duration: 0.05, ease: 'power2.out' }, 0)
-      .fromTo(q('.table'), { opacity: 0.3, x: 24 }, { opacity: 1, x: 0, duration: 0.05, ease: 'power2.out' }, 0.01)
-      .fromTo(q('.sweep'), { xPercent: -60 }, { xPercent: 60, duration: 0.5, ease: 'power1.inOut' }, 0.08);
-  },
+  bg: '#faf9f5',
   progress(p, root) {
     const rows = root.querySelectorAll('.tr');
     const n = rows.length;

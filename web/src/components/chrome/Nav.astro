@@ -17,6 +17,7 @@ const t = useDict(lang);
     <a href="#frame" data-scroll>{t.nav.features}</a>
     <a href="#try" data-scroll>{t.nav.try}</a>
     <a href="#cli" data-scroll>{t.nav.cli}</a>
+    <a class="read-mode" data-reading-switch href="?motion=reduce" hidden>{lang === 'en' ? 'Read' : '阅读模式'}</a>
     <a href={t.nav.langHref} hreflang={lang === 'zh' ? 'en' : 'zh-CN'} class="lang" data-lang-switch>{t.nav.lang}</a>
     <a href="#finale" class="cta" data-scroll>{t.nav.download}</a>
   </nav>
@@ -34,6 +35,7 @@ const t = useDict(lang);
     justify-content: space-between;
     padding: 14px clamp(16px, 3vw, 36px);
     opacity: 0;
+    visibility:hidden;
     transform: translateY(-12px);
     pointer-events: none;
     transition:
@@ -43,6 +45,7 @@ const t = useDict(lang);
   :global(html.nav-on) .nav,
   :global(html[data-calm]) .nav {
     opacity: 1;
+    visibility:visible;
     transform: none;
     pointer-events: auto;
   }
@@ -112,7 +115,7 @@ const t = useDict(lang);
       padding: 6px 12px;
     }
   }
-  @media (max-width: 767px) {
+  @media (max-width: 900px) {
     .nav {
       padding: 10px 14px;
     }
@@ -127,9 +130,28 @@ const t = useDict(lang);
       padding: 6px 13px;
     }
   }
-  @media (max-width: 359px) {
+  @media (max-width: 380px) {
     .brand span {
       display: none;
     }
+  }
+  .links .read-mode[hidden], :global(html:not([data-opening])) .links .read-mode {display:none}
+  @media(max-width:1120px){
+    :global(html[data-opening]) .links a[href="#cli"],:global(html[data-opening]) .links a[href="#frame"] {display:none}
+  }
+  .nav {background:#18212df5;color:#f7f8fa;box-shadow:0 1px #ffffff15;}
+  .nav::before {display:none}
+  :global(html.light-scene) .nav {background:#fcfbf8fa;box-shadow:0 1px #323b481a}
+  .links .cta {background:#c94127}
+  .links a {opacity:.94}
+  @media(min-width:901px) and (max-width:1060px) {
+    .links a[href="#cli"]{display:none}
+    .links{gap:12px}
+  }
+  @media(max-width:960px),(pointer:coarse) {
+    :global(html:not([data-opening])) .links a:not(.lang,.cta) {display:none}
+  }
+  @media(max-width:630px){
+    :global(html:not([data-opening])) .brand span {display:none}
   }
 </style>

@@ -36,6 +36,12 @@ const canonical = `${site}${lang === 'en' ? '/en/' : '/'}`;
       // The film always opens on its first shot unless a chapter is linked.
       if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
       document.documentElement.classList.add('js');
+      // Delay native fragment scrolling until the film has measured its pinned sections.
+      if (location.hash && !location.pathname.includes('demo')) {
+        document.documentElement.dataset.destination = location.hash;
+        history.replaceState(history.state, '', location.pathname + location.search);
+        setTimeout(() => { delete document.documentElement.dataset.destination; }, 5500);
+      }
     </script>
   </head>
   <body>

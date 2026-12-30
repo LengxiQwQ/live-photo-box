@@ -1,13 +1,8 @@
 import type { SceneDef } from '~/lib/director';
-import { clamp, ease, lerp, range } from '~/lib/motion';
-import { nav } from '~/lib/progress';
+import { clamp } from '~/lib/motion';
 
-const CASE_ANCHORS = ['#repair@0.17', '#repair@0.50', '#repair@0.81'] as const;
-
-let setDivider: ((x: number) => void) | null = null;
 let syncBadges: (() => void) | null = null;
 let currentSegment = 0;
-let manualSegment: number | null = null;
 
 function applyCase(root: HTMLElement, k: number) {
   const changed = currentSegment !== k;
@@ -27,16 +22,17 @@ function applyCase(root: HTMLElement, k: number) {
 
 export const repair: SceneDef = {
   id: 'repair',
-  length: 300,
+  length: 0,
   anchor: 0.17,
-  bg: '#120b09',
-  init(root, ctx) {
+  bg: '#f3ede3',
+  init(root) {
     const cmp = root.querySelector<HTMLElement>('.cmp')!;
     const divider = root.querySelector<HTMLElement>('.divider')!;
     const tlTag = root.querySelector<HTMLElement>('.tag.tl');
     const trTag = root.querySelector<HTMLElement>('.tag.tr');
     const diags = root.querySelectorAll<HTMLElement>('.diag');
-    let lastV = 68;
+    const initial = Number(divider.getAttribute('aria-valuenow') ?? 50);
+    let lastV = initial;
 
     const updateBadgeVisibility = (v: number) => {
       const cmpW = cmp.clientWidth || 500;
@@ -67,16 +63,15 @@ export const repair: SceneDef = {
       divider.setAttribute('aria-valuenow', String(Math.round(v)));
       updateBadgeVisibility(v);
     };
-    setDivider = set;
+
     syncBadges = () => updateBadgeVisibility(lastV);
     new ResizeObserver(() => updateBadgeVisibility(lastV)).observe(cmp);
-    set(68);
+    set(initial);
 
     let drag = false;
     const fromEvent = (e: PointerEvent) => {
       const r = cmp.getBoundingClientRect();
       if (r.width <= 0) return;
-      manualSegment = currentSegment;
       set(((e.clientX - r.left) / r.width) * 100);
     };
     cmp.addEventListener('pointerdown', (e) => {
@@ -92,50 +87,25 @@ export const repair: SceneDef = {
       drag = false;
     });
     divider.addEventListener('keydown', (e) => {
-      const cur = Number.parseFloat(cmp.style.getPropertyValue('--x')) || 68;
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-        e.preventDefault();
-        manualSegment = currentSegment;
-        set(cur + (e.key === 'ArrowLeft' ? -5 : 5));
-      }
+      const cur = lastV;
+      const positions: Record<string, number> = {
+        Home: 0,
+        End: 100,
+        ArrowLeft: cur - 5,
+        ArrowDown: cur - 5,
+        ArrowRight: cur + 5,
+        ArrowUp: cur + 5,
+      };
+      if (!Object.hasOwn(positions, e.key)) return;
+      e.preventDefault();
+      set(positions[e.key]);
     });
 
     root.querySelectorAll<HTMLButtonElement>('.card').forEach((card, i) => {
       card.addEventListener('click', () => {
-        manualSegment = null;
-        if (ctx.calm) {
-          applyCase(root, i);
-          set(68);
-        } else {
-          const target = CASE_ANCHORS[i];
-          if (target) nav.scrollTo(target);
-        }
+        applyCase(root, i);
+        set(initial);
       });
     });
-  },
-  build(tl, root) {
-    const q = (s: string) => root.querySelector<HTMLElement>(s)!;
-    tl.fromTo(q('.head'), { opacity: 0.3, y: 20 }, { opacity: 1, y: 0, duration: 0.045, ease: 'power2.out' }, 0)
-      .fromTo(q('.cmp'), { opacity: 0.3, scale: 0.96 }, { opacity: 1, scale: 1, duration: 0.05, ease: 'power2.out' }, 0)
-      .fromTo(q('.cards'), { opacity: 0.3, y: 20 }, { opacity: 1, y: 0, duration: 0.045, ease: 'power2.out' }, 0.01);
-  },
-  progress(p, root, ctx) {
-    if (ctx.calm) {
-      applyCase(root, 0);
-      setDivider?.(68);
-      return;
-    }
-    const k = p < 0.38 ? 0 : p < 0.7 ? 1 : 2;
-    // Release manual drag protection only when crossing into another diagnosis card or leaving #repair
-    if (p <= 0.01 || p >= 0.99 || (manualSegment !== null && manualSegment !== k)) {
-      manualSegment = null;
-    }
-    applyCase(root, k);
-
-    if (manualSegment === null && setDivider) {
-      const sweep =
-        k === 0 ? ease.inOut(range(p, 0.06, 0.33)) : k === 1 ? ease.inOut(range(p, 0.4, 0.65)) : ease.inOut(range(p, 0.71, 0.96));
-      setDivider(lerp(88, 14, sweep));
-    }
   },
 };

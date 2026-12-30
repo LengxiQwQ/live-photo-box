@@ -118,12 +118,13 @@ const title = 'Live Photo Box';
       </h1>
       <p class="lede">{t.prologue.tagline}</p>
       <div class="actions">
-        <a class="btn btn-primary" href="#finale" data-scroll>{t.prologue.download}</a>
-        <a class="btn btn-ghost" href="#broken" data-scroll>{t.prologue.watch}</a>
+        <a class="btn btn-primary" href="#finale" data-scroll>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>{t.prologue.download}</a>
+        <a class="btn btn-ghost" href="#try" data-scroll>{t.prologue.watch}</a>
       </div>
     </div>
 
-    <div class="hint" aria-hidden="true"><span>{t.prologue.hint}</span><i></i></div>
+    <a href="#prologue@0.3" data-scroll class="hint"><span>{t.prologue.hint}</span><i></i></a>
 
     <p class="sub sub1 headline">{t.prologue.sub1}</p>
     <p class="sub sub2 headline">{t.prologue.sub2}</p>
@@ -376,7 +377,7 @@ const title = 'Live Photo Box';
     align-items: center;
     gap: 8px;
     font-size: 12px;
-    pointer-events: none;
+    pointer-events: auto;
   }
   .hint span {
     padding: 5px 14px;

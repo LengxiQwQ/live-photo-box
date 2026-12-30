@@ -8,9 +8,9 @@ const BRAND_END = 0.98;
 
 export const anatomy: SceneDef = {
   id: 'anatomy',
-  length: 420,
+  length: 310,
   anchor: 0.36,
-  bg: '#07070a',
+  bg: '#262e3a',
   init(root, ctx) {
     mountMinis(root);
     const buttons = root.querySelectorAll<HTMLButtonElement>('.brand-btn');
@@ -18,7 +18,11 @@ export const anatomy: SceneDef = {
     const span = (BRAND_END - BRAND_START) / count;
     buttons.forEach((btn, i) => {
       btn.addEventListener('click', () => {
-        if (ctx.calm) return;
+        if (ctx.calm) {
+          const diagram = root.querySelector<HTMLElement>(`.dg[data-i="${i}"]`);
+          diagram?.scrollIntoView({ block: 'center', behavior: 'instant' });
+          return;
+        }
         const targetP = (BRAND_START + (i + 0.5) * span).toFixed(3);
         nav.scrollTo(`#anatomy@${targetP}`);
       });
@@ -28,7 +32,7 @@ export const anatomy: SceneDef = {
     const q = (s: string) => root.querySelector<HTMLElement>(s)!;
     const layers = [q('.l0'), q('.l1'), q('.l2'), q('.l3')];
 
-    tl.fromTo(q('.copy'), { opacity: 0.25, x: -24 }, { opacity: 1, x: 0, duration: 0.045, ease: 'power2.out' }, 0).fromTo(
+    tl.fromTo(q('.copy'), { opacity: 1, x: -24 }, { opacity: 1, x: 0, duration: 0.045, ease: 'power2.out' }, 0).fromTo(
       q('.stack'),
       { rotationX: 0, rotation: 0, scale: 1.05, y: 0 },
       { rotationX: 58, rotation: -36, scale: 0.72, y: '6vh', duration: 0.13, ease: 'power2.inOut' },

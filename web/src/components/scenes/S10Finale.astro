@@ -14,7 +14,7 @@ const f = t.finale;
 
 <section id="finale" class="scene" data-label={t.labels.finale} data-copied={f.copied} data-copy={f.copy}>
   <div class="stage">
-    <div class="glow" aria-hidden="true"></div>
+    <div class="landscape" aria-hidden="true"></div>
     <div class="devices" aria-hidden="true">
       <div class="d d1"><Phone><canvas class="mini" data-play></canvas><span class="live-badge">LIVE</span></Phone></div>
       <div class="d d2">
@@ -47,7 +47,7 @@ const f = t.finale;
       <div class="winget">
         <span class="small">{f.winget}</span>
         <code class="mono">{LINKS.winget}</code>
-        <button class="copy-btn" type="button" data-text={LINKS.winget}>{f.copy}</button>
+        <button class="copy-btn" aria-live="polite" type="button" data-text={LINKS.winget}>{f.copy}</button>
       </div>
       {version && <p class="ver small">{f.latest} {version}</p>}
     </div>

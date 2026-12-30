@@ -20,6 +20,18 @@ function syncLangLinks() {
   const links = document.querySelectorAll<HTMLAnchorElement>('a[data-lang-switch]');
   if (!links.length) return;
   const qs = window.location.search;
+  const mode = document.querySelector<HTMLAnchorElement>('[data-reading-switch]');
+  if (mode && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const url = new URL(location.href);
+    const reading = url.searchParams.get('motion') === 'reduce';
+    if (reading) url.searchParams.delete('motion');
+    else url.searchParams.set('motion', 'reduce');
+    url.hash = '';
+    mode.href = url.href;
+    mode.hidden = false;
+    const en = document.documentElement.lang === 'en';
+    mode.textContent = reading ? (en ? 'Play story' : '电影模式') : en ? 'Read' : '阅读模式';
+  }
   const cur = get(active);
   const hash = cur && cur !== 'prologue' ? `#${cur}` : '';
   links.forEach((a) => {
@@ -35,7 +47,7 @@ function boot() {
     history.scrollRestoration = 'manual';
   }
   // The film always starts at the opening shot unless a chapter is linked directly.
-  if (!location.hash) window.scrollTo(0, 0);
+  if (!location.hash && !document.documentElement.dataset.destination) window.scrollTo(0, 0);
   direct(scenes);
 
   active.subscribe(syncLangLinks);
@@ -45,7 +57,7 @@ function boot() {
   });
   syncLangLinks();
 
-  // In-page links glide through the film instead of jumping; lang switchers preserve sample + chapter.
+  // Keep sample and chapter when switching languages.
   document.addEventListener('click', (e) => {
     const langLink = (e.target as HTMLElement).closest<HTMLAnchorElement>('a[data-lang-switch]');
     if (langLink) {

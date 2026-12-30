@@ -3,7 +3,7 @@
 
 @theme {
   --color-live: #ec4e35;
-  --font-sans: "Inter Variable", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-sans: "Inter Variable", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", "Noto Sans SC", system-ui, sans-serif;
 }
 
 html,
@@ -18,6 +18,8 @@ html {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  scroll-padding-block: 94px 82px;
+  overflow-anchor: none;
   scrollbar-width: none;
 }
 html::-webkit-scrollbar {
@@ -66,8 +68,9 @@ body {
   position: relative;
   min-height: 100vh;
   width: 100%;
+  background: var(--scene-bg);
 }
-.stage {
+:where(.scene) > .stage {
   position: relative;
   height: 100vh;
   width: 100%;
@@ -189,7 +192,7 @@ body {
 }
 
 /* Reduced motion: everything visible, nothing pinned. */
-[data-calm] .stage {
+[data-calm] > .stage {
   height: auto;
   min-height: 100vh;
 }
@@ -201,5 +204,1092 @@ body {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+/* Each shot owns its surface. Keep the first two backgrounds continuous
+   while the full-bleed image shrinks into the iPhone. */
+html[data-destination] body {
+  visibility: hidden;
+}
+html:has(dialog:modal) {
+  overflow: hidden;
+}
+#prologue {
+  background: #1b2029;
+}
+#broken:not([data-calm]) {
+  background: transparent;
+}
+.backdrop {
+  background: #1b2029;
+}
+#neutral,
+#try,
+#repair,
+#fidelity {
+  color: #222831;
+  --fg-mid: #515964;
+  --fg-lo: #585f69;
+  --line: #26334623;
+  --line-strong: #26334655;
+  --ok: #167149;
+}
+.scene .headline,
+.scene .display {
+  line-height: 1.14;
+}
+.scene .btn-primary {
+  background: #c83e24;
+  box-shadow: 0 6px 18px #661a1230;
+}
+.scene .btn-primary:hover {
+  background: #af311c;
+}
+.scene .btn-ghost {
+  background: #171e2c8c;
+  box-shadow: inset 0 0 0 1px #ffffff70;
+}
+.scene .btn-ghost:hover {
+  background: #171e2ce0;
+}
+html.js:not(.intro-ready) #site-nav,
+html.js:not(.intro-ready) .sw-dock {
+  visibility: hidden;
+}
+html[data-opening] #site-nav {
+  background: linear-gradient(#101820a6, transparent);
+  color: white;
+  box-shadow: none;
+  padding-top: max(18px, calc(var(--lb) * var(--lb-h) + 14px));
+}
+html[data-opening].nav-on .sw-dock[data-lang] {
+  top: calc(var(--lb) * var(--lb-h) + 12px);
+}
+html[data-opening] #site-nav .links a {
+  text-shadow: 0 2px 5px #17161be6;
+}
+html[data-opening] #site-nav .cta {
+  display: none;
+}
+html[data-calm]:not([data-opening]) .sw-dock {
+  display: none;
+}
+html[data-calm] #prologue .skip {
+  display: none;
+}
+html[data-reading] *,
+html[data-reading] *::before,
+html[data-reading] *::after {
+  transition-duration: 0s !important;
+  animation: none !important;
+}
+#prologue .film-wrap {
+  background: #1b2029;
+}
+#prologue .film-wrap .poster {
+  opacity: 1;
+}
+#prologue .hero-copy {
+  align-items: flex-start;
+  text-align: left;
+  justify-content: flex-end;
+  padding: 0 6.6vw max(115px, 22vh);
+  background: linear-gradient(90deg, #111924b8, transparent 78%), linear-gradient(0deg, #1017229e, transparent 62%);
+}
+#prologue .display {
+  font-size: clamp(55px, 7.65vw, 116px);
+  letter-spacing: -0.04em;
+  line-height: 1.05;
+  filter: none;
+  color: #fffaf3;
+}
+#prologue .hero-copy .lede {
+  margin: 16px 0 30px;
+  font-size: clamp(18px, 1.55vw, 26px);
+  max-width: 32em;
+  color: white;
+  font-weight: 500;
+}
+#prologue .actions {
+  justify-content: flex-start;
+}
+#prologue .hint {
+  color: #fff;
+  gap: 6px;
+  text-decoration: none;
+  bottom: calc(var(--lb-h) + 12px);
+}
+#prologue .hint span {
+  background: #1b202987;
+  border: 0;
+  box-shadow: none;
+  padding: 3px 10px;
+}
+#prologue .hint i {
+  height: 18px;
+}
+#prologue .sub {
+  pointer-events: none;
+  left: 6.6vw;
+  right: auto;
+  bottom: 18vh;
+  text-align: left;
+  padding: 14px 0;
+  font-size: clamp(32px, 4.6vw, 74px);
+  color: white;
+  max-width: 80vw;
+}
+#prologue .sub::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -20vh auto -21vh -6.6vw;
+  width: 100vw;
+  background: linear-gradient(transparent, #111925d9);
+}
+#prologue .badge-pos {
+  top: 0;
+}
+#prologue .skip {
+  z-index: 4;
+}
+#broken .head {
+  top: max(78px, 12vh);
+}
+#broken .cap-t {
+  color: #ff9b7d;
+}
+#broken .caps {
+  bottom: max(90px, 16vh);
+}
+#broken .cap {
+  max-width: min(33vw, 440px);
+}
+#anatomy .part-a,
+#frame .cols {
+  width: min(92%, var(--max-w));
+  margin: auto;
+}
+#anatomy .part-a {
+  padding-inline: 0;
+}
+#anatomy .legend li {
+  opacity: 0.8;
+}
+#anatomy .blist li {
+  opacity: 0.82;
+}
+#anatomy .blist li.on,
+#anatomy .legend li.on {
+  opacity: 1;
+}
+#neutral .say {
+  top: max(78px, 11vh);
+}
+#neutral .table-wrap {
+  background: #fffdf9;
+  box-shadow: 0 16px 54px #36435418;
+  max-width: min(94%, 928px);
+}
+#neutral .st.ok {
+  color: #166039;
+}
+#neutral .st.beta {
+  color: #874d0b;
+}
+#frame .tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#frame .tool-btn {
+  padding: 10px 12px;
+  gap: 7px;
+  color: #eff3f7;
+  font-size: 14px;
+}
+#frame .preview {
+  max-width: 100%;
+  max-height: calc(100vh - 345px);
+}
+#frame .cols {
+  min-height: 0;
+}
+#frame .tline {
+  margin-top: 3vh;
+  flex: none;
+}
+#frame .stage {
+  padding: max(76px, 11vh) 0 82px;
+}
+#batch .shade {
+  background: linear-gradient(90deg, #151e2af7 0%, #151e2af2 26%, #151e2ab8 50%, #151e2a10 85%);
+}
+#batch .hud {
+  top: 30%;
+  max-width: min(88%, 1240px);
+}
+#batch .hud .lede {
+  color: #e3e7eb;
+}
+#batch .hud .headline {
+  max-width: 11em;
+}
+#batch .naming {
+  background: #202a36;
+  box-shadow: 0 18px 55px #11192750;
+}
+#repair .stage {
+  width: min(90%, 1240px);
+  margin: auto;
+  display: grid;
+  align-content: center;
+  grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  gap: 24px 6vw;
+  padding: 100px 0;
+  overflow: visible;
+}
+#repair .head,
+#repair .cards {
+  width: 100%;
+  text-align: left;
+}
+#repair .head {
+  grid-column: 2;
+  align-self: end;
+}
+#repair .head .lede {
+  margin: 0;
+}
+#repair .cmp-area {
+  grid-area: 1 / 1 / 3 / 2;
+  align-self: center;
+}
+#repair .cmp {
+  width: 100%;
+  height: auto;
+  box-shadow: 0 20px 55px -18px #492d183d;
+}
+#repair .cards {
+  grid-template-columns: 1fr;
+  align-self: start;
+  gap: 0;
+}
+#repair .card {
+  border-radius: 0;
+  opacity: 1;
+  background: none;
+  box-shadow: none;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+#repair .card:last-child {
+  border-bottom: 1px solid var(--line);
+}
+#repair .card h3 {
+  margin: 0;
+  font-size: 16px;
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+}
+#repair .card h3::after {
+  content: "+";
+  font-weight: 400;
+}
+#repair .card:not(.on) p {
+  display: none;
+}
+#repair .card.on h3::after {
+  content: "−";
+}
+#repair .card.on h3,
+#repair .card:hover h3 {
+  color: #af341b;
+}
+#repair .card p {
+  margin-top: 8px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+#repair .divider:focus-visible .knob {
+  outline: 3px solid #1261bb;
+  outline-offset: 3px;
+}
+#fidelity .stage,
+#cli .stage,
+#finale .stage {
+  padding-block: 96px;
+}
+#fidelity .grid,
+#cli .grid {
+  width: min(90%, 1240px);
+}
+#fidelity .tr {
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+}
+#fidelity .table,
+#fidelity .tr > *,
+#cli .grid > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#cli .tx {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#cli .body {
+  background: #101821;
+  box-shadow: 0 22px 55px -10px #0b121d70;
+}
+#cli .bar {
+  background: #303c4b;
+}
+#cli .bar i {
+  background: #92a1ae;
+}
+#finale .landscape {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(#111c2e5e, #131f30a6 42%, #101b2bf7 97%),
+    var(--photo, url("/media/still/seagull.webp")) center 56% / cover;
+}
+#finale .devices {
+  position: relative;
+}
+#finale .copy {
+  --fg-mid: #f4f4f6;
+  --fg-lo: #c9d3e0;
+}
+#finale .winget {
+  max-width: 100%;
+  background: #14202eab;
+}
+#finale .winget code {
+  overflow-wrap: anywhere;
+}
+#credits {
+  background: #111923;
+}
+#credits + .foot {
+  background: #111923;
+}
+
+@media (min-width: 901px) and (max-height: 740px) {
+  #anatomy .stack {
+    width: min(32vw, 52vh);
+  }
+  #anatomy .scene3d {
+    transform: scale(0.8);
+  }
+  #anatomy .copy .headline {
+    margin-bottom: 20px;
+    font-size: min(3.2vw, 40px);
+  }
+  #anatomy .legend {
+    gap: 8px;
+  }
+  #anatomy .legend b {
+    font-size: 16px;
+  }
+  #anatomy .part-b {
+    padding-block: 78px;
+  }
+  #anatomy .h2 {
+    font-size: 30px;
+    margin-bottom: 15px;
+  }
+  #anatomy .brand-btn {
+    padding: 6px 12px;
+  }
+  #anatomy .brand-btn b {
+    font-size: 16px;
+  }
+  #neutral .say .headline {
+    font-size: 30px;
+  }
+  #neutral .table-wrap {
+    padding: 14px 22px;
+  }
+  #neutral .table-wrap .title {
+    font-size: 22px;
+    margin-bottom: 5px;
+  }
+  #neutral .table-wrap td,
+  #neutral .table-wrap th {
+    padding: 4px 10px;
+    font-size: 13px;
+  }
+  #frame .headline {
+    font-size: clamp(27px, 3vw, 36px);
+    margin-bottom: 10px;
+  }
+  #frame .copy .lede {
+    margin-bottom: 16px;
+    font-size: 15px;
+  }
+  #frame .tool-btn {
+    font-size: 13px;
+    padding: 8px;
+  }
+  #frame .preview {
+    max-height: calc(100vh - 320px);
+  }
+  #frame .stage {
+    --tile-h: 55px;
+  }
+  #frame .menu span {
+    padding: 4px 8px;
+  }
+  #broken .head {
+    font-size: 32px;
+  }
+  #broken .cap .title {
+    font-size: 20px;
+  }
+  #broken .cap .small {
+    font-size: 13px;
+  }
+  #broken .track {
+    top: 14vh;
+  }
+  #finale .stage {
+    padding-block: 76px;
+    gap: 18px;
+  }
+  #finale .h {
+    font-size: 44px;
+  }
+  #finale .copy .lede,
+  #finale .dl {
+    margin-bottom: 14px;
+  }
+  #finale .ver {
+    margin-top: 10px;
+  }
+}
+
+/* A reading layout replaces pinned shots when there is too little space,
+   or when the visitor requests reduced motion. */
+html[data-calm] .scene > .stage {
+  height: auto;
+  min-height: auto;
+}
+html[data-calm] #prologue .stage {
+  height: 100svh;
+  min-height: 430px;
+}
+html[data-calm] #prologue .film-wrap {
+  visibility: visible !important;
+}
+html[data-calm] #prologue .hero-copy {
+  padding-bottom: 14svh;
+}
+html[data-calm] #broken .stage {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: min(90%, 1240px);
+  margin: auto;
+  gap: 36px;
+  padding: 100px 0;
+  --phone-h: clamp(170px, 27vw, 320px);
+  --laptop-w: min(27vw, 380px);
+}
+html[data-calm] #broken .head {
+  grid-column: 1 / -1;
+  padding: 0;
+}
+html[data-calm] #broken .track,
+html[data-calm] #broken .caps {
+  display: contents;
+}
+html[data-calm] #broken .dev {
+  position: relative;
+  margin: auto;
+}
+html[data-calm] #broken .cap {
+  max-width: 100%;
+  width: 100%;
+}
+html[data-calm] #broken .rot {
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+html[data-calm] #broken .stretch {
+  transform: scaleX(1.38);
+}
+html[data-calm] #broken .mark {
+  opacity: 1;
+}
+html[data-calm] #anatomy .part {
+  min-height: 0;
+  padding-block: 96px;
+}
+html[data-calm] #anatomy .part-b {
+  padding-top: 0;
+}
+html[data-calm] #anatomy .legend {
+  display: grid;
+}
+html[data-calm] #anatomy .blist li {
+  display: block;
+}
+html[data-calm] #anatomy .blist span {
+  max-height: none;
+}
+html[data-calm] #anatomy .blist .brand-btn {
+  cursor: default;
+  padding: 8px 0;
+}
+html[data-calm] #anatomy .dg {
+  inset: auto;
+}
+html[data-calm] #anatomy .stack {
+  transform: rotate(-12deg) rotateX(46deg);
+  width: min(50vw, 340px);
+}
+html[data-calm] #anatomy .layer {
+  transform: translateZ(var(--z));
+}
+html[data-calm] #anatomy .l0 {
+  --z: 95px;
+}
+html[data-calm] #anatomy .l1 {
+  --z: 35px;
+}
+html[data-calm] #anatomy .l2 {
+  --z: -35px;
+}
+html[data-calm] #anatomy .l3 {
+  --z: -95px;
+}
+html[data-calm] #neutral .stage {
+  padding-block: 100px;
+  gap: 26px;
+}
+html[data-calm] #neutral .table-wrap {
+  padding: 20px;
+  margin: auto;
+}
+html[data-calm] #frame .cols {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 24px;
+}
+html[data-calm] #frame .preview {
+  max-height: none;
+  height: auto;
+  width: min(100%, 560px);
+  align-self: center;
+}
+html[data-calm] #frame .stage {
+  padding-block: 100px 80px;
+}
+html[data-calm] #frame .menu {
+  opacity: 0;
+}
+html[data-calm] #frame[data-tool="export"] .menu {
+  opacity: 1;
+}
+html[data-calm] #frame[data-tool]:not([data-tool=""]) .cut {
+  transform: scaleX(1);
+}
+html[data-calm] #batch .stage {
+  display: flex;
+  flex-direction: column;
+  padding: 100px 0 80px;
+}
+html[data-calm] #batch .hud {
+  inset: auto;
+  position: relative;
+}
+html[data-calm] #batch .naming {
+  inset: auto;
+  width: min(92%, 640px);
+  padding: 20px;
+}
+html[data-calm] #batch .mosaic {
+  display: block;
+  height: 100%;
+  opacity: 0.55;
+}
+html[data-calm] #batch .shade {
+  display: block;
+  background: linear-gradient(90deg, #17202def, #17202d8c);
+}
+html[data-calm] #batch .pv {
+  flex-wrap: wrap;
+}
+html[data-calm] #batch .chip {
+  padding: 7px;
+  font-size: 13px;
+}
+html[data-calm] #batch .num {
+  font-size: 23px;
+}
+html[data-calm] #batch .out {
+  overflow-wrap: anywhere;
+}
+html[data-calm] #batch .caret {
+  display: none;
+}
+html[data-calm] #credits .sticky {
+  padding: 106px 20px 70px;
+}
+html[data-calm] #credits .roll {
+  text-align: center;
+}
+@media (max-width: 900px) {
+  #site-nav .links a:not(.lang, .cta) {
+    display: none;
+  }
+  html[data-opening].nav-on .sw-dock[data-lang] {
+    top: 60px;
+  }
+  #prologue .hero-copy {
+    background: linear-gradient(0deg, #101924e6 0%, #10192473 50%, transparent 85%);
+  }
+  #prologue .display {
+    font-size: clamp(36px, 10.4vw, 72px);
+  }
+  #prologue .hero-copy .lede {
+    font-size: clamp(15px, 3.6vw, 20px);
+    margin: 12px 0 24px;
+    text-wrap: balance;
+  }
+  #prologue .actions .btn {
+    font-size: 14px;
+    height: 44px;
+    padding-inline: 18px;
+    gap: 7px;
+  }
+  #prologue .actions {
+    gap: 8px;
+  }
+  html[data-calm] #broken .stage {
+    grid-template-columns: 1fr;
+    --laptop-w: min(74vw, 340px);
+    --phone-h: 230px;
+    gap: 22px;
+  }
+  html[data-calm] #broken .dev-b {
+    grid-row: 4;
+  }
+  html[data-calm] #broken .dev-c {
+    grid-row: 6;
+  }
+  html[data-calm] #broken .cap {
+    text-align: center;
+    margin: 0 auto 36px;
+  }
+  #broken .cap .small {
+    margin-inline: auto;
+  }
+  #anatomy .part-a {
+    grid-template-columns: 1fr;
+  }
+  #anatomy .part-a .copy {
+    padding-inline: 6px;
+  }
+  #anatomy .scene3d {
+    min-height: min(80vw, 390px);
+  }
+  #anatomy .legend {
+    gap: 10px;
+  }
+  #anatomy .legend b {
+    font-size: 16px;
+  }
+  #anatomy .brands {
+    display: block;
+  }
+  #anatomy .diagrams {
+    margin-top: 36px;
+  }
+  #anatomy .h2 {
+    margin-bottom: 20px;
+  }
+  #anatomy .dg .seg {
+    font-size: 11px;
+    min-width: 40px;
+  }
+  #anatomy .dg .fname {
+    overflow-wrap: anywhere;
+  }
+  #neutral .table-wrap td,
+  #neutral .table-wrap th {
+    font-size: 13px;
+    padding: 9px 4px;
+    overflow-wrap: anywhere;
+  }
+  #neutral .table-wrap td:nth-child(2),
+  #neutral .table-wrap thead th:nth-child(2) {
+    display: table-cell;
+  }
+  #neutral .table-wrap .st {
+    white-space: nowrap;
+    padding: 3px 6px;
+  }
+  #frame .tools {
+    gap: 6px;
+  }
+  #frame .tool-btn {
+    font-size: 12px;
+    padding: 10px;
+  }
+  #frame .menu span {
+    padding: 5px 8px;
+  }
+  #repair .stage {
+    display: flex;
+    gap: 18px;
+    max-width: 580px;
+    padding-block: 104px 80px;
+  }
+  #repair .cmp-area {
+    width: 100%;
+    flex: auto;
+  }
+  #repair .head {
+    align-self: auto;
+  }
+  #repair .head .lede {
+    max-width: none;
+  }
+  #fidelity .stage,
+  #cli .stage,
+  #finale .stage {
+    padding: 105px 0 84px;
+  }
+  #fidelity .thead,
+  #fidelity .tr {
+    padding: 9px 0;
+  }
+  #cli .grid {
+    gap: 26px;
+  }
+  #finale .winget {
+    border-radius: 16px;
+    padding: 14px;
+    gap: 8px;
+  }
+  #finale .winget code {
+    font-size: 13px;
+  }
+  #finale .dl {
+    flex-direction: column;
+    align-items: center;
+  }
+  #finale .devices {
+    margin: 0;
+  }
+  #finale .copy {
+    margin-bottom: 0;
+  }
+  #finale .h {
+    font-size: clamp(30px, 6vw, 46px);
+  }
+  #credits + .foot .links {
+    gap: 12px;
+  }
+}
+@media (max-width: 540px) {
+  #frame .cols,
+  #repair .stage,
+  #fidelity .grid,
+  #cli .grid {
+    width: calc(100% - 36px);
+  }
+  #fidelity .thead,
+  #fidelity .tr {
+    grid-template-columns: 52px minmax(0, 1fr) 9px minmax(0, 1fr);
+  }
+  html[data-calm] #neutral .table-wrap {
+    padding: 14px 10px;
+  }
+}
+@media (max-height: 540px) {
+  html[data-calm] #prologue .hero-copy {
+    padding-bottom: 65px;
+  }
+  #prologue .display {
+    font-size: min(9vw, 60px);
+  }
+}
+
+/* Embedded preview: give frame selection priority. Fullscreen keeps all tools. */
+#try .inline-edit .ep > .bar {
+  flex-wrap: wrap;
+}
+#try .inline-edit .ep > .bar .qchip span {
+  display: none;
+}
+#try .inline-edit .ep > .bar .qchip {
+  padding: 2px;
+}
+#try .inline-edit .ep > .bar .qchip img {
+  width: 32px;
+}
+@media (max-width: 1130px), (max-height: 680px) {
+  #try .inline-edit .lpb-sidebar,
+  #try .inline-edit .tb {
+    display: none;
+  }
+  #try .inline-edit .ep {
+    padding: 6px;
+  }
+  #try .inline-edit .ep > .bar {
+    justify-content: center;
+  }
+  #try .inline-edit .ep > .bar > :not(.qsamples) {
+    display: none;
+  }
+  #try .inline-edit .ep > .bar .qchip {
+    height: 32px;
+    padding-inline: 4px;
+  }
+  #try .inline-edit .ep > .bar .qchip img {
+    width: 36px;
+    height: 24px;
+  }
+  #try .inline-edit .ep > .bar .qchip span {
+    display: inline;
+  }
+  #try .inline-edit .ov {
+    display: none;
+  }
+  #try .inline-edit .badge {
+    top: 10px;
+  }
+  #try .inline-edit .tl {
+    min-height: 0;
+    height: 120px;
+  }
+  #try .inline-edit .viewport,
+  #try .inline-edit .frames {
+    height: 74px;
+    overflow-y: hidden;
+  }
+  #try .inline-edit .tbar {
+    padding: 4px;
+    flex-wrap: nowrap;
+    min-height: 42px;
+  }
+  #try .inline-edit .lane .wave {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  #try .inline-edit .tbar .grp:not(:first-child),
+  #try .inline-edit .tbar .grp:first-child > :nth-child(n + 7) {
+    display: none;
+  }
+  #try .inline-edit .tbar .grp {
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+  #try .inline-edit .btn.star {
+    width: auto;
+    padding-inline: 6px;
+  }
+  #try .inline-edit .btn.star::after {
+    content: "设为封面";
+    font-size: 12px;
+  }
+  html:lang(en) #try .inline-edit .btn.star::after {
+    content: "Set cover";
+  }
+  #try .inline-edit .tbar {
+    justify-content: center;
+  }
+  #try .inline-edit .transport {
+    flex-wrap: nowrap;
+    justify-content: space-evenly;
+  }
+  #try .inline-edit .time {
+    display: none;
+  }
+  #try .inline-edit .transport .right {
+    margin: 0;
+  }
+  #try .inline-edit .badge {
+    font-size: 11px;
+    padding: 3px 6px;
+  }
+}
+@media (max-width: 510px) {
+  #try .inline-edit .ep > .bar .qchip span {
+    display: none;
+  }
+  #try .inline-edit .transport .center {
+    gap: 1px;
+  }
+  #try .inline-edit .transport .right .seg button svg {
+    display: none;
+  }
+  #try .inline-edit .transport .right .seg button {
+    padding: 4px;
+  }
+  #try .inline-edit .transport {
+    padding-inline: 0;
+    gap: 1px;
+  }
+  #try .inline-edit .transport .center button:nth-child(4) {
+    display: none;
+  }
+  #try .inline-edit .tbar .grp {
+    gap: 1px;
+  }
+}
+@media (max-width: 960px) {
+  #repair .stage,
+  #fidelity .stage,
+  #cli .stage,
+  #finale .stage {
+    padding-block: 80px 46px;
+  }
+  html[data-calm] #batch .stage,
+  html[data-calm] #anatomy .part-a,
+  html[data-calm] #neutral .stage,
+  html[data-calm] #frame .stage,
+  html[data-calm] #broken .stage {
+    padding-block: 80px 48px;
+  }
+  #finale .d1 {
+    display: none;
+  }
+}
+html[data-calm] #frame[data-tool=""] .cut {
+  transform: none;
+  display: none;
+}
+html[data-calm] #frame[data-tool=""] .star {
+  opacity: 0;
+}
+#broken .cap .title {
+  text-wrap: balance;
+}
+#broken .caps {
+  width: min(88%, 1240px);
+}
+#broken:not([data-calm]) .cap {
+  max-width: min(30vw, 410px);
+}
+#broken:not([data-calm]) .track {
+  top: 16vh;
+}
+#broken:not([data-calm]) .stage {
+  --phone-h: min(47vh, 460px);
+}
+#prologue .hero-copy .display {
+  font-size: clamp(51px, 6.65vw, 106px);
+}
+@media (max-width: 900px) {
+  #prologue .hero-copy .display {
+    font-size: clamp(36px, 10.4vw, 72px);
+  }
+}
+@media (max-width: 640px) {
+  html[data-calm] #prologue .hero-copy {
+    padding-inline: 5vw;
+  }
+  #try .fs-dialog:modal .mount {
+    min-height: 590px;
+  }
+}
+
+@media (max-width: 767px) and (max-height: 600px) {
+  #try .top {
+    position: relative;
+    display: block;
+  }
+  #try .top .headline {
+    font-size: 21px;
+    padding-right: 118px;
+    line-height: 34px;
+  }
+  #try .top .row {
+    position: absolute;
+    top: 0;
+    right: 0;
+  }
+  #try .top .lede {
+    font-size: 13px;
+  }
+  #try > .stage {
+    gap: 8px;
+    padding-top: 62px;
+    padding-bottom: 14px;
+  }
+  #try .frame-slot {
+    height: max(318px, calc(100svh - 146px));
+  }
+  #try .inline-edit .badge {
+    display: none;
+  }
+  #try .inline-edit .ep {
+    gap: 4px;
+  }
+}
+@media (max-width: 550px) {
+  #try .inline-edit .ep > .bar .qchip span {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  #try .inline-edit .tbar .grp:first-child > :nth-child(n + 4) {
+    display: none;
+  }
+  #try .inline-edit .tbar .grp .vsep {
+    display: none;
+  }
+  #try .inline-edit .tbar .grp .star {
+    min-height: 34px;
+    color: var(--text);
+    font-weight: 600;
+  }
+  #try .inline-edit .tbar .grp .star svg {
+    color: #b5550a;
+  }
+}
+#try .inline-edit .ep .tbar .star.on {
+  background: var(--nav-selected);
+}
+#try .inline-edit .ep .tbar .star[aria-pressed="true"] {
+  color: var(--text);
+}
+@media (max-height: 680px) and (min-width: 1131px) {
+  #try .inline-edit .mid > .ins {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  #anatomy .seg {
+    overflow-wrap: anywhere;
+  }
+  #anatomy .dg .bar {
+    height: auto;
+    min-height: 56px;
+  }
+  #anatomy .dg .meta {
+    padding-inline: 4px;
+  }
+  #anatomy .dg .seg {
+    line-height: 1.3;
+  }
+  #anatomy .dg .file {
+    max-width: 100%;
+  }
+  #anatomy .blist .brand-btn {
+    cursor: pointer;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-calm] #prologue .hint {
+    display: none;
   }
 }

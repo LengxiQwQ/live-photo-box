@@ -93,6 +93,7 @@ onMount(() => {
       0 12px 36px -14px rgb(0 0 0 / 0.7);
     color: var(--fg-hi);
     opacity: 0;
+    visibility:hidden;
     transform: translate(-50%, -12px);
     pointer-events: none;
     transition:
@@ -105,11 +106,13 @@ onMount(() => {
   :global(html.nav-on) .sw-dock,
   :global(html[data-calm]) .sw-dock {
     opacity: 1;
+    visibility:visible;
     transform: translate(-50%, 0);
     pointer-events: auto;
   }
   :global(html.nav-on) .sw-dock.dim {
-    opacity: 0.45;
+    visibility:hidden;
+    opacity: 0;
   }
   :global(html.nav-on) .sw-dock.dim:hover {
     opacity: 1;
@@ -237,7 +240,7 @@ onMount(() => {
       height: 22px;
     }
   }
-  @media (max-width: 767px) {
+  @media (max-width: 900px) {
     .sw-dock {
       top: 52px;
       padding: 3px 5px;
@@ -255,5 +258,17 @@ onMount(() => {
       width: 28px;
       height: 20px;
     }
+  }
+  @media(min-width:901px){
+    .sw-dock,.sw-dock[data-lang='en']{top:12px;padding:4px 6px;gap:5px}
+    .sw-dock .sw-tag,.sw-dock .sw-nm{display:none}
+    .sw-dock .sw-item,.sw-dock[data-lang='en'] .sw-item {height:32px;padding:3px}
+    .sw-dock .sw-th,.sw-dock[data-lang='en'] .sw-th {width:39px;height:26px;border-radius:6px}
+    .sw-dock{border-radius:11px}
+    .sw-dock .sw-item {border-radius:8px}
+  }
+  :global(html[data-scene='try']) .sw-dock,:global(html[data-scene='fidelity']) .sw-dock {display:none}
+  @media(max-width:960px),(pointer:coarse){
+    :global(html:not([data-opening])) .sw-dock {display:none}
   }
 </style>

@@ -1,3 +1,4 @@
+import { setActiveSample } from '~/lib/frames';
 import type { Sample } from '../../data';
 import type { DemoState } from '../../state.svelte';
 
@@ -198,6 +199,7 @@ export class EditStore {
     if (this.sample?.id === sample.id && this.pending === 0) return;
     if (!(await this.confirmDiscard())) return;
     this.load(sample);
+    if (!this.demo.standalone) setActiveSample(sample.id);
   }
 
   async requestClose() {

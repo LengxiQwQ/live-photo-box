@@ -108,6 +108,7 @@ export function syncSceneDom(s: ShowcaseSample) {
   const appleImgFile = s.brand === 'Apple' ? imgFile : 'IMG_2407.HEIC';
   const appleVidFile = s.brand === 'Apple' ? vidFile : 'IMG_2407.MOV';
 
+  document.getElementById('finale')?.style.setProperty('--photo', `url("${still}")`);
   // S00 Prologue poster
   const poster = document.querySelector<HTMLImageElement>('#prologue .poster');
   if (poster) poster.src = hiFirst;
@@ -274,13 +275,15 @@ export function syncSceneDom(s: ShowcaseSample) {
 export function setActiveSample(id: string) {
   const s = showcaseSamples.find((item) => item.id === id);
   if (!s) return;
+  if (s.id === get(activeSampleId)) return;
+  if (!window.dispatchEvent(new CustomEvent('lpb:sample-request', { cancelable: true, detail: id }))) return;
   activeSampleId.set(s.id);
   try {
     window.localStorage.setItem(STORAGE_KEY, s.id);
     const url = new URL(window.location.href);
     if (s.id === showcaseSamples[0]?.id) url.searchParams.delete('sample');
     else url.searchParams.set('sample', s.id);
-    window.history.replaceState(null, '', url.toString());
+    window.history.replaceState(window.history.state, '', url.toString());
   } catch {
     /* ignore history/storage errors */
   }
@@ -289,19 +292,36 @@ export function setActiveSample(id: string) {
 }
 
 /**
- * Loads an image sequence progressively: first frame, then coarse-to-fine strides,
- * so any scroll position has a nearby frame early. Decodes off the main thread.
+ * Decodes a small window of the current sample on demand.
  */
 export class FrameStore {
   readonly count: number;
   readonly frames: (Frame | null)[];
   private listeners = new Set<(i: number) => void>();
-  private started = false;
+  private pending = new Set<number>();
+  private failed = new Set<number>();
+  private queue: number[] = [];
+  private recent = new Set<number>();
+  private retired = false;
+  private limit: number;
+  // Keep compressed loop frames so long pauses never fetch every lap again.
+  private encoded = new Map<number, Blob>();
+  private encodedBytes = 0;
+
+  retire() {
+    this.retired = true;
+    this.queue = [];
+    for (const f of this.frames) if (f && 'close' in f) f.close();
+    this.frames.fill(null);
+    this.encoded.clear();
+    this.encodedBytes = 0;
+  }
 
   constructor(
     private base: string,
     count: number,
   ) {
+    this.limit = base.endsWith('/1920') ? 14 : 34;
     this.count = count;
     this.frames = new Array(count).fill(null);
   }
@@ -318,47 +338,79 @@ export class FrameStore {
   private async fetchOne(i: number) {
     if (this.frames[i]) return;
     try {
-      const res = await fetch(this.url(i));
-      const blob = await res.blob();
+      let blob = this.encoded.get(i);
+      if (!blob) {
+        const res = await fetch(this.url(i));
+        if (!res.ok || this.retired) {
+          this.failed.add(i);
+          return;
+        }
+        blob = await res.blob();
+        if (this.retired) return;
+        if (this.encodedBytes + blob.size <= 16 * 1024 * 1024) {
+          this.encoded.set(i, blob);
+          this.encodedBytes += blob.size;
+        }
+      }
+      const source = blob;
       const bmp: Frame =
         'createImageBitmap' in window
-          ? await createImageBitmap(blob)
+          ? await createImageBitmap(source)
           : await new Promise<HTMLImageElement>((ok, fail) => {
               const img = new Image();
-              img.onload = () => ok(img);
-              img.onerror = fail;
-              img.src = URL.createObjectURL(blob);
+              const url = URL.createObjectURL(source);
+              img.onload = () => {
+                URL.revokeObjectURL(url);
+                ok(img);
+              };
+              img.onerror = () => {
+                URL.revokeObjectURL(url);
+                fail();
+              };
+              img.src = url;
             });
+      if (this.retired) {
+        if ('close' in bmp) bmp.close();
+        return;
+      }
+      if (this.recent.size >= this.limit) {
+        const oldest = this.recent.values().next().value!;
+        const frame = this.frames[oldest];
+        if (frame && 'close' in frame) frame.close();
+        this.frames[oldest] = null;
+        this.recent.delete(oldest);
+      }
+      this.recent.add(i);
       this.frames[i] = bmp;
       for (const l of this.listeners) l(i);
     } catch {
-      /* a missing frame falls back to its nearest neighbour */
+      this.failed.add(i);
     }
   }
 
-  start() {
-    if (this.started || this.count === 0) return this;
-    this.started = true;
-    const order: number[] = [];
-    const seen = new Set<number>();
-    const push = (i: number) => {
-      if (i >= 0 && i < this.count && !seen.has(i)) {
-        seen.add(i);
-        order.push(i);
-      }
-    };
-    push(0);
-    for (let stride = 32; stride >= 1; stride >>= 1) for (let i = 0; i < this.count; i += stride) push(i);
-    push(this.count - 1);
-    let cursor = 0;
-    const worker = async () => {
-      while (cursor < order.length) await this.fetchOne(order[cursor++]);
-    };
-    (async () => {
-      await this.fetchOne(0);
-      await Promise.all(Array.from({ length: 6 }, worker));
-    })();
-    return this;
+  // Only visible canvases ask for frames. Keep the latest viewport request first
+  // when a wheel gesture skips over a large part of the sequence.
+  request(f: number) {
+    if (this.retired || !this.count) return;
+    const i = Math.max(0, Math.min(this.count - 1, Math.floor(f)));
+    if (this.recent.delete(i)) this.recent.add(i);
+    if (this.frames[i] && this.frames[Math.min(this.count - 1, i + 1)]) return;
+    const order = [i, i + 1, i - 1, i + 2, i + 3, i - 2];
+    this.queue = [...new Set([...order, ...this.queue])]
+      .filter((k) => k >= 0 && k < this.count && !this.frames[k] && !this.failed.has(k) && !this.pending.has(k))
+      .slice(0, 12);
+    this.pump();
+  }
+
+  private pump() {
+    while (this.pending.size < 3 && this.queue.length) {
+      const i = this.queue.shift()!;
+      this.pending.add(i);
+      void this.fetchOne(i).finally(() => {
+        this.pending.delete(i);
+        this.pump();
+      });
+    }
   }
 
   /** Nearest loaded frame index to i, or -1. */
@@ -373,6 +425,7 @@ export class FrameStore {
   }
 
   get(i: number) {
+    this.request(i);
     const k = this.nearest(i);
     return k < 0 ? null : this.frames[k];
   }
@@ -386,12 +439,18 @@ export function heroStore(size: 'hi' | 'lo' = 'lo') {
   if (!info) return null;
   const w = size === 'hi' ? Math.max(...info.widths) : Math.min(...info.widths);
   const key = `${info.id}-${w}`;
+  for (const [old, store] of stores) {
+    if (!old.startsWith(`${info.id}-`)) {
+      store.retire();
+      stores.delete(old);
+    }
+  }
   let s = stores.get(key);
   if (!s) {
     s = new FrameStore(`${info.path}/${w}`, info.frames);
     stores.set(key, s);
   }
-  return s.start();
+  return s;
 }
 
 /** Draws a frame into a 2D canvas with object-fit: cover (or contain). */

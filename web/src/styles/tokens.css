@@ -1,9 +1,6 @@
 /* Design tokens. Every colour and font in the site goes through these. */
 @import "@fontsource-variable/inter";
 @import "@fontsource/noto-sans-sc/400.css";
-@import "@fontsource/noto-sans-sc/500.css";
-@import "@fontsource/noto-sans-sc/700.css";
-@import "@fontsource/noto-sans-sc/900.css";
 
 :root {
   --ink-0: #000000;
@@ -16,8 +13,8 @@
   --paper-2: #e8e8ed;
 
   --fg-hi: #f5f5f7;
-  --fg-mid: #a1a1a6;
-  --fg-lo: #8c8c92;
+  --fg-mid: #c1cad4;
+  --fg-lo: #aebbc8;
   --fg-ink: #1d1d1f;
   --fg-ink-mid: #6e6e73;
   --line: rgb(255 255 255 / 0.09);
@@ -38,7 +35,7 @@
 
   --bg: var(--ink-0);
 
-  --font-sans: "Inter Variable", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-sans: "Inter Variable", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", "Noto Sans SC", system-ui, sans-serif;
   --font-mono: "Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
 
   --ease-film: cubic-bezier(0.22, 0.8, 0.16, 1);
@@ -48,8 +45,8 @@
   --radius-m: 14px;
   --radius-l: 24px;
 
-  --timeline-h: 46px;
-  --lb: 1; /* letterbox: 1 = cinema bars fully in, 0 = open */
+  --timeline-h: 48px;
+  --lb: 0; /* letterbox: 1 = cinema bars fully in, 0 = open */
   --lb-h: clamp(0px, calc((100vh - 100vw / 2.39) / 2), min(8.5vh, 56px));
   --max-w: 1240px;
 }

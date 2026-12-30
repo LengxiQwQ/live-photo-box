@@ -24,6 +24,7 @@ const bottom: Array<{ id: Page; icon: IconName; key: string }> = [
     type="button"
     class="nav"
     class:on={demo.page === it.id}
+    aria-label={t(it.key)}
     aria-current={demo.page === it.id ? 'page' : undefined}
     title={demo.navCollapsed ? t(it.key) : undefined}
     onclick={() => demo.navigate(it.id)}
