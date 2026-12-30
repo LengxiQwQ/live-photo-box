@@ -4,6 +4,36 @@
 
 GitHub Actions 在普通代码推送时检查 Release x64 解决方案构建并运行 CodeQL。需要较广的 Core/CLI 回归时，可手动运行 Build & Release 并选择 Full。正式版本标签执行 Release 验证，随后打包并创建草稿。仅修改普通文档会跳过构建工作流。
 
+## CI 触发与提交标记
+
+三个推送工作流各管一块：`build.yml`（软件构建验证；`v*` 标签时打包发布）、`codeql.yml`（安全扫描）、`deploy-web.yml`（官网构建并部署到 Cloudflare Pages / GitHub Pages）。
+
+**第一层：路径过滤（自动生效）**
+- 只改 `docs/**`、`*.md`、`screenshots/**`：三个都不跑。
+- 只改 `web/**`：只跑网页部署，软件构建和 CodeQL 不会触发。
+- 改了 `LivePhotoBox/Assets/Strings/**`、`Icons/AppIcon-full.png`、`Banners/**`：软件和网页都会触发，因为官网复用这些资源。
+
+**第二层：提交信息标记（手动选择）**。写在本次推送的最后一个提交（head commit）里，不区分大小写：
+
+| 标记 | 效果 |
+|---|---|
+| `[skip ci]` | GitHub 内置：本次推送不跑任何工作流 |
+| `[web only]` 或 `[skip app]` | 跳过软件构建验证和 CodeQL；只对普通分支推送生效，`v*` 标签发版时忽略 |
+| `[app only]` 或 `[skip web]` | 跳过官网构建与部署 |
+| `[skip codeql]` | 只跳过 CodeQL |
+| `[skip verify]` | 跳过构建验证门禁和 CodeQL（标签发版时直接打包） |
+
+手动在 Actions 页面触发（workflow_dispatch）的运行不受标记影响。
+
+**提交推送时怎么选**（Agent 必须遵守）：
+1. 先用 `git diff --stat origin/master..HEAD` 看本次推送的全部改动，按实际改动选择，不按"这次主要在做什么"来猜。
+2. 只改了 `web/**`（及文档）：路径过滤已经会跳过软件 CI，可以不加标记；如果同时改了上面那些共享资源，但这次只想更新官网，就加 `[web only]`。
+3. 只改了软件代码（及文档），没有改网页：加 `[app only]`。
+4. 软件代码（`LivePhotoBox*/`、`tests/`、`scripts/`、`build/`、`CMakeLists.txt`、`vcpkg.json` 等）有任何改动时，禁止加 `[web only]`、`[skip app]`、`[skip verify]` 或 `[skip ci]` 来跳过软件 CI。
+5. 一次推送包含多个提交时，标记必须放在最后一个提交里；分组提交时，把决定标记的那个提交排在最后。
+6. 提交信息里不要顺带写出带方括号的标记原文（比如在正文里解释用法），否则会被误判为开关。
+7. 推送后用 `gh run list --limit 6` 确认触发的工作流与预期一致。
+
 ## 开发环境
 
 - Visual Studio 2022/2026 的 .NET 桌面、Windows/WinUI 与 C++ x64 工作负载，以及项目声明的 Windows SDK。实际已验证的安装版本见本次构建报告，不能将工具选择兼容性当成每个 VS 版本均已实测。
