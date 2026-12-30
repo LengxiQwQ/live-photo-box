@@ -30,7 +30,7 @@ let host: HTMLDivElement | undefined = $state();
             <button type="button" class="btn primary" onclick={() => (demo.pickerOpen = true)}>
               <Icon name="folderOpen" size={16} />{t('EditPage_OpenFilesLabel')}
             </button>
-            <button type="button" class="btn" onclick={() => demo.guard()}>
+            <button type="button" class="btn" onclick={() => (demo.pickerOpen = true)}>
               <Icon name="imageMultiple" size={16} />{t('EditPage_CreateFromImagesLabel')}
             </button>
           </div>
@@ -63,13 +63,16 @@ let host: HTMLDivElement | undefined = $state();
     display: flex;
     flex-direction: column;
     gap: 8px;
+    min-width: 0;
     min-height: 0;
     padding: 2px 8px 8px 0;
+    container-type: inline-size;
   }
   .ep.max {
     padding: 0 8px 8px 8px;
   }
   .mid {
+    position: relative;
     flex: 1;
     display: flex;
     gap: 8px;
@@ -147,7 +150,7 @@ let host: HTMLDivElement | undefined = $state();
   .em-card:hover {
     border-color: var(--accent);
     transform: translateY(-2px);
-    box-shadow: var(--shadow-sm);
+    box-shadow: var(--shadow);
   }
   .em-th {
     position: relative;

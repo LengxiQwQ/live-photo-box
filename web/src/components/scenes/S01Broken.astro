@@ -68,8 +68,8 @@ const lastFrame = '/media/seq/hero/960/f0001.webp';
     z-index: 3;
   }
   .stage {
-    --phone-h: min(52vh, 500px);
-    --laptop-w: min(50vw, 820px, calc((100vh - 280px) * 1.45));
+    --phone-h: min(50vh, 480px);
+    --laptop-w: min(44vw, 720px, calc((100vh - 280px) * 1.4));
     overflow: visible;
   }
   .head {
@@ -77,10 +77,12 @@ const lastFrame = '/media/seq/hero/960/f0001.webp';
     top: 12vh;
     left: 0;
     right: 0;
+    z-index: 4;
     margin: 0;
     text-align: center;
     padding: 0 24px;
     font-size: clamp(30px, 4.2vw, 64px);
+    pointer-events: none;
   }
   .head-b {
     opacity: 0;
@@ -102,6 +104,7 @@ const lastFrame = '/media/seq/hero/960/f0001.webp';
   .dev {
     position: relative;
     flex: none;
+    opacity: 0;
   }
   .mini {
     position: absolute;
@@ -260,12 +263,14 @@ const lastFrame = '/media/seq/hero/960/f0001.webp';
     left: 0;
     right: 0;
     bottom: calc(var(--timeline-h) + 52px);
+    z-index: 4;
+    pointer-events: none;
   }
   .cap {
     position: absolute;
     left: 0;
     bottom: 0;
-    max-width: min(25vw, 380px);
+    max-width: min(24vw, 360px);
     opacity: 0;
   }
   .cap .title {
@@ -292,6 +297,7 @@ const lastFrame = '/media/seq/hero/960/f0001.webp';
   }
   [data-calm] .head,
   [data-calm] .track,
+  [data-calm] .dev,
   [data-calm] .caps,
   [data-calm] .cap {
     position: static;
@@ -315,21 +321,38 @@ const lastFrame = '/media/seq/hero/960/f0001.webp';
   }
   @media (max-width: 767px) {
     .stage {
-      --phone-h: 40vh;
-      --laptop-w: 84vw;
+      --phone-h: min(31vh, 262px);
+      --laptop-w: min(80vw, 312px);
+    }
+    .head {
+      top: max(94px, 11.2vh);
+      font-size: clamp(22px, 5.8vw, 28px);
+      padding: 0 18px;
+    }
+    .track {
+      top: max(150px, 17.8vh);
+      bottom: 30vh;
+      gap: 10vw;
+      padding: 0 6vw;
+    }
+    .caps {
+      bottom: calc(var(--timeline-h) + 40px);
     }
     .cap {
       max-width: none;
       right: 0;
     }
+    .cap .title {
+      font-size: clamp(18px, 4.8vw, 22px);
+      line-height: 1.28;
+    }
+    .cap .small {
+      margin-top: 6px !important;
+      font-size: 13px;
+      line-height: 1.45;
+    }
     .card {
       width: 78vw;
-    }
-    .head {
-      top: 10vh;
-    }
-    .caps {
-      bottom: 12vh;
     }
   }
 </style>

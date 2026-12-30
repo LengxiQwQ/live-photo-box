@@ -71,6 +71,7 @@ export class EditStore {
   panX = $state(0);
   panY = $state(0);
   maximized = $state(false);
+  playbackRate = $state(1);
   syncing = $state(false);
   diagDismissed = $state(false);
   history = $state.raw<Snap[]>([]);
@@ -174,6 +175,7 @@ export class EditStore {
     this.panY = 0;
     this.viewCover = false;
     this.comparing = false;
+    this.playbackRate = 1;
     this.diagDismissed = false;
     this.view = 'time';
     this.tf = this.originalCover;
@@ -209,11 +211,54 @@ export class EditStore {
     return `${s.displayName}_edited.${s.imageExt.toLowerCase()}`;
   });
 
-  save(as = false) {
-    if (!this.sample) return;
+  async save(as = false) {
+    if (!this.sample || this.demo.progress) return;
     this.pause();
     const t = this.demo.t;
-    this.demo.guard({ title: t(as ? 'EditPage_SaveAsInProgress' : 'EditPage_SaveCopyInProgress'), ms: 1700, detail: this.copyName });
+    const targetName = this.copyName;
+    await this.demo.runProgress(t(as ? 'EditPage_SaveAsInProgress' : 'EditPage_SaveCopyInProgress'), 1200, targetName);
+    this.demo.toast(t('Demo_SavedCopy', targetName), { kind: 'success' });
+  }
+
+  async runExport(progressKey: string, label: string, ms = 1100) {
+    if (!this.sample || this.demo.progress) return;
+    this.pause();
+    await this.demo.runProgress(this.demo.t(progressKey), ms, label);
+    this.demo.toast(this.demo.t('Demo_ExportedItem', label), { kind: 'success' });
+  }
+
+  cyclePlaybackRate() {
+    const rates = [1, 1.5, 2, 0.5];
+    const idx = rates.indexOf(this.playbackRate);
+    this.playbackRate = rates[(idx + 1) % rates.length];
+    if (this.video) this.video.playbackRate = this.playbackRate;
+    this.demo.toast(this.demo.t('Demo_SpeedChangedFmt', this.playbackRate.toFixed(1)), { kind: 'info' });
+  }
+
+  insertFreezeFrame() {
+    if (!this.sample || !this.current) return;
+    this.pause();
+    const { ci, src } = this.current;
+    const c = this.clips[ci];
+    const freezeLen = Math.min(12, Math.max(4, Math.round(this.fps * 0.4)));
+    const fStart = clamp(src, 0, Math.max(0, this.frames - 2));
+    const fEnd = clamp(fStart + freezeLen, fStart + 1, this.frames);
+    const freezeClip: Clip = { id: clipSeq++, start: fStart, end: fEnd, muted: true };
+    let nextClips: Clip[];
+    if (src > c.start && src < c.end) {
+      const left: Clip = { id: clipSeq++, start: c.start, end: src, muted: c.muted };
+      const right: Clip = { id: clipSeq++, start: src, end: c.end, muted: c.muted };
+      nextClips = [...this.clips.slice(0, ci), left, freezeClip, right, ...this.clips.slice(ci + 1)];
+    } else if (src <= c.start) {
+      nextClips = [...this.clips.slice(0, ci), freezeClip, ...this.clips.slice(ci)];
+    } else {
+      nextClips = [...this.clips.slice(0, ci + 1), freezeClip, ...this.clips.slice(ci + 1)];
+    }
+    this.clips = nextClips;
+    this.selected = freezeClip.id;
+    this.commit();
+    this.flashSync();
+    this.demo.toast(this.demo.t('Demo_FreezeInserted', src + 1), { kind: 'success' });
   }
 
   close() {
@@ -287,7 +332,10 @@ export class EditStore {
   // ---------- playback ----------
   attach(v: HTMLVideoElement | null) {
     this.video = v;
-    if (v) this.seek(this.tf);
+    if (v) {
+      v.playbackRate = this.playbackRate;
+      this.seek(this.tf);
+    }
   }
 
   togglePlay() {
@@ -302,6 +350,7 @@ export class EditStore {
     if (this.tf >= this.total - 1) this.tf = 0;
     const loc = this.locate(this.tf);
     this.playCi = loc.ci;
+    v.playbackRate = this.playbackRate;
     v.currentTime = loc.src / this.fps + 0.001;
     v.muted = this.previewMute || this.clips[loc.ci].muted;
     this.playing = true;

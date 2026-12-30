@@ -1,7 +1,10 @@
 <script lang="ts">
-import type { Snippet } from 'svelte';
+import { type Snippet, tick } from 'svelte';
+import { useDemo } from '../state.svelte';
 import Icon from './Icon.svelte';
 import type { MenuItem } from './types';
+
+const demo = useDemo();
 
 let {
   items,
@@ -16,22 +19,52 @@ let {
 } = $props();
 
 let open = $state(false);
+let shiftX = $state(0);
 let wrap: HTMLDivElement | undefined = $state();
+let menuEl: HTMLDivElement | undefined = $state();
 
 const toggle = () => {
+  if (!open) shiftX = 0;
   open = !open;
 };
+
+$effect(() => {
+  if (!open) {
+    shiftX = 0;
+    return;
+  }
+  void tick().then(() => {
+    if (!open || !menuEl) return;
+    const host = menuEl.closest<HTMLElement>('.lpb');
+    const b = host ? host.getBoundingClientRect() : { left: 0, right: window.innerWidth, width: window.innerWidth };
+    const scale = host && host.offsetWidth > 0 ? b.width / host.offsetWidth : 1;
+    const r = menuEl.getBoundingClientRect();
+    let dx = 0;
+    if (r.left < b.left + 6 * scale) {
+      dx = (b.left + 6 * scale - r.left) / scale;
+    } else if (r.right > b.right - 6 * scale) {
+      dx = (b.right - 6 * scale - r.right) / scale;
+    }
+    if (dx !== 0) shiftX = Math.round(dx);
+  });
+});
 
 function onWindowDown(e: PointerEvent) {
   if (open && wrap && !wrap.contains(e.target as Node)) open = false;
 }
 
-function onKey(e: KeyboardEvent) {
-  if (open && e.key === 'Escape') {
+$effect(() => {
+  if (!open) return;
+  const onCap = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    demo?.markEscapeConsumed();
     open = false;
-    e.stopPropagation();
-  }
-}
+  };
+  window.addEventListener('keydown', onCap, true);
+  return () => window.removeEventListener('keydown', onCap, true);
+});
 
 function pick(it: MenuItem) {
   if (it.disabled) return;
@@ -42,11 +75,17 @@ function pick(it: MenuItem) {
 
 <svelte:window onpointerdown={onWindowDown} />
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="menu-wrap" bind:this={wrap} onkeydown={onKey}>
+<div class="menu-wrap" bind:this={wrap}>
   {@render trigger({ toggle, open })}
   {#if open}
-    <div class="menu" class:right={align === 'right'} class:up role="menu">
+    <div
+      bind:this={menuEl}
+      class="menu"
+      class:right={align === 'right'}
+      class:up
+      style:translate={shiftX ? `${shiftX}px 0` : undefined}
+      role="menu"
+    >
       {#each items as it, i (i)}
         {#if it.separator}
           <div class="sep" role="separator"></div>
@@ -77,7 +116,7 @@ function pick(it: MenuItem) {
     left: 0;
     z-index: 40;
     min-width: 220px;
-    max-width: 340px;
+    max-width: min(340px, calc(100cqw - 12px));
     padding: 4px;
     border-radius: 8px;
     background: var(--flyout);

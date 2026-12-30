@@ -8,6 +8,10 @@ const { lang } = Astro.props;
 const t = useDict(lang);
 const r = t.repair;
 const still = '/media/still/seagull.webp';
+const diagBadges =
+  lang === 'en'
+    ? ['LOW-RES THUMB · 1.42× STRETCH', 'ROTATION MATRIX · 90° SIDEWAYS', 'EXIF ORIENTATION · 180° INVERTED']
+    : ['低清缩略图 · 1.42× 横向拉伸', '旋转矩阵未剥离 · 90° 横躺', 'EXIF 方向误写 · 180° 倒置'];
 ---
 
 <section id="repair" class="scene" data-label={t.labels.repair}>
@@ -17,18 +21,44 @@ const still = '/media/still/seagull.webp';
       <p class="lede">{r.lede}</p>
     </div>
     <div class="cmp-area">
-      <div class="cmp" style="--x:100%">
-        <div class="pane p1">
+      <div class="cmp" style="--x:50%">
+        <div class="pane p1 on">
           <img class="fixed" src={still} alt="" />
-          <div class="broken"><img class="stretch" src={still} alt="" /></div>
+          <div class="broken b-stretch">
+            <div class="stretch-frame">
+              <img class="stretch" src={still} alt="" />
+              <span class="guide-box" aria-hidden="true"></span>
+            </div>
+          </div>
+          <span class="diag mono" aria-hidden="true">{diagBadges[0]}</span>
         </div>
         <div class="pane p2">
           <img class="fixed" src={still} alt="" />
-          <div class="broken"><img class="rotated" src={still} alt="" /></div>
+          <div class="broken b-rot">
+            <div class="rot-frame">
+              <img class="rotated" src={still} alt="" />
+            </div>
+          </div>
+          <span class="diag mono" aria-hidden="true">{diagBadges[1]}</span>
+        </div>
+        <div class="pane p3">
+          <img class="fixed" src={still} alt="" />
+          <div class="broken b-flip">
+            <img class="flipped" src={still} alt="" />
+          </div>
+          <span class="diag mono" aria-hidden="true">{diagBadges[2]}</span>
         </div>
         <span class="tag tl">{r.before}</span>
         <span class="tag tr">{r.after}</span>
-        <div class="divider" role="slider" tabindex="0" aria-label={`${r.before} / ${r.after}`} aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+        <div
+          class="divider"
+          role="slider"
+          tabindex="0"
+          aria-label={`${r.before} / ${r.after}`}
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="50"
+        >
           <span class="knob"
             ><svg viewBox="0 0 20 20" aria-hidden="true"
               ><path d="M7 5 2 10l5 5M13 5l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
@@ -41,10 +71,10 @@ const still = '/media/still/seagull.webp';
     <div class="cards wrap">
       {
         r.cards.map((c, i) => (
-          <article class="card" data-i={i}>
+          <button type="button" class:list={['card', { on: i === 0 }]} data-i={i} aria-pressed={i === 0 ? 'true' : 'false'}>
             <h3>{c.t}</h3>
             <p>{c.d}</p>
-          </article>
+          </button>
         ))
       }
     </div>
@@ -55,16 +85,16 @@ const still = '/media/still/seagull.webp';
   .stage {
     display: flex;
     flex-direction: column;
-    padding: 11vh 0 calc(var(--timeline-h) + 36px);
+    padding: 9.2vh 0 calc(var(--timeline-h) + 48px);
     box-sizing: border-box;
-    gap: 3vh;
+    gap: 2.2vh;
   }
   .head {
     text-align: center;
   }
   .head .headline {
-    margin: 0 0 10px;
-    font-size: clamp(30px, 3.8vw, 58px);
+    margin: 0 0 8px;
+    font-size: clamp(30px, 3.8vw, 56px);
   }
   .head .lede {
     margin: 0 auto;
@@ -83,20 +113,24 @@ const still = '/media/still/seagull.webp';
     aspect-ratio: 4 / 3;
     border-radius: 20px;
     overflow: hidden;
-    background: #111;
+    background: #0d0d10;
     box-shadow:
       0 0 0 1px var(--line),
-      0 40px 80px -30px rgb(0 0 0 / 0.8);
+      0 40px 80px -30px rgb(0 0 0 / 0.85);
     touch-action: pan-y;
+    user-select: none;
   }
   .pane {
     position: absolute;
     inset: 0;
-  }
-  .p2 {
     opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.28s var(--ease-out);
   }
-  .pane img {
+  .pane.on {
+    opacity: 1;
+  }
+  .pane > .fixed {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -107,30 +141,121 @@ const still = '/media/still/seagull.webp';
     position: absolute;
     inset: 0;
     overflow: hidden;
-    background: #111;
+    background: #0b0b0e;
     clip-path: inset(0 calc(100% - var(--x)) 0 0);
   }
+  /* Case 1: Low-res embedded thumbnail squashed into landscape letterbox + blur + ratio guide */
+  .b-stretch {
+    display: grid;
+    place-items: center;
+    background: repeating-linear-gradient(-45deg, #0b0b0f, #0b0b0f 10px, #121218 10px, #121218 20px);
+  }
+  .stretch-frame {
+    position: relative;
+    width: 100%;
+    height: 76%;
+    overflow: hidden;
+    box-shadow:
+      0 -1px 0 rgb(245 177 61 / 0.5),
+      0 1px 0 rgb(245 177 61 / 0.5);
+  }
   .stretch {
-    transform: scaleX(1.38);
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scaleX(1.42);
+    filter: blur(2.4px) saturate(0.8) contrast(0.92);
+  }
+  .guide-box {
+    position: absolute;
+    inset: 8px 13%;
+    border: 1.5px dashed rgb(245 177 61 / 0.65);
+    border-radius: 6px;
+    pointer-events: none;
+  }
+  /* Case 2: Front-camera video lying 90° sideways inside pillarbox */
+  .b-rot {
+    display: grid;
+    place-items: center;
+    background: repeating-linear-gradient(-45deg, #0b0b0f, #0b0b0f 10px, #121218 10px, #121218 20px);
+  }
+  .rot-frame {
+    position: relative;
+    width: 56.25%;
+    height: 100%;
+    overflow: hidden;
+    box-shadow:
+      -1px 0 0 rgb(245 177 61 / 0.5),
+      1px 0 0 rgb(245 177 61 / 0.5);
   }
   .rotated {
-    transform: rotate(90deg) scale(1.34);
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 133.33%;
+    height: 75%;
+    object-fit: cover;
+    transform: translate(-50%, -50%) rotate(90deg) scale(1.34);
+  }
+  /* Case 3: Mis-tagged HEIC EXIF Orientation (180° inverted) */
+  .flipped {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scale(-1, -1);
+  }
+  .diag {
+    position: absolute;
+    left: 14px;
+    top: 48px;
+    z-index: 2;
+    padding: 4px 10px;
+    border-radius: 6px;
+    background: rgb(18 14 10 / 0.84);
+    border: 1px solid rgb(245 177 61 / 0.5);
+    color: #ffd596;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    backdrop-filter: blur(6px);
+    pointer-events: none;
+    transition:
+      opacity 0.22s var(--ease-out),
+      transform 0.22s var(--ease-out);
   }
   .tag {
     position: absolute;
     top: 14px;
+    z-index: 2;
     padding: 5px 12px;
     border-radius: 999px;
-    background: rgb(0 0 0 / 0.55);
+    background: rgb(10 10 14 / 0.72);
     backdrop-filter: blur(8px);
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 600;
+    pointer-events: none;
+    transition:
+      opacity 0.22s var(--ease-out),
+      transform 0.22s var(--ease-out);
+  }
+  .tag.hide,
+  .diag.hide {
+    opacity: 0;
+    transform: translateY(-4px);
   }
   .tl {
     left: 14px;
+    color: #ffdca8;
+    box-shadow: inset 0 0 0 1px rgb(245 177 61 / 0.45);
   }
   .tr {
     right: 14px;
+    color: #9ef0bc;
+    box-shadow: inset 0 0 0 1px rgb(53 196 106 / 0.45);
   }
   .divider {
     position: absolute;
@@ -140,22 +265,22 @@ const still = '/media/still/seagull.webp';
     width: 2px;
     margin-left: -1px;
     background: #fff;
-    box-shadow: 0 0 18px rgb(255 255 255 / 0.5);
+    box-shadow: 0 0 18px rgb(255 255 255 / 0.55);
     cursor: ew-resize;
   }
   .knob {
     position: absolute;
     top: 50%;
     left: 50%;
-    width: 44px;
-    height: 44px;
+    width: 42px;
+    height: 42px;
     transform: translate(-50%, -50%);
     border-radius: 50%;
     background: #fff;
     color: #111;
     display: grid;
     place-items: center;
-    box-shadow: 0 6px 20px rgb(0 0 0 / 0.4);
+    box-shadow: 0 6px 20px rgb(0 0 0 / 0.45);
   }
   .knob svg {
     width: 20px;
@@ -164,32 +289,50 @@ const still = '/media/still/seagull.webp';
   .cards {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 16px;
+    gap: 14px;
   }
   .card {
-    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    text-align: left;
+    padding: 15px 17px;
+    border: 0;
     border-radius: 16px;
-    background: rgb(255 255 255 / 0.04);
+    background: rgb(255 255 255 / 0.045);
     box-shadow: inset 0 0 0 1px var(--line);
-    opacity: 0.45;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    opacity: 0.62;
     transition:
-      opacity 0.4s,
-      box-shadow 0.4s,
-      background-color 0.4s;
+      opacity 0.3s,
+      box-shadow 0.3s,
+      background-color 0.3s,
+      transform 0.15s;
+  }
+  .card:hover {
+    opacity: 0.92;
+    background: rgb(255 255 255 / 0.075);
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+  }
+  .card:active {
+    transform: scale(0.985);
   }
   .card.on {
     opacity: 1;
-    background: rgb(236 78 53 / 0.08);
-    box-shadow: inset 0 0 0 1px rgb(236 78 53 / 0.6);
+    background: rgb(236 78 53 / 0.11);
+    box-shadow: inset 0 0 0 1.5px rgb(236 78 53 / 0.72);
   }
   .card h3 {
     margin: 0 0 6px;
-    font-size: 16px;
+    font-size: 15.5px;
+    font-weight: 600;
   }
   .card p {
     margin: 0;
-    font-size: 13.5px;
-    line-height: 1.55;
+    font-size: 13px;
+    line-height: 1.52;
     color: var(--fg-mid);
   }
   [data-calm] .stage {
@@ -197,21 +340,91 @@ const still = '/media/still/seagull.webp';
     min-height: 100vh;
   }
   [data-calm] .cmp {
-    height: 60vh;
+    height: 54vh;
   }
   [data-calm] .card {
+    opacity: 0.82;
+  }
+  [data-calm] .card.on {
     opacity: 1;
   }
-  @media (max-width: 767px) {
-    .cards {
-      grid-template-columns: minmax(0, 1fr);
+  @media (max-height: 830px) and (min-width: 768px) {
+    .stage {
+      padding: 8.2vh 0 calc(var(--timeline-h) + 48px);
+      gap: 1.6vh;
     }
-    .card:not(.on) {
-      display: none;
+    .head .headline {
+      margin-bottom: 4px;
+      font-size: clamp(28px, 3.3vw, 46px);
+    }
+    .head .lede {
+      font-size: clamp(15px, 1.3vw, 18px);
+    }
+    .card {
+      padding: 12px 15px;
+    }
+    .card h3 {
+      margin-bottom: 4px;
+      font-size: 14.5px;
+    }
+    .card p {
+      font-size: 12.5px;
+      line-height: 1.45;
+    }
+  }
+  @media (max-width: 767px) {
+    .stage {
+      padding: max(94px, 11.5vh) 0 calc(var(--timeline-h) + 38px);
+      gap: 9px;
+    }
+    .head .headline {
+      font-size: clamp(24px, 6.4vw, 32px);
+    }
+    .head .lede {
+      font-size: 14px;
     }
     .cmp {
       height: auto;
-      width: 92vw;
+      width: min(86vw, 348px);
+    }
+    .tag {
+      top: 10px;
+      padding: 4px 10px;
+      font-size: 11.5px;
+    }
+    .tl {
+      left: 10px;
+    }
+    .tr {
+      right: 10px;
+    }
+    .diag {
+      font-size: 10px;
+      padding: 3px 8px;
+      left: 10px;
+      top: 40px;
+    }
+    .cards {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 8px;
+    }
+    .card {
+      padding: 10px 14px;
+      border-radius: 12px;
+    }
+    .card h3 {
+      margin: 0;
+      font-size: 14px;
+    }
+    .card.on h3 {
+      margin-bottom: 4px;
+    }
+    .card:not(.on) p {
+      display: none;
+    }
+    .card p {
+      font-size: 12.5px;
+      line-height: 1.45;
     }
   }
 </style>

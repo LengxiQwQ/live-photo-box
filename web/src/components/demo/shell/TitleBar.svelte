@@ -13,15 +13,12 @@ const fileLabel = $derived.by(() => {
   return s.packaging === 'dual' ? `${imageName(s)} + ${videoName(s)}` : imageName(s);
 });
 
-function fullscreen() {
-  if (demo.onRequestFullscreen) {
-    demo.onRequestFullscreen();
+function onMaxRestore() {
+  if (!demo.standalone && demo.isFullscreen) {
+    demo.exitFullscreen();
     return;
   }
-  const el = demo.root;
-  if (!el) return;
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  else el.requestFullscreen?.().catch(() => {});
+  demo.toggleFullscreen();
 }
 </script>
 
@@ -34,14 +31,46 @@ function fullscreen() {
     <span class="file">{fileLabel}</span>
   {/if}
   <div class="grow"></div>
+
+  {#if demo.standalone}
+    <a class="tb-return" href={demo.resolvedBackHref}>
+      <Icon name="chevronLeft" size={14} />
+      <span>{t('Demo_BackToHome')}</span>
+    </a>
+  {:else if demo.isFullscreen}
+    <button type="button" class="tb-return" onclick={() => demo.exitFullscreen()}>
+      <Icon name="fullScreenMinimize" size={14} />
+      <span class="ret-full">{t('Demo_ReturnToPage')}</span>
+      <span class="ret-short">{t('Demo_RestoreWindow')}</span>
+    </button>
+  {/if}
+
   <div class="caps">
-    <button type="button" class="cap" aria-label={t('Demo_Minimize')} title={t('Demo_Minimize')} onclick={() => demo.guard()}>
+    <button
+      type="button"
+      class="cap"
+      aria-label={t('Demo_Minimize')}
+      title={demo.isFullscreen && !demo.standalone ? t('Demo_RestoreWindow') : t('Demo_Minimize')}
+      onclick={() => demo.handleWindowMinimizeOrClose()}
+    >
       <Icon name="subtract" size={14} />
     </button>
-    <button type="button" class="cap" aria-label={t('Demo_Maximize')} title={t('Demo_Maximize')} onclick={fullscreen}>
-      <Icon name="square" size={12} />
+    <button
+      type="button"
+      class="cap"
+      aria-label={!demo.standalone && demo.isFullscreen ? t('Demo_RestoreWindow') : t('Demo_Maximize')}
+      title={!demo.standalone && demo.isFullscreen ? t('Demo_RestoreWindow') : t('Demo_Maximize')}
+      onclick={onMaxRestore}
+    >
+      <Icon name={!demo.standalone && demo.isFullscreen ? 'fullScreenMinimize' : 'square'} size={!demo.standalone && demo.isFullscreen ? 14 : 12} />
     </button>
-    <button type="button" class="cap close" aria-label={t('Demo_Close')} title={t('Demo_Close')} onclick={() => demo.guard()}>
+    <button
+      type="button"
+      class="cap close"
+      aria-label={t('Demo_Close')}
+      title={!demo.standalone && demo.isFullscreen ? t('Demo_RestoreWindow') : t('Demo_Close')}
+      onclick={() => demo.handleWindowMinimizeOrClose()}
+    >
       <Icon name="dismiss" size={14} />
     </button>
   </div>
@@ -61,6 +90,7 @@ function fullscreen() {
   .app-ic {
     width: 16px;
     height: 16px;
+    flex: none;
   }
   .title {
     font-size: 12px;
@@ -86,10 +116,48 @@ function fullscreen() {
   }
   .grow {
     flex: 1;
+    min-width: 4px;
+  }
+  :global(.lpb) button.tb-return,
+  :global(.lpb) a.tb-return,
+  .tb-return {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 27px;
+    padding: 0 11px;
+    margin-right: 4px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, #ec4e35 55%, var(--border-strong));
+    background: #ec4e35;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+    flex: none;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgb(236 78 53 / 0.28);
+    transition:
+      background-color 0.15s,
+      transform 0.12s;
+  }
+  :global(.lpb) button.tb-return:hover,
+  :global(.lpb) a.tb-return:hover,
+  .tb-return:hover {
+    background: #d93f27;
+    color: #ffffff;
+  }
+  .tb-return:active {
+    transform: scale(0.97);
+  }
+  .ret-short {
+    display: none;
   }
   .caps {
     display: flex;
     align-self: stretch;
+    flex: none;
   }
   .cap {
     width: 46px;
@@ -99,6 +167,7 @@ function fullscreen() {
     background: transparent;
     color: var(--text);
     cursor: pointer;
+    flex: none;
   }
   .cap:hover {
     background: var(--hover);
@@ -106,5 +175,34 @@ function fullscreen() {
   .cap.close:hover {
     background: #c42b1c;
     color: #fff;
+  }
+  @container lpb (max-width: 680px) {
+    .tb {
+      padding-left: 10px;
+      gap: 6px;
+    }
+    .sep,
+    .pend,
+    .file {
+      display: none;
+    }
+    .cap {
+      width: 34px;
+    }
+    :global(.lpb) button.tb-return,
+    :global(.lpb) a.tb-return,
+    .tb-return {
+      padding: 0 9px;
+      margin-right: 2px;
+      font-size: 11.5px;
+    }
+  }
+  @container lpb (max-width: 420px) {
+    .ret-full {
+      display: none;
+    }
+    .ret-short {
+      display: inline;
+    }
   }
 </style>

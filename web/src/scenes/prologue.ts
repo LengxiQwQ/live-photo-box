@@ -8,6 +8,7 @@ import { nav, setLetterbox, ui } from '~/lib/progress';
 
 let film: Film | null = null;
 const SEEN_KEY = 'lpb-intro-seen';
+const noop = () => {};
 
 const inOut2 = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
@@ -24,12 +25,20 @@ function heroLetters(root: HTMLElement) {
 }
 
 function finishIntro(root: HTMLElement) {
+  nav.finishIntro = noop;
   nav.start();
-  gsap.set(root.querySelector('.intro'), { display: 'none' });
-  ui.update((u) => ({ ...u, introDone: true }));
+  gsap.set(root.querySelectorAll('.intro, .skip'), { display: 'none' });
+  ui.update((u) => (u.introDone ? u : { ...u, introDone: true }));
   try {
     sessionStorage.setItem(SEEN_KEY, '1');
   } catch {}
+}
+
+function revealHeroReady(root: HTMLElement) {
+  film?.set({ iris: 1.25 });
+  gsap.set(heroLetters(root), { y: 0, yPercent: 0 });
+  gsap.set(root.querySelectorAll('.hero-copy .lede, .hero-copy .actions, .hint'), { opacity: 1, y: 0 });
+  finishIntro(root);
 }
 
 function playIntro(root: HTMLElement) {
@@ -51,9 +60,9 @@ function playIntro(root: HTMLElement) {
   const hint = q('.hint');
 
   // The lens opening (r = 12.1 in logo units, dead-centered at 0,0) becomes the iris of the film.
-  const lensPx = (12.1 / 200) * logo.getBoundingClientRect().width;
+  const lensPx = (12.1 / 200) * (logo.getBoundingClientRect().width || 320);
   const halfDiag = Math.hypot(window.innerWidth, window.innerHeight) / 2;
-  const iris0 = lensPx / halfDiag;
+  const iris0 = Math.max(0.01, lensPx / halfDiag);
   const push = 1.22 / iris0;
 
   film?.set({ iris: 0, grade: 0.55, tint: TINTS.dawn });
@@ -65,8 +74,54 @@ function playIntro(root: HTMLElement) {
   gsap.set(ring, { strokeDashoffset: 1, opacity: 0 });
   gsap.set(wmChars, { opacity: 0, y: 14, filter: 'blur(8px)' });
 
+  let cleaned = false;
+  let tl: gsap.core.Timeline;
+
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    skip.removeEventListener('click', onSkip);
+    window.removeEventListener('wheel', onWheel, true);
+    window.removeEventListener('touchmove', onTouchMove, true);
+    window.removeEventListener('keydown', onKeyDown, true);
+  };
+
+  const completeNow = () => {
+    cleanup();
+    if (tl && tl.progress() < 1) {
+      tl.progress(1);
+    }
+    revealHeroReady(root);
+  };
+
+  const onSkip = (e: Event) => {
+    e.preventDefault();
+    completeNow();
+  };
+  const onWheel = () => {
+    completeNow();
+  };
+  const onTouchMove = () => {
+    completeNow();
+  };
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      completeNow();
+    } else if (e.key === ' ' || e.key === 'Spacebar' || e.key === 'ArrowDown' || e.key === 'PageDown') {
+      completeNow();
+    }
+  };
+
   nav.stop();
-  const tl = gsap.timeline({ onComplete: () => finishIntro(root) });
+  nav.finishIntro = completeNow;
+
+  tl = gsap.timeline({
+    onComplete: () => {
+      cleanup();
+      finishIntro(root);
+    },
+  });
   const lens = { iris: 0 };
   if (import.meta.env.DEV) Object.assign(window, { __intro: tl });
 
@@ -104,7 +159,7 @@ function playIntro(root: HTMLElement) {
     .to(gCam, { opacity: 1, scale: 1, duration: 0.9, ease: 'expo.out' }, 2.15)
     .to(wmChars, { opacity: 1, y: 0, filter: 'blur(0px)', duration: 0.75, ease: 'power3.out', stagger: 0.035 }, 2.35)
     .to(wmSub, { opacity: 1, duration: 0.6 }, 2.8)
-    .add(() => skip.classList.add('on'), 1.2)
+    .add(() => skip.classList.add('on'), 0.6)
     // 4. the shutter fires: blades close, flash, open on the photograph
     .to(blades, { attr: { transform: 'rotate(24) translate(0 15)' }, duration: 0.16, ease: 'power2.in' }, 3.45)
     .to(q('.cam-flash'), { fill: '#ffe8d8', scale: 1.35, svgOrigin: '24.2 -11.6', duration: 0.05 }, 3.5)
@@ -150,19 +205,16 @@ function playIntro(root: HTMLElement) {
   } catch {}
   if (seen) tl.timeScale(2.2);
 
-  const hurry = () => {
-    if (tl.progress() < 1) tl.timeScale(Math.max(tl.timeScale(), 5));
-  };
-  skip.addEventListener('click', hurry);
-  window.addEventListener('wheel', hurry, { once: true, passive: true });
-  window.addEventListener('touchstart', hurry, { once: true, passive: true });
-  window.addEventListener('keydown', hurry, { once: true });
-  window.addEventListener('pointerdown', hurry, { once: true });
+  skip.addEventListener('click', onSkip);
+  window.addEventListener('wheel', onWheel, { capture: true, passive: true });
+  window.addEventListener('touchmove', onTouchMove, { capture: true, passive: true });
+  window.addEventListener('keydown', onKeyDown, { capture: true });
 }
 
 export const prologue: SceneDef = {
   id: 'prologue',
   length: 320,
+  anchor: 0,
   bg: '#000000',
   init(root, ctx) {
     if (ctx.calm) return;
@@ -175,20 +227,16 @@ export const prologue: SceneDef = {
       const next = heroStore(size);
       if (film && next) film.setStore(next);
     });
-    if (window.scrollY < 40) playIntro(root);
-    else {
-      film.set({ iris: 1.25 });
-      gsap.set(heroLetters(root), { y: 0, yPercent: 0 });
-      gsap.set(root.querySelectorAll('.hero-copy .lede, .hero-copy .actions, .hint'), { opacity: 1 });
-      finishIntro(root);
-    }
+    const hasTargetHash = Boolean(window.location.hash && window.location.hash.length > 1 && window.location.hash !== '#prologue');
+    if (window.scrollY < 40 && !hasTargetHash) playIntro(root);
+    else revealHeroReady(root);
   },
   build(tl, root, ctx) {
     const wrap = root.querySelector<HTMLElement>('.film-wrap')!;
     const badge = root.querySelector('.badge-pos');
     const copy = root.querySelector('.hero-copy');
     tl.to(copy, { y: -90, opacity: 0, duration: 0.12 }, 0.005)
-      .to(root.querySelector('.hint'), { opacity: 0, duration: 0.04 }, 0)
+      .fromTo(root.querySelector('.hint'), { opacity: 1 }, { opacity: 0, duration: 0.04, immediateRender: false }, 0)
       .fromTo(badge, { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.05 }, 0.12)
       .fromTo(root.querySelector('.sub1'), { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.08 }, 0.18)
       .to(root.querySelector('.sub1'), { opacity: 0, y: -40, duration: 0.06 }, 0.4)

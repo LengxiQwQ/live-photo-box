@@ -58,4 +58,16 @@ let { icon, title, subtitle, children }: { icon: IconName; title: string; subtit
     gap: 8px;
     flex: none;
   }
+  @container lpb (max-width: 760px) {
+    .bh {
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .acts {
+      flex-wrap: wrap;
+      width: 100%;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+  }
 </style>

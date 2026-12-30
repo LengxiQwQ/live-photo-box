@@ -31,7 +31,7 @@ const en: Dict = {
   },
   broken: {
     h: 'Then it leaves the iPhone, and stops moving.',
-    phone: { t: 'On iPhone', d: 'Press and hold, and the gulls take off.' },
+    phone: { t: 'On iPhone', d: 'Press and hold, and the moment comes alive.' },
     pc: {
       t: 'Copied to Windows',
       d: 'A still image, stretched sideways.',
@@ -86,10 +86,10 @@ const en: Dict = {
   },
   try: {
     h: 'Try it yourself.',
-    lede: 'This is the real interface, rebuilt for the web. Open a sample, drag the playhead, hold C to compare.',
+    lede: 'Explore the interface rebuilt for the web. Open a built-in sample, scrub the playhead frame by frame, and pick a new cover.',
     fullscreen: 'Full screen',
     exit: 'Exit full screen',
-    hint: 'Nothing here reads or writes your files.',
+    hint: '',
   },
   frame: {
     h: 'Pick the best frame out of the video.',

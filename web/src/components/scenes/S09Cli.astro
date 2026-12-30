@@ -45,7 +45,14 @@ const aliases = ['livephotobox', 'livephoto', 'livebox', 'lpb'];
           {
             lines.map((l) => (
               <span class:list={['ln', l.kind]} data-text={l.text}>
-                {l.kind === 'p' && <span class="ps">{prompt}</span>}
+                {l.kind === 'p' && (
+                  <span class="ps">
+                    <span class="ps-full">{prompt}</span>
+                    <span class="ps-short" aria-hidden="true">
+                      PS&gt;
+                    </span>
+                  </span>
+                )}
                 <span class="tx" />
               </span>
             ))
@@ -136,11 +143,15 @@ const aliases = ['livephotobox', 'livephoto', 'livebox', 'lpb'];
     line-height: 1.75;
     color: #e6e6ea;
     white-space: normal;
-    overflow: hidden;
+    overflow-x: auto;
+    overflow-y: hidden;
   }
   .ps,
   .tx {
     white-space: pre;
+  }
+  .ps-short {
+    display: none;
   }
   .ln {
     display: block;
@@ -182,12 +193,62 @@ const aliases = ['livephotobox', 'livephoto', 'livebox', 'lpb'];
     min-height: 100vh;
   }
   @media (max-width: 900px) {
+    .stage {
+      flex-direction: column;
+      align-items: stretch;
+      justify-content: flex-start;
+      padding: max(94px, 11.2vh) 0 calc(var(--timeline-h) + 18px);
+    }
     .grid {
+      margin-block: auto;
       grid-template-columns: minmax(0, 1fr);
-      gap: 24px;
+      gap: 14px;
+    }
+    .copy .headline {
+      font-size: clamp(24px, 6.2vw, 32px);
+      margin-bottom: 8px;
+    }
+    .copy .lede {
+      font-size: 14px;
+      line-height: 1.45;
+      margin-bottom: 10px;
+    }
+    .aliases {
+      margin: 6px 0 12px;
+      gap: 6px;
+    }
+    .aliases code {
+      padding: 5px 10px;
+      font-size: 12.5px;
+    }
+    .bar {
+      height: 32px;
     }
     .body {
-      min-height: 16em;
+      min-height: 14em;
+    }
+    figcaption {
+      margin-top: 6px;
+    }
+  }
+  @media (max-width: 640px) {
+    .ps-full {
+      display: none;
+    }
+    .ps-short {
+      display: inline;
+    }
+    .body {
+      padding: 10px 14px;
+      font-size: 11px;
+      line-height: 1.5;
+    }
+    .ln {
+      min-height: 1.5em;
+    }
+    .tx {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
     }
   }
 </style>

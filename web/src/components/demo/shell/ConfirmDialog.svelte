@@ -5,21 +5,23 @@ const demo = useDemo();
 let okBtn: HTMLButtonElement | undefined = $state();
 
 $effect(() => {
-  if (demo.confirmReq) okBtn?.focus();
-});
-
-function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') {
-    e.stopPropagation();
+  if (!demo.confirmReq) return;
+  okBtn?.focus();
+  const onCap = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    demo.markEscapeConsumed();
     demo.confirmReq?.resolve(false);
-  }
-}
+  };
+  window.addEventListener('keydown', onCap, true);
+  return () => window.removeEventListener('keydown', onCap, true);
+});
 </script>
 
 {#if demo.confirmReq}
   {@const r = demo.confirmReq}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="scrim" onkeydown={onKey}>
+  <div class="scrim">
     <div class="dlg" role="alertdialog" aria-modal="true" aria-label={r.title}>
       <div class="body">
         <div class="ttl">{r.title}</div>

@@ -17,6 +17,9 @@ onMount(() => {
   if (l === 'en' || l === 'zh') lang = l;
   if (th === 'dark' || th === 'light') theme = th;
 });
+
+const backHref = $derived(lang === 'en' ? '/en/#try' : '/#try');
+const downloadHref = $derived(lang === 'en' ? '/en/#finale' : '/#finale');
 </script>
 
-<DemoApp {lang} {theme} downloadHref="/#download" />
+<DemoApp {lang} {theme} standalone={true} {backHref} {downloadHref} />

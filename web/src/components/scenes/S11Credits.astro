@@ -85,7 +85,7 @@ const body =
       <a href={LINKS.changelog} target="_blank" rel="noopener">{t.footer.changelog}</a>
       <a href={LINKS.issues} target="_blank" rel="noopener">{t.footer.issues}</a>
       <a href={LINKS.blog} target="_blank" rel="noopener">{t.footer.blog}</a>
-      <a href={t.nav.langHref}>{t.nav.lang}</a>
+      <a href={t.nav.langHref} hreflang={lang === 'zh' ? 'en' : 'zh-CN'} data-lang-switch>{t.nav.lang}</a>
     </nav>
   </div>
 </footer>
@@ -104,7 +104,7 @@ const body =
     position: absolute;
     left: 0;
     right: 0;
-    top: 100%;
+    top: 82%;
     display: grid;
     justify-items: center;
     gap: 44px;

@@ -36,7 +36,15 @@ export interface ShowcaseSample {
   displayName: string;
   imageExt: string;
   videoExt: string;
-  video: { width: number; height: number; fps: number; frames: number; duration: number; bytes: number };
+  video: {
+    width: number;
+    height: number;
+    fps: number;
+    frames: number;
+    duration: number;
+    bytes: number;
+    hdr?: boolean;
+  };
   exif: ShowcaseExif;
   peaks: number[];
   seq?: HeroInfo;
@@ -64,10 +72,7 @@ function resolveInitialId(): string {
 }
 
 export const activeSampleId = writable<string>(resolveInitialId());
-export const activeSample = derived(
-  activeSampleId,
-  ($id) => showcaseSamples.find((s) => s.id === $id) ?? showcaseSamples[0] ?? null,
-);
+export const activeSample = derived(activeSampleId, ($id) => showcaseSamples.find((s) => s.id === $id) ?? showcaseSamples[0] ?? null);
 
 const sampleListeners = new Set<(s: ShowcaseSample) => void>();
 
@@ -98,6 +103,10 @@ export function syncSceneDom(s: ShowcaseSample) {
   const strip = `/media/filmstrip/${s.id}.webp`;
   const imgFile = `${s.displayName}.${s.imageExt}`;
   const vidFile = `${s.displayName}.${s.videoExt}`;
+  // #broken and #anatomy's first diagram specifically illustrate Apple's dual-file pairing;
+  // keep representative Apple filenames when previewing single-file Huawei/Redmi samples.
+  const appleImgFile = s.brand === 'Apple' ? imgFile : 'IMG_2407.HEIC';
+  const appleVidFile = s.brand === 'Apple' ? vidFile : 'IMG_2407.MOV';
 
   // S00 Prologue poster
   const poster = document.querySelector<HTMLImageElement>('#prologue .poster');
@@ -112,7 +121,7 @@ export function syncSceneDom(s: ShowcaseSample) {
     const dot = vbar.querySelector('.vdot');
     vbar.textContent = '';
     if (dot) vbar.appendChild(dot);
-    vbar.appendChild(document.createTextNode(imgFile));
+    vbar.appendChild(document.createTextNode(appleImgFile));
   }
 
   // S02 Anatomy still, filmstrip, filenames, and EXIF mini-card
@@ -125,8 +134,8 @@ export function syncSceneDom(s: ShowcaseSample) {
     el.style.setProperty('--src', `url(${strip})`);
   });
   const anFnames = document.querySelectorAll<HTMLElement>('#anatomy .dg[data-i="0"] .fname');
-  if (anFnames[0]) anFnames[0].textContent = imgFile;
-  if (anFnames[1]) anFnames[1].textContent = vidFile;
+  if (anFnames[0]) anFnames[0].textContent = appleImgFile;
+  if (anFnames[1]) anFnames[1].textContent = appleVidFile;
   const ex = s.exif ?? {};
   const anDd = document.querySelectorAll<HTMLElement>('#anatomy .l3 .kv dd');
   if (anDd.length >= 6) {
@@ -158,42 +167,105 @@ export function syncSceneDom(s: ShowcaseSample) {
     }
   }
 
+  // S06 Batch live naming preview
+  const batchOut = document.querySelector<HTMLElement>('#batch .out');
+  if (batchOut) {
+    const rawDate = (ex.taken ?? '2025-05-18').slice(0, 10).replaceAll('-', '');
+    const batchName = `${s.displayName}_${rawDate}_0001.${s.imageExt}`;
+    batchOut.dataset.name = batchName;
+    batchOut.dataset.parts = [s.displayName, '_', rawDate, '_', '0001'].join('|');
+    const batchRoot = document.getElementById('batch') as (HTMLElement & { _state?: { p: number } }) | null;
+    const bp = document.documentElement.hasAttribute('data-calm') ? 1 : (batchRoot?._state?.p ?? 0);
+    const bn = Math.round(Math.min(1, Math.max(0, (bp - 0.82) / (0.96 - 0.82))) * batchName.length);
+    batchOut.textContent = batchName.slice(0, bn);
+  }
+
   // S07 Repair before/after images
   document.querySelectorAll<HTMLImageElement>('#repair .cmp img').forEach((img) => {
     img.src = still;
   });
 
-  // S08 Fidelity photo & EXIF comparison table
+  // S08 Fidelity photo, protocol headers & EXIF/HDR comparison table
   const fidImg = document.querySelector<HTMLImageElement>('#fidelity .photo img');
   if (fidImg) fidImg.src = still;
+  const fromSubEl = document.querySelector<HTMLElement>('#fidelity .thead .from-sub');
+  const toSubEl = document.querySelector<HTMLElement>('#fidelity .thead .to-sub');
+  if (fromSubEl) fromSubEl.textContent = s.protocol;
+  if (toSubEl) {
+    const isGoogleSrc = /google\s+(motion photo|micro video)/i.test(s.protocol);
+    toSubEl.textContent = isGoogleSrc ? 'Apple Live Photo' : 'Google Motion Photo';
+  }
   const fidRows = document.querySelectorAll<HTMLElement>('#fidelity .tr');
-  if (fidRows.length >= 9) {
-    const shutter = ex.exposure ? (ex.exposure >= 1 ? `${ex.exposure} s` : `1/${Math.round(1 / ex.exposure)} s`) : '—';
-    const focal = ex.focal
-      ? `${ex.focal} mm${ex.focal35 ? (lang === 'en' ? ` (${ex.focal35} mm equiv.)` : `（等效 ${ex.focal35} mm）`) : ''}`
-      : '—';
-    const vals = [
-      [ex.make, ex.model].filter(Boolean).join(' ') || '—',
-      ex.lens ?? '—',
-      ex.aperture ? `f/${ex.aperture}` : '—',
-      shutter,
-      ex.iso ? String(ex.iso) : '—',
-      focal,
-      ex.taken ? `${ex.taken}${ex.offset ? ` ${ex.offset}` : ''}` : '—',
-      ex.icc ? `${ex.icc}${lang === 'en' ? ' · HDR ready' : ' · 保留色域'}` : 'Display P3',
-      ex.gps ? (lang === 'en' ? 'Preserved' : '完整保留') : lang === 'en' ? 'None in sample' : '样本未写入定位',
-    ];
+  const shutter = ex.exposure ? (ex.exposure >= 1 ? `${ex.exposure} s` : `1/${Math.round(1 / ex.exposure)} s`) : '—';
+  const focal = ex.focal
+    ? `${ex.focal} mm${ex.focal35 ? (lang === 'en' ? ` (${ex.focal35} mm equiv.)` : `（等效 ${ex.focal35} mm）`) : ''}`
+    : '—';
+  const deviceVal = [ex.make, ex.model].filter(Boolean).join(' ') || '—';
+  const lensVal = ex.lens ?? '—';
+  const apertureVal = ex.aperture ? `f/${ex.aperture}` : '—';
+  const isoVal = ex.iso ? String(ex.iso) : '—';
+  const takenVal = ex.taken ? `${ex.taken}${ex.offset ? ` ${ex.offset}` : ''}` : '—';
+  const iccName = ex.icc || 'sRGB';
+  const hasHdr = Boolean(s.video?.hdr);
+
+  const rowData: { from: string; to: string; note?: string }[] = [
+    { from: deviceVal, to: deviceVal },
+    { from: lensVal, to: lensVal },
+    { from: apertureVal, to: apertureVal },
+    { from: shutter, to: shutter },
+    { from: isoVal, to: isoVal },
+    { from: focal, to: focal },
+    { from: takenVal, to: takenVal },
+    {
+      from: iccName,
+      to: lang === 'en' ? `${iccName} · ICC preserved` : `${iccName} · ICC 已保留`,
+    },
+    hasHdr
+      ? {
+          from: lang === 'en' ? 'HDR / Gain Map' : 'HDR / 增益图',
+          to: lang === 'en' ? 'Gain map preserved' : '增益图随文件保留',
+        }
+      : {
+          from: lang === 'en' ? 'SDR (BT.709)' : 'SDR（BT.709）',
+          to: lang === 'en' ? 'SDR faithful' : 'SDR 无损保持',
+          note: lang === 'en' ? 'HDR gain map kept when present' : '含 HDR 增益图时原样保留',
+        },
+    ex.gps
+      ? {
+          from: lang === 'en' ? 'GPS recorded' : '已记录定位',
+          to: lang === 'en' ? 'Preserved' : '已保留',
+          note: lang === 'en' ? 'coordinates not shown here' : '坐标不在此展示',
+        }
+      : {
+          from: lang === 'en' ? 'No GPS tag' : '未记录定位',
+          to: lang === 'en' ? 'None (unchanged)' : '无定位（原样保持）',
+        },
+  ];
+
+  if (fidRows.length >= rowData.length) {
     fidRows.forEach((row, i) => {
+      const item = rowData[i];
+      if (!item) return;
       const fromEl = row.querySelector<HTMLElement>('.from');
       const toEl = row.querySelector<HTMLElement>('.to');
-      if (fromEl) fromEl.textContent = vals[i];
+      if (fromEl) fromEl.textContent = item.from;
       if (toEl) {
         const svg = toEl.querySelector('svg');
-        const note = toEl.querySelector('.note');
         toEl.textContent = '';
         if (svg) toEl.appendChild(svg);
-        toEl.appendChild(document.createTextNode(vals[i]));
-        if (i === vals.length - 1 && ex.gps && note) toEl.appendChild(note);
+        const valSpan = document.createElement('span');
+        valSpan.className = 'to-val';
+        const txtSpan = document.createElement('span');
+        txtSpan.className = 'to-txt';
+        txtSpan.textContent = item.to;
+        valSpan.appendChild(txtSpan);
+        if (item.note) {
+          const noteEl = document.createElement('em');
+          noteEl.className = 'note';
+          noteEl.textContent = item.note;
+          valSpan.appendChild(noteEl);
+        }
+        toEl.appendChild(valSpan);
       }
     });
   }

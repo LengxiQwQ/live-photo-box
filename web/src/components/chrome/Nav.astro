@@ -13,11 +13,11 @@ const t = useDict(lang);
     <img src="/app/icon.png" alt="" width="28" height="28" />
     <span>Live Photo Box</span>
   </a>
-  <nav class="links" aria-label="Primary">
+  <nav class="links" aria-label={lang === 'en' ? 'Primary navigation' : '主导航'}>
     <a href="#frame" data-scroll>{t.nav.features}</a>
     <a href="#try" data-scroll>{t.nav.try}</a>
     <a href="#cli" data-scroll>{t.nav.cli}</a>
-    <a href={t.nav.langHref} hreflang={lang === 'zh' ? 'en' : 'zh-CN'} class="lang">{t.nav.lang}</a>
+    <a href={t.nav.langHref} hreflang={lang === 'zh' ? 'en' : 'zh-CN'} class="lang" data-lang-switch>{t.nav.lang}</a>
     <a href="#finale" class="cta" data-scroll>{t.nav.download}</a>
   </nav>
 </header>
@@ -51,7 +51,7 @@ const t = useDict(lang);
     position: absolute;
     inset: 0;
     z-index: -1;
-    background: linear-gradient(to bottom, rgb(0 0 0 / 0.55), rgb(0 0 0 / 0));
+    background: linear-gradient(to bottom, rgb(0 0 0 / 0.58), rgb(0 0 0 / 0));
     pointer-events: none;
     transition: opacity 0.4s;
   }
@@ -70,12 +70,14 @@ const t = useDict(lang);
     font-weight: 600;
     font-size: 15px;
     letter-spacing: -0.01em;
+    white-space: nowrap;
   }
   .links {
     display: flex;
     align-items: center;
-    gap: clamp(12px, 2vw, 28px);
+    gap: clamp(12px, 1.8vw, 26px);
     font-size: 14px;
+    white-space: nowrap;
   }
   .links a {
     color: inherit;
@@ -94,10 +96,38 @@ const t = useDict(lang);
     border-radius: 999px;
     font-weight: 600;
   }
+  @media (max-width: 960px) and (min-width: 768px) {
+    .nav {
+      padding: 13px 16px;
+    }
+    .brand {
+      font-size: 14px;
+      gap: 8px;
+    }
+    .links {
+      gap: 10px;
+      font-size: 13px;
+    }
+    .links .cta {
+      padding: 6px 12px;
+    }
+  }
   @media (max-width: 767px) {
+    .nav {
+      padding: 10px 14px;
+    }
+    .links {
+      gap: 12px;
+      font-size: 13.5px;
+    }
     .links a:not(.cta):not(.lang) {
       display: none;
     }
+    .links .cta {
+      padding: 6px 13px;
+    }
+  }
+  @media (max-width: 359px) {
     .brand span {
       display: none;
     }

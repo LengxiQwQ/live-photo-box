@@ -1,0 +1,6 @@
+# The website toolchain (Biome, Prettier-style formatters) expects LF on every platform.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.webp binary
+*.mp4 binary

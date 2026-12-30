@@ -2,11 +2,13 @@
 import {
   fmtBytes,
   fmtElapsed,
+  imageName,
   type LooseItem,
   type MergeTask,
   makeMergeQueue,
   makeSplitQueue,
   type SplitTask,
+  samples,
   type TaskStatus,
 } from '../../data';
 import { useDemo } from '../../state.svelte';
@@ -173,18 +175,31 @@ const counts = $derived.by(() => {
 });
 
 // ---------- actions ----------
-async function scan() {
+async function scan(force = false) {
   if (runner.phase === 'running' || runner.phase === 'scanning') return;
-  if (tasks.length) {
+  if (tasks.length && !force) {
     demo.toast(t('Msg_QueueNotEmpty'), { kind: 'warning' });
     return;
   }
+  const refreshing = tasks.length > 0;
+  if (refreshing) runner.reset();
   const gen = isMerge ? makeMergeQueue() : makeSplitQueue();
   const totalFiles = isMerge ? gen.tasks.length * 2 + gen.loose.length : gen.tasks.length + gen.loose.length;
-  await runner.scan(totalFiles, 1700);
+  await runner.scan(totalFiles, refreshing ? 1000 : 1500);
   tasks = gen.tasks.map((x) => ({ ...x, kind }) as Row);
   loose = gen.loose;
   msg = isMerge ? { key: 'Status_ScanDone', args: [tasks.length] } : { key: 'SplitPage_Status_ScanDone', args: [tasks.length] };
+  if (refreshing) {
+    demo.toast(t('Demo_QueueRefreshed', tasks.length), { kind: 'success' });
+  }
+}
+
+function previewRow(r: Row) {
+  const matched = samples.find((s) => s.id === r.thumb.sample) ?? samples[0];
+  if (!matched) return;
+  demo.edit.load(matched);
+  demo.navigate('edit');
+  demo.toast(t('Demo_PreviewLoadedFmt', imageName(matched)), { kind: 'info' });
 }
 
 async function start() {
@@ -198,21 +213,10 @@ async function start() {
     return;
   }
   if (runner.phase === 'done' || runner.phase === 'stopped') {
-    demo.toast(
-      t(
-        isMerge
-          ? runner.phase === 'done'
-            ? 'Msg_MergeAlreadyDone'
-            : 'Msg_MergeAlreadyStopped'
-          : runner.phase === 'done'
-            ? 'Msg_SplitAlreadyDone'
-            : 'Msg_SplitAlreadyStopped',
-      ),
-      {
-        kind: 'warning',
-      },
-    );
-    return;
+    for (const item of tasks) {
+      item.status = 'pending';
+      item.progress = 0;
+    }
   }
   const result = await runner.run(tasks, {
     isPending: (r) => r.status === 'pending',
@@ -236,7 +240,7 @@ async function start() {
   const secs = runner.elapsed;
   if (result === 'done') {
     msg = { key: isMerge ? 'Status_MergeCompletedSummary' : 'Status_SplitCompletedSummary', args: [c.total, secs, c.ok, c.fail] };
-    demo.guard();
+    demo.toast(t('Demo_BatchCompleted', c.ok), { kind: 'success' });
   } else {
     msg = { key: isMerge ? 'Status_MergeStoppedSummary' : 'Status_SplitStoppedSummary', args: [c.total, secs, c.ok, c.fail, c.pending] };
   }
@@ -259,7 +263,11 @@ const statusText = $derived.by(() => {
     return t(isMerge ? 'StatusBar_Scanning_Merge' : 'StatusBar_Scanning_Split', runner.scanCount, runner.scanTotal);
   if (runner.phase === 'running') {
     const pct = counts.total ? Math.round(((counts.ok + counts.fail) / counts.total) * 100) : 0;
-    return `${t('StatusBar_ProcessProgressLabel', pct)} · ${t(isMerge ? 'MergePage_StatusProcessing' : 'SplitPage_StatusProcessing', counts.processing)}`;
+    const procFiles = t(isMerge ? 'MergePage_StatusProcessing' : 'SplitPage_StatusProcessing', counts.processing).replace(
+      /^(处理中|Processing)\s*[:：]\s*/i,
+      '',
+    );
+    return `${t('StatusBar_ProcessProgressLabel', pct)} · ${procFiles}`;
   }
   return t(msg.key, ...msg.args);
 });
@@ -322,9 +330,18 @@ const filterItems = $derived<MenuItem[]>(
   })),
 );
 const rowMenu = (r: Row): MenuItem[] => [
-  { label: t(`${P}_Menu_Preview`), icon: 'fullScreenMaximize', onclick: () => demo.guard() },
-  { label: t(`${P}_Menu_ShowInFolder`), icon: 'folderOpen', onclick: () => demo.guard() },
-  { label: t(`${P}_Menu_OpenOutput`), icon: 'open', disabled: r.status !== 'success', onclick: () => demo.guard() },
+  { label: t(`${P}_Menu_Preview`), icon: 'fullScreenMaximize', onclick: () => previewRow(r) },
+  {
+    label: t(`${P}_Menu_ShowInFolder`),
+    icon: 'folderOpen',
+    onclick: () => demo.toast(t('Demo_VirtualFolderFmt', `${inputDir}\\${nameOf(r)}`), { kind: 'info' }),
+  },
+  {
+    label: t(`${P}_Menu_OpenOutput`),
+    icon: 'open',
+    disabled: r.status !== 'success',
+    onclick: () => demo.toast(t('Demo_VirtualFolderFmt', outputDir), { kind: 'info' }),
+  },
   { separator: true },
   { label: t(`${P}_Menu_Delete`), icon: 'del', disabled: runner.busy, onclick: () => removeRow(r.id) },
 ];
@@ -342,7 +359,9 @@ const hint = $derived(t(FORMAT_HINT[format] ?? 'MergePage_FormatHint_BestCompat'
       </button>
     {/if}
     <span class="vsep"></span>
-    <button type="button" class="btn" title={t(`${P}_AddFilesBtn`)} onclick={() => demo.guard()}><Icon name="documentAdd" size={16} />{t(`${P}_AddFilesBtn_Text`)}</button>
+    <button type="button" class="btn" disabled={runner.busy} title={t(`${P}_AddFilesBtn`)} onclick={() => scan(true)}>
+      <Icon name="documentAdd" size={16} />{t(`${P}_AddFilesBtn_Text`)}
+    </button>
     <button type="button" class="btn" disabled={runner.busy} onclick={clearList}><Icon name="del" size={16} />{t('Btn_ClearList')}</button>
     <button type="button" class="btn primary go" disabled={runner.phase === 'scanning'} onclick={start}>
       <Icon name={runner.phase === 'running' ? 'square' : runner.phase === 'done' ? 'checkmark' : 'play'} size={16} />{startLabel}
@@ -354,28 +373,60 @@ const hint = $derived(t(FORMAT_HINT[format] ?? 'MergePage_FormatHint_BestCompat'
       <div class="sec">
         <div class="hd">
           <span class="h"><Icon name="folder" size={16} />{t(`${P}_InputOutputHeader`)}</span>
-          <button type="button" class="btn sm primary" disabled={runner.busy} onclick={scan}>
+          <button type="button" class="btn sm primary" disabled={runner.busy} onclick={() => scan()}>
             {runner.phase === 'scanning' ? t(`${P}_DynamicCancelText`) : t(`${P}_DynamicScanText`)}
           </button>
         </div>
         <div class="lrow">
           <span>{t(`${P}_InputLabel`)}</span>
           <span class="grow"></span>
-          <button type="button" class="btn subtle icon sm" aria-label={t(`${P}_OpenInputBtn`)} title={t(`${P}_OpenInputBtn.ToolTipService.ToolTip`)} onclick={() => demo.guard()}>
+          <button
+            type="button"
+            class="btn subtle icon sm"
+            aria-label={t(`${P}_OpenInputBtn`)}
+            title={t(`${P}_OpenInputBtn.ToolTipService.ToolTip`)}
+            onclick={() => demo.toast(t('Demo_VirtualFolderFmt', inputDir), { kind: 'info' })}
+          >
             <Icon name="open" size={15} />
           </button>
-          <button type="button" class="btn sm" onclick={() => demo.guard()}>{t(`${P}_BrowseBtn1`)}</button>
+          <button type="button" class="btn sm" disabled={runner.busy} onclick={() => scan(true)}>{t(`${P}_BrowseBtn1`)}</button>
         </div>
-        <input class="field" bind:value={inputDir} placeholder={t(`${P}_InputBox.PlaceholderText`)} spellcheck="false" />
+        <input
+          class="field"
+          name="batchInputDir"
+          aria-label={t(`${P}_InputLabel`)}
+          bind:value={inputDir}
+          placeholder={t(`${P}_InputBox.PlaceholderText`)}
+          spellcheck="false"
+        />
         <div class="lrow">
           <span>{t(`${P}_OutputLabel`)}</span>
           <span class="grow"></span>
-          <button type="button" class="btn subtle icon sm" aria-label={t(`${P}_OpenOutputBtn`)} title={t(`${P}_OpenOutputBtn.ToolTipService.ToolTip`)} onclick={() => demo.guard()}>
+          <button
+            type="button"
+            class="btn subtle icon sm"
+            aria-label={t(`${P}_OpenOutputBtn`)}
+            title={t(`${P}_OpenOutputBtn.ToolTipService.ToolTip`)}
+            onclick={() => demo.toast(t('Demo_VirtualFolderFmt', outputDir), { kind: 'info' })}
+          >
             <Icon name="open" size={15} />
           </button>
-          <button type="button" class="btn sm" onclick={() => demo.guard()}>{t(`${P}_BrowseBtn2`)}</button>
+          <button
+            type="button"
+            class="btn sm"
+            onclick={() => demo.toast(t('Demo_VirtualFolderFmt', outputDir), { kind: 'info' })}
+          >
+            {t(`${P}_BrowseBtn2`)}
+          </button>
         </div>
-        <input class="field" bind:value={outputDir} placeholder={t(`${P}_OutputBox.PlaceholderText`)} spellcheck="false" />
+        <input
+          class="field"
+          name="batchOutputDir"
+          aria-label={t(`${P}_OutputLabel`)}
+          bind:value={outputDir}
+          placeholder={t(`${P}_OutputBox.PlaceholderText`)}
+          spellcheck="false"
+        />
         <div class="frow">
           <span class="fl">{t(isMerge ? 'MergePage_PairingMethodLabel' : 'SplitPage_MatchMethodLabel')}</span>
           <Select value={match} options={matchOptions} label={t(isMerge ? 'MergePage_PairingMethodLabel' : 'SplitPage_MatchMethodLabel')} width="100%" onchange={(v) => (match = v)} />
@@ -403,8 +454,15 @@ const hint = $derived(t(FORMAT_HINT[format] ?? 'MergePage_FormatHint_BestCompat'
         <span class="qt">{t(`${P}_QueueHeader`)}</span>
         <span class="qs">{t('QueueStats_Tasks', tasks.length)}<span class="bar-sep"></span>{t('QueueStats_Unselected', loose.length)}</span>
         <span class="grow"></span>
-        <input class="field search" type="search" bind:value={search} placeholder={t(`${P}_SearchBox.PlaceholderText`)} aria-label={t(`${P}_SearchBox.PlaceholderText`)} />
-        <Select value={sortKey} options={sortOptions} label={t('Batch_SortDirection.ToolTip')} width="118px" onchange={(v) => (sortKey = v)} />
+        <input
+          class="field search"
+          name="batchSearch"
+          type="search"
+          bind:value={search}
+          placeholder={t(`${P}_SearchBox.PlaceholderText`)}
+          aria-label={t(`${P}_SearchBox.PlaceholderText`)}
+        />
+        <Select value={sortKey} options={sortOptions} label={t('Batch_SortDirection.ToolTip')} width="136px" onchange={(v) => (sortKey = v)} />
         <button type="button" class="btn icon" title={t('Batch_SortDirection.ToolTip')} aria-label={t('Batch_SortDirection.ToolTip')} onclick={() => (asc = !asc)}>
           <Icon name={asc ? 'arrowUp' : 'arrowDown'} size={16} />
         </button>
@@ -430,7 +488,7 @@ const hint = $derived(t(FORMAT_HINT[format] ?? 'MergePage_FormatHint_BestCompat'
             <div class="e-t">{t(`${P}_EmptyQueueTitle`)}</div>
             <div class="e-d">{t(`${P}_EmptyQueueDesc`)}</div>
             <div class="e-d dim">{t(`${P}_EmptyQueueDragHint`)}</div>
-            <button type="button" class="btn primary" disabled={runner.busy} onclick={scan}>
+            <button type="button" class="btn primary" disabled={runner.busy} onclick={() => scan()}>
               {#if runner.phase === 'scanning'}<span class="spin"></span>{runner.scanCount} / {runner.scanTotal}{:else}<Icon name="search" size={15} />{t(`${P}_DynamicScanText`)}{/if}
             </button>
           </div>
@@ -873,6 +931,19 @@ const hint = $derived(t(FORMAT_HINT[format] ?? 'MergePage_FormatHint_BestCompat'
   @keyframes fade {
     from {
       opacity: 0;
+    }
+  }
+  @container lpb (max-width: 720px) {
+    .cols {
+      flex-direction: column;
+      overflow-y: auto;
+    }
+    .cfg {
+      width: 100%;
+      max-height: 196px;
+    }
+    .queue {
+      min-height: 290px;
     }
   }
 </style>

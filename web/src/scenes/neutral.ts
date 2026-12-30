@@ -20,6 +20,7 @@ function cubic(a: Pt, b: Pt, c: Pt, d: Pt, t: number): Pt {
 export const neutral: SceneDef = {
   id: 'neutral',
   length: 380,
+  anchor: 0.65,
   bg: '#040405',
   init(root, ctx) {
     const canvas = root.querySelector<HTMLCanvasElement>('.net')!;
@@ -42,14 +43,14 @@ export const neutral: SceneDef = {
       canvas.width = W * dpr;
       canvas.height = H * dpr;
       const mobile = W < 768;
-      const lx = W * (mobile ? 0.12 : 0.2);
-      const rx = W * (mobile ? 0.88 : 0.8);
+      const lx = mobile ? Math.max(70, W * 0.19) : W * 0.2;
+      const rx = W - lx;
       const top = H * (mobile ? 0.36 : 0.3);
       const bot = H * 0.82;
       L = BRANDS.map((_, i) => ({ x: lx, y: lerp(top, bot, i / (BRANDS.length - 1)) }));
       R = BRANDS.map((_, i) => ({ x: rx, y: lerp(top, bot, i / (BRANDS.length - 1)) }));
       hub = { x: W / 2, y: (top + bot) / 2 };
-      hubR = Math.min(W, H) * (mobile ? 0.1 : 0.085);
+      hubR = Math.min(W, H) * (mobile ? 0.086 : 0.085);
     };
     layoutNodes();
     new ResizeObserver(layoutNodes).observe(canvas);
@@ -85,9 +86,9 @@ export const neutral: SceneDef = {
 
     const draw = (time: number) => {
       const p = ctx.calm ? 1 : state.p;
-      const a = range(p, 0.03, 0.32);
+      const a = 0.18 + 0.82 * range(p, 0, 0.28);
       const m = ease.inOut(range(p, 0.38, 0.62));
-      const c = range(p, 0.6, 0.85);
+      const c = range(p, 0.56, 0.82);
       const dim = 1 - 0.75 * range(p, 0.8, 0.88);
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, W, H);
@@ -162,7 +163,7 @@ export const neutral: SceneDef = {
       }
 
       // nodes and labels
-      const nodeA = Math.min(1, a * 3 + (ctx.calm ? 1 : 0));
+      const nodeA = Math.min(1, 0.45 + range(p, 0, 0.08) * 0.55 + (ctx.calm ? 1 : 0));
       g.globalAlpha = dim * nodeA;
       g.font = `500 ${W < 768 ? 11 : 14}px Inter Variable, sans-serif`;
       for (let i = 0; i < 8; i++) {
@@ -186,17 +187,17 @@ export const neutral: SceneDef = {
   },
   build(tl, root) {
     const q = (s: string) => root.querySelector<HTMLElement>(s)!;
-    tl.fromTo(q('.say1'), { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.05 }, 0.02)
+    tl.fromTo(q('.say1'), { opacity: 0.25, y: 18 }, { opacity: 1, y: 0, duration: 0.04, ease: 'power2.out' }, 0)
       .to(q('.say1'), { opacity: 0, y: -30, duration: 0.04 }, 0.34)
-      .fromTo(q('.say2'), { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.05 }, 0.42)
+      .fromTo(q('.say2'), { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.05 }, 0.41)
       .to(q('.say2'), { opacity: 0, y: -30, duration: 0.04 }, 0.76)
       .fromTo(
         q('.table-wrap'),
         { opacity: 0, y: 60, scale: 0.96 },
-        { opacity: 1, y: 0, scale: 1, duration: 0.08, ease: 'power3.out' },
-        0.82,
+        { opacity: 1, y: 0, scale: 1, duration: 0.07, ease: 'power3.out' },
+        0.81,
       )
-      .fromTo(root.querySelectorAll('tbody tr'), { opacity: 0, x: -20 }, { opacity: 1, x: 0, duration: 0.04, stagger: 0.008 }, 0.85);
+      .fromTo(root.querySelectorAll('tbody tr'), { opacity: 0, x: -20 }, { opacity: 1, x: 0, duration: 0.035, stagger: 0.005 }, 0.83);
   },
   progress(p, root) {
     const s = (root as HTMLElement & { _state?: { p: number } })._state;

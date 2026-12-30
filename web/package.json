@@ -8,7 +8,7 @@
     "sync": "node scripts/sync-app.mjs",
     "media": "node scripts/build-media.mjs",
     "predev": "node scripts/sync-app.mjs --check-media",
-    "dev": "astro dev --port 4400",
+    "dev": "astro dev --port 4400 --force",
     "prebuild": "node scripts/sync-app.mjs",
     "build": "astro build",
     "preview": "astro preview --port 4401",

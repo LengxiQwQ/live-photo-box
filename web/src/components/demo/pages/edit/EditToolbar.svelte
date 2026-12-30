@@ -1,5 +1,5 @@
 <script lang="ts">
-import { mediaUrl, samples, sampleTitle } from '../../data';
+import { imageName, mediaUrl, samples, sampleTitle } from '../../data';
 import { useDemo } from '../../state.svelte';
 import Icon from '../../ui/Icon.svelte';
 import Menu from '../../ui/Menu.svelte';
@@ -21,7 +21,7 @@ const openItems = $derived<MenuItem[]>([
     onclick: () => edit.requestOpen(s),
   })),
   { separator: true },
-  { label: t('EditPage_CreateFromImagesLabel'), icon: 'imageMultiple', onclick: () => demo.guard() },
+  { label: t('EditPage_CreateFromImagesLabel'), icon: 'imageMultiple', onclick: () => (demo.pickerOpen = true) },
 ]);
 
 const exportItems = $derived<MenuItem[]>([
@@ -29,31 +29,37 @@ const exportItems = $derived<MenuItem[]>([
     label: t('EditPage_ExportFrame'),
     icon: 'image',
     hint: 'Ctrl+E',
-    onclick: () => demo.guard({ title: t('EditPage_ExportCurrentFrameInProgress'), ms: 900 }),
+    onclick: () =>
+      edit.runExport('EditPage_ExportCurrentFrameInProgress', `${edit.sample?.displayName ?? 'IMG'}_frame_${edit.currentSrc + 1}.jpg`, 850),
   },
   {
     label: t('EditPage_ExportAllFrames'),
     icon: 'filmstrip',
     hint: 'Ctrl+Shift+E',
-    onclick: () => demo.guard({ title: t('EditPage_ExportAllFramesInProgress'), ms: 2000 }),
+    onclick: () =>
+      edit.runExport('EditPage_ExportAllFramesInProgress', `${edit.sample?.displayName ?? 'IMG'}_frames (${edit.total})`, 1400),
   },
   { separator: true },
-  { label: t('EditPage_ExportVideo'), icon: 'video', onclick: () => demo.guard({ title: t('EditPage_ExportVideoInProgress'), ms: 1800 }) },
+  {
+    label: t('EditPage_ExportVideo'),
+    icon: 'video',
+    onclick: () => edit.runExport('EditPage_ExportVideoInProgress', `${edit.sample?.displayName ?? 'IMG'}_motion.mp4`, 1250),
+  },
   {
     label: t('EditPage_ExportGif'),
     icon: 'imageMultiple',
-    onclick: () => demo.guard({ title: t('EditPage_ExportGifInProgress'), ms: 1800 }),
+    onclick: () => edit.runExport('EditPage_ExportGifInProgress', `${edit.sample?.displayName ?? 'IMG'}.gif`, 1300),
   },
   { separator: true },
   {
     label: t('EditPage_ExportAssetsLabel'),
     icon: 'folder',
-    onclick: () => demo.guard({ title: t('EditPage_ExportAssetsInProgress'), ms: 1400 }),
+    onclick: () => edit.runExport('EditPage_ExportAssetsInProgress', `${edit.sample?.displayName ?? 'IMG'}_assets`, 1100),
   },
   {
     label: t('EditPage_ExtractOriginalLabel'),
     icon: 'videoClip',
-    onclick: () => demo.guard({ title: t('EditPage_ExtractOriginalInProgress'), ms: 1200 }),
+    onclick: () => edit.runExport('EditPage_ExtractOriginalInProgress', `${edit.sample?.displayName ?? 'IMG'}_original`, 1000),
   },
 ]);
 
@@ -67,6 +73,19 @@ const showDiag = $derived(!!edit.sample && edit.sample.id === 'mate80' && !edit.
 function onWin(e: PointerEvent) {
   if (diagOpen && diagWrap && !diagWrap.contains(e.target as Node)) diagOpen = false;
 }
+
+$effect(() => {
+  if (!diagOpen) return;
+  const onCap = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    demo.markEscapeConsumed();
+    diagOpen = false;
+  };
+  window.addEventListener('keydown', onCap, true);
+  return () => window.removeEventListener('keydown', onCap, true);
+});
 </script>
 
 <svelte:window onpointerdown={onWin} />
@@ -115,9 +134,12 @@ function onWin(e: PointerEvent) {
               <button
                 type="button"
                 class="btn sm primary"
-                onclick={() => {
+                onclick={async () => {
                   diagOpen = false;
-                  demo.guard({ title: t('EditPage_DiagnosticRepairBtn'), ms: 1400 });
+                  if (demo.progress) return;
+                  await demo.runProgress(t('EditPage_DiagnosticRepairBtn'), 1000, edit.sample ? imageName(edit.sample) : undefined);
+                  edit.diagDismissed = true;
+                  demo.toast(t('Demo_QuickRepaired'), { kind: 'success' });
                 }}>{t('EditPage_DiagnosticRepairBtn')}</button
               >
               <button
@@ -292,6 +314,7 @@ function onWin(e: PointerEvent) {
   .qsamples {
     display: flex;
     align-items: center;
+    flex: none;
     gap: 4px;
     padding: 2px;
     border-radius: 6px;
@@ -301,6 +324,7 @@ function onWin(e: PointerEvent) {
   .qchip {
     display: inline-flex;
     align-items: center;
+    flex: none;
     gap: 5px;
     height: 24px;
     padding: 2px 8px 2px 2px;
@@ -309,6 +333,7 @@ function onWin(e: PointerEvent) {
     background: transparent;
     color: var(--text-2);
     font: 500 11.5px/1 inherit;
+    white-space: nowrap;
     cursor: pointer;
     transition:
       background-color 0.15s,
@@ -318,12 +343,13 @@ function onWin(e: PointerEvent) {
   .qchip img {
     width: 26px;
     height: 20px;
+    flex: none;
     border-radius: 3px;
     object-fit: cover;
     display: block;
   }
   .qchip:hover {
-    background: var(--subtle-hover);
+    background: var(--hover);
     color: var(--text);
   }
   .qchip.on {
@@ -331,7 +357,12 @@ function onWin(e: PointerEvent) {
     color: var(--text);
     box-shadow: inset 0 0 0 1.5px var(--accent);
   }
-  @container (max-width: 980px) {
+  @container lpb (max-width: 1050px) {
+    .badge.plain {
+      display: none;
+    }
+  }
+  @container lpb (max-width: 820px) {
     .qchip span {
       display: none;
     }
@@ -339,9 +370,10 @@ function onWin(e: PointerEvent) {
       padding: 2px;
     }
   }
-  @container (max-width: 760px) {
-    .badge.plain {
-      display: none;
+  @container lpb (max-width: 760px) {
+    .bar {
+      flex-wrap: wrap;
+      row-gap: 4px;
     }
   }
 </style>

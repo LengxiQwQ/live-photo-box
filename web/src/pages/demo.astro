@@ -10,8 +10,9 @@ import DemoPreview from '../components/demo/DemoPreview.svelte';
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="robots" content="noindex" />
+    <link rel="icon" type="image/png" href="/app/icon.png" />
     <title>Live Photo Box · Demo</title>
     <style is:global>
       html,
@@ -19,10 +20,12 @@ import DemoPreview from '../components/demo/DemoPreview.svelte';
         margin: 0;
         height: 100%;
         background: #1d1d1f;
+        overflow: hidden;
       }
       .demo-host {
         width: 100vw;
         height: 100vh;
+        height: 100dvh;
       }
     </style>
   </head>

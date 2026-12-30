@@ -17,6 +17,7 @@ const steps = [
 let step = $state(0);
 let visible = $state(false);
 let pos = $state<{ x: number; y: number } | null>(null);
+let timerId: ReturnType<typeof setInterval> | undefined;
 
 onMount(() => {
   try {
@@ -24,10 +25,11 @@ onMount(() => {
   } catch {
     visible = true;
   }
-  const id = setInterval(measure, 250);
+  if (!visible) return;
+  timerId = setInterval(measure, 250);
   const delay = setTimeout(measure, 60);
   return () => {
-    clearInterval(id);
+    clearInterval(timerId);
     clearTimeout(delay);
   };
 });
@@ -50,6 +52,7 @@ let arrowX = $state(0);
 
 function finish() {
   visible = false;
+  clearInterval(timerId);
   try {
     sessionStorage.setItem(KEY, '1');
   } catch {

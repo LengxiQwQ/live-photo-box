@@ -16,9 +16,14 @@ export const active = writable('');
 /** Global UI flags. */
 export const ui = writable({ timeline: false, immersive: false, introDone: false });
 
-type Nav = { scrollTo: (target: string | number, immediate?: boolean) => void; stop: () => void; start: () => void };
+type Nav = {
+  scrollTo: (target: string | number, immediate?: boolean) => void;
+  stop: () => void;
+  start: () => void;
+  finishIntro: () => void;
+};
 const noop = () => {};
-export const nav: Nav = { scrollTo: noop, stop: noop, start: noop };
+export const nav: Nav = { scrollTo: noop, stop: noop, start: noop, finishIntro: noop };
 
 const lb = { prologue: 1, finale: 0, credits: 0 };
 /** Single source of truth for cinema letterbox bars (--lb), preventing competing scene tweens from sticking. */

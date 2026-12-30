@@ -17,7 +17,7 @@
 
   --fg-hi: #f5f5f7;
   --fg-mid: #a1a1a6;
-  --fg-lo: #6e6e73;
+  --fg-lo: #8c8c92;
   --fg-ink: #1d1d1f;
   --fg-ink-mid: #6e6e73;
   --line: rgb(255 255 255 / 0.09);
@@ -50,11 +50,11 @@
 
   --timeline-h: 46px;
   --lb: 1; /* letterbox: 1 = cinema bars fully in, 0 = open */
-  --lb-h: clamp(0px, calc((100vh - 100vw / 2.39) / 2), 14vh);
+  --lb-h: clamp(0px, calc((100vh - 100vw / 2.39) / 2), min(8.5vh, 56px));
   --max-w: 1240px;
 }
 @media (max-aspect-ratio: 1 / 1) {
   :root {
-    --lb-h: 5vh;
+    --lb-h: min(5vh, 36px);
   }
 }

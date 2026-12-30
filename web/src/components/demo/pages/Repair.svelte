@@ -1,5 +1,5 @@
 <script lang="ts">
-import { fmtElapsed, makeRepairQueue, type RepairGroup, type RepairTag } from '../data';
+import { fmtElapsed, imageName, makeRepairQueue, type RepairGroup, type RepairTag, samples } from '../data';
 import { useDemo } from '../state.svelte';
 import Icon from '../ui/Icon.svelte';
 import Menu from '../ui/Menu.svelte';
@@ -17,6 +17,7 @@ let groups = $state<RepairGroup[]>([]);
 let expanded = $state<Record<number, boolean>>({});
 let typeFilter = $state<'all' | 'pair' | 'image' | 'video'>('all');
 let stFilter = $state<'all' | 'perfect' | 'repair'>('all');
+let customOutput = $state(false);
 let msg = $state<{ key: string; args: unknown[] }>({ key: 'RepairPage_Status_Ready', args: [] });
 const inputDir = demo.lang === 'zh' ? 'D:\\图片\\iPhone 导入' : 'D:\\Pictures\\iPhone import';
 
@@ -64,19 +65,32 @@ const stats = $derived.by(() => {
   return { pairs, imgs, vids, photos, perfect, waiting, done, abnormal, total: groups.reduce((a, g) => a + g.rows.length, 0) };
 });
 
-async function scan() {
+async function scan(force = false) {
   if (runner.busy) return;
-  if (groups.length) {
+  if (groups.length && !force) {
     demo.toast(t('Msg_QueueNotEmpty'), { kind: 'warning' });
     return;
   }
+  const refreshing = groups.length > 0;
+  if (refreshing) runner.reset();
   const next = makeRepairQueue();
   await runner.scan(
     next.reduce((a, g) => a + g.rows.length, 0),
-    1400,
+    refreshing ? 1000 : 1400,
   );
   groups = next;
   msg = { key: 'RepairPage_Status_ScanDone', args: [stats.perfect, stats.waiting] };
+  if (refreshing) {
+    demo.toast(t('Demo_QueueRefreshed', groups.length), { kind: 'success' });
+  }
+}
+
+function previewGroup(g: RepairGroup) {
+  const matched = samples.find((s) => s.id === g.thumb.sample) ?? samples[0];
+  if (!matched) return;
+  demo.edit.load(matched);
+  demo.navigate('edit');
+  demo.toast(t('Demo_PreviewLoadedFmt', imageName(matched)), { kind: 'info' });
 }
 
 async function start() {
@@ -90,8 +104,12 @@ async function start() {
     return;
   }
   if (runner.phase === 'done' || runner.phase === 'stopped') {
-    demo.toast(t(runner.phase === 'done' ? 'Msg_RepairAlreadyDone' : 'Msg_RepairAlreadyStopped'), { kind: 'warning' });
-    return;
+    for (const g of groups) {
+      if (g.status !== 'perfect') {
+        g.status = 'waiting';
+        g.progress = 0;
+      }
+    }
   }
   const r = await runner.run(
     groups,
@@ -118,7 +136,7 @@ async function start() {
   const s = stats;
   if (r === 'done') {
     msg = { key: 'Status_RepairCompletedSummary', args: [s.total, runner.elapsed, s.done, s.perfect, 0] };
-    demo.guard();
+    demo.toast(t('Demo_BatchCompleted', s.done), { kind: 'success' });
   } else {
     msg = { key: 'Status_RepairStoppedSummary', args: [s.total, runner.elapsed, s.done, s.perfect, 0, s.waiting] };
   }
@@ -155,17 +173,36 @@ const filterItems = $derived<MenuItem[]>([
 ]);
 const dirItems = $derived<MenuItem[]>([
   { header: true, label: `${t('RepairPage_InputLabel')} ${inputDir}` },
-  { label: t('RepairPage_BrowseBtn1'), icon: 'folderOpen', onclick: () => demo.guard() },
-  { label: t('RepairPage_OpenInputBtn'), icon: 'open', onclick: () => demo.guard() },
+  { label: t('RepairPage_BrowseBtn1'), icon: 'folderOpen', onclick: () => scan(true) },
+  {
+    label: t('RepairPage_OpenInputBtn'),
+    icon: 'open',
+    onclick: () => demo.toast(t('Demo_VirtualFolderFmt', inputDir), { kind: 'info' }),
+  },
   { separator: true },
   { header: true, label: t('RepairPage_OutputModeLabel') },
-  { label: t('RepairPage_OutputSwitch.OffContent'), checked: true },
-  { label: t('RepairPage_OutputSwitch.OnContent'), onclick: () => demo.guard() },
+  { label: t('RepairPage_OutputSwitch.OffContent'), checked: !customOutput, onclick: () => (customOutput = false) },
+  {
+    label: t('RepairPage_OutputSwitch.OnContent'),
+    checked: customOutput,
+    onclick: () => {
+      customOutput = true;
+      demo.toast(t('Demo_VirtualFolderFmt', `${inputDir}\\Repaired`), { kind: 'info' });
+    },
+  },
 ]);
-const rowMenu = (): MenuItem[] => [
-  { label: t('RepairPage_Menu_Preview'), icon: 'fullScreenMaximize', onclick: () => demo.guard() },
-  { label: t('RepairPage_Menu_ShowInFolder'), icon: 'folderOpen', onclick: () => demo.guard() },
-  { label: t('RepairPage_Menu_OpenOutput'), icon: 'open', onclick: () => demo.guard() },
+const rowMenu = (g: RepairGroup): MenuItem[] => [
+  { label: t('RepairPage_Menu_Preview'), icon: 'fullScreenMaximize', onclick: () => previewGroup(g) },
+  {
+    label: t('RepairPage_Menu_ShowInFolder'),
+    icon: 'folderOpen',
+    onclick: () => demo.toast(t('Demo_VirtualFolderFmt', `${inputDir}\\${g.rows[0]?.name ?? ''}`), { kind: 'info' }),
+  },
+  {
+    label: t('RepairPage_Menu_OpenOutput'),
+    icon: 'open',
+    onclick: () => demo.toast(t('Demo_VirtualFolderFmt', customOutput ? `${inputDir}\\Repaired` : inputDir), { kind: 'info' }),
+  },
 ];
 
 const statusText = $derived.by(() => {
@@ -228,7 +265,7 @@ let seqBase = $derived.by(() => {
       <Icon name="settings" size={18} />
     </button>
     <span class="vsep"></span>
-    <button type="button" class="btn" disabled={runner.busy} onclick={scan}>
+    <button type="button" class="btn" disabled={runner.busy} onclick={() => scan()}>
       {runner.phase === 'scanning' ? t('RepairPage_DynamicCancelText') : t('RepairPage_DynamicScanText')}
     </button>
     <button type="button" class="btn" disabled={runner.busy} onclick={clearList}><Icon name="del" size={16} />{t('Btn_ClearList')}</button>
@@ -283,7 +320,7 @@ let seqBase = $derived.by(() => {
           <span class="e-ic"><Icon name="wrench" size={26} /></span>
           <div class="e-t">{t('RepairPage_DropHint')}</div>
           <div class="e-d">{t('RepairPage_EmptyQueueDesc')}</div>
-          <button type="button" class="btn primary" disabled={runner.busy} onclick={scan}>
+          <button type="button" class="btn primary" disabled={runner.busy} onclick={() => scan()}>
             {#if runner.phase === 'scanning'}<span class="spin"></span>{runner.scanCount} / {runner.scanTotal}{:else}<Icon name="search" size={15} />{t('RepairPage_ScanBtn')}{/if}
           </button>
         </div>
@@ -304,10 +341,16 @@ let seqBase = $derived.by(() => {
                     {#if g.status === 'processing'}<span class="pbar"><span class="pfill" style:transform="scaleX({g.progress})"></span></span>{/if}
                   </span>
                   <span class="c-act">
-                    <button type="button" class="btn subtle icon sm" aria-label={t('RepairPage_Action_ShowInFolder')} title={t('RepairPage_TipFolder')} onclick={() => demo.guard()}>
+                    <button
+                      type="button"
+                      class="btn subtle icon sm"
+                      aria-label={t('RepairPage_Action_ShowInFolder')}
+                      title={t('RepairPage_TipFolder')}
+                      onclick={() => demo.toast(t('Demo_VirtualFolderFmt', `${inputDir}\\${r.name}`), { kind: 'info' })}
+                    >
                       <Icon name="folder" size={15} />
                     </button>
-                    <Menu items={rowMenu()} align="right">
+                    <Menu items={rowMenu(g)} align="right">
                       {#snippet trigger({ toggle })}
                         <button type="button" class="btn subtle icon sm" aria-label={t('RepairPage_Action_More')} onclick={toggle}><Icon name="moreHorizontal" size={15} /></button>
                       {/snippet}

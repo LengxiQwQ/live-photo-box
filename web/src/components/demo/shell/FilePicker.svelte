@@ -5,11 +5,27 @@ import Icon from '../ui/Icon.svelte';
 
 const demo = useDemo();
 const t = demo.t;
-let sel = $state(0);
-let grid: HTMLDivElement | undefined = $state();
+const initialIdx = Math.max(
+  0,
+  samples.findIndex((s) => s.id === demo.edit.sample?.id),
+);
+let sel = $state(initialIdx);
+let activeNav = $state('Demo_PickerPictures');
+let winEl: HTMLDivElement | undefined = $state();
 
 $effect(() => {
-  grid?.focus();
+  winEl?.focus({ preventScroll: true });
+  const onCap = (e: KeyboardEvent) => {
+    if (demo.confirmReq) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      demo.markEscapeConsumed();
+      close();
+    }
+  };
+  window.addEventListener('keydown', onCap, true);
+  return () => window.removeEventListener('keydown', onCap, true);
 });
 
 const close = () => {
@@ -23,20 +39,19 @@ function open(s: Sample | undefined) {
 }
 
 function onKey(e: KeyboardEvent) {
-  e.stopPropagation();
-  if (e.key === 'Escape') close();
-  else if (e.key === 'Enter') open(samples[sel]);
+  if (e.key === 'Enter') open(samples[sel]);
   else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') sel = Math.min(samples.length - 1, sel + 1);
   else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') sel = Math.max(0, sel - 1);
   else return;
   e.preventDefault();
+  e.stopPropagation();
 }
 
 const nav = [
   { icon: 'star' as const, key: 'Demo_PickerQuick' },
   { icon: 'desktop' as const, key: 'Demo_PickerDesktop' },
   { icon: 'arrowDownload' as const, key: 'Demo_PickerDownloads' },
-  { icon: 'image' as const, key: 'Demo_PickerPictures', on: true },
+  { icon: 'image' as const, key: 'Demo_PickerPictures' },
   { icon: 'desktop' as const, key: 'Demo_PickerThisPc' },
 ];
 const selected = $derived(samples[sel]);
@@ -44,7 +59,7 @@ const selected = $derived(samples[sel]);
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="scrim" onkeydown={onKey} onpointerdown={(e) => e.target === e.currentTarget && close()}>
-  <div class="win" role="dialog" aria-modal="true" aria-label={t('Demo_PickerTitle')}>
+  <div class="win" bind:this={winEl} tabindex="-1" role="dialog" aria-modal="true" aria-label={t('Demo_PickerTitle')}>
     <div class="ttlbar">
       <Icon name="folderOpen" size={16} />
       <span>{t('Demo_PickerTitle')}</span>
@@ -54,11 +69,13 @@ const selected = $derived(samples[sel]);
     <div class="cmd">
       <button type="button" class="btn subtle icon sm" disabled aria-label="Back"><Icon name="chevronLeft" size={14} /></button>
       <button type="button" class="btn subtle icon sm" disabled aria-label="Forward"><Icon name="chevronRight" size={14} /></button>
-      <button type="button" class="btn subtle icon sm" aria-label="Up"><Icon name="arrowUp" size={14} /></button>
+      <button type="button" class="btn subtle icon sm" aria-label="Up" onclick={() => (activeNav = 'Demo_PickerPictures')}>
+        <Icon name="arrowUp" size={14} />
+      </button>
       <div class="addr">
         <Icon name="image" size={14} />
         <span class="crumb">{t('Demo_PickerCrumbPc')}</span><Icon name="chevronRight" size={12} />
-        <span class="crumb">{t('Demo_PickerCrumbPics')}</span><Icon name="chevronRight" size={12} />
+        <span class="crumb">{t(activeNav)}</span><Icon name="chevronRight" size={12} />
         <span class="crumb cur">{t('Demo_PickerCrumbFolder')}</span>
       </div>
       <div class="search"><Icon name="search" size={14} /><span>{t('Demo_PickerSearch')}</span></div>
@@ -66,10 +83,17 @@ const selected = $derived(samples[sel]);
     <div class="main">
       <aside class="side">
         {#each nav as n (n.key)}
-          <div class="side-it" class:on={n.on}><Icon name={n.icon} size={16} />{t(n.key)}</div>
+          <button
+            type="button"
+            class="side-it"
+            class:on={activeNav === n.key}
+            onclick={() => (activeNav = n.key)}
+          >
+            <Icon name={n.icon} size={16} />{t(n.key)}
+          </button>
         {/each}
       </aside>
-      <div class="grid" bind:this={grid} tabindex="0" role="listbox" aria-label={t('Demo_PickerCrumbFolder')}>
+      <div class="grid" role="listbox" aria-label={t('Demo_PickerCrumbFolder')}>
         {#each samples as s, i (s.id)}
           <div
             class="tile"
@@ -97,10 +121,15 @@ const selected = $derived(samples[sel]);
     <div class="foot">
       <label class="fn">
         <span>{t('Demo_PickerFileName')}</span>
-        <input class="field" readonly value={selected ? imageName(selected) : ''} />
+        <input
+          class="field"
+          name="pickerFileName"
+          aria-label={t('Demo_PickerFileName')}
+          readonly
+          value={selected ? imageName(selected) : ''}
+        />
       </label>
       <div class="filter">{t('EditPage_PickerFilterLiveMedia')}<Icon name="chevronDown" size={12} /></div>
-      <div class="note dim">{t('Demo_PickerNote')}</div>
       <div class="acts">
         <button type="button" class="btn primary" onclick={() => open(selected)}>{t('Demo_PickerOpen')}</button>
         <button type="button" class="btn" onclick={close}>{t('Demo_PickerCancel')}</button>
@@ -130,6 +159,9 @@ const selected = $derived(samples[sel]);
     box-shadow: var(--shadow-lg);
     overflow: hidden;
     animation: rise 0.2s ease-out;
+  }
+  .win:focus {
+    outline: none;
   }
   .ttlbar {
     display: flex;
@@ -217,14 +249,23 @@ const selected = $derived(samples[sel]);
     display: flex;
     align-items: center;
     gap: 10px;
+    width: 100%;
     height: 32px;
     padding: 0 10px;
+    border: 0;
     border-radius: 4px;
+    background: transparent;
     font-size: 12.5px;
     color: var(--text);
+    text-align: left;
+    cursor: pointer;
+  }
+  .side-it:hover {
+    background: var(--hover);
   }
   .side-it.on {
     background: var(--nav-selected);
+    font-weight: 500;
   }
   .grid {
     flex: 1;
@@ -236,9 +277,6 @@ const selected = $derived(samples[sel]);
     padding: 12px;
     overflow: auto;
   }
-  .grid:focus-visible {
-    outline-offset: -2px;
-  }
   .tile {
     display: flex;
     flex-direction: column;
@@ -247,7 +285,7 @@ const selected = $derived(samples[sel]);
     padding: 8px 6px 10px;
     border-radius: 4px;
     border: 1px solid transparent;
-    cursor: default;
+    cursor: pointer;
     user-select: none;
   }
   .tile:hover {
@@ -337,17 +375,26 @@ const selected = $derived(samples[sel]);
     border: 1px solid var(--control-border);
     font-size: 12.5px;
   }
-  .note {
-    align-self: center;
-    font-size: 12px;
-  }
   .acts {
+    grid-column: 1 / -1;
     display: flex;
     gap: 8px;
     justify-content: flex-end;
   }
   .acts .btn {
     min-width: 100px;
+  }
+  @container lpb (max-width: 640px) {
+    .side,
+    .search {
+      display: none;
+    }
+    .foot {
+      grid-template-columns: 1fr;
+    }
+    .filter {
+      min-width: 0;
+    }
   }
   @keyframes fade {
     from {

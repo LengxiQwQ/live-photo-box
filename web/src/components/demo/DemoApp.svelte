@@ -1,6 +1,8 @@
 <script lang="ts">
 import { onMount } from 'svelte';
 import { MediaQuery } from 'svelte/reactivity';
+import { activeSampleId } from '~/lib/frames';
+import { samples } from './data';
 import About from './pages/About.svelte';
 import EditPage from './pages/edit/EditPage.svelte';
 import Home from './pages/Home.svelte';
@@ -17,29 +19,49 @@ import Toasts from './shell/Toasts.svelte';
 import { DemoState, type Page, provideDemo } from './state.svelte';
 import { DEMO, type Lang } from './strings';
 
+type FsWin = Window & {
+  __lpbDemoFs?: boolean;
+  __lpbConsumeEscape?: () => boolean;
+};
+
 let {
   lang = 'zh',
   theme = 'light',
-  onRequestFullscreen,
-  downloadHref = '#download',
+  standalone = false,
+  isFullscreen = false,
+  backHref = '/#try',
+  downloadHref = '#finale',
+  onToggleFullscreen,
+  onExitFullscreen,
+  onMinimizeInline,
 }: {
   lang?: Lang;
   theme?: 'light' | 'dark';
-  onRequestFullscreen?: () => void;
+  standalone?: boolean;
+  isFullscreen?: boolean;
+  backHref?: string;
   downloadHref?: string;
+  onToggleFullscreen?: () => void;
+  onExitFullscreen?: () => void;
+  onMinimizeInline?: () => void;
 } = $props();
 
 const demo = new DemoState();
 provideDemo(demo);
 const edit = demo.edit;
 
-// Props are the initial values; in-demo settings can change them afterwards.
+// Props are the initial values; in-demo settings can change theme/lang afterwards.
 $effect.pre(() => {
   demo.themePref = theme;
 });
 $effect.pre(() => {
+  demo.standalone = standalone;
+  demo.isFullscreen = isFullscreen;
+  demo.backHref = backHref;
   demo.downloadHref = downloadHref;
-  demo.onRequestFullscreen = onRequestFullscreen;
+  demo.onToggleFullscreen = onToggleFullscreen;
+  demo.onExitFullscreen = onExitFullscreen;
+  demo.onMinimizeInline = onMinimizeInline;
 });
 $effect(() => {
   demo.setLang(lang);
@@ -53,6 +75,54 @@ $effect(() => {
 let root: HTMLDivElement | undefined = $state();
 onMount(() => {
   demo.root = root ?? null;
+
+  // Sync built-in sample with landing page SampleSwitcher when no unsaved edits exist
+  const unsubSample = activeSampleId.subscribe((id) => {
+    const matched = samples.find((s) => s.id === id);
+    if (matched && edit.sample?.id !== matched.id && edit.pending === 0) {
+      edit.load(matched);
+    }
+  });
+
+  // Auto-collapse sidebar & inspector when layout width < 820px (e.g. mobile fullscreen)
+  let wasNarrow = false;
+  const ro = new ResizeObserver(([entry]) => {
+    const w = entry?.contentRect.width ?? 1200;
+    if (w > 0 && w < 820 && !wasNarrow) {
+      wasNarrow = true;
+      demo.navCollapsed = true;
+      edit.inspectorOpen = false;
+    } else if (w >= 960 && wasNarrow) {
+      wasNarrow = false;
+      demo.navCollapsed = false;
+      edit.inspectorOpen = true;
+    }
+  });
+  if (root) ro.observe(root);
+
+  // Pause video playback automatically when #try scrolls out of the viewport (while not fullscreen)
+  const io = new IntersectionObserver(
+    ([entry]) => {
+      if (!entry?.isIntersecting && !demo.isFullscreen && !demo.standalone) {
+        edit.pause();
+      }
+    },
+    { threshold: 0.02 },
+  );
+  if (root) io.observe(root);
+
+  if (!standalone) {
+    (window as FsWin).__lpbConsumeEscape = () => demo.consumeInnerEscape();
+  }
+
+  return () => {
+    unsubSample();
+    ro.disconnect();
+    io.disconnect();
+    if (!standalone && (window as FsWin).__lpbConsumeEscape) {
+      delete (window as FsWin).__lpbConsumeEscape;
+    }
+  };
 });
 
 const pages: Array<{ id: Page; comp: typeof Home }> = [
@@ -76,6 +146,7 @@ const isTyping = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
 
 function onKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && performance.now() - demo.lastEscapeConsumedAt < 160) return;
   if (demo.confirmReq || demo.progress) return;
   if (demo.pickerOpen) return; // the picker handles its own keys
   if (isTyping(e.target)) return;
@@ -83,8 +154,20 @@ function onKeyDown(e: KeyboardEvent) {
   const ctrl = e.ctrlKey || e.metaKey;
 
   if (key === 'Escape') {
-    if (edit.maximized) edit.maximized = false;
-    else if (edit.selected !== null) edit.selected = null;
+    if (edit.maximized) {
+      e.preventDefault();
+      e.stopPropagation();
+      demo.markEscapeConsumed();
+      edit.maximized = false;
+    } else if (demo.page === 'edit' && edit.selected !== null) {
+      e.preventDefault();
+      e.stopPropagation();
+      demo.markEscapeConsumed();
+      edit.selected = null;
+    } else if (demo.isFullscreen && !demo.standalone) {
+      e.preventDefault();
+      demo.exitFullscreen();
+    }
     return;
   }
   if (demo.page !== 'edit') return;
@@ -280,7 +363,9 @@ function onKeyUp(e: KeyboardEvent) {
     -webkit-font-smoothing: antialiased;
     text-align: left;
     letter-spacing: normal;
-    contain: layout paint;
+    contain: paint;
+    container-type: inline-size;
+    container-name: lpb;
   }
   .lpb.dark {
     --bg: #1d1d1f;
@@ -400,9 +485,14 @@ function onKeyUp(e: KeyboardEvent) {
     background: var(--primary-hover);
   }
   .lpb :global(.btn.primary:disabled) {
-    background: var(--surface-3);
-    border-color: var(--surface-3);
-    color: var(--text-disabled);
+    background: #dfe1e7;
+    border-color: #cfd2da;
+    color: #5c5f68;
+  }
+  .lpb.dark :global(.btn.primary:disabled) {
+    background: #353539;
+    border-color: #45454a;
+    color: #9a9aa0;
   }
   .lpb :global(.btn.subtle) {
     background: transparent;
@@ -530,6 +620,7 @@ function onKeyUp(e: KeyboardEvent) {
     min-width: 0;
     min-height: 0;
     position: relative;
+    container-type: inline-size;
   }
   .page {
     position: absolute;

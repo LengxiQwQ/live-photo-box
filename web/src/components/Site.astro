@@ -50,8 +50,8 @@ const version = await g.__lpbVersion;
   <S11Credits lang={lang} />
 </main>
 
-<SampleSwitcher client:idle lang={lang} />
-<ScrollTimeline client:idle seq={hero ? `${hero.path}/960` : ''} frames={hero?.frames ?? 0} />
+<SampleSwitcher client:load lang={lang} />
+<ScrollTimeline client:load lang={lang} seq={hero ? `${hero.path}/960` : ''} frames={hero?.frames ?? 0} />
 
 <script>
   import '~/scripts/main';

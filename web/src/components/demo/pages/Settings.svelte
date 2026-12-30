@@ -76,7 +76,15 @@ let concurrency = $state('auto');
 
     {#snippet opacityCtl()}
       <div class="slider">
-        <input type="range" min="50" max="100" bind:value={opacity} aria-label={t('SettingsPage_WindowOpacity_Header')} style:--p="{((opacity - 50) / 50) * 100}%" />
+        <input
+          type="range"
+          name="windowOpacity"
+          min="50"
+          max="100"
+          bind:value={opacity}
+          aria-label={t('SettingsPage_WindowOpacity_Header')}
+          style:--p="{((opacity - 50) / 50) * 100}%"
+        />
         <span class="val">{opacity}%</span>
       </div>
     {/snippet}

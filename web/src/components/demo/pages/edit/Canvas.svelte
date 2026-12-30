@@ -157,13 +157,14 @@ const transform = $derived(
         class="ov-btn txt"
         class:on={edit.comparing}
         data-coach="compare"
+        aria-label={t('EditPage_CompareOriginalShortcutLabel')}
         title={t('EditPage_Tip_CompareOriginal')}
         onpointerdown={compareOn}
         onpointerup={compareOff}
         onpointerleave={compareOff}
         onpointercancel={compareOff}
       >
-        <Icon name="eye" size={16} />{t('EditPage_CompareOriginalShortcutLabel')}
+        <Icon name="eye" size={16} /><span class="cmp-lbl">{t('EditPage_CompareOriginalShortcutLabel')}</span>
       </button>
       <span class="ov-sep"></span>
       <button type="button" class="ov-btn" aria-label={t('EditTimeline_ZoomOut')} title={t('EditPage_ZoomOutBtn')} onclick={() => zoomStep(-1)}>
@@ -430,6 +431,42 @@ const transform = $derived(
     padding: 0 10px 0 14px;
     border-top: 1px solid var(--divider);
     flex: none;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  .transport::-webkit-scrollbar {
+    display: none;
+  }
+  @container lpb (max-width: 640px) {
+    .cmp-lbl,
+    .time .dim {
+      display: none;
+    }
+    .ov-btn.txt {
+      padding: 0 6px;
+    }
+    .badge {
+      top: 50px;
+      max-width: calc(100% - 24px);
+    }
+    .transport {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      height: auto;
+      min-height: 44px;
+      padding: 6px 10px;
+      gap: 6px;
+      row-gap: 6px;
+      overflow: visible;
+    }
+    .transport > * {
+      flex: none;
+    }
+    .transport > .right {
+      margin-left: auto;
+    }
   }
   .time {
     font-size: 13px;

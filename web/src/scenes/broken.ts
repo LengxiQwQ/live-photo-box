@@ -31,6 +31,7 @@ let handoffDone = false;
 export const broken: SceneDef = {
   id: 'broken',
   length: 380,
+  anchor: 0.25,
   bg: '#050506',
   init(root, ctx) {
     const minis = mountMinis(root);
@@ -45,11 +46,15 @@ export const broken: SceneDef = {
     const track = q('.track');
     const card = q('.card');
     const devA = q('.dev-a');
+    const devB = q('.dev-b');
+    const devC = q('.dev-c');
     const devAScreen = q('.dev-a .screen');
     const devACanvas = q('.dev-a .screen .mini');
     const devABadge = q('.dev-a .live-badge');
 
-    const focal = () => (window.innerWidth >= 768 ? 0.6 : 0.5);
+    // Focus active device at 65% of viewport width on desktop so even the laptop's 114%-wide base
+    // maintains >= 88px horizontal clearance from the bottom-left caption block across 1024px..2560px.
+    const focal = () => (window.innerWidth >= 768 ? 0.65 : 0.5);
     const center =
       (sel: string, f = focal) =>
       () => {
@@ -59,7 +64,7 @@ export const broken: SceneDef = {
         return stageW * f() - (d.offsetLeft + w / 2);
       };
 
-    // Exact sub-pixel unscaled bounding geometry of .dev-a .screen in .stage coordinates.
+    // Exact sub-pixel unscaled bounding geometry of .dev-a .screen in .stage coordinates across desktop & mobile.
     const phoneTarget = () => {
       const stageR = stage.getBoundingClientRect();
       const stageW = stageR.width || window.innerWidth;
@@ -71,9 +76,10 @@ export const broken: SceneDef = {
       const targetW = phoneCS ? Number.parseFloat(phoneCS.width) - padX : devAScreen.offsetWidth || 200;
       const targetH = phoneCS ? Number.parseFloat(phoneCS.height) - padY : devAScreen.offsetHeight || 430;
       const targetX = (focal() - 0.5) * stageW;
-      // .track uses `top: 12vh; bottom: 0; margin: auto 0;`, so its vertical center is exactly 56% of .stage height
-      // and .dev-a / .screen are vertically centered inside .track and .phone.
-      const targetY = stageH * 0.06;
+      const trackCS = getComputedStyle(track);
+      const tTop = Number.parseFloat(trackCS.top) || 0;
+      const tBot = Number.parseFloat(trackCS.bottom) || 0;
+      const targetY = (tTop + (stageH - tBot)) / 2 - stageH * 0.5;
       const radius = getComputedStyle(devAScreen).borderRadius || '28px';
       return { targetW, targetH, targetX, targetY, radius };
     };
@@ -95,108 +101,114 @@ export const broken: SceneDef = {
     }
 
     // Zero-lag synchronous 1-to-1 handoff at the exact pixel #broken pins at top:0.
-    // Prevents any scrub-lag drift or dual-image ghosting between #prologue and #broken.
     const syncHandoffVisibility = () => {
       if (pro) pro.style.visibility = handoffActive ? 'hidden' : 'visible';
       card.style.visibility = handoffActive && !handoffDone ? 'visible' : 'hidden';
+    };
+    const updateHandoff = (activeNow: boolean) => {
+      if (activeNow === handoffActive) return;
+      handoffActive = activeNow;
+      if (!activeNow) {
+        handoffDone = false;
+        devAFilm?.pause();
+        const store = heroStore('lo');
+        if (store) devAFilm?.setFrame(store.count - 1);
+      }
+      syncHandoffVisibility();
     };
     ScrollTrigger.create({
       trigger: root,
       start: 'top top',
       end: 'bottom top',
-      onEnter: () => {
-        handoffActive = true;
-        syncHandoffVisibility();
-      },
-      onLeave: () => {
-        handoffActive = true;
-        syncHandoffVisibility();
-      },
-      onEnterBack: () => {
-        handoffActive = true;
-        syncHandoffVisibility();
-      },
-      onLeaveBack: () => {
-        handoffActive = false;
-        handoffDone = false;
-        devAFilm?.pause();
-        const store = heroStore('lo');
-        if (store) devAFilm?.setFrame(store.count - 1);
-        syncHandoffVisibility();
-      },
+      onEnter: () => updateHandoff(true),
+      onLeave: () => updateHandoff(true),
+      onEnterBack: () => updateHandoff(true),
+      onLeaveBack: () => updateHandoff(false),
+      onUpdate: (self) => updateHandoff(window.scrollY >= self.start - 0.5),
       onRefresh: (self) => {
-        handoffActive = self.progress > 0;
+        handoffActive = window.scrollY >= self.start - 0.5;
         syncHandoffVisibility();
       },
     });
     devACanvas.style.opacity = '1';
     syncHandoffVisibility();
 
-    // Morph card sits at exact cardRect() when #broken starts, then smoothly adapts width, height,
-    // position & corner radius into the exact iPhone screen before the phone bezel wraps around it.
-    tl.fromTo(
-      card,
-      {
-        xPercent: -50,
-        yPercent: -50,
-        width: () => cardRect().w,
-        height: () => cardRect().h,
-        x: 0,
-        y: 0,
-        borderRadius: '28px',
-      },
-      {
-        width: () => phoneTarget().targetW,
-        height: () => phoneTarget().targetH,
-        x: () => phoneTarget().targetX,
-        y: () => phoneTarget().targetY,
-        borderRadius: () => phoneTarget().radius,
-        duration: 0.12,
-        ease: 'power2.inOut',
-      },
-      0.01,
-    )
+    // Spotlight staging: only the active device is visible during each solo beat so outgoing devices
+    // never slide across the bottom-left caption area; all three reunite for the final wide shot.
+    tl.set([devB, devC], { opacity: 0 }, 0)
+      .fromTo(
+        card,
+        {
+          xPercent: -50,
+          yPercent: -50,
+          width: () => cardRect().w,
+          height: () => cardRect().h,
+          x: 0,
+          y: 0,
+          borderRadius: '28px',
+        },
+        {
+          width: () => phoneTarget().targetW,
+          height: () => phoneTarget().targetH,
+          x: () => phoneTarget().targetX,
+          y: () => phoneTarget().targetY,
+          borderRadius: () => phoneTarget().radius,
+          duration: 0.12,
+          ease: 'power2.inOut',
+        },
+        0.01,
+      )
       .fromTo(track, { x: center('.dev-a') }, { x: center('.dev-a'), duration: 0.001 }, 0)
-      .set(track, { transformOrigin: () => `${q('.dev-b').offsetLeft + q('.dev-b').offsetWidth / 2}px 50%` }, 0)
-      .fromTo(q('.head-a'), { opacity: 0, y: 26 }, { opacity: 1, y: 0, duration: 0.075, ease: 'power2.out' }, 0.01)
-      // Once the card ALREADY matches the phone screen's exact width, height & sub-pixel center,
-      // fade the titanium bezel + Dynamic Island cleanly in at scale:1 over the identical frozen frame
-      // (zero dimming, zero bezel bleed, zero double-exposure ghosting).
+      .set(track, { transformOrigin: () => `${devB.offsetLeft + devB.offsetWidth / 2}px 50%` }, 0)
+      .fromTo(q('.head-a'), { opacity: 0.2, y: 20 }, { opacity: 1, y: 0, duration: 0.055, ease: 'power2.out' }, 0)
+      // Act 1: iPhone bezel wraps seamlessly over the identical frozen frame
       .fromTo(devA, { opacity: 0 }, { opacity: 1, duration: 0.045, ease: 'power2.out' }, 0.13)
-      // Live badge and adjacent devices arrive after the live phone canvas takes over at p=0.175
-      .fromTo(devABadge, { opacity: 0, scale: 0.9 }, { opacity: 1, scale: 1, duration: 0.03, ease: 'power2.out' }, 0.18)
-      .fromTo(q('.dev-b'), { opacity: 0 }, { opacity: 1, duration: 0.08 }, 0.18)
-      .fromTo(q('.dev-c'), { opacity: 0 }, { opacity: 1, duration: 0.08 }, 0.18)
-      .fromTo(q('.cap1'), { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.055 }, 0.18)
-      .to(q('.cap1'), { opacity: 0, y: -20, duration: 0.045 }, 0.32)
-      // to Windows
-      .to(track, { x: center('.dev-b'), duration: 0.12, ease: 'power2.inOut' }, 0.34)
-      .fromTo(q('.streak'), { scaleX: 0, opacity: 1 }, { scaleX: 1, duration: 0.08, ease: 'power2.in' }, 0.34)
-      .to(q('.streak'), { opacity: 0, duration: 0.04 }, 0.42)
-      .fromTo(q('.cap2'), { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.05 }, 0.45)
-      .to(q('.stretch'), { scaleX: 1.38, duration: 0.075, ease: 'back.out(2)' }, 0.51)
-      .to(q('.cap2'), { opacity: 0, y: -20, duration: 0.04 }, 0.61)
-      // to Android
-      .to(track, { x: center('.dev-c'), duration: 0.1, ease: 'power2.inOut' }, 0.63)
-      .fromTo(q('.streak'), { scaleX: 0, opacity: 1 }, { scaleX: 1, duration: 0.07, ease: 'power2.in', immediateRender: false }, 0.63)
-      .to(q('.streak'), { opacity: 0, duration: 0.03 }, 0.7)
-      .fromTo(q('.rot'), { rotation: 0 }, { rotation: 90, duration: 0.065, ease: 'back.out(2.2)' }, 0.74)
-      .fromTo(q('.cap3'), { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.05 }, 0.74)
-      .to(q('.cap3'), { opacity: 0, y: -20, duration: 0.04 }, 0.85)
-      // all three endings at once
-      .to(q('.head-a'), { opacity: 0, y: -26, duration: 0.04 }, 0.85)
+      .fromTo(devABadge, { opacity: 0, scale: 0.9 }, { opacity: 1, scale: 1, duration: 0.03, ease: 'power2.out' }, 0.175)
+      .fromTo(q('.cap1'), { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.045 }, 0.175)
+      .to(q('.cap1'), { opacity: 0, y: -20, duration: 0.04 }, 0.31)
+      // Transition 1 -> 2: fade out outgoing iPhone before it reaches the left caption zone; bring in Windows laptop
+      .to(devA, { opacity: 0, duration: 0.06, ease: 'power2.inOut', immediateRender: false }, 0.33)
+      .to(track, { x: center('.dev-b'), duration: 0.11, ease: 'power2.inOut' }, 0.33)
+      .fromTo(devB, { opacity: 0 }, { opacity: 1, duration: 0.075, ease: 'power2.out', immediateRender: false }, 0.345)
+      .fromTo(q('.streak'), { scaleX: 0, opacity: 1 }, { scaleX: 1, duration: 0.075, ease: 'power2.in' }, 0.34)
+      .to(q('.streak'), { opacity: 0, duration: 0.035 }, 0.415)
+      .fromTo(q('.cap2'), { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.045 }, 0.44)
+      .to(q('.stretch'), { scaleX: 1.38, duration: 0.075, ease: 'back.out(1.7)' }, 0.5)
+      .to(q('.cap2'), { opacity: 0, y: -20, duration: 0.04 }, 0.6)
+      // Transition 2 -> 3: fade out wide Windows laptop completely so .cap3 has 100% clean dark stage; bring in Android
+      .to(devB, { opacity: 0, duration: 0.06, ease: 'power2.inOut', immediateRender: false }, 0.61)
+      .to(track, { x: center('.dev-c'), duration: 0.1, ease: 'power2.inOut' }, 0.62)
+      .fromTo(devC, { opacity: 0 }, { opacity: 1, duration: 0.07, ease: 'power2.out', immediateRender: false }, 0.635)
+      .fromTo(q('.streak'), { scaleX: 0, opacity: 1 }, { scaleX: 1, duration: 0.065, ease: 'power2.in', immediateRender: false }, 0.625)
+      .to(q('.streak'), { opacity: 0, duration: 0.03 }, 0.69)
+      .fromTo(q('.cap3'), { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.045 }, 0.72)
+      .fromTo(q('.rot'), { rotation: 0 }, { rotation: 90, duration: 0.06, ease: 'power3.out' }, 0.73)
+      // Transition 3 -> 4: all three endings side-by-side
+      .to(q('.cap3'), { opacity: 0, y: -20, duration: 0.035 }, 0.835)
+      .to(q('.head-a'), { opacity: 0, y: -26, duration: 0.035 }, 0.835)
       .to(
         track,
         {
           x: center('.dev-b', () => 0.5),
-          scale: 0.56,
-          duration: 0.11,
+          scale: () => {
+            if (window.innerWidth >= 768) return 0.56;
+            const stageW = stage.getBoundingClientRect().width || window.innerWidth;
+            const spanW = devC.offsetLeft + devC.offsetWidth - devA.offsetLeft + 44;
+            return Math.min(0.5, (stageW - 28) / Math.max(1, spanW));
+          },
+          duration: 0.09,
           ease: 'power3.inOut',
         },
-        0.86,
+        0.85,
       )
-      .fromTo(q('.head-b'), { opacity: 0, y: 26 }, { opacity: 1, y: 0, duration: 0.06 }, 0.9)
-      .fromTo(root.querySelectorAll('.mark'), { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1.8, duration: 0.05, stagger: 0.02 }, 0.93);
+      .to([devA, devB], { opacity: 1, duration: 0.055, ease: 'power2.out', immediateRender: false }, 0.86)
+      .fromTo(q('.head-b'), { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.05, ease: 'power2.out' }, 0.875)
+      .fromTo(
+        root.querySelectorAll('.mark'),
+        { opacity: 0, scale: 0.7 },
+        { opacity: 1, scale: 1.8, duration: 0.038, stagger: 0.012, ease: 'back.out(1.8)' },
+        0.885,
+      );
   },
   progress(p, root) {
     root.classList.toggle('glitching', p > 0.46 && p < 0.55);
@@ -208,7 +220,6 @@ export const broken: SceneDef = {
       const card = root.querySelector<HTMLElement>('.card');
       if (insidePhone) {
         if (card) card.style.visibility = 'hidden';
-        // Begin smooth ping-pong starting seamlessly FROM the exact last frame shown by the card
         devAFilm?.play(1, true);
       } else {
         devAFilm?.pause();

@@ -1,0 +1,37 @@
+---
+import '@fontsource-variable/inter';
+import '@fontsource/noto-sans-sc/400.css';
+import '@fontsource/noto-sans-sc/500.css';
+import '@fontsource/noto-sans-sc/700.css';
+import DemoPreview from '../../components/demo/DemoPreview.svelte';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" type="image/png" href="/app/icon.png" />
+    <title>Live Photo Box · Demo</title>
+    <style is:global>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #1d1d1f;
+        overflow: hidden;
+      }
+      .demo-host {
+        width: 100vw;
+        height: 100vh;
+        height: 100dvh;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="demo-host">
+      <DemoPreview client:load lang="en" />
+    </div>
+  </body>
+</html>

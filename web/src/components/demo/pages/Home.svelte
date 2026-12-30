@@ -36,8 +36,8 @@ const exported = $derived(bars.reduce((a, b) => a + b, 0));
     <section class="banner">
       <img src={asset('/app/banner_01.jpg')} alt="" />
       <div class="shade"></div>
-      <div class="hero-t">{t('HomePage_HeroTitle')}</div>
-      <div class="hero-s">{t('HomePage_HeroSubtitle').replace(/^[—\s]+/, '')}</div>
+      <div class="hero-t sr-only">{t('HomePage_HeroTitle')}</div>
+      <div class="hero-s sr-only">{t('HomePage_HeroSubtitle').replace(/^[—\s]+/, '')}</div>
       <div class="welcome">{t('HomePage_WelcomeTitle')}</div>
     </section>
 
@@ -285,7 +285,7 @@ const exported = $derived(bars.reduce((a, b) => a + b, 0));
     font-size: 12px;
     color: var(--text-3);
   }
-  @media (max-width: 1100px) {
+  @container lpb (max-width: 1100px) {
     .feats {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }

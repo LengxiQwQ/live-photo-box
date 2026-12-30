@@ -55,7 +55,7 @@ const parts = ['IMG_2407', '_', date, '_', '0001'];
   .shade {
     position: absolute;
     inset: 0;
-    background: radial-gradient(ellipse at 18% 30%, rgb(0 0 0 / 0.86), rgb(0 0 0 / 0.2) 60%, transparent);
+    background: radial-gradient(ellipse at 18% 30%, rgb(0 0 0 / 0.92), rgb(0 0 0 / 0.4) 56%, rgb(0 0 0 / 0.08));
     pointer-events: none;
   }
   .hud {
@@ -118,6 +118,9 @@ const parts = ['IMG_2407', '_', date, '_', '0001'];
     margin: 14px 0 0;
     font-size: 12px;
     color: var(--fg-lo);
+    text-shadow:
+      0 1px 6px rgb(0 0 0 / 0.92),
+      0 0 16px rgb(0 0 0 / 0.8);
   }
   .naming {
     position: absolute;
@@ -210,9 +213,10 @@ const parts = ['IMG_2407', '_', date, '_', '0001'];
   }
   @media (max-width: 767px) {
     .hud {
-      top: 11vh;
+      top: max(94px, 11.5vh);
     }
     .naming {
+      inset: 94px 0 54px;
       padding: 22px;
     }
   }

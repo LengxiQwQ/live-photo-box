@@ -12,7 +12,15 @@ const STORE = 'https://apps.microsoft.com/detail/9N3D1QNRTVCH';
 const links: Array<{ icon: IconName; key: string; href?: string; action?: () => void }> = [
   { icon: 'github', key: 'AboutPage_GitHubButton', href: REPO },
   { icon: 'storeMicrosoft', key: 'AboutPage_StoreButton', href: STORE },
-  { icon: 'arrowSync', key: 'AboutPage_CheckUpdateButton', action: () => demo.guard() },
+  {
+    icon: 'arrowSync',
+    key: 'AboutPage_CheckUpdateButton',
+    action: async () => {
+      if (demo.progress) return;
+      await demo.runProgress(t('AboutPage_CheckUpdateButton'), 650);
+      demo.toast(t('Demo_LatestVersion'), { kind: 'success' });
+    },
+  },
   { icon: 'history', key: 'AboutPage_ChangelogButton', href: `${REPO}/releases` },
   { icon: 'bug', key: 'AboutPage_IssueButton', href: `${REPO}/issues` },
   { icon: 'star', key: 'AboutPage_RateButton', href: STORE },
@@ -31,7 +39,7 @@ const feats: Array<{ icon: IconName; title: string; desc: string }> = [
       <img class="logo" src={asset('/app/icon.png')} alt="" width="132" height="132" />
       <div class="tx">
         <h1>{t('AboutPage_Title')}</h1>
-        <div class="ver">{t('AboutPage_Version_Format', '3.0')}</div>
+        <div class="ver">{t('AboutPage_Version_Format', '3.0.0')}</div>
         <p>{t('AboutPage_Description')}</p>
         <div class="links">
           {#each links as l (l.key)}

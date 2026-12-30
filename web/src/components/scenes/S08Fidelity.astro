@@ -19,23 +19,73 @@ type Exif = {
   focal35?: number;
   taken?: string;
   offset?: string;
+  icc?: string;
   gps?: boolean;
 };
-const ex: Exif = (media as { samples: { id: string; exif: Exif }[] }).samples.find((s) => s.id === 'seagull')?.exif ?? {};
+type SampleEntry = {
+  id: string;
+  protocol: string;
+  video?: { hdr?: boolean };
+  exif: Exif;
+};
+const seagull = (media as { samples: SampleEntry[] }).samples.find((s) => s.id === 'seagull');
+const ex: Exif = seagull?.exif ?? {};
+const hasHdr = Boolean(seagull?.video?.hdr);
+const iccName = ex.icc || 'Display P3';
 const shutter = ex.exposure ? (ex.exposure >= 1 ? `${ex.exposure} s` : `1/${Math.round(1 / ex.exposure)} s`) : '—';
 const focal = ex.focal
   ? `${ex.focal} mm${ex.focal35 ? (lang === 'en' ? ` (${ex.focal35} mm equiv.)` : `（等效 ${ex.focal35} mm）`) : ''}`
   : '—';
-const rows: [string, string][] = [
-  [f.rows.device, [ex.make, ex.model].filter(Boolean).join(' ') || '—'],
-  [f.rows.lens, ex.lens ?? '—'],
-  [f.rows.aperture, ex.aperture ? `f/${ex.aperture}` : '—'],
-  [f.rows.shutter, shutter],
-  [f.rows.iso, ex.iso ? String(ex.iso) : '—'],
-  [f.rows.focal, focal],
-  [f.rows.taken, ex.taken ? `${ex.taken}${ex.offset ? ` ${ex.offset}` : ''}` : '—'],
-  [f.rows.color, f.colorP3],
-  [f.rows.gps, ex.gps ? f.gpsKept : '—'],
+const deviceVal = [ex.make, ex.model].filter(Boolean).join(' ') || '—';
+const lensVal = ex.lens ?? '—';
+const apertureVal = ex.aperture ? `f/${ex.aperture}` : '—';
+const isoVal = ex.iso ? String(ex.iso) : '—';
+const takenVal = ex.taken ? `${ex.taken}${ex.offset ? ` ${ex.offset}` : ''}` : '—';
+
+interface FidelityRow {
+  label: string;
+  from: string;
+  to: string;
+  note?: string;
+}
+
+const rows: FidelityRow[] = [
+  { label: f.rows.device, from: deviceVal, to: deviceVal },
+  { label: f.rows.lens, from: lensVal, to: lensVal },
+  { label: f.rows.aperture, from: apertureVal, to: apertureVal },
+  { label: f.rows.shutter, from: shutter, to: shutter },
+  { label: f.rows.iso, from: isoVal, to: isoVal },
+  { label: f.rows.focal, from: focal, to: focal },
+  { label: f.rows.taken, from: takenVal, to: takenVal },
+  {
+    label: f.rows.color,
+    from: iccName,
+    to: lang === 'en' ? `${iccName} · ICC preserved` : `${iccName} · ICC 已保留`,
+  },
+  hasHdr
+    ? {
+        label: f.rows.hdr,
+        from: lang === 'en' ? 'HDR / Gain Map' : 'HDR / 增益图',
+        to: f.hdrKept,
+      }
+    : {
+        label: f.rows.hdr,
+        from: lang === 'en' ? 'SDR (BT.709)' : 'SDR（BT.709）',
+        to: lang === 'en' ? 'SDR faithful' : 'SDR 无损保持',
+        note: lang === 'en' ? 'HDR gain map kept when present' : '含 HDR 增益图时原样保留',
+      },
+  ex.gps
+    ? {
+        label: f.rows.gps,
+        from: lang === 'en' ? 'GPS recorded' : '已记录定位',
+        to: f.gpsKept,
+        note: f.gpsNote,
+      }
+    : {
+        label: f.rows.gps,
+        from: lang === 'en' ? 'No GPS tag' : '未记录定位',
+        to: lang === 'en' ? 'None (unchanged)' : '无定位（原样保持）',
+      },
 ];
 ---
 
@@ -53,18 +103,18 @@ const rows: [string, string][] = [
       <div class="table" role="table">
         <div class="thead" role="row">
           <span role="columnheader"></span>
-          <span role="columnheader">{f.from}<em>{f.fromSub}</em></span>
+          <span role="columnheader">{f.from}<em class="from-sub">{seagull?.protocol ?? f.fromSub}</em></span>
           <span aria-hidden="true"></span>
-          <span role="columnheader">{f.to}<em>{f.toSub}</em></span>
+          <span role="columnheader">{f.to}<em class="to-sub">{f.toSub}</em></span>
         </div>
         {
-          rows.map(([k, v], i) => (
+          rows.map((r, i) => (
             <div class="tr" role="row" data-i={i}>
               <span class="k" role="rowheader">
-                {k}
+                {r.label}
               </span>
               <span class="v from" role="cell">
-                {v}
+                {r.from}
               </span>
               <span class="arrow" aria-hidden="true">
                 <i />
@@ -73,8 +123,10 @@ const rows: [string, string][] = [
                 <svg viewBox="0 0 16 16" aria-hidden="true">
                   <path d="m3.5 8.5 3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
-                {v}
-                {i === rows.length - 1 && ex.gps ? <em class="note">{f.gpsNote}</em> : null}
+                <span class="to-val">
+                  <span class="to-txt">{r.to}</span>
+                  {r.note ? <em class="note">{r.note}</em> : null}
+                </span>
               </span>
             </div>
           ))
@@ -88,13 +140,13 @@ const rows: [string, string][] = [
   .stage {
     display: flex;
     align-items: center;
-    padding: 10vh 0 calc(var(--timeline-h) + 30px);
+    padding: 9.5vh 0 calc(var(--timeline-h) + 32px);
     box-sizing: border-box;
   }
   .grid {
     display: grid;
-    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-    gap: 5vw;
+    grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
+    gap: 4.5vw;
     align-items: center;
   }
   .left .headline {
@@ -102,12 +154,12 @@ const rows: [string, string][] = [
     font-size: clamp(30px, 3.6vw, 56px);
   }
   .left .lede {
-    margin: 0 0 24px;
+    margin: 0 0 22px;
   }
   .photo {
     position: relative;
     aspect-ratio: 4 / 3;
-    max-height: 40vh;
+    max-height: 38vh;
     border-radius: 18px;
     overflow: hidden;
     box-shadow: 0 0 0 1px var(--line);
@@ -134,15 +186,15 @@ const rows: [string, string][] = [
   .table {
     display: grid;
     gap: 2px;
-    font-size: 14.5px;
+    font-size: 14px;
   }
   .thead,
   .tr {
     display: grid;
-    grid-template-columns: 84px minmax(0, 1fr) 40px minmax(0, 1fr);
+    grid-template-columns: 78px minmax(0, 1fr) 34px minmax(0, 1fr);
     align-items: center;
     gap: 10px;
-    padding: 9px 12px;
+    padding: 7px 11px;
     border-radius: 10px;
   }
   .thead {
@@ -158,10 +210,10 @@ const rows: [string, string][] = [
     color: var(--fg-lo);
   }
   .tr {
-    opacity: 0.25;
+    opacity: 0.28;
     transition:
-      opacity 0.35s,
-      background-color 0.35s;
+      opacity 0.3s,
+      background-color 0.3s;
   }
   .tr.on {
     opacity: 1;
@@ -175,11 +227,12 @@ const rows: [string, string][] = [
     overflow-wrap: anywhere;
   }
   .to {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    align-items: start;
+    column-gap: 8px;
     opacity: 0;
-    transition: opacity 0.35s;
+    transition: opacity 0.3s;
   }
   .tr.done .to {
     opacity: 1;
@@ -187,9 +240,16 @@ const rows: [string, string][] = [
   .to svg {
     width: 15px;
     height: 15px;
+    margin-top: 3px;
     color: var(--ok);
     flex: none;
-    align-self: center;
+  }
+  .to-val {
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 6px;
   }
   .note {
     font-style: normal;
@@ -209,7 +269,7 @@ const rows: [string, string][] = [
     background: linear-gradient(90deg, transparent, var(--live));
     transform: scaleX(0);
     transform-origin: left;
-    transition: transform 0.45s var(--ease-out);
+    transition: transform 0.4s var(--ease-out);
   }
   .tr.on .arrow i {
     transform: scaleX(1);
@@ -222,19 +282,62 @@ const rows: [string, string][] = [
   [data-calm] .to {
     opacity: 1;
   }
+  @media (max-height: 760px) and (min-width: 901px) {
+    .thead,
+    .tr {
+      padding: 5px 10px;
+      font-size: 13px;
+    }
+  }
   @media (max-width: 900px) {
+    .stage {
+      flex-direction: column;
+      align-items: stretch;
+      justify-content: flex-start;
+      padding: max(94px, 11.2vh) 0 calc(var(--timeline-h) + 18px);
+    }
     .grid {
+      margin-block: auto;
       grid-template-columns: minmax(0, 1fr);
-      gap: 20px;
+      gap: 12px;
+    }
+    .left .headline {
+      font-size: clamp(24px, 6vw, 32px);
+      margin-bottom: 6px;
+    }
+    .left .lede {
+      font-size: 14px;
+      line-height: 1.45;
+      margin-bottom: 0;
     }
     .photo {
       display: none;
     }
+    .table {
+      gap: 1px;
+    }
     .thead,
     .tr {
-      grid-template-columns: 64px minmax(0, 1fr) 20px minmax(0, 1fr);
-      font-size: 13px;
-      padding: 7px 8px;
+      grid-template-columns: 56px minmax(0, 1fr) 14px minmax(0, 1fr);
+      font-size: 12px;
+      line-height: 1.35;
+      gap: 6px;
+      padding: 5px 6px;
+    }
+    .thead em {
+      font-size: 11px;
+    }
+    .to {
+      grid-template-columns: 13px minmax(0, 1fr);
+      column-gap: 5px;
+    }
+    .to svg {
+      width: 13px;
+      height: 13px;
+      margin-top: 2px;
+    }
+    .note {
+      font-size: 11px;
     }
   }
 </style>

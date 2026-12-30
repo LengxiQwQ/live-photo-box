@@ -259,9 +259,9 @@ const coverItems = $derived<MenuItem[]>([
   },
 ]);
 const insertItems = $derived<MenuItem[]>([
-  { label: t('EditTimeline_InsertFreeze'), icon: 'image', onclick: () => demo.guard() },
-  { label: t('EditTimeline_InsertImage'), icon: 'imageAdd', onclick: () => demo.guard() },
-  { label: t('EditTimeline_InsertVideo'), icon: 'videoAdd', onclick: () => demo.guard() },
+  { label: t('EditTimeline_InsertFreeze'), icon: 'image', onclick: () => edit.insertFreezeFrame() },
+  { label: t('EditTimeline_InsertImage'), icon: 'imageAdd', onclick: () => (demo.pickerOpen = true) },
+  { label: t('EditTimeline_InsertVideo'), icon: 'videoAdd', onclick: () => (demo.pickerOpen = true) },
 ]);
 const volumeItems = $derived<MenuItem[]>([
   {
@@ -286,7 +286,8 @@ const moreItems = $derived<MenuItem[]>([
     label: t('EditPage_ExportFrame'),
     icon: 'arrowUpload',
     hint: 'Ctrl+E',
-    onclick: () => demo.guard({ title: t('EditPage_ExportCurrentFrameInProgress'), ms: 900 }),
+    onclick: () =>
+      edit.runExport('EditPage_ExportCurrentFrameInProgress', `${s?.displayName ?? 'IMG'}_frame_${edit.currentSrc + 1}.jpg`, 850),
   },
 ]);
 
@@ -300,7 +301,8 @@ const pct = $derived(Math.round(edit.zoom * 100));
     <div class="grp">
       <button
         type="button"
-        class="btn subtle icon sm star"
+        class="btn subtle sm star"
+        class:icon={!labels}
         class:on={isCoverHere}
         class:wide={labels}
         data-coach="cover"
@@ -320,13 +322,13 @@ const pct = $derived(Math.round(edit.zoom * 100));
         {/snippet}
       </Menu>
       <span class="vsep"></span>
-      <button type="button" class="btn subtle sm icon" class:wide={labels} disabled={!s} title={t('EditPage_Tip_Split')} aria-label={t('EditTimeline_Split')} onclick={() => edit.split()}>
+      <button type="button" class="btn subtle sm" class:icon={!labels} class:wide={labels} disabled={!s} title={t('EditPage_Tip_Split')} aria-label={t('EditTimeline_Split')} onclick={() => edit.split()}>
         <Icon name="cut" size={17} />{#if labels}<span>{t('EditTimeline_Split')}</span>{/if}
       </button>
-      <button type="button" class="btn subtle sm icon" class:wide={labels} disabled={!s} title={t('EditPage_Tip_TrimStart')} aria-label={t('EditTimeline_TrimStart')} onclick={() => edit.trimStart()}>
+      <button type="button" class="btn subtle sm" class:icon={!labels} class:wide={labels} disabled={!s} title={t('EditPage_Tip_TrimStart')} aria-label={t('EditTimeline_TrimStart')} onclick={() => edit.trimStart()}>
         <Icon name="arrowStepInLeft" size={17} />{#if labels}<span>{t('EditTimeline_TrimStart')}</span>{/if}
       </button>
-      <button type="button" class="btn subtle sm icon" class:wide={labels} disabled={!s} title={t('EditPage_Tip_TrimEnd')} aria-label={t('EditTimeline_TrimEnd')} onclick={() => edit.trimEnd()}>
+      <button type="button" class="btn subtle sm" class:icon={!labels} class:wide={labels} disabled={!s} title={t('EditPage_Tip_TrimEnd')} aria-label={t('EditTimeline_TrimEnd')} onclick={() => edit.trimEnd()}>
         <Icon name="arrowStepInRight" size={17} />{#if labels}<span>{t('EditTimeline_TrimEnd')}</span>{/if}
       </button>
       <Menu items={insertItems} up>
@@ -349,7 +351,8 @@ const pct = $derived(Math.round(edit.zoom * 100));
       </button>
       <button
         type="button"
-        class="btn subtle sm icon"
+        class="btn subtle sm"
+        class:icon={!labels}
         class:wide={labels}
         disabled={!s || edit.clips.length < 2}
         title={edit.clips.length < 2 ? t('EditTimeline_DeleteClipNeedSplit') : t('EditTimeline_DeleteClipTooltip')}
@@ -378,6 +381,7 @@ const pct = $derived(Math.round(edit.zoom * 100));
       </button>
       <input
         class="zoom"
+        name="timelineZoom"
         type="range"
         min="1"
         max="6"
@@ -513,15 +517,14 @@ const pct = $derived(Math.round(edit.zoom * 100));
     display: flex;
     flex-direction: column;
     height: clamp(178px, 25%, 196px);
-    overflow: hidden;
   }
   .tbar {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    height: 42px;
-    padding: 0 8px;
+    min-height: 42px;
+    padding: 4px 8px;
     border-bottom: 1px solid var(--divider);
     flex: none;
     min-width: 0;
@@ -536,6 +539,8 @@ const pct = $derived(Math.round(edit.zoom * 100));
     flex: none;
     gap: 4px;
   }
+  .tbar :global(.btn.icon.sm.wide),
+  .tbar :global(.btn.sm.wide),
   .tbar :global(.btn.wide) {
     width: auto;
     padding: 0 8px;
@@ -547,6 +552,7 @@ const pct = $derived(Math.round(edit.zoom * 100));
   .tbar :global(.btn.star.on) {
     color: var(--cover);
   }
+  .tbar :global(.btn.icon.sm.mini),
   .tbar :global(.btn.mini) {
     width: 20px;
   }
@@ -870,5 +876,31 @@ const pct = $derived(Math.round(edit.zoom * 100));
   .fmute {
     left: 3px;
     background: rgba(20, 20, 22, 0.7);
+  }
+  @container lpb (max-width: 760px) {
+    .tl {
+      height: auto;
+      min-height: 178px;
+    }
+    .tbar {
+      height: auto;
+      min-height: 42px;
+      padding: 6px 8px;
+      flex-wrap: wrap;
+      row-gap: 4px;
+    }
+    .tbar .grp {
+      flex-wrap: wrap;
+      row-gap: 4px;
+    }
+    .sel,
+    .zoom {
+      display: none;
+    }
+    .viewport,
+    .frames {
+      height: 132px;
+      flex: none;
+    }
   }
 </style>

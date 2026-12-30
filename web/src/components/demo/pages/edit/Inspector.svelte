@@ -64,8 +64,6 @@ const ratioLabel = (w: number, h: number) => {
   const rh = h / d;
   return rw <= 21 && rh <= 21 ? `${rw}:${rh}` : (w / h).toFixed(2);
 };
-
-const guardEdit = () => demo.guard();
 </script>
 
 <aside class="ins card" aria-label={t('EditPage_InspectorTitle')}>
@@ -96,7 +94,9 @@ const guardEdit = () => demo.guard();
           <span class="slot-t"><b>{t('EditPage_SlotEmptyVideoTitle')}</b><small>{t('EditPage_SlotEmptyVideoHint')}</small></span>
           <Icon name="add" size={16} />
         </button>
-        <button type="button" class="btn sm wide" onclick={guardEdit}><Icon name="imageMultiple" size={15} />{t('EditPage_AddImageSequenceAsMotion')}</button>
+        <button type="button" class="btn sm wide" onclick={() => (demo.pickerOpen = true)}>
+          <Icon name="imageMultiple" size={15} />{t('EditPage_AddImageSequenceAsMotion')}
+        </button>
       {:else}
         <div class="none">{t('EditPage_InspectorNoDraftHint')}</div>
       {/if}
@@ -121,8 +121,14 @@ const guardEdit = () => demo.guard();
           </div>
         </div>
         <div class="two">
-          <button type="button" class="btn sm" onclick={guardEdit}><Icon name="imageEdit" size={15} />{t('EditPage_CoverReplacePhoto')}</button>
-          <button type="button" class="btn sm" onclick={() => demo.guard({ title: t('EditPage_ExportCurrentFrameInProgress'), ms: 900 })}>
+          <button type="button" class="btn sm" onclick={() => (demo.pickerOpen = true)}>
+            <Icon name="imageEdit" size={15} />{t('EditPage_CoverReplacePhoto')}
+          </button>
+          <button
+            type="button"
+            class="btn sm"
+            onclick={() => edit.runExport('EditPage_ExportCurrentFrameInProgress', `${s.displayName}_cover.${s.imageExt.toLowerCase()}`, 850)}
+          >
             <Icon name="arrowUpload" size={15} />{t('EditPage_SlotExportCover')}
           </button>
         </div>
@@ -166,13 +172,19 @@ const guardEdit = () => demo.guard();
             <div class="sub">{t('EditPage_FramesCountFmt', edit.total)} · {t('EditPage_InfoDurationSeconds', edit.total / fps)}</div>
           </div>
         </div>
-        <button type="button" class="rowbtn" onclick={guardEdit}>
+        <button type="button" class="rowbtn" onclick={() => edit.cyclePlaybackRate()}>
           <Icon name="topSpeed" size={15} /><span>{t('EditPage_PlaybackRate')}</span>
-          <span class="grow"></span><span>{t('Demo_FpsAvg', sec(fps, 3))}</span><Icon name="chevronDown" size={12} />
+          <span class="grow"></span><span>{edit.playbackRate.toFixed(1)}× · {t('Demo_FpsAvg', sec(fps, 1))}</span><Icon name="chevronDown" size={12} />
         </button>
         <div class="two">
-          <button type="button" class="btn sm" onclick={guardEdit}><Icon name="videoClip" size={15} />{t('EditPage_ChangeMotion')}<Icon name="chevronDown" size={11} /></button>
-          <button type="button" class="btn sm" onclick={() => demo.guard({ title: t('EditPage_ExportVideoInProgress'), ms: 1600 })}>
+          <button type="button" class="btn sm" onclick={() => (demo.pickerOpen = true)}>
+            <Icon name="videoClip" size={15} />{t('EditPage_ChangeMotion')}<Icon name="chevronDown" size={11} />
+          </button>
+          <button
+            type="button"
+            class="btn sm"
+            onclick={() => edit.runExport('EditPage_ExportVideoInProgress', `${s.displayName}_motion.mp4`, 1200)}
+          >
             <Icon name="arrowUpload" size={15} />{t('EditPage_SlotExportVideo')}
           </button>
         </div>
@@ -236,7 +248,17 @@ const guardEdit = () => demo.guard();
             </div>
           </div>
         </div>
-        <button type="button" class="btn sm wide" onclick={guardEdit}><Icon name="folderOpen" size={15} />{t('EditPage_InspectorLocateInExplorerLabel')}</button>
+        <button
+          type="button"
+          class="btn sm wide"
+          onclick={() =>
+            demo.toast(
+              t('Demo_VirtualFolderFmt', `${demo.lang === 'zh' ? 'D:\\图片\\实况样本' : 'D:\\Pictures\\LiveSamples'}\\${imageName(s)}`),
+              { kind: 'info' },
+            )}
+        >
+          <Icon name="folderOpen" size={15} />{t('EditPage_InspectorLocateInExplorerLabel')}
+        </button>
         <dl class="kv">
           <dt>{t('EditPage_InfoPairing')}</dt>
           <dd>{t(s.packaging === 'dual' ? 'EditPage_PairingDualFile' : 'EditPage_PairingSingleEmbedded')}</dd>
@@ -620,5 +642,16 @@ const guardEdit = () => demo.guard();
   .scroll :global(.btn.wide) {
     width: 100%;
     margin-top: 8px;
+  }
+  @container lpb (max-width: 720px) {
+    .ins {
+      position: absolute;
+      right: 0;
+      top: 0;
+      bottom: 0;
+      z-index: 25;
+      width: min(296px, calc(100% - 8px));
+      box-shadow: var(--shadow-lg);
+    }
   }
 </style>

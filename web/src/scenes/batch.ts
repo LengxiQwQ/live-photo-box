@@ -6,6 +6,7 @@ const TOTAL = 2472;
 export const batch: SceneDef = {
   id: 'batch',
   length: 320,
+  anchor: 0.35,
   bg: '#030304',
   init(root, ctx) {
     const canvas = root.querySelector<HTMLCanvasElement>('.mosaic')!;
@@ -65,8 +66,8 @@ export const batch: SceneDef = {
     const doneEl = root.querySelector<HTMLElement>('.done');
     whileVisible(canvas, () => {
       const p = state.p;
-      const front = range(p, 0.06, 0.62) * 1.14;
-      const zoom = lerp(1.18, 1, range(p, 0, 0.7));
+      const front = (0.04 + 0.96 * range(p, 0, 0.6)) * 1.14;
+      const zoom = lerp(1.16, 1, range(p, 0, 0.7));
       g.setTransform(dpr * zoom, 0, 0, dpr * zoom, (W * dpr * (1 - zoom)) / 2, (H * dpr * (1 - zoom)) / 2);
       g.clearRect(-W, -H, W * 3, H * 3);
       const gap = 4;
@@ -115,7 +116,7 @@ export const batch: SceneDef = {
   },
   build(tl, root) {
     const q = (s: string) => root.querySelector<HTMLElement>(s)!;
-    tl.fromTo(q('.hud'), { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.06 }, 0.01)
+    tl.fromTo(q('.hud'), { opacity: 0.3, y: 24 }, { opacity: 1, y: 0, duration: 0.045, ease: 'power2.out' }, 0)
       .to(q('.hud'), { opacity: 0, y: -40, duration: 0.05 }, 0.64)
       .to(q('.mosaic'), { opacity: 0.22, duration: 0.06 }, 0.64)
       .fromTo(q('.naming'), { opacity: 0, y: 50, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.06, ease: 'power3.out' }, 0.68)

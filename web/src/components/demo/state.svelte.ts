@@ -1,4 +1,5 @@
 import { getContext, setContext } from 'svelte';
+import { samples } from './data';
 import { EditStore } from './pages/edit/store.svelte';
 import { type Dict, format, type Lang, loadAppStrings, lookup } from './strings';
 
@@ -39,6 +40,14 @@ export class DemoState {
   dict = $state.raw<Dict>({});
   ready = $state(false);
   navCollapsed = $state(false);
+  standalone = $state(false);
+  isFullscreen = $state(false);
+  backHref = $state('/#try');
+  downloadHref = $state('#finale');
+  lastEscapeConsumedAt = 0;
+
+  resolvedBackHref = $derived(this.standalone ? (this.lang === 'en' ? '/en/#try' : '/#try') : this.backHref);
+  resolvedDownloadHref = $derived(this.standalone ? (this.lang === 'en' ? '/en/#finale' : '/#finale') : this.downloadHref);
   toasts = $state<Toast[]>([]);
   progress = $state<Progress | null>(null);
   pickerOpen = $state(false);
@@ -52,12 +61,86 @@ export class DemoState {
     backdrop: 'mica',
     notify: true,
   });
-  downloadHref = '#download';
-  onRequestFullscreen: (() => void) | undefined = undefined;
+  onToggleFullscreen: (() => void) | undefined = undefined;
+  onExitFullscreen: (() => void) | undefined = undefined;
+  onMinimizeInline: (() => void) | undefined = undefined;
   root: HTMLElement | null = null;
 
   constructor() {
     this.edit = new EditStore(this);
+    // Load the first built-in sample out of the box so the editor is alive immediately.
+    if (samples[0]) {
+      this.edit.load(samples[0]);
+    }
+  }
+
+  toggleFullscreen() {
+    if (!this.standalone && this.onToggleFullscreen) {
+      this.onToggleFullscreen();
+      return;
+    }
+    const el = this.root;
+    if (!el) return;
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else el.requestFullscreen?.().catch(() => {});
+  }
+
+  exitFullscreen() {
+    if (this.onExitFullscreen) {
+      this.onExitFullscreen();
+    } else if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
+  }
+
+  handleWindowMinimizeOrClose() {
+    if (this.standalone) {
+      window.location.href = this.resolvedBackHref;
+      return;
+    }
+    if (this.isFullscreen) {
+      this.exitFullscreen();
+      return;
+    }
+    if (this.page === 'edit' && this.edit.sample) {
+      void this.edit.requestClose();
+    } else {
+      this.onMinimizeInline?.();
+    }
+  }
+
+  markEscapeConsumed() {
+    this.lastEscapeConsumedAt = performance.now();
+  }
+
+  /** Consumes an Escape press if an inner overlay/maximized preview is active. Returns true if consumed. */
+  consumeInnerEscape(): boolean {
+    if (performance.now() - this.lastEscapeConsumedAt < 160) return true;
+    if (this.progress) {
+      this.markEscapeConsumed();
+      return true;
+    }
+    if (this.confirmReq) {
+      this.markEscapeConsumed();
+      this.confirmReq.resolve(false);
+      return true;
+    }
+    if (this.pickerOpen) {
+      this.markEscapeConsumed();
+      this.pickerOpen = false;
+      return true;
+    }
+    if (this.page === 'edit' && this.edit.maximized) {
+      this.markEscapeConsumed();
+      this.edit.maximized = false;
+      return true;
+    }
+    if (this.page === 'edit' && this.edit.selected !== null) {
+      this.markEscapeConsumed();
+      this.edit.selected = null;
+      return true;
+    }
+    return false;
   }
 
   ask(title: string, message: string, ok: string, cancel: string): Promise<boolean> {
@@ -99,7 +182,7 @@ export class DemoState {
   toast(message: string, opts: Partial<Omit<Toast, 'id' | 'message'>> = {}) {
     const id = toastSeq++;
     this.toasts = [...this.toasts.slice(-2), { id, kind: opts.kind ?? 'info', message, link: opts.link }];
-    setTimeout(() => this.dismissToast(id), opts.link ? 6500 : 4200);
+    setTimeout(() => this.dismissToast(id), opts.link ? 6500 : 3800);
   }
 
   dismissToast(id: number) {
@@ -107,33 +190,25 @@ export class DemoState {
   }
 
   /** Short believable progress simulation (resolves when finished). */
-  runProgress(title: string, ms = 1400, detail?: string): Promise<void> {
+  runProgress(title: string, ms = 1100, detail?: string): Promise<void> {
     return new Promise((resolve) => {
       const start = performance.now();
       this.progress = { title, detail, value: 0 };
       const step = () => {
         const p = Math.min(1, (performance.now() - start) / ms);
-        // ease-out so it feels like real work finishing
         const v = 1 - (1 - p) ** 2;
         if (this.progress) this.progress.value = Math.round(v * 100);
         if (p < 1) {
-          setTimeout(step, 40);
+          setTimeout(step, 36);
         } else {
           setTimeout(() => {
             this.progress = null;
             resolve();
-          }, 160);
+          }, 140);
         }
       };
       step();
     });
-  }
-
-  /** Every file-writing / OS action ends here: optional simulation, then the honest demo notice. */
-  async guard(opts: { title?: string; ms?: number; detail?: string } = {}) {
-    if (this.progress) return;
-    if (opts.title) await this.runProgress(opts.title, opts.ms ?? 1400, opts.detail);
-    this.toast(this.t('Demo_Guard'), { kind: 'info', link: { href: this.downloadHref, label: this.t('Demo_GetApp') } });
   }
 }
 

@@ -7,12 +7,13 @@ let {
   options,
   onchange,
   label,
+  name,
   width,
-}: { value: string; options: Option[]; onchange?: (v: string) => void; label?: string; width?: string } = $props();
+}: { value: string; options: Option[]; onchange?: (v: string) => void; label?: string; name?: string; width?: string } = $props();
 </script>
 
-<div class="sel" style:width>
-  <select {value} aria-label={label} onchange={(e) => onchange?.((e.currentTarget as HTMLSelectElement).value)}>
+<div class="sel" class:fill={width === '100%'} style:width>
+  <select name={name ?? label ?? 'select'} {value} aria-label={label} onchange={(e) => onchange?.((e.currentTarget as HTMLSelectElement).value)}>
     {#each options as o (o.value)}
       <option value={o.value}>{o.label}</option>
     {/each}
@@ -24,6 +25,11 @@ let {
   .sel {
     position: relative;
     display: inline-flex;
+    flex: none;
+    min-width: 0;
+  }
+  .sel.fill {
+    flex: 1 1 0%;
     min-width: 0;
   }
   select {

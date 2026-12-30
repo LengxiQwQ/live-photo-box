@@ -80,8 +80,10 @@ MotionPhotoPresentationTimestampUs</pre>
           {
             a.brands.map((b, i) => (
               <li data-i={i}>
-                <b>{b.name}</b>
-                <span>{b.d}</span>
+                <button type="button" class="brand-btn" data-brand-idx={i}>
+                  <b>{b.name}</b>
+                  <span>{b.d}</span>
+                </button>
               </li>
             ))
           }
@@ -248,7 +250,7 @@ MotionPhotoPresentationTimestampUs</pre>
     object-fit: cover;
   }
   .glass {
-    background: linear-gradient(150deg, rgb(40 40 48 / 0.92), rgb(16 16 20 / 0.92));
+    background: linear-gradient(150deg, rgb(38 38 46 / 0.97), rgb(15 15 19 / 0.97));
     padding: 22px;
   }
   .chip {
@@ -313,16 +315,31 @@ MotionPhotoPresentationTimestampUs</pre>
     gap: 6px;
   }
   .blist li {
-    padding: 12px 16px;
     border-radius: 12px;
-    opacity: 0.4;
+    opacity: 0.45;
     transition:
-      opacity 0.35s,
-      background-color 0.35s;
+      opacity 0.3s,
+      background-color 0.3s;
+  }
+  .blist li:hover {
+    opacity: 0.8;
+    background: rgb(255 255 255 / 0.035);
   }
   .blist li.on {
     opacity: 1;
-    background: rgb(255 255 255 / 0.06);
+    background: rgb(255 255 255 / 0.065);
+  }
+  .brand-btn {
+    display: block;
+    width: 100%;
+    padding: 12px 16px;
+    border: 0;
+    border-radius: 12px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
   }
   .blist b {
     display: block;
@@ -442,9 +459,13 @@ MotionPhotoPresentationTimestampUs</pre>
     .part-a {
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: auto 1fr;
-      padding-top: 12vh;
-      padding-bottom: calc(var(--timeline-h) + 30px);
+      padding-top: max(94px, 11.5vh);
+      padding-bottom: calc(var(--timeline-h) + 26px);
       gap: 0;
+    }
+    .part-b {
+      padding-top: max(96px, 12vh);
+      padding-bottom: calc(var(--timeline-h) + 28px);
     }
     .copy .headline {
       margin-bottom: 16px;

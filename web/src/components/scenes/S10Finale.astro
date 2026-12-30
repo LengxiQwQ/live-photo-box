@@ -56,13 +56,13 @@ const f = t.finale;
 
 <style>
   .stage {
-    --phone-h: min(30vh, 300px);
-    --laptop-w: min(36vw, 520px, calc(30vh * 1.6));
+    --phone-h: min(26vh, 276px);
+    --laptop-w: min(34vw, 490px, calc(26vh * 1.6));
     display: flex;
     flex-direction: column;
     justify-content: center;
-    gap: 5vh;
-    padding: 8vh 0 calc(var(--timeline-h) + 30px);
+    gap: 3.6vh;
+    padding: 9.5vh 0 calc(var(--timeline-h) + 38px);
     box-sizing: border-box;
   }
   .glow {
@@ -158,8 +158,24 @@ const f = t.finale;
   }
   @media (max-width: 767px) {
     .stage {
-      --phone-h: 22vh;
-      --laptop-w: 52vw;
+      --phone-h: min(21vh, 176px);
+      --laptop-w: min(50vw, 195px);
+      justify-content: flex-start;
+      gap: 2.6vh;
+      padding: max(94px, 11.2vh) 0 calc(var(--timeline-h) + 18px);
+    }
+    .devices {
+      margin-top: auto;
+    }
+    .copy {
+      margin-bottom: auto;
+    }
+    .h {
+      font-size: clamp(30px, 7.8vw, 40px);
+      margin-bottom: 10px;
+    }
+    .copy .lede {
+      margin-bottom: 20px;
     }
     .d1 {
       display: none;

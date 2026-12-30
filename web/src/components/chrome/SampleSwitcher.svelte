@@ -1,14 +1,34 @@
 <script lang="ts">
 import { onMount } from 'svelte';
 import { activeSampleId, setActiveSample, showcaseSamples, syncSceneDom } from '~/lib/frames';
-import { ui } from '~/lib/progress';
+import { active, ui } from '~/lib/progress';
 
 interface Props {
   lang?: 'zh' | 'en';
 }
 let { lang = 'zh' }: Props = $props();
 
+let listEl = $state<HTMLDivElement | null>(null);
+
 const labelOf = (s: (typeof showcaseSamples)[number]) => s.label?.[lang] ?? s.displayName;
+
+function onGroupKeyDown(e: KeyboardEvent) {
+  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  e.preventDefault();
+  const len = showcaseSamples.length;
+  if (len < 2) return;
+  const curIdx = Math.max(
+    0,
+    showcaseSamples.findIndex((s) => s.id === $activeSampleId),
+  );
+  const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1;
+  const nextIdx = (curIdx + step + len) % len;
+  const next = showcaseSamples[nextIdx];
+  if (!next) return;
+  setActiveSample(next.id);
+  const btns = listEl?.querySelectorAll<HTMLButtonElement>('button[role="radio"]');
+  btns?.[nextIdx]?.focus();
+}
 
 onMount(() => {
   // Sync static scene DOM if a non-default sample was restored from URL or localStorage.
@@ -21,22 +41,34 @@ onMount(() => {
 
 {#if showcaseSamples.length > 1}
   <aside
-    class={['sw-dock', { on: $ui.introDone, dim: $ui.immersive }]}
+    class={['sw-dock', { dim: $ui.immersive, 'hide-mobile': $active === 'try' }]}
+    data-lang={lang}
     aria-label={lang === 'en' ? 'Switch showcase sample' : '一键切换展示素材'}
   >
     <span class="sw-tag">{lang === 'en' ? 'Sample' : '切换素材'}</span>
-    <div class="sw-list" role="radiogroup" aria-label={lang === 'en' ? 'Showcase samples' : '展示素材'}>
+    <div
+      class="sw-list"
+      role="radiogroup"
+      tabindex="-1"
+      aria-label={lang === 'en' ? 'Showcase samples' : '展示素材'}
+      bind:this={listEl}
+      onkeydown={onGroupKeyDown}
+    >
       {#each showcaseSamples as s (s.id)}
-        {@const active = $activeSampleId === s.id}
+        {@const isChecked = $activeSampleId === s.id}
+        {@const label = labelOf(s)}
         <button
           type="button"
-          class={['sw-item', { active }]}
+          class={['sw-item', { active: isChecked }]}
           role="radio"
-          aria-checked={active}
+          tabindex={isChecked ? 0 : -1}
+          aria-checked={isChecked}
+          aria-label={label}
+          title={label}
           onclick={() => setActiveSample(s.id)}
         >
           <span class="sw-th"><img src={`/media/still/${s.id}.webp`} alt="" loading="lazy" draggable="false" /></span>
-          <span class="sw-nm">{labelOf(s)}</span>
+          <span class="sw-nm">{label}</span>
         </button>
       {/each}
     </div>
@@ -46,7 +78,7 @@ onMount(() => {
 <style>
   .sw-dock {
     position: fixed;
-    top: 12px;
+    top: 13px;
     left: 50%;
     z-index: 86;
     display: flex;
@@ -54,35 +86,36 @@ onMount(() => {
     gap: 6px;
     padding: 4px 6px 4px 10px;
     border-radius: 999px;
-    background: rgb(18 18 22 / 0.74);
+    background: rgb(18 18 22 / 0.76);
     backdrop-filter: blur(18px) saturate(1.4);
     box-shadow:
-      inset 0 0 0 1px rgb(255 255 255 / 0.11),
+      inset 0 0 0 1px rgb(255 255 255 / 0.12),
       0 12px 36px -14px rgb(0 0 0 / 0.7);
     color: var(--fg-hi);
     opacity: 0;
-    transform: translate(-50%, -10px);
+    transform: translate(-50%, -12px);
     pointer-events: none;
     transition:
-      opacity 0.45s var(--ease-out),
-      transform 0.45s var(--ease-out),
+      opacity 0.5s var(--ease-out),
+      transform 0.5s var(--ease-out),
       background-color 0.3s,
       box-shadow 0.3s,
       color 0.3s;
   }
-  .sw-dock.on {
+  :global(html.nav-on) .sw-dock,
+  :global(html[data-calm]) .sw-dock {
     opacity: 1;
     transform: translate(-50%, 0);
     pointer-events: auto;
   }
-  .sw-dock.dim {
+  :global(html.nav-on) .sw-dock.dim {
     opacity: 0.45;
   }
-  .sw-dock.dim:hover {
+  :global(html.nav-on) .sw-dock.dim:hover {
     opacity: 1;
   }
   :global(html.light-scene) .sw-dock {
-    background: rgb(255 255 255 / 0.82);
+    background: rgb(255 255 255 / 0.84);
     color: var(--fg-ink);
     box-shadow:
       inset 0 0 0 1px rgb(0 0 0 / 0.08),
@@ -124,7 +157,7 @@ onMount(() => {
     border: 0;
     border-radius: 999px;
     background: rgb(255 255 255 / 0.06);
-    color: rgb(255 255 255 / 0.82);
+    color: rgb(255 255 255 / 0.84);
     font: 500 12px/1 var(--font-sans);
     cursor: pointer;
     transition:
@@ -168,7 +201,25 @@ onMount(() => {
   .sw-nm {
     white-space: nowrap;
   }
-  @media (max-width: 1120px) {
+  @media (max-width: 1340px) {
+    .sw-dock[data-lang='en'] {
+      padding: 4px 5px;
+      gap: 4px;
+    }
+    .sw-dock[data-lang='en'] .sw-tag,
+    .sw-dock[data-lang='en'] .sw-nm {
+      display: none;
+    }
+    .sw-dock[data-lang='en'] .sw-item {
+      padding: 2px;
+      height: 26px;
+    }
+    .sw-dock[data-lang='en'] .sw-th {
+      width: 30px;
+      height: 22px;
+    }
+  }
+  @media (max-width: 1220px) {
     .sw-dock {
       padding: 4px 5px;
       gap: 4px;
@@ -184,6 +235,25 @@ onMount(() => {
     .sw-th {
       width: 30px;
       height: 22px;
+    }
+  }
+  @media (max-width: 767px) {
+    .sw-dock {
+      top: 52px;
+      padding: 3px 5px;
+    }
+    :global(html.nav-on) .sw-dock.hide-mobile,
+    :global(html[data-calm]) .sw-dock.hide-mobile {
+      opacity: 0;
+      pointer-events: none;
+      transform: translate(-50%, -8px);
+    }
+    .sw-item {
+      height: 24px;
+    }
+    .sw-th {
+      width: 28px;
+      height: 20px;
     }
   }
 </style>
