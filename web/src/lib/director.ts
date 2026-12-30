@@ -2,7 +2,7 @@ import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import Lenis from 'lenis';
 import { isMobile, reducedMotion } from './motion';
-import { active, type ClipLayout, layout, nav, scroll } from './progress';
+import { active, type ClipLayout, layout, nav, scroll, ui } from './progress';
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -38,6 +38,7 @@ export function direct(scenes: SceneDef[]) {
     document.documentElement.style.setProperty('--lb', '0');
   }
   if (!calm) {
+    // Cinematic smooth inertia with balanced ScrollTrigger scrub so wheel detents glide cleanly.
     lenis = new Lenis({ lerp: 0.085, wheelMultiplier: 0.95, smoothWheel: true, syncTouch: false });
     lenis.on('scroll', ScrollTrigger.update);
     gsap.ticker.add((t) => lenis!.raf(t * 1000));
@@ -93,7 +94,7 @@ export function direct(scenes: SceneDef[]) {
           start: 'top top',
           end: `+=${s.length}%`,
           pin: true,
-          scrub: 0.7,
+          scrub: 0.65,
           anticipatePin: 1,
           invalidateOnRefresh: true,
         },
@@ -106,18 +107,17 @@ export function direct(scenes: SceneDef[]) {
       s.build?.(tl, root, ctx);
       triggers.push({ id: s.id, label, st: tl.scrollTrigger! });
     } else {
-      const st = ScrollTrigger.create({
-        trigger: root,
-        start: 'top top',
-        end: 'bottom bottom',
-        onUpdate: s.progress ? (self) => s.progress!(self.progress, root, ctx) : undefined,
+      const tl = gsap.timeline({
+        defaults: { ease: 'none' },
+        scrollTrigger: { trigger: root, start: 'top top', end: 'bottom bottom', scrub: 0.65, invalidateOnRefresh: true },
       });
-      s.build?.(
-        gsap.timeline({ defaults: { ease: 'none' }, scrollTrigger: { trigger: root, start: 'top top', end: 'bottom bottom', scrub: 0.7 } }),
-        root,
-        ctx,
-      );
-      triggers.push({ id: s.id, label, st });
+      tl.to({}, { duration: 1 }, 0);
+      if (s.progress) {
+        const proxy = { p: 0 };
+        tl.to(proxy, { p: 1, duration: 1, onUpdate: () => s.progress!(proxy.p, root, ctx) }, 0);
+      }
+      s.build?.(tl, root, ctx);
+      triggers.push({ id: s.id, label, st: tl.scrollTrigger! });
     }
   }
 
@@ -138,6 +138,10 @@ export function direct(scenes: SceneDef[]) {
     let cur = triggers[0]?.id ?? '';
     for (const t of triggers) if (y >= t.st.start - 2) cur = t.id;
     active.set(cur);
+    if (!calm && cur !== 'try') {
+      document.documentElement.classList.remove('light-scene');
+      ui.update((u) => (u.immersive ? { ...u, immersive: false } : u));
+    }
   };
   if (lenis) lenis.on('scroll', onScroll);
   else window.addEventListener('scroll', onScroll, { passive: true });

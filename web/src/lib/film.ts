@@ -122,6 +122,7 @@ export class Film {
   private w = 0;
   private h = 0;
   private stop: () => void;
+  private unsubStore: () => void;
   private ro: ResizeObserver;
 
   constructor(
@@ -135,10 +136,27 @@ export class Film {
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(canvas);
     this.resize();
-    store.onLoad(() => {
+    this.unsubStore = store.onLoad(() => {
       this.dirty = true;
     });
     this.stop = whileVisible(canvas, (t) => this.tick(t), '10%');
+  }
+
+  setStore(store: FrameStore) {
+    if (this.store === store) return;
+    const prevCount = this.store.count;
+    const ratio = prevCount > 1 ? this.frame / (prevCount - 1) : 0;
+    this.unsubStore();
+    if (this.gl) {
+      for (const t of this.tex.values()) this.gl.deleteTexture(t);
+      this.tex.clear();
+    }
+    this.store = store;
+    this.frame = ratio * Math.max(0, store.count - 1);
+    this.unsubStore = store.onLoad(() => {
+      this.dirty = true;
+    });
+    this.dirty = true;
   }
 
   set(p: Partial<FilmParams>) {
@@ -154,6 +172,7 @@ export class Film {
   }
 
   destroy() {
+    this.unsubStore();
     this.stop();
     this.ro.disconnect();
   }
@@ -311,11 +330,15 @@ export class MiniFilm {
   private ctx: CanvasRenderingContext2D;
   private dirty = true;
   private stop: () => void;
+  private unsubStore: () => void;
   private ro: ResizeObserver;
   private w = 0;
   private h = 0;
   playing = false;
   speed = 1;
+  private phaseStart: number | null = null;
+  private startAtEnd = false;
+  private nativeCover: boolean;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -323,13 +346,27 @@ export class MiniFilm {
     private fit: 'cover' | 'contain' = 'cover',
   ) {
     this.ctx = canvas.getContext('2d')!;
+    this.nativeCover = canvas.hasAttribute('data-native-cover');
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(canvas);
     this.resize();
-    store.onLoad(() => {
+    this.unsubStore = store.onLoad(() => {
       this.dirty = true;
     });
     this.stop = whileVisible(canvas, (t) => this.tick(t));
+  }
+
+  setStore(store: FrameStore, keepEnd = false) {
+    if (this.store === store) return;
+    const prevCount = this.store.count;
+    const ratio = prevCount > 1 ? this.frame / (prevCount - 1) : 0;
+    this.unsubStore();
+    this.store = store;
+    this.frame = keepEnd ? Math.max(0, store.count - 1) : ratio * Math.max(0, store.count - 1);
+    this.unsubStore = store.onLoad(() => {
+      this.dirty = true;
+    });
+    this.dirty = true;
   }
 
   setFrame(f: number) {
@@ -339,22 +376,31 @@ export class MiniFilm {
     }
   }
 
-  /** Loop playback on a shared wall clock so several views stay in sync. */
-  play(speed = 1) {
+  /** Loop playback on a shared wall clock, or seamlessly starting from the last frame when startAtEnd is true. */
+  play(speed = 1, startAtEnd = false) {
+    if (this.playing && this.speed === speed && this.startAtEnd === startAtEnd) return;
     this.playing = true;
     this.speed = speed;
+    this.startAtEnd = startAtEnd;
+    this.phaseStart = startAtEnd ? performance.now() : null;
   }
 
   pause() {
     this.playing = false;
+    this.phaseStart = null;
   }
 
   destroy() {
+    this.unsubStore();
     this.stop();
     this.ro.disconnect();
   }
 
   private resize() {
+    if (this.nativeCover) {
+      this.dirty = true;
+      return;
+    }
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const r = this.canvas.getBoundingClientRect();
     this.w = Math.max(1, Math.round(r.width * dpr));
@@ -365,17 +411,50 @@ export class MiniFilm {
   }
 
   private tick(t: number) {
+    if (!this.nativeCover) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const r = this.canvas.getBoundingClientRect();
+      const nw = Math.max(1, Math.round(r.width * dpr));
+      const nh = Math.max(1, Math.round(r.height * dpr));
+      if (nw !== this.w || nh !== this.h) {
+        this.w = nw;
+        this.h = nh;
+        this.canvas.width = nw;
+        this.canvas.height = nh;
+        this.dirty = true;
+      }
+    }
     if (this.playing) {
-      // ping-pong on a shared clock, like a Live Photo being pressed and released
+      // ping-pong playback; when startAtEnd is set, start seamlessly at frame n-1 and glide backward then forward
       const fps = 30 * this.speed;
       const n = this.store.count;
-      const k = Math.floor((t / 1000) * fps) % (n * 2 - 2);
-      this.setFrame(k < n ? k : 2 * n - 2 - k);
+      const span = Math.max(1, n * 2 - 2);
+      if (this.startAtEnd) {
+        const dt = Math.max(0, (t - (this.phaseStart ?? t)) / 1000);
+        const k = Math.floor(dt * fps) % span;
+        const idx = (n - 1 + k) % span;
+        this.setFrame(idx < n ? idx : span - idx);
+      } else {
+        const k = Math.floor((t / 1000) * fps) % span;
+        this.setFrame(k < n ? k : span - k);
+      }
     }
     if (!this.dirty) return;
     const img = this.store.get(this.frame);
     if (!img) return;
     this.dirty = false;
+    if (this.nativeCover) {
+      const iw = 'naturalWidth' in img ? img.naturalWidth : img.width;
+      const ih = 'naturalHeight' in img ? img.naturalHeight : img.height;
+      if (iw > 0 && ih > 0 && (this.w !== iw || this.h !== ih)) {
+        this.w = iw;
+        this.h = ih;
+        this.canvas.width = iw;
+        this.canvas.height = ih;
+      }
+      this.ctx.drawImage(img, 0, 0, this.w, this.h);
+      return;
+    }
     this.ctx.fillStyle = '#000';
     this.ctx.fillRect(0, 0, this.w, this.h);
     drawCover(this.ctx, img, this.w, this.h, this.fit);

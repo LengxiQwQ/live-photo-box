@@ -1,5 +1,6 @@
 import type { SceneDef } from '~/lib/director';
 import { range } from '~/lib/motion';
+import { setLetterbox } from '~/lib/progress';
 import { mountMinis } from './broken';
 
 export const finale: SceneDef = {
@@ -27,15 +28,17 @@ export const finale: SceneDef = {
     const q = (s: string) => root.querySelector<HTMLElement>(s)!;
     tl.fromTo(
       root.querySelectorAll('.d'),
-      { opacity: 0, y: 80 },
-      { opacity: 1, y: 0, duration: 0.18, stagger: 0.04, ease: 'power3.out' },
+      { opacity: 0, y: 64 },
+      { opacity: 1, y: 0, duration: 0.24, stagger: 0.05, ease: 'power3.out' },
       0,
     )
-      .fromTo(q('.h'), { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.1 }, 0.16)
-      .fromTo(q('.copy .lede'), { opacity: 0 }, { opacity: 1, duration: 0.08 }, 0.22)
-      .fromTo(root.querySelectorAll('.dl, .winget, .ver'), { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.08, stagger: 0.03 }, 0.26)
-      .fromTo(q('.devices'), { scale: 1 }, { scale: 1.06, duration: 0.6 }, 0.4)
-      .fromTo(document.documentElement, { '--lb': 0 }, { '--lb': 0.55, duration: 0.3, immediateRender: false }, 0.7);
+      .fromTo(q('.h'), { opacity: 0, y: 36 }, { opacity: 1, y: 0, duration: 0.16, ease: 'power2.out' }, 0.18)
+      .fromTo(q('.copy .lede'), { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.14 }, 0.28)
+      .fromTo(root.querySelectorAll('.dl, .winget, .ver'), { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.16, stagger: 0.04 }, 0.36)
+      .fromTo(q('.devices'), { scale: 1 }, { scale: 1.05, duration: 0.45 }, 0.55);
+  },
+  progress(p) {
+    setLetterbox('finale', 0.55 * range(p, 0.7, 1));
   },
 };
 
@@ -46,16 +49,46 @@ export const credits: SceneDef = {
   build(tl, root) {
     const roll = root.querySelector<HTMLElement>('.roll')!;
     tl.to({}, { duration: 1 }, 0)
-      .fromTo(roll, { y: 0 }, { y: () => -(roll.offsetHeight + window.innerHeight), duration: 0.8 }, 0)
-      .fromTo(document.documentElement, { '--lb': 0.55 }, { '--lb': 1, duration: 0.2, immediateRender: false }, 0)
-      .fromTo(root.querySelector('.fin'), { opacity: 0, scale: 0.9 }, { opacity: 1, scale: 1, duration: 0.08 }, 0.8);
+      .fromTo(roll, { y: 0 }, { y: () => -(roll.offsetHeight + window.innerHeight), duration: 0.68 }, 0)
+      .fromTo(root.querySelector('.fin'), { opacity: 0 }, { opacity: 1, duration: 0.06 }, 0.64)
+      .fromTo(root.querySelectorAll('.fin-title, .end'), { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.1, stagger: 0.03 }, 0.85);
   },
   progress(p, root) {
-    // the sixteen dots go out one by one, leaving the last red light
-    const dots = root.querySelectorAll<SVGCircleElement>('.dot');
-    const k = range(p, 0.86, 0.99) * (dots.length - 1);
-    dots.forEach((d, i) => {
-      d.style.opacity = i < k ? '0.08' : '1';
+    setLetterbox('credits', p > 0.001 ? 0.55 + 0.45 * range(p, 0, 0.18) : 0);
+    // Bloom cleanly outward from a single centered recording dot into the complete Live Photo Box icon.
+    const easeOut = (x: number) => 1 - (1 - x) ** 3;
+    const bloom = easeOut(range(p, 0.69, 0.86));
+    const ringP = easeOut(range(p, 0.75, 0.9));
+    const camP = easeOut(range(p, 0.8, 0.93));
+
+    const seed = root.querySelector<SVGCircleElement>('.fin-seed');
+    if (seed) {
+      const sOp = p < 0.7 ? range(p, 0.64, 0.69) : Math.max(0, 1 - range(p, 0.7, 0.76));
+      seed.style.opacity = String(sOp);
+      seed.setAttribute('r', (8.45 * (0.55 + 0.45 * range(p, 0.64, 0.7))).toFixed(2));
+    }
+
+    const dots = root.querySelectorAll<SVGCircleElement>('.fin-dots .dot');
+    dots.forEach((d) => {
+      const a = Number(d.dataset.a ?? 0);
+      const r = bloom * 76;
+      const twist = (1 - bloom) * -1.1;
+      d.setAttribute('cx', (Math.cos(a + twist) * r).toFixed(2));
+      d.setAttribute('cy', (Math.sin(a + twist) * r).toFixed(2));
+      d.style.opacity = String(Math.min(1, bloom * 1.8));
     });
+
+    const ring = root.querySelector<SVGCircleElement>('.fin-ring');
+    if (ring) {
+      ring.style.strokeDashoffset = String((1 - ringP).toFixed(4));
+      ring.style.opacity = String(Math.min(1, ringP * 2.5));
+    }
+
+    const cam = root.querySelector<SVGGElement>('.fin-cam');
+    if (cam) {
+      const sc = 0.76 + 0.24 * camP;
+      cam.style.opacity = String(camP);
+      cam.setAttribute('transform', `scale(${sc.toFixed(4)})`);
+    }
   },
 };

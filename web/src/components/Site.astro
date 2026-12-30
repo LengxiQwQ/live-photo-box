@@ -2,6 +2,7 @@
 import Grain from '~/components/chrome/Grain.astro';
 import Letterbox from '~/components/chrome/Letterbox.astro';
 import Nav from '~/components/chrome/Nav.astro';
+import SampleSwitcher from '~/components/chrome/SampleSwitcher.svelte';
 import ScrollTimeline from '~/components/chrome/ScrollTimeline.svelte';
 import S00Prologue from '~/components/scenes/S00Prologue.astro';
 import S01Broken from '~/components/scenes/S01Broken.astro';
@@ -49,6 +50,7 @@ const version = await g.__lpbVersion;
   <S11Credits lang={lang} />
 </main>
 
+<SampleSwitcher client:idle lang={lang} />
 <ScrollTimeline client:idle seq={hero ? `${hero.path}/960` : ''} frames={hero?.frames ?? 0} />
 
 <script>

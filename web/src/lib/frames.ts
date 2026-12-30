@@ -1,3 +1,4 @@
+import { derived, get, writable } from 'svelte/store';
 import media from '~/generated/media.json';
 
 type Frame = ImageBitmap | HTMLImageElement;
@@ -11,7 +12,209 @@ export interface HeroInfo {
   path: string;
 }
 
-export const hero: HeroInfo | null = (media as { hero: HeroInfo | null }).hero;
+export interface ShowcaseExif {
+  make?: string | null;
+  model?: string | null;
+  lens?: string | null;
+  aperture?: number | null;
+  exposure?: number | null;
+  iso?: number | null;
+  focal?: number | null;
+  focal35?: number | null;
+  taken?: string | null;
+  offset?: string | null;
+  icc?: string | null;
+  gps?: boolean;
+}
+
+export interface ShowcaseSample {
+  id: string;
+  label?: { zh: string; en: string };
+  brand: string;
+  protocol: string;
+  packaging: 'dual' | 'single';
+  displayName: string;
+  imageExt: string;
+  videoExt: string;
+  video: { width: number; height: number; fps: number; frames: number; duration: number; bytes: number };
+  exif: ShowcaseExif;
+  peaks: number[];
+  seq?: HeroInfo;
+}
+
+const rawMedia = media as unknown as { hero: HeroInfo | null; samples?: ShowcaseSample[] };
+
+export const hero: HeroInfo | null = rawMedia.hero;
+export const showcaseSamples: ShowcaseSample[] = (rawMedia.samples ?? []).filter(Boolean);
+
+const STORAGE_KEY = 'lpb-showcase-sample';
+
+function resolveInitialId(): string {
+  const fallback = showcaseSamples[0]?.id ?? 'seagull';
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const q = new URLSearchParams(window.location.search).get('sample');
+    if (q && showcaseSamples.some((s) => s.id === q)) return q;
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    if (saved && showcaseSamples.some((s) => s.id === saved)) return saved;
+  } catch {
+    /* ignore storage errors */
+  }
+  return fallback;
+}
+
+export const activeSampleId = writable<string>(resolveInitialId());
+export const activeSample = derived(
+  activeSampleId,
+  ($id) => showcaseSamples.find((s) => s.id === $id) ?? showcaseSamples[0] ?? null,
+);
+
+const sampleListeners = new Set<(s: ShowcaseSample) => void>();
+
+export function onSampleChange(cb: (s: ShowcaseSample) => void): () => void {
+  sampleListeners.add(cb);
+  return () => sampleListeners.delete(cb);
+}
+
+export function getActiveHeroInfo(): HeroInfo | null {
+  const s = get(activeSample);
+  if (s?.seq) return s.seq;
+  return hero;
+}
+
+/**
+ * Updates static scene DOM images, filmstrips, waveforms, and EXIF tables when the
+ * user switches the active showcase sample on the landing page.
+ */
+export function syncSceneDom(s: ShowcaseSample) {
+  if (typeof document === 'undefined') return;
+  const lang: 'zh' | 'en' = document.documentElement.lang?.toLowerCase().startsWith('en') ? 'en' : 'zh';
+  const seq = s.seq ?? hero;
+  const hiW = seq ? Math.max(...seq.widths) : 1920;
+  const loW = seq ? Math.min(...seq.widths) : 960;
+  const hiFirst = seq ? `${seq.path}/${hiW}/f0001.webp` : `/media/still/${s.id}.webp`;
+  const loFirst = seq ? `${seq.path}/${loW}/f0001.webp` : `/media/still/${s.id}.webp`;
+  const still = `/media/still/${s.id}.webp`;
+  const strip = `/media/filmstrip/${s.id}.webp`;
+  const imgFile = `${s.displayName}.${s.imageExt}`;
+  const vidFile = `${s.displayName}.${s.videoExt}`;
+
+  // S00 Prologue poster
+  const poster = document.querySelector<HTMLImageElement>('#prologue .poster');
+  if (poster) poster.src = hiFirst;
+
+  // S01 Broken laptop viewer & filename
+  document.querySelectorAll<HTMLImageElement>('#broken .vimg img').forEach((img) => {
+    img.src = loFirst;
+  });
+  const vbar = document.querySelector<HTMLElement>('#broken .vbar');
+  if (vbar) {
+    const dot = vbar.querySelector('.vdot');
+    vbar.textContent = '';
+    if (dot) vbar.appendChild(dot);
+    vbar.appendChild(document.createTextNode(imgFile));
+  }
+
+  // S02 Anatomy still, filmstrip, filenames, and EXIF mini-card
+  const anStill = document.querySelector<HTMLImageElement>('#anatomy .l0 img');
+  if (anStill) anStill.src = still;
+  document.querySelectorAll<HTMLElement>('#anatomy .seg.img').forEach((el) => {
+    el.style.setProperty('--src', `url(${still})`);
+  });
+  document.querySelectorAll<HTMLElement>('#anatomy .seg.vid').forEach((el) => {
+    el.style.setProperty('--src', `url(${strip})`);
+  });
+  const anFnames = document.querySelectorAll<HTMLElement>('#anatomy .dg[data-i="0"] .fname');
+  if (anFnames[0]) anFnames[0].textContent = imgFile;
+  if (anFnames[1]) anFnames[1].textContent = vidFile;
+  const ex = s.exif ?? {};
+  const anDd = document.querySelectorAll<HTMLElement>('#anatomy .l3 .kv dd');
+  if (anDd.length >= 6) {
+    anDd[0].textContent = ex.model ?? s.brand;
+    anDd[1].textContent = ex.aperture ? `f/${ex.aperture}` : 'f/1.8';
+    anDd[2].textContent = String(ex.iso ?? 50);
+    anDd[3].textContent = ex.focal35 ? `${ex.focal35} mm` : '24 mm';
+    anDd[4].textContent = ex.taken ?? '';
+    anDd[5].textContent = ex.icc ?? 'Display P3';
+  }
+
+  // S05 Frame filmstrip, duration/frames metadata, and waveform peaks
+  const frameEl = document.querySelector<HTMLElement>('#frame');
+  if (frameEl) {
+    frameEl.dataset.duration = String(s.video.duration ?? 2.5);
+    frameEl.dataset.srcFrames = String(s.video.frames ?? seq?.frames ?? 75);
+    const stripEl = frameEl.querySelector<HTMLElement>('.strip');
+    if (stripEl) stripEl.style.backgroundImage = `url('${strip}')`;
+    const peaks = s.peaks?.length ? s.peaks : [];
+    if (peaks.length) {
+      const cut = Number(frameEl.dataset.cut ?? 0.62);
+      const cutIdx = Math.floor(peaks.length * cut);
+      const renderBars = (el: HTMLElement | null, slice: number[]) => {
+        if (!el) return;
+        el.innerHTML = slice.map((v) => `<i style="--h:${Math.max(0.12, Math.sqrt(v)).toFixed(3)}"></i>`).join('');
+      };
+      renderBars(frameEl.querySelector('.wl'), peaks.slice(0, cutIdx));
+      renderBars(frameEl.querySelector('.wr'), peaks.slice(cutIdx));
+    }
+  }
+
+  // S07 Repair before/after images
+  document.querySelectorAll<HTMLImageElement>('#repair .cmp img').forEach((img) => {
+    img.src = still;
+  });
+
+  // S08 Fidelity photo & EXIF comparison table
+  const fidImg = document.querySelector<HTMLImageElement>('#fidelity .photo img');
+  if (fidImg) fidImg.src = still;
+  const fidRows = document.querySelectorAll<HTMLElement>('#fidelity .tr');
+  if (fidRows.length >= 9) {
+    const shutter = ex.exposure ? (ex.exposure >= 1 ? `${ex.exposure} s` : `1/${Math.round(1 / ex.exposure)} s`) : '—';
+    const focal = ex.focal
+      ? `${ex.focal} mm${ex.focal35 ? (lang === 'en' ? ` (${ex.focal35} mm equiv.)` : `（等效 ${ex.focal35} mm）`) : ''}`
+      : '—';
+    const vals = [
+      [ex.make, ex.model].filter(Boolean).join(' ') || '—',
+      ex.lens ?? '—',
+      ex.aperture ? `f/${ex.aperture}` : '—',
+      shutter,
+      ex.iso ? String(ex.iso) : '—',
+      focal,
+      ex.taken ? `${ex.taken}${ex.offset ? ` ${ex.offset}` : ''}` : '—',
+      ex.icc ? `${ex.icc}${lang === 'en' ? ' · HDR ready' : ' · 保留色域'}` : 'Display P3',
+      ex.gps ? (lang === 'en' ? 'Preserved' : '完整保留') : lang === 'en' ? 'None in sample' : '样本未写入定位',
+    ];
+    fidRows.forEach((row, i) => {
+      const fromEl = row.querySelector<HTMLElement>('.from');
+      const toEl = row.querySelector<HTMLElement>('.to');
+      if (fromEl) fromEl.textContent = vals[i];
+      if (toEl) {
+        const svg = toEl.querySelector('svg');
+        const note = toEl.querySelector('.note');
+        toEl.textContent = '';
+        if (svg) toEl.appendChild(svg);
+        toEl.appendChild(document.createTextNode(vals[i]));
+        if (i === vals.length - 1 && ex.gps && note) toEl.appendChild(note);
+      }
+    });
+  }
+}
+
+export function setActiveSample(id: string) {
+  const s = showcaseSamples.find((item) => item.id === id);
+  if (!s) return;
+  activeSampleId.set(s.id);
+  try {
+    window.localStorage.setItem(STORAGE_KEY, s.id);
+    const url = new URL(window.location.href);
+    if (s.id === showcaseSamples[0]?.id) url.searchParams.delete('sample');
+    else url.searchParams.set('sample', s.id);
+    window.history.replaceState(null, '', url.toString());
+  } catch {
+    /* ignore history/storage errors */
+  }
+  syncSceneDom(s);
+  for (const cb of sampleListeners) cb(s);
+}
 
 /**
  * Loads an image sequence progressively: first frame, then coarse-to-fine strides,
@@ -105,14 +308,15 @@ export class FrameStore {
 
 const stores = new Map<string, FrameStore>();
 
-/** Shared hero sequence store. 'hi' = 1920w (desktop fullscreen), 'lo' = 960w (cards, mobile). */
+/** Shared sequence store for the active sample. 'hi' = max width (desktop fullscreen), 'lo' = 960w (cards, mobile). */
 export function heroStore(size: 'hi' | 'lo' = 'lo') {
-  if (!hero) return null;
-  const w = size === 'hi' ? Math.max(...hero.widths) : Math.min(...hero.widths);
-  const key = `${hero.id}-${w}`;
+  const info = getActiveHeroInfo();
+  if (!info) return null;
+  const w = size === 'hi' ? Math.max(...info.widths) : Math.min(...info.widths);
+  const key = `${info.id}-${w}`;
   let s = stores.get(key);
   if (!s) {
-    s = new FrameStore(`${hero.path}/${w}`, hero.frames);
+    s = new FrameStore(`${info.path}/${w}`, info.frames);
     stores.set(key, s);
   }
   return s.start();

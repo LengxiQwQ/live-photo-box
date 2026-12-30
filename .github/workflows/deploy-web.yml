@@ -24,7 +24,7 @@ jobs:
   build:
     name: Build & Deploy Cloudflare Pages
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       CI: true
     steps:
@@ -46,6 +46,23 @@ jobs:
 
       - name: Install dependencies
         run: pnpm --dir web install --frozen-lockfile
+
+      - name: Cache generated web media
+        id: media-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            web/public/media
+            web/src/generated/media.json
+          key: web-media-v1-${{ hashFiles('web/media.config.json', 'web/media-sources/**', 'web/scripts/build-media.mjs') }}
+
+      - name: Generate web media
+        if: steps.media-cache.outputs.cache-hit != 'true'
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+          fi
+          pnpm --dir web run media
 
       - name: Type-check web
         run: pnpm --dir web run check

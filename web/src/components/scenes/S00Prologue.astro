@@ -8,11 +8,13 @@ const { lang } = Astro.props;
 const t = useDict(lang);
 const dots = Array.from({ length: 16 }, (_, i) => {
   const a = (i / 16) * Math.PI * 2 - Math.PI / 2;
-  return { a: +a.toFixed(4), x: +(Math.cos(a) * 68).toFixed(2), y: +(Math.sin(a) * 68).toFixed(2) };
+  return { a: +a.toFixed(4), x: +(Math.cos(a) * 76).toFixed(2), y: +(Math.sin(a) * 76).toFixed(2) };
 });
-// Camera body (negative of the app icon) with the lens cut out, so the photo shows through it.
+// Measured AppIcon-full.png geometry inside viewBox -100..100, dead-centered at (0, 0):
+// dots orbit r=76 (dot r=8.45), solid ring r=52 (stroke 11.8), camera ±30.6 x -24.8..20.6,
+// lens & iris cutout dead-centered at (0, 0) with inner r=12.1, outer r=15.8.
 const body =
-  'M-24.5 -17.5 H-13 L-10 -24 Q-9.2 -25.6 -7.4 -25.6 H7.4 Q9.2 -25.6 10 -24 L13 -17.5 H24.5 Q30.5 -17.5 30.5 -11.5 V17 Q30.5 23 24.5 23 H-24.5 Q-30.5 23 -30.5 17 V-11.5 Q-30.5 -17.5 -24.5 -17.5 Z M0 -16 A16 16 0 1 0 0.001 -16 Z';
+  'M-24.6 -17.8 H-12.6 L-9.8 -23.4 Q-9 -24.8 -7.2 -24.8 H7.2 Q9 -24.8 9.8 -23.4 L12.6 -17.8 H24.6 Q30.6 -17.8 30.6 -11.8 V14.6 Q30.6 20.6 24.6 20.6 H-24.6 Q-30.6 20.6 -30.6 14.6 V-11.8 Q-30.6 -17.8 -24.6 -17.8 Z M0 -15.6 A15.6 15.6 0 1 0 0 15.6 A15.6 15.6 0 1 0 0 -15.6 Z';
 const blades = Array.from({ length: 6 }, (_, i) => i * 60);
 const title = 'Live Photo Box';
 ---
@@ -37,21 +39,26 @@ const title = 'Live Photo Box';
             <stop offset="55%" stop-color="#ec4e35"></stop>
             <stop offset="100%" stop-color="#c63a24"></stop>
           </linearGradient>
-          <clipPath id="lpb-lens"><circle r="12.9"></circle></clipPath>
+          <linearGradient id="lpb-cam" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#363640"></stop>
+            <stop offset="48%" stop-color="#1d1d24"></stop>
+            <stop offset="100%" stop-color="#101014"></stop>
+          </linearGradient>
+          <clipPath id="lpb-lens"><circle cx="0" cy="0" r="12.1"></circle></clipPath>
         </defs>
 
         <g class="l-dots">
-          <circle class="seed" r="8.2" fill="url(#lpb-dot)"></circle>
-          {dots.map((d) => <circle class="dot" r="8.2" cx="0" cy="0" data-x={d.x} data-y={d.y} data-a={d.a} fill="url(#lpb-dot)" />)}
+          <circle class="seed" cx="0" cy="0" r="8.45" fill="url(#lpb-dot)"></circle>
+          {dots.map((d) => <circle class="dot" r="8.45" cx="0" cy="0" data-x={d.x} data-y={d.y} data-a={d.a} fill="url(#lpb-dot)" />)}
         </g>
         <g class="l-ring">
-          <circle class="ring-line" r="53" pathLength="1" transform="rotate(-90)"></circle>
+          <circle class="ring-line" cx="0" cy="0" r="52" pathLength="1" transform="rotate(-90)"></circle>
         </g>
         <g class="l-cam">
           <path class="cam-body" d={body} fill-rule="evenodd"></path>
-          <circle class="cam-lens" r="14.45"></circle>
-          <path class="cam-glint" d="M-7.6 -4.6 A9 9 0 0 1 -2.6 -8.6"></path>
-          <circle class="cam-flash" cx="23.4" cy="-11.2" r="2.1"></circle>
+          <circle class="cam-lens" cx="0" cy="0" r="13.95"></circle>
+          <path class="cam-glint" d="M-8.41 -1.79 A8.6 8.6 0 0 1 -1.79 -8.41"></path>
+          <circle class="cam-flash" cx="24.2" cy="-11.6" r="2.4"></circle>
           <g class="blades" clip-path="url(#lpb-lens)">
             {
               blades.map((r) => (
@@ -122,11 +129,18 @@ const title = 'Live Photo Box';
 </section>
 
 <style>
+  #prologue {
+    z-index: 2;
+  }
+  .stage {
+    /* keep the protagonist film-wrap unclipped while it bridges into #broken */
+    overflow: visible;
+  }
   .film-wrap {
     position: absolute;
     inset: 0;
     background: #000;
-    will-change: clip-path;
+    will-change: clip-path, transform;
   }
   .film,
   .poster {
@@ -172,12 +186,6 @@ const title = 'Live Photo Box';
     height: min(46vmin, 440px);
     overflow: visible;
   }
-  .l-dots,
-  .l-ring,
-  .l-cam {
-    transform-box: view-box;
-    transform-origin: 50% 50%;
-  }
   .dot,
   .seed {
     opacity: 0;
@@ -188,29 +196,32 @@ const title = 'Live Photo Box';
   .ring-line {
     fill: none;
     stroke: url(#lpb-ring);
-    stroke-width: 11.7;
+    stroke-width: 11.8;
     stroke-linecap: round;
     stroke-dasharray: 1;
     stroke-dashoffset: 1;
     opacity: 0;
-    filter: drop-shadow(0 0 7px rgb(236 78 53 / 0.6));
+    filter: drop-shadow(0 0 8px rgb(236 78 53 / 0.55));
   }
   .cam-body {
-    fill: #f5f5f7;
+    fill: url(#lpb-cam);
+    stroke: rgb(255 255 255 / 0.34);
+    stroke-width: 1.15;
+    stroke-linejoin: round;
   }
   .cam-lens {
     fill: none;
-    stroke: #f5f5f7;
-    stroke-width: 3.1;
+    stroke: #ffffff;
+    stroke-width: 3.7;
   }
   .cam-glint {
     fill: none;
-    stroke: rgb(255 255 255 / 0.85);
-    stroke-width: 1.6;
+    stroke: rgb(255 255 255 / 0.92);
+    stroke-width: 1.8;
     stroke-linecap: round;
   }
   .cam-flash {
-    fill: #111;
+    fill: #ffffff;
   }
   .l-cam {
     opacity: 0;

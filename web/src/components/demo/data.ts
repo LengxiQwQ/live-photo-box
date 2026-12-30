@@ -2,6 +2,7 @@ import media from '../../generated/media.json';
 
 export interface Sample {
   id: string;
+  label?: { zh: string; en: string };
   brand: string;
   protocol: string;
   packaging: 'dual' | 'single';
@@ -40,6 +41,7 @@ export interface Sample {
 }
 
 export const samples: Sample[] = ((media as unknown as { samples?: Sample[] }).samples ?? []).filter(Boolean);
+export const sampleTitle = (s: Sample, lang: 'zh' | 'en') => s.label?.[lang] ?? s.displayName;
 
 const base = (import.meta.env.BASE_URL ?? '/').replace(/\/$/, '');
 export const asset = (p: string) => `${base}${p}`;

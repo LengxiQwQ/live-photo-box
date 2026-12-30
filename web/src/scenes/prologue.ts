@@ -2,9 +2,9 @@ import { gsap } from 'gsap';
 import { cardRect } from '~/lib/card';
 import type { SceneDef } from '~/lib/director';
 import { Film, TINTS } from '~/lib/film';
-import { hero, heroStore } from '~/lib/frames';
+import { getActiveHeroInfo, heroStore, onSampleChange } from '~/lib/frames';
 import { clamp, range } from '~/lib/motion';
-import { nav, ui } from '~/lib/progress';
+import { nav, setLetterbox, ui } from '~/lib/progress';
 
 let film: Film | null = null;
 const SEEN_KEY = 'lpb-intro-seen';
@@ -13,7 +13,7 @@ const inOut2 = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
 /** Zoom that makes the full frame fit the protagonist card exactly (matches the clip-path card). */
 function cardZoom() {
-  const aspect = hero?.aspect ?? 4 / 3;
+  const aspect = getActiveHeroInfo()?.aspect ?? 4 / 3;
   const c = cardRect();
   const s0 = Math.max(c.vw / aspect, c.vh);
   return c.w / (aspect * s0);
@@ -50,8 +50,8 @@ function playIntro(root: HTMLElement) {
   const rest = root.querySelectorAll('.hero-copy .lede, .hero-copy .actions');
   const hint = q('.hint');
 
-  // The lens opening (r = 12.9 in logo units) becomes the iris of the film.
-  const lensPx = (12.9 / 200) * logo.getBoundingClientRect().width;
+  // The lens opening (r = 12.1 in logo units, dead-centered at 0,0) becomes the iris of the film.
+  const lensPx = (12.1 / 200) * logo.getBoundingClientRect().width;
   const halfDiag = Math.hypot(window.innerWidth, window.innerHeight) / 2;
   const iris0 = lensPx / halfDiag;
   const push = 1.22 / iris0;
@@ -77,7 +77,7 @@ function playIntro(root: HTMLElement) {
     0.7,
   );
 
-  // 2. it splits into sixteen and spirals out to the icon's ring
+  // 2. it splits into sixteen and spirals out to the icon's ring (r = 76 matches AppIcon-full.png)
   tl.to(seed, { opacity: 0, duration: 0.12 }, 1.35);
   dots.forEach((d, i) => {
     const a = Number(d.dataset.a);
@@ -85,7 +85,7 @@ function playIntro(root: HTMLElement) {
     tl.to(
       p,
       {
-        r: 68,
+        r: 76,
         a,
         duration: 1.15,
         ease: 'expo.out',
@@ -106,12 +106,12 @@ function playIntro(root: HTMLElement) {
     .to(wmSub, { opacity: 1, duration: 0.6 }, 2.8)
     .add(() => skip.classList.add('on'), 1.2)
     // 4. the shutter fires: blades close, flash, open on the photograph
-    .to(blades, { attr: { transform: 'rotate(24) translate(0 17)' }, duration: 0.16, ease: 'power2.in' }, 3.45)
-    .to(q('.cam-flash'), { fill: '#fff', duration: 0.05 }, 3.5)
+    .to(blades, { attr: { transform: 'rotate(24) translate(0 15)' }, duration: 0.16, ease: 'power2.in' }, 3.45)
+    .to(q('.cam-flash'), { fill: '#ffe8d8', scale: 1.35, svgOrigin: '24.2 -11.6', duration: 0.05 }, 3.5)
     .to(flash, { opacity: 0.5, duration: 0.06, ease: 'none' }, 3.6)
     .to(lens, { iris: iris0, duration: 0.01, onUpdate: () => film?.set({ iris: lens.iris }) }, 3.62)
     .to(flash, { opacity: 0, duration: 0.45, ease: 'power2.out' }, 3.66)
-    .to(q('.cam-flash'), { fill: '#111', duration: 0.4 }, 3.7)
+    .to(q('.cam-flash'), { fill: '#ffffff', scale: 1, duration: 0.4 }, 3.7)
     .to(blades, { attr: { transform: 'rotate(24) translate(0 0)' }, duration: 0.42, ease: 'power3.out' }, 3.66)
     // 5. through the lens: layers fly past at different depths
     .to([wmChars, wmSub], { opacity: 0, y: 18, filter: 'blur(6px)', duration: 0.45, stagger: 0.01, ease: 'power2.in' }, 4.15);
@@ -166,10 +166,15 @@ export const prologue: SceneDef = {
   bg: '#000000',
   init(root, ctx) {
     if (ctx.calm) return;
-    const store = heroStore(ctx.mobile ? 'lo' : 'hi');
+    const size = ctx.mobile ? 'lo' : 'hi';
+    const store = heroStore(size);
     const canvas = root.querySelector<HTMLCanvasElement>('.film')!;
     if (!store) return;
     film = new Film(canvas, store);
+    onSampleChange(() => {
+      const next = heroStore(size);
+      if (film && next) film.setStore(next);
+    });
     if (window.scrollY < 40) playIntro(root);
     else {
       film.set({ iris: 1.25 });
@@ -184,7 +189,6 @@ export const prologue: SceneDef = {
     const copy = root.querySelector('.hero-copy');
     tl.to(copy, { y: -90, opacity: 0, duration: 0.12 }, 0.005)
       .to(root.querySelector('.hint'), { opacity: 0, duration: 0.04 }, 0)
-      .fromTo(document.documentElement, { '--lb': 1 }, { '--lb': 0, duration: 0.25 }, 0)
       .fromTo(badge, { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.05 }, 0.12)
       .fromTo(root.querySelector('.sub1'), { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.08 }, 0.18)
       .to(root.querySelector('.sub1'), { opacity: 0, y: -40, duration: 0.06 }, 0.4)
@@ -198,38 +202,40 @@ export const prologue: SceneDef = {
             const c = cardRect();
             return `inset(${c.y}px ${c.x}px ${c.y}px ${c.x}px round 28px)`;
           },
-          duration: 0.17,
+          duration: 0.15,
           ease: 'power2.inOut',
         },
-        0.83,
+        0.81,
       )
       .to(
         badge,
         {
           x: () => cardRect().x + 16,
           y: () => cardRect().y + 16,
-          duration: 0.17,
+          duration: 0.15,
           ease: 'power2.inOut',
         },
-        0.83,
+        0.81,
       )
-      .to(badge, { opacity: 0, duration: 0.03 }, 0.97);
+      .to(badge, { opacity: 0, duration: 0.03 }, 0.94);
     if (ctx.mobile) tl.set({}, {}, 1);
   },
   progress(p) {
     if (!film) return;
     const n = (heroStore()?.count ?? 1) - 1;
-    film.setFrame(range(p, 0.05, 0.82) * n);
-    // while the frame shrinks into the card, zoom out so the card shows the whole picture
-    const k = inOut2(range(p, 0.83, 1));
+    film.setFrame(range(p, 0.05, 0.79) * n);
+    // while the frame shrinks into the card, zoom out cleanly and neutralise grade/grain/vignette
+    // so the card matches #broken's 2D canvas pixel-for-pixel at the handoff seam.
+    const k = inOut2(range(p, 0.81, 0.96));
     const z = 1 + (cardZoom() - 1) * k;
     film.set({
       grade: 0.55 * (1 - range(p, 0, 0.6)),
       vignette: 0.55 * (1 - k),
-      grain: 0.045 * (1 - k * 0.6),
+      grain: 0.045 * (1 - k),
       zoom: z,
       focus: [0.5, 0.66 - 0.16 * clamp(k)],
     });
+    setLetterbox('prologue', 1 - range(p, 0, 0.25));
     document.documentElement.classList.toggle('nav-on', p > 0.08);
     ui.update((u) => (u.timeline === p > 0.14 ? u : { ...u, timeline: p > 0.14 }));
   },

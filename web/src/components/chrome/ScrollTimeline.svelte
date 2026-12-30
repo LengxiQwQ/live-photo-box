@@ -1,4 +1,5 @@
 <script lang="ts">
+import { activeSample } from '~/lib/frames';
 import { active, layout, nav, scroll, ui } from '~/lib/progress';
 
 interface Props {
@@ -8,6 +9,15 @@ interface Props {
 }
 let { seq = '', frames = 0 }: Props = $props();
 
+const curSeq = $derived.by(() => {
+  const s = $activeSample?.seq;
+  if (s) {
+    const lo = Math.min(...s.widths);
+    return { base: `${s.path}/${lo}`, count: s.frames };
+  }
+  return { base: seq, count: frames };
+});
+
 const max = $derived(Math.max(1, $scroll.max));
 const head = $derived(Math.min(100, Math.max(0, ($scroll.y / max) * 100)));
 const clips = $derived(
@@ -15,14 +25,18 @@ const clips = $derived(
     ...c,
     left: (c.start / max) * 100,
     width: (Math.max(1, c.end - c.start) / max) * 100,
-    thumb: seq && frames ? `${seq}/f${String(Math.round((i / Math.max(1, all.length - 1)) * (frames - 1)) + 1).padStart(4, '0')}.webp` : '',
+    thumb:
+      curSeq.base && curSeq.count
+        ? `${curSeq.base}/f${String(Math.round((i / Math.max(1, all.length - 1)) * (curSeq.count - 1)) + 1).padStart(4, '0')}.webp`
+        : '',
   })),
 );
 const current = $derived(clips.find((c) => c.id === $active));
 const time = $derived(() => {
-  const s = (head / 100) * 120; // the whole film reads as a two-minute reel
-  const m = Math.floor(s / 60);
-  return `${String(m).padStart(2, '0')}:${(s % 60).toFixed(2).padStart(5, '0')}`;
+  const cs = Math.round((head / 100) * 12000); // the whole film reads as a two-minute reel (00:00.00 .. 02:00.00)
+  const m = Math.floor(cs / 6000);
+  const sec = ((cs % 6000) / 100).toFixed(2).padStart(5, '0');
+  return `${String(m).padStart(2, '0')}:${sec}`;
 });
 
 function go(start: number) {

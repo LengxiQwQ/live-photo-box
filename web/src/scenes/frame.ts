@@ -1,6 +1,6 @@
 import type { SceneDef } from '~/lib/director';
 import { MiniFilm } from '~/lib/film';
-import { heroStore } from '~/lib/frames';
+import { heroStore, onSampleChange } from '~/lib/frames';
 import { range } from '~/lib/motion';
 
 let film: MiniFilm | null = null;
@@ -11,8 +11,13 @@ export const frame: SceneDef = {
   length: 340,
   bg: '#060608',
   init(root, ctx) {
-    const store = heroStore(ctx.mobile ? 'lo' : 'hi');
+    const size = ctx.mobile ? 'lo' : 'hi';
+    const store = heroStore(size);
     if (store) film = new MiniFilm(root.querySelector<HTMLCanvasElement>('.big')!, store);
+    onSampleChange(() => {
+      const next = heroStore(size);
+      if (film && next) film.setStore(next);
+    });
     const cut = Number(root.dataset.cut ?? 0.62);
     root.querySelector<HTMLElement>('.stage')?.style.setProperty('--cutflex', String(cut * 100));
   },

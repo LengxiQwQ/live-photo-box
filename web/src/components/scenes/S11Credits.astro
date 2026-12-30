@@ -9,8 +9,11 @@ const t = useDict(lang);
 const c = t.credits;
 const dots = Array.from({ length: 16 }, (_, i) => {
   const a = (i / 16) * Math.PI * 2 - Math.PI / 2;
-  return { x: +(Math.cos(a) * 68).toFixed(2), y: +(Math.sin(a) * 68).toFixed(2) };
+  return { a: +a.toFixed(4), x: +(Math.cos(a) * 76).toFixed(2), y: +(Math.sin(a) * 76).toFixed(2) };
 });
+// Identical dead-centered AppIcon-full.png geometry as S00Prologue (viewBox -100..100, center 0,0).
+const body =
+  'M-24.6 -17.8 H-12.6 L-9.8 -23.4 Q-9 -24.8 -7.2 -24.8 H7.2 Q9 -24.8 9.8 -23.4 L12.6 -17.8 H24.6 Q30.6 -17.8 30.6 -11.8 V14.6 Q30.6 20.6 24.6 20.6 H-24.6 Q-30.6 20.6 -30.6 14.6 V-11.8 Q-30.6 -17.8 -24.6 -17.8 Z';
 ---
 
 <section id="credits" class="scene" data-label={t.labels.credits}>
@@ -36,10 +39,40 @@ const dots = Array.from({ length: 16 }, (_, i) => {
       </div>
     </div>
     <div class="fin">
-      <svg class="ring" viewBox="-100 -100 200 200" aria-hidden="true">
-        {dots.map((d) => <circle class="dot" cx={d.x} cy={d.y} r="8.2" />)}
+      <svg class="fin-icon" viewBox="-100 -100 200 200" aria-hidden="true">
+        <defs>
+          <radialGradient id="fin-dot" cx="36%" cy="30%" r="75%">
+            <stop offset="0%" stop-color="#ffb4a2"></stop>
+            <stop offset="38%" stop-color="#f4644a"></stop>
+            <stop offset="100%" stop-color="#b52a18"></stop>
+          </radialGradient>
+          <linearGradient id="fin-ring" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#ff8a6c"></stop>
+            <stop offset="55%" stop-color="#ec4e35"></stop>
+            <stop offset="100%" stop-color="#c63a24"></stop>
+          </linearGradient>
+          <linearGradient id="fin-cam-fill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#363640"></stop>
+            <stop offset="48%" stop-color="#1d1d24"></stop>
+            <stop offset="100%" stop-color="#101014"></stop>
+          </linearGradient>
+        </defs>
+        <circle class="fin-seed" cx="0" cy="0" r="8.45" fill="url(#fin-dot)"></circle>
+        <g class="fin-dots">
+          {dots.map((d) => <circle class="dot" cx={d.x} cy={d.y} r="8.45" data-x={d.x} data-y={d.y} data-a={d.a} fill="url(#fin-dot)" />)}
+        </g>
+        <circle class="fin-ring" cx="0" cy="0" r="52" pathLength="1" transform="rotate(-90)"></circle>
+        <g class="fin-cam">
+          <path class="cam-body" d={body}></path>
+          <circle class="cam-lens" cx="0" cy="0" r="13.95"></circle>
+          <path class="cam-glint" d="M-8.41 -1.79 A8.6 8.6 0 0 1 -1.79 -8.41"></path>
+          <circle class="cam-flash" cx="24.2" cy="-11.6" r="2.4"></circle>
+        </g>
       </svg>
-      <p class="end">{c.end}</p>
+      <div class="fin-caption">
+        <p class="fin-title">Live Photo Box</p>
+        <p class="end">{c.end}</p>
+      </div>
     </div>
   </div>
 </section>
@@ -74,12 +107,12 @@ const dots = Array.from({ length: 16 }, (_, i) => {
     top: 100%;
     display: grid;
     justify-items: center;
-    gap: 46px;
+    gap: 44px;
     text-align: center;
     padding: 0 24px;
   }
   .film-title {
-    margin: 0 0 30px;
+    margin: 0 0 28px;
     font-size: clamp(30px, 3.2vw, 48px);
     font-weight: 700;
     letter-spacing: -0.02em;
@@ -110,25 +143,77 @@ const dots = Array.from({ length: 16 }, (_, i) => {
   .fin {
     position: absolute;
     inset: 0;
-    display: grid;
-    place-items: center;
-    align-content: center;
-    gap: 22px;
     opacity: 0;
     pointer-events: none;
   }
-  .ring {
-    width: 120px;
-    height: 120px;
+  .fin-icon {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(30vmin, 220px);
+    height: min(30vmin, 220px);
+    display: block;
+    overflow: visible;
   }
-  .dot {
-    fill: var(--live);
-    filter: drop-shadow(0 0 6px var(--live-glow));
+  .fin-dots,
+  .fin-seed {
+    filter: drop-shadow(0 0 6px rgb(236 78 53 / 0.52));
+  }
+  .fin-ring {
+    fill: none;
+    stroke: url(#fin-ring);
+    stroke-width: 11.8;
+    stroke-linecap: round;
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    filter: drop-shadow(0 0 8px rgb(236 78 53 / 0.55));
+  }
+  .cam-body {
+    fill: url(#fin-cam-fill);
+    stroke: rgb(255 255 255 / 0.34);
+    stroke-width: 1.15;
+    stroke-linejoin: round;
+  }
+  .cam-lens {
+    fill: none;
+    stroke: #ffffff;
+    stroke-width: 3.7;
+  }
+  .cam-glint {
+    fill: none;
+    stroke: rgb(255 255 255 / 0.92);
+    stroke-width: 1.8;
+    stroke-linecap: round;
+  }
+  .cam-flash {
+    fill: #ffffff;
+  }
+  .fin-caption {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(50% + min(15vmin, 110px) + 18px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    text-align: center;
+    padding: 0 24px;
+  }
+  .fin-title {
+    margin: 0;
+    font-size: clamp(24px, 2.4vw, 34px);
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    color: var(--fg-hi);
+    opacity: 0;
   }
   .end {
     margin: 0;
     font-size: 15px;
     color: var(--fg-mid);
+    opacity: 0;
   }
   .foot {
     position: relative;
@@ -170,7 +255,26 @@ const dots = Array.from({ length: 16 }, (_, i) => {
   }
   [data-calm] .fin {
     position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
     opacity: 1;
     padding-top: 60px;
+  }
+  [data-calm] .fin-icon,
+  [data-calm] .fin-caption {
+    position: static;
+    transform: none;
+  }
+  [data-calm] .fin-ring {
+    stroke-dashoffset: 0;
+  }
+  [data-calm] .fin-seed {
+    opacity: 0;
+  }
+  [data-calm] .fin-title,
+  [data-calm] .end {
+    opacity: 1;
   }
 </style>

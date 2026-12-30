@@ -20,7 +20,7 @@ const lastFrame = '/media/seq/hero/960/f0001.webp';
     <div class="track">
       <div class="dev dev-a">
         <Phone>
-          <canvas class="mini" data-play aria-hidden="true"></canvas>
+          <canvas class="mini" data-dev-a data-native-cover aria-hidden="true"></canvas>
           <span class="live-badge on">LIVE</span>
         </Phone>
       </div>
@@ -49,7 +49,7 @@ const lastFrame = '/media/seq/hero/960/f0001.webp';
     </div>
 
     <div class="card" aria-hidden="true">
-      <canvas class="mini" data-last></canvas>
+      <canvas class="mini" data-last data-native-cover></canvas>
     </div>
     <div class="streak" aria-hidden="true"></div>
 
@@ -64,10 +64,12 @@ const lastFrame = '/media/seq/hero/960/f0001.webp';
 </section>
 
 <style>
+  #broken {
+    z-index: 3;
+  }
   .stage {
     --phone-h: min(52vh, 500px);
     --laptop-w: min(50vw, 820px, calc((100vh - 280px) * 1.45));
-    /* the protagonist card is held above this section while it scrolls in */
     overflow: visible;
   }
   .head {
@@ -94,6 +96,7 @@ const lastFrame = '/media/seq/hero/960/f0001.webp';
     align-items: center;
     gap: 24vw;
     padding: 0 10vw;
+    z-index: 2;
     will-change: transform;
   }
   .dev {
@@ -105,6 +108,8 @@ const lastFrame = '/media/seq/hero/960/f0001.webp';
     inset: 0;
     width: 100%;
     height: 100%;
+    object-fit: cover;
+    object-position: center;
     display: block;
   }
   .live-badge {
@@ -225,13 +230,18 @@ const lastFrame = '/media/seq/hero/960/f0001.webp';
   }
   .card {
     position: absolute;
-    inset: 0;
-    margin: auto;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
     width: min(40vw, 560px);
-    aspect-ratio: 4 / 3;
+    height: calc(min(40vw, 560px) * 0.75);
     border-radius: 28px;
     overflow: hidden;
     background: #000;
+    visibility: hidden;
+    z-index: 1;
+    pointer-events: none;
+    will-change: transform, width, height, border-radius;
   }
   .streak {
     position: absolute;

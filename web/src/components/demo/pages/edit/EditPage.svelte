@@ -1,5 +1,5 @@
 <script lang="ts">
-import { samples } from '../../data';
+import { mediaUrl, samples, sampleTitle } from '../../data';
 import { useDemo } from '../../state.svelte';
 import Icon from '../../ui/Icon.svelte';
 import Canvas from './Canvas.svelte';
@@ -34,9 +34,15 @@ let host: HTMLDivElement | undefined = $state();
               <Icon name="imageMultiple" size={16} />{t('EditPage_CreateFromImagesLabel')}
             </button>
           </div>
-          <button type="button" class="btn" onclick={() => samples[0] && edit.requestOpen(samples[0])}>
-            <Icon name="image" size={16} />{t('EditPage_LoadFirstSample')}
-          </button>
+          <div class="em-samples" role="group" aria-label={t('EditPage_QuickSamples')}>
+            {#each samples as s (s.id)}
+              <button type="button" class="em-card" onclick={() => edit.requestOpen(s)}>
+                <span class="em-th"><img src={mediaUrl.still(s.id)} alt="" draggable="false" /><span class="em-live">LIVE</span></span>
+                <span class="em-name">{sampleTitle(s, demo.lang)}</span>
+                <span class="em-brand">{s.brand}</span>
+              </button>
+            {/each}
+          </div>
         </div>
       </div>
     {/if}
@@ -82,7 +88,7 @@ let host: HTMLDivElement | undefined = $state();
     flex-direction: column;
     align-items: center;
     gap: 8px;
-    max-width: 440px;
+    max-width: 560px;
     text-align: center;
   }
   .em-ic {
@@ -114,5 +120,70 @@ let host: HTMLDivElement | undefined = $state();
     margin-top: 12px;
     flex-wrap: wrap;
     justify-content: center;
+  }
+  .em-samples {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    width: 100%;
+    margin-top: 14px;
+  }
+  .em-card {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 6px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+    transition:
+      border-color 0.16s,
+      transform 0.16s,
+      box-shadow 0.16s;
+  }
+  .em-card:hover {
+    border-color: var(--accent);
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-sm);
+  }
+  .em-th {
+    position: relative;
+    aspect-ratio: 4 / 3;
+    border-radius: 5px;
+    overflow: hidden;
+    background: #111;
+    display: block;
+  }
+  .em-th img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .em-live {
+    position: absolute;
+    left: 5px;
+    top: 5px;
+    padding: 2px 5px;
+    border-radius: 4px;
+    background: rgb(0 0 0 / 0.58);
+    color: #fff;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+  .em-name {
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .em-brand {
+    font-size: 10.5px;
+    color: var(--text-3);
   }
 </style>

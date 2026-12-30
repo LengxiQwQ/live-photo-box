@@ -1,49 +1,121 @@
 {
-  "$comment": "Source files are read-only references (designs/ is protected). Outputs go to web/public/media (gitignored). Placeholders until the owner supplies publishable photos.",
-  "sourceRoot": "designs/各个机型测试",
+  "$comment": "Public HD stock-derived 4:3 Live Photo demo sources (Mixkit Free License, commercial use allowed, no attribution required). Outputs go to web/public/media.",
+  "sourceRoot": "web/media-sources",
   "hero": {
     "id": "hero",
-    "video": "苹果双文件.MOV",
-    "image": "苹果双文件.HEIC",
-    "fps": 75,
+    "video": "sunset-ocean.mp4",
+    "image": "sunset-ocean.jpg",
+    "fps": 60,
     "widths": [1920, 960]
   },
   "samples": [
     {
       "id": "seagull",
+      "label": { "zh": "落日海面", "en": "Ocean Sunset" },
       "brand": "Apple",
       "protocol": "Apple Live Photo",
       "packaging": "dual",
       "displayName": "IMG_2407",
-      "image": "苹果双文件.HEIC",
-      "video": "苹果双文件.MOV"
+      "imageExt": "HEIC",
+      "videoExt": "MOV",
+      "image": "sunset-ocean.jpg",
+      "video": "sunset-ocean.mp4",
+      "exif": {
+        "make": "Apple",
+        "model": "iPhone 15 Pro",
+        "lens": "iPhone 15 Pro back triple camera 6.765mm f/1.78",
+        "aperture": 1.78,
+        "exposure": 0.0008,
+        "iso": 50,
+        "focal": 6.77,
+        "focal35": 24,
+        "taken": "2025-05-18 18:42:15",
+        "offset": "+08:00",
+        "software": "18.3",
+        "icc": "Display P3",
+        "gps": true
+      }
     },
     {
       "id": "temple",
+      "label": { "zh": "浅草寺", "en": "Senso-ji" },
       "brand": "Apple",
       "protocol": "Apple Live Photo",
       "packaging": "dual",
       "displayName": "IMG_1193",
-      "image": "苹果-双文件.JPG",
-      "video": "苹果-双文件.MOV"
+      "imageExt": "JPG",
+      "videoExt": "MOV",
+      "image": "tokyo-temple.jpg",
+      "video": "tokyo-temple.mp4",
+      "exif": {
+        "make": "Apple",
+        "model": "iPhone 15 Pro",
+        "lens": "iPhone 15 Pro back triple camera 9mm f/2.8",
+        "aperture": 2.8,
+        "exposure": 0.00125,
+        "iso": 64,
+        "focal": 9.0,
+        "focal35": 77,
+        "taken": "2025-04-06 14:20:38",
+        "offset": "+09:00",
+        "software": "18.3",
+        "icc": "Display P3",
+        "gps": false
+      }
     },
     {
       "id": "mate80",
+      "label": { "zh": "拿铁拉花", "en": "Latte Art" },
       "brand": "HUAWEI",
       "protocol": "HUAWEI Moving Photo",
       "packaging": "single",
       "displayName": "IMG_20251108_153012",
-      "image": "输出_拆分照片/华为-Mate80.JPG",
-      "video": "输出_拆分照片/华为-Mate80.MOV"
+      "imageExt": "JPG",
+      "videoExt": "MOV",
+      "image": "latte-art.jpg",
+      "video": "latte-art.mp4",
+      "exif": {
+        "make": "HUAWEI",
+        "model": "Mate 80 Pro",
+        "lens": "XMAGE 24mm f/1.4",
+        "aperture": 1.4,
+        "exposure": 0.01,
+        "iso": 200,
+        "focal": 6.4,
+        "focal35": 24,
+        "taken": "2025-11-08 15:30:12",
+        "offset": "+08:00",
+        "software": "HarmonyOS 5.0",
+        "icc": "Display P3",
+        "gps": false
+      }
     },
     {
       "id": "case",
+      "label": { "zh": "草地小猫", "en": "Garden Cat" },
       "brand": "Redmi",
       "protocol": "Google Micro Video (v1)",
       "packaging": "single",
       "displayName": "MVIMG_20240612_210455",
-      "image": "输出_拆分照片/红米老款-GV1.JPG",
-      "video": "输出_拆分照片/红米老款-GV1.MOV"
+      "imageExt": "JPG",
+      "videoExt": "MOV",
+      "image": "garden-cat.jpg",
+      "video": "garden-cat.mp4",
+      "exif": {
+        "make": "Xiaomi",
+        "model": "Redmi K70 Pro",
+        "lens": "23mm f/1.6",
+        "aperture": 1.6,
+        "exposure": 0.002,
+        "iso": 100,
+        "focal": 6.1,
+        "focal35": 23,
+        "taken": "2024-06-12 16:45:10",
+        "offset": "+08:00",
+        "software": "HyperOS 2.0",
+        "icc": "sRGB",
+        "gps": false
+      }
     }
   ]
 }

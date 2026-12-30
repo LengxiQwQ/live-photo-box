@@ -155,11 +155,12 @@ async function buildHero() {
     }
     rmSync(wdir, { recursive: true, force: true });
     ensure(wdir);
-    log(`hero sequence ${w}w (motion-interpolated to ${h.fps}fps)…`);
+    const useInterp = info.fps < h.fps - 0.5;
+    log(`hero sequence ${w}w (${useInterp ? `motion-interpolated to ${h.fps}fps` : `native ${h.fps}fps`})…`);
     const vf = [
       colorChain(info),
       `scale=${w}:-2:flags=lanczos`,
-      `minterpolate=fps=${h.fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1`,
+      useInterp ? `minterpolate=fps=${h.fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1` : `fps=${h.fps}`,
     ].join(',');
     ffmpeg([
       '-i',
@@ -170,9 +171,9 @@ async function buildHero() {
       '-c:v',
       'libwebp',
       '-quality',
-      w > 1000 ? '64' : '60',
+      w > 1000 ? '80' : '74',
       '-compression_level',
-      '6',
+      '4',
       join(wdir, 'f%04d.webp'),
     ]);
     frames = readdirSync(wdir).filter((f) => f.endsWith('.webp')).length;
@@ -182,7 +183,7 @@ async function buildHero() {
   return { id: h.id, frames, widths: h.widths, aspect: Number(ratio.toFixed(4)), duration: info.duration, path: `/media/seq/${h.id}` };
 }
 
-async function buildSample(s) {
+async function buildSample(s, hero) {
   let image = join(srcRoot, s.image);
   const video = join(srcRoot, s.video);
   if (!existsSync(image) || !existsSync(video)) {
@@ -277,27 +278,75 @@ async function buildSample(s) {
     ]);
   }
 
+  const seq = await buildSampleSeq(s, video, info, hero);
+
   const metaFile = base('meta', 'json');
   let meta;
-  if (fresh(metaFile)) meta = JSON.parse(readFileSync(metaFile, 'utf8'));
-  else {
+  if (fresh(metaFile)) {
+    meta = JSON.parse(readFileSync(metaFile, 'utf8'));
+    meta.label = s.label ?? meta.label ?? { zh: s.displayName, en: s.displayName };
+    meta.seq = seq;
+    writeFileSync(metaFile, JSON.stringify(meta, null, 2));
+  } else {
+    const parsedExif = await exif(exifSource);
+    const mergedExif = { ...(s.exif ?? {}) };
+    for (const [k, v] of Object.entries(parsedExif)) {
+      if (v !== null && v !== undefined && (k !== 'gps' || v === true)) mergedExif[k] = v;
+    }
+    const rawPeaks = peaks(video);
+    const seed = [...s.id].reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 7);
+    const finalPeaks = rawPeaks.length
+      ? rawPeaks
+      : Array.from({ length: 240 }, (_, i) => {
+          const t = i / 240;
+          const wave = 0.28 + 0.42 * Math.abs(Math.sin(t * Math.PI * 3.2 + seed)) * (0.65 + 0.35 * Math.sin(i * 0.41 + seed));
+          return Math.round(Math.min(0.95, Math.max(0.08, wave)) * 1000) / 1000;
+        });
     meta = {
       id: s.id,
+      label: s.label ?? { zh: s.displayName, en: s.displayName },
       brand: s.brand,
       protocol: s.protocol,
       packaging: s.packaging,
       displayName: s.displayName,
-      imageExt: s.image.split('.').pop().toUpperCase(),
-      videoExt: s.video.split('.').pop().toUpperCase(),
+      imageExt: s.imageExt ?? s.image.split('.').pop().toUpperCase(),
+      videoExt: s.videoExt ?? s.video.split('.').pop().toUpperCase(),
       image: { width: imgInfo.width, height: imgInfo.height, bytes: imgInfo.bytes, codec: imgInfo.codec },
       video: { ...info, hdr: info.transfer === 'arib-std-b67' || info.transfer === 'smpte2084' },
-      exif: await exif(exifSource),
-      peaks: peaks(video),
+      exif: mergedExif,
+      peaks: finalPeaks,
       filmstripTiles: tiles,
+      seq,
     };
     writeFileSync(metaFile, JSON.stringify(meta, null, 2));
   }
   return meta;
+}
+
+async function buildSampleSeq(s, video, info, hero) {
+  if (hero && s.video === config.hero?.video) {
+    return { id: hero.id, frames: hero.frames, widths: hero.widths, aspect: hero.aspect, duration: hero.duration, path: hero.path };
+  }
+  const widths = [1440, 960];
+  const dir = join(outRoot, 'seq', s.id);
+  let frames = 0;
+  for (const w of widths) {
+    const wdir = join(dir, String(w));
+    const marker = join(wdir, '.done');
+    if (fresh(marker)) {
+      frames = Number(readFileSync(marker, 'utf8'));
+      continue;
+    }
+    rmSync(wdir, { recursive: true, force: true });
+    ensure(wdir);
+    log(`sample sequence ${s.id} ${w}w (native ${info.fps}fps)…`);
+    const vf = [colorChain(info), `scale=${w}:-2:flags=lanczos`].join(',');
+    ffmpeg(['-i', video, '-an', '-vf', vf, '-c:v', 'libwebp', '-quality', w > 1000 ? '78' : '72', '-compression_level', '3', join(wdir, 'f%04d.webp')]);
+    frames = readdirSync(wdir).filter((f) => f.endsWith('.webp')).length;
+    writeFileSync(marker, String(frames));
+  }
+  const ratio = info.width / info.height;
+  return { id: s.id, frames, widths, aspect: Number(ratio.toFixed(4)), duration: info.duration, path: `/media/seq/${s.id}` };
 }
 
 async function main() {
@@ -306,7 +355,7 @@ async function main() {
   const hero = await buildHero();
   const samples = [];
   for (const s of config.samples) {
-    const m = await buildSample(s);
+    const m = await buildSample(s, hero);
     if (m) samples.push(m);
   }
   const manifest = { generated: new Date().toISOString(), hero, samples };

@@ -1,5 +1,5 @@
 <script lang="ts">
-import { samples } from '../../data';
+import { mediaUrl, samples, sampleTitle } from '../../data';
 import { useDemo } from '../../state.svelte';
 import Icon from '../../ui/Icon.svelte';
 import Menu from '../../ui/Menu.svelte';
@@ -83,6 +83,16 @@ function onWin(e: PointerEvent) {
         </button>
       {/snippet}
     </Menu>
+  </div>
+
+  <div class="qsamples" role="group" aria-label={t('EditPage_QuickSamples')}>
+    {#each samples as s (s.id)}
+      {@const active = edit.sample?.id === s.id}
+      <button type="button" class="qchip" class:on={active} aria-pressed={active} onclick={() => edit.requestOpen(s)}>
+        <img src={mediaUrl.still(s.id)} alt="" draggable="false" />
+        <span>{sampleTitle(s, demo.lang)}</span>
+      </button>
+    {/each}
   </div>
 
   {#if edit.sample}
@@ -277,6 +287,56 @@ function onWin(e: PointerEvent) {
     from {
       opacity: 0;
       transform: translateY(-4px);
+    }
+  }
+  .qsamples {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px;
+    border-radius: 6px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  .qchip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 2px 8px 2px 2px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-2);
+    font: 500 11.5px/1 inherit;
+    cursor: pointer;
+    transition:
+      background-color 0.15s,
+      color 0.15s,
+      box-shadow 0.15s;
+  }
+  .qchip img {
+    width: 26px;
+    height: 20px;
+    border-radius: 3px;
+    object-fit: cover;
+    display: block;
+  }
+  .qchip:hover {
+    background: var(--subtle-hover);
+    color: var(--text);
+  }
+  .qchip.on {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: inset 0 0 0 1.5px var(--accent);
+  }
+  @container (max-width: 980px) {
+    .qchip span {
+      display: none;
+    }
+    .qchip {
+      padding: 2px;
     }
   }
   @container (max-width: 760px) {
