@@ -235,24 +235,23 @@ bool parse_heif_orientation(
     if (!parse_boxes_strict(data.data(), iprp->body_start,
             iprp->start + iprp->size, iprp_children)) return false;
     const isobmff_box* ipco = nullptr;
-    const isobmff_box* ipma = nullptr;
+    std::vector<const isobmff_box*> ipma_boxes;
     for (const auto& child : iprp_children) {
         if (child.type == "ipco") {
             if (ipco) return false;
             ipco = &child;
         } else if (child.type == "ipma") {
-            if (ipma) return false;
-            ipma = &child;
+            ipma_boxes.push_back(&child);
         }
     }
-    if (!ipma) return true; // No item-property associations means no primary transform.
+    if (ipma_boxes.empty()) return true; // No item-property associations means no primary transform.
     if (!ipco) return false;
 
     std::vector<isobmff_box> properties;
     if (!parse_boxes_strict(data.data(), ipco->body_start,
             ipco->start + ipco->size, properties)) return false;
     std::vector<ipma_association> associations;
-    if (!parse_ipma_box(data, *ipma, properties.size(), associations)) return false;
+    if (!parse_ipma_boxes(data, ipma_boxes, properties.size(), associations)) return false;
 
     std::vector<const isobmff_box*> primary_transforms;
     for (const auto& association : associations) {

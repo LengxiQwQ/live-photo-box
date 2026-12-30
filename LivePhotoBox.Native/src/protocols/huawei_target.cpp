@@ -81,6 +81,22 @@ bool normalize_meta_fullbox(const bytes& in,const box& meta,bytes& out,bool& cha
     changed=true;
     return true;
 }
+bool normalize_udta_meta(const bytes& in,const box& udta,bytes& out,bool& changed) {
+    changed=false;
+    std::vector<box> ukids;
+    if(!children(in,udta.body,udta.end,ukids))return true;
+    bytes ub;
+    for(const auto& u:ukids) {
+        if(u.type=="meta") {
+            bytes fixed;bool meta_changed=false;
+            if(!normalize_meta_fullbox(in,u,fixed,meta_changed))return false;
+            if(meta_changed){changed=true;append(ub,fixed);}
+            else raw(ub,in,u.at,u.end);
+        }else raw(ub,in,u.at,u.end);
+    }
+    if(changed)out=wrap("udta",ub);
+    return true;
+}
 bool normalize_trak_meta(const bytes& in,const box& trak,bytes& out,bool& changed) {
     changed=false;
     std::vector<box> kids;
@@ -93,18 +109,9 @@ bool normalize_trak_meta(const bytes& in,const box& trak,bytes& out,bool& change
             if(meta_changed){changed=true;append(body,fixed);}
             else raw(body,in,k.at,k.end);
         }else if(k.type=="udta") {
-            std::vector<box> ukids;
-            if(!children(in,k.body,k.end,ukids)){raw(body,in,k.at,k.end);continue;}
-            bytes ub;bool udta_changed=false;
-            for(const auto& u:ukids) {
-                if(u.type=="meta") {
-                    bytes fixed;bool meta_changed=false;
-                    if(!normalize_meta_fullbox(in,u,fixed,meta_changed))return false;
-                    if(meta_changed){udta_changed=true;append(ub,fixed);}
-                    else raw(ub,in,u.at,u.end);
-                }else raw(ub,in,u.at,u.end);
-            }
-            if(udta_changed){changed=true;append(body,wrap("udta",ub));}
+            bytes fixed_udta;bool udta_changed=false;
+            if(!normalize_udta_meta(in,k,fixed_udta,udta_changed))return false;
+            if(udta_changed){changed=true;append(body,fixed_udta);}
             else raw(body,in,k.at,k.end);
         }else {
             raw(body,in,k.at,k.end);
@@ -138,7 +145,18 @@ bool extend_movie(const bytes& in,int64_t us,bytes& out) {
         if(use_direct&&c.type=="meta") {
             bytes rebuilt;if(!extend_meta(in,c,us,rebuilt))return false;append(body,rebuilt);continue;
         }
-        if(use_direct&&c.type=="udta") {raw(body,in,c.at,c.end);udta_seen=true;continue;}
+        if(use_direct&&c.type=="udta") {
+            bytes normalized_udta;bool udta_changed=false;
+            if(!normalize_udta_meta(in,c,normalized_udta,udta_changed))return false;
+            if(udta_changed)append(body,normalized_udta);else raw(body,in,c.at,c.end);
+            udta_seen=true;continue;
+        }
+        if(!use_direct&&c.type=="meta") {
+            bytes normalized_meta;bool meta_changed=false;
+            if(!normalize_meta_fullbox(in,c,normalized_meta,meta_changed))return false;
+            if(meta_changed)append(body,normalized_meta);else raw(body,in,c.at,c.end);
+            continue;
+        }
         if(c.type=="trak") {
             bytes normalized_trak;bool trak_changed=false;
             if(!normalize_trak_meta(in,c,normalized_trak,trak_changed))return false;

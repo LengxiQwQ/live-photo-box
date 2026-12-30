@@ -155,7 +155,12 @@ public sealed class UpdateCheckServiceEtagTests
 
         try
         {
-            using var handler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.Forbidden));
+            using var handler = new StubHttpHandler(_ =>
+            {
+                var response = new HttpResponseMessage(HttpStatusCode.Forbidden);
+                response.Headers.Add("X-RateLimit-Remaining", "0");
+                return response;
+            });
             using var invoker = new HttpMessageInvoker(handler);
 
             var result = await UpdateCheckService.FetchLatestReleaseAsync(
@@ -167,6 +172,35 @@ public sealed class UpdateCheckServiceEtagTests
 
             Assert.Null(result);
             Assert.Equal("rate limited (HTTP 403)", UpdateCheckService.LastFetchError);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task FetchLatestReleaseAsync_Generic403WithoutRateLimitHeader_ReportsGenericHttp403()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "lpb_cli_403_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        string cachePath = Path.Combine(tempDir, "update-cache.json");
+        const string testUrl = "https://api.github.com/repos/lengxiqwq/live-photo-box/releases?per_page=100";
+
+        try
+        {
+            using var handler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.Forbidden));
+            using var invoker = new HttpMessageInvoker(handler);
+
+            var result = await UpdateCheckService.FetchLatestReleaseAsync(
+                maxAttempts: 1,
+                customInvoker: invoker,
+                requestUrlOverride: testUrl,
+                cacheFilePath: cachePath,
+                ct: CancellationToken.None);
+
+            Assert.Null(result);
+            Assert.Equal("HTTP 403", UpdateCheckService.LastFetchError);
         }
         finally
         {

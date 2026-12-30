@@ -234,8 +234,8 @@ function Resolve-CliExecutable {
     }
     else {
         $cliProj = Join-Path $repoRoot 'LivePhotoBox.CLI\LivePhotoBox.CLI.csproj'
-        $x64Cand = Join-Path $repoRoot "LivePhotoBox.CLI\bin\x64\$Config\net9.0-windows10.0.19041.0\lpb.exe"
-        $anyCand = Join-Path $repoRoot "LivePhotoBox.CLI\bin\$Config\net9.0-windows10.0.19041.0\lpb.exe"
+        $x64Cand = Join-Path $repoRoot "LivePhotoBox.CLI\bin\x64\$Config\net10.0-windows10.0.19041.0\lpb.exe"
+        $anyCand = Join-Path $repoRoot "LivePhotoBox.CLI\bin\$Config\net10.0-windows10.0.19041.0\lpb.exe"
         $candidates = @($x64Cand, $anyCand)
 
         if ($ShouldBuild) {

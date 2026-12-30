@@ -105,6 +105,11 @@ bool parse_ipma_box(
     const isobmff_box& ipma,
     size_t property_count,
     std::vector<ipma_association>& out_associations);
+bool parse_ipma_boxes(
+    std::span<const uint8_t> data,
+    const std::vector<const isobmff_box*>& ipma_boxes,
+    size_t property_count,
+    std::vector<ipma_association>& out_associations);
 orientation_matrix_2x2 multiply_orientation_matrices(
     const orientation_matrix_2x2& left,
     const orientation_matrix_2x2& right) noexcept;

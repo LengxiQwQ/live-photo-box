@@ -669,11 +669,19 @@ public sealed class EditDocumentMapperTests
     [Fact]
     public void EditViewModel_OriginalCoverVisibilityAndDetail_DifferentiateOppoEditedVivoAndUneditedVivo()
     {
+        static void SetTimelineOriginalCoverFrameIndex(LivePhotoBox.ViewModels.EditViewModel viewModel, int frameIndex)
+        {
+            var field = typeof(LivePhotoBox.ViewModels.Editor.EditTimelineViewModel)
+                .GetField("_cachedOriginalCoverFrameIndex", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(field);
+            field!.SetValue(viewModel.Timeline, frameIndex);
+        }
+
         var dispatcher = new InlineUiDispatcher();
         using var vm = new LivePhotoBox.ViewModels.EditViewModel(dispatcher);
         vm.SessionState = EditSessionState.Loading;
 
-        // 1. Unedited vivo: CurrentKeyPhoto == OriginalKeyPhoto -> hide OriginalCoverDetail, IsOriginalCoverAvailable, and thumbnail button.
+        // 1. Unedited vivo: CurrentKeyPhoto == OriginalKeyPhoto -> hide OriginalCoverDetail, IsOriginalCoverAvailable, and thumbnail button (even once OriginalCoverFrameIndex >= 0).
         vm.CurrentDocument = EditDocument.FromLivePhoto(
             primaryPath: @"C:\Photos\vivo_unedited.jpg",
             motionPath: null,
@@ -681,11 +689,16 @@ public sealed class EditDocumentMapperTests
             protocol: LivePhotoProtocolType.Vivo,
             sourceProtocol: SourceProtocol.VivoLivePhoto,
             originalKeyPhoto: new EditKeyPhotoInfo { FrameIndex = 41, TimestampUs = 1_366_423L, TimestampSeconds = 1.366423, IsOriginal = true });
+        SetTimelineOriginalCoverFrameIndex(vm, -1);
         Assert.Equal(string.Empty, vm.PhotoInfo.OriginalCoverDetail);
         Assert.False(vm.IsOriginalCoverAvailable);
         Assert.False(vm.ShowOriginalCoverThumbnailButton);
+        SetTimelineOriginalCoverFrameIndex(vm, 41);
+        Assert.Equal(41, vm.OriginalCoverFrameIndex);
+        Assert.False(vm.IsOriginalCoverAvailable);
+        Assert.False(vm.ShowOriginalCoverThumbnailButton);
 
-        // 2. Gallery-edited vivo: CurrentKeyPhoto != OriginalKeyPhoto -> show OriginalCoverDetail, never show OPPO-only thumbnail button.
+        // 2. Gallery-edited vivo: CurrentKeyPhoto != OriginalKeyPhoto -> show OriginalCoverDetail, IsOriginalCoverAvailable = true when OriginalCoverFrameIndex >= 0, never show OPPO-only thumbnail button.
         vm.CurrentDocument = EditDocument.FromLivePhoto(
             primaryPath: @"C:\Photos\IMG_20261229_150104.jpg",
             motionPath: null,
@@ -694,10 +707,16 @@ public sealed class EditDocumentMapperTests
             sourceProtocol: SourceProtocol.VivoLivePhoto,
             originalKeyPhoto: new EditKeyPhotoInfo { FrameIndex = -1, TimestampUs = 1_560_000L, TimestampSeconds = 1.56, IsOriginal = true },
             currentKeyPhoto: new EditKeyPhotoInfo { FrameIndex = 0, TimestampUs = 0L, TimestampSeconds = 0.0, IsOriginal = false });
+        SetTimelineOriginalCoverFrameIndex(vm, -1);
         Assert.False(string.IsNullOrEmpty(vm.PhotoInfo.OriginalCoverDetail));
+        Assert.False(vm.IsOriginalCoverAvailable);
+        Assert.False(vm.ShowOriginalCoverThumbnailButton);
+        SetTimelineOriginalCoverFrameIndex(vm, 46);
+        Assert.Equal(46, vm.OriginalCoverFrameIndex);
+        Assert.True(vm.IsOriginalCoverAvailable);
         Assert.False(vm.ShowOriginalCoverThumbnailButton);
 
-        // 3. OPPO: always populates OriginalCoverDetail when OriginalKeyPhoto is present.
+        // 3. OPPO: always populates OriginalCoverDetail when OriginalKeyPhoto is present; both IsOriginalCoverAvailable and ShowOriginalCoverThumbnailButton become true once OriginalCoverFrameIndex >= 0.
         vm.CurrentDocument = EditDocument.FromLivePhoto(
             primaryPath: @"C:\Photos\oppo.jpg",
             motionPath: null,
@@ -705,7 +724,14 @@ public sealed class EditDocumentMapperTests
             protocol: LivePhotoProtocolType.OPPO,
             sourceProtocol: SourceProtocol.OppoLivePhoto,
             originalKeyPhoto: new EditKeyPhotoInfo { FrameIndex = 40, TimestampUs = 1_332_432L, TimestampSeconds = 1.332432, IsOriginal = true });
+        SetTimelineOriginalCoverFrameIndex(vm, -1);
         Assert.False(string.IsNullOrEmpty(vm.PhotoInfo.OriginalCoverDetail));
+        Assert.False(vm.IsOriginalCoverAvailable);
+        Assert.False(vm.ShowOriginalCoverThumbnailButton);
+        SetTimelineOriginalCoverFrameIndex(vm, 40);
+        Assert.Equal(40, vm.OriginalCoverFrameIndex);
+        Assert.True(vm.IsOriginalCoverAvailable);
+        Assert.True(vm.ShowOriginalCoverThumbnailButton);
     }
 
     private sealed class InlineUiDispatcher : LivePhotoBox.Services.IUiDispatcher

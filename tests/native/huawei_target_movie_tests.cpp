@@ -96,12 +96,174 @@ std::vector<uint8_t> layout(const std::vector<uint8_t>& input,bool front,bool sp
  }
  return output;
 }
+std::vector<uint8_t> wrap_box(const char type[4], const std::vector<uint8_t>& body) {
+ std::vector<uint8_t> out(8);
+ const uint32_t sz = static_cast<uint32_t>(body.size() + 8);
+ for (unsigned i = 0; i < 4; ++i) out[i] = static_cast<uint8_t>(sz >> ((3 - i) * 8));
+ std::memcpy(out.data() + 4, type, 4);
+ out.insert(out.end(), body.begin(), body.end());
+ return out;
+}
+std::vector<uint8_t> make_qt_nonfullbox_itunes_meta() {
+ std::vector<uint8_t> hdlr(25, 0);
+ std::memcpy(hdlr.data() + 8, "mdirappl", 8);
+ std::vector<uint8_t> data_body(8, 0);
+ data_body[3] = 1; // UTF-8
+ data_body.insert(data_body.end(), { 't', 'e', 's', 't' });
+ std::vector<uint8_t> item = wrap_box("\xA9too", wrap_box("data", data_body));
+ std::vector<uint8_t> body = wrap_box("hdlr", hdlr);
+ auto ilst = wrap_box("ilst", item);
+ body.insert(body.end(), ilst.begin(), ilst.end());
+ // QuickTime non-FullBox meta omits the 4-byte version/flags header.
+ return wrap_box("meta", body);
+}
+std::vector<uint8_t> make_extensible_mdta_meta() {
+ std::vector<uint8_t> hdlr(25, 0);
+ std::memcpy(hdlr.data() + 8, "mdta", 4);
+ const std::string key_name = "com.example.note";
+ std::vector<uint8_t> key_entry(8, 0);
+ const uint32_t key_sz = static_cast<uint32_t>(8 + key_name.size());
+ for (unsigned i = 0; i < 4; ++i) key_entry[i] = static_cast<uint8_t>(key_sz >> ((3 - i) * 8));
+ std::memcpy(key_entry.data() + 4, "mdta", 4);
+ key_entry.insert(key_entry.end(), key_name.begin(), key_name.end());
+ std::vector<uint8_t> keys_body(8, 0);
+ keys_body[7] = 1;
+ keys_body.insert(keys_body.end(), key_entry.begin(), key_entry.end());
+ std::vector<uint8_t> data_body(8, 0);
+ data_body[3] = 1;
+ data_body.insert(data_body.end(), { 'o', 'k' });
+ std::vector<uint8_t> data_box = wrap_box("data", data_body);
+ std::vector<uint8_t> ilst_item(8, 0);
+ const uint32_t item_sz = static_cast<uint32_t>(8 + data_box.size());
+ for (unsigned i = 0; i < 4; ++i) ilst_item[i] = static_cast<uint8_t>(item_sz >> ((3 - i) * 8));
+ ilst_item[7] = 1;
+ ilst_item.insert(ilst_item.end(), data_box.begin(), data_box.end());
+ std::vector<uint8_t> body(4, 0);
+ auto h = wrap_box("hdlr", hdlr);
+ auto k = wrap_box("keys", keys_body);
+ auto il = wrap_box("ilst", ilst_item);
+ body.insert(body.end(), h.begin(), h.end());
+ body.insert(body.end(), k.begin(), k.end());
+ body.insert(body.end(), il.begin(), il.end());
+ return wrap_box("meta", body);
+}
+std::vector<uint8_t> inject_moov_children_front(const std::vector<uint8_t>& original, const std::vector<std::vector<uint8_t>>& extra_boxes) {
+ auto front = layout(original, true, false);
+ lpb::memory_random_access mem{front};
+ lpb::media::target_video_observation facts; lpb::media::target_video_diagnostic why;
+ require(lpb::media::observe_target_video(mem.view(), true, facts, why), "inject fixture observe");
+ auto movie = std::find_if(facts.media.top_level_boxes.begin(), facts.media.top_level_boxes.end(),
+     [](const auto& b){ return !std::memcmp(b.type, "moov", 4); });
+ require(movie != facts.media.top_level_boxes.end(), "inject moov");
+ std::vector<uint8_t> moov_body;
+ size_t p = static_cast<size_t>(movie->header_size);
+ while (p < facts.media.moov_bytes.size()) {
+  isobmff_box_header h{};
+  require(try_read_box_header(facts.media.moov_bytes.data(), p, facts.media.moov_bytes.size(), h) && !h.extends_to_end, "inject child");
+  if (std::memcmp(facts.media.moov_bytes.data() + p + 4, "udta", 4) != 0 &&
+      std::memcmp(facts.media.moov_bytes.data() + p + 4, "meta", 4) != 0) {
+   moov_body.insert(moov_body.end(), facts.media.moov_bytes.begin() + static_cast<ptrdiff_t>(p),
+       facts.media.moov_bytes.begin() + static_cast<ptrdiff_t>(p + h.size));
+  }
+  p += h.size;
+ }
+ for (const auto& extra : extra_boxes) moov_body.insert(moov_body.end(), extra.begin(), extra.end());
+ auto new_moov = wrap_box("moov", moov_body);
+ const int64_t delta = static_cast<int64_t>(new_moov.size()) - static_cast<int64_t>(movie->size);
+ std::vector<uint8_t> out;
+ out.insert(out.end(), front.begin(), front.begin() + static_cast<ptrdiff_t>(movie->offset));
+ const size_t new_moov_at = out.size();
+ out.insert(out.end(), new_moov.begin(), new_moov.end());
+ out.insert(out.end(), front.begin() + static_cast<ptrdiff_t>(movie->offset + movie->size), front.end());
+ // Re-parse chunk offsets inside out's moov and shift by delta for mdats after moov.
+ lpb::memory_random_access patched_mem{out};
+ // Find chunk offsets directly from original facts by scanning trak positions in new_moov:
+ // Since we stripped only udta/meta which are trailing in neutral-audio.mp4, verify stco/co64 via raw scan:
+ lpb::media::target_video_observation check;
+ // Patch chunk offsets at identical relative positions inside retained traks:
+ for (const auto& table : facts.media.sample_tables) {
+  for (size_t i = 0; i < table.chunks.size(); ++i) {
+   const uint64_t shifted = static_cast<uint64_t>(static_cast<int64_t>(table.chunks[i].offset) + delta);
+   const size_t at = new_moov_at + table.chunk_offsets_entries_start + i * table.chunk_offset_width;
+   for (size_t j = 0; j < table.chunk_offset_width; ++j)
+    out[at + j] = static_cast<uint8_t>(shifted >> ((table.chunk_offset_width - 1 - j) * 8));
+  }
+ }
+ require(lpb::media::observe_target_video(patched_mem.view(), true, check, why), why.reason.c_str());
+ return out;
+}
+void assert_all_moov_metas_fullbox(const std::vector<uint8_t>& moov, bool expect_direct_meta, bool expect_udta_meta) {
+ isobmff_box_header mh{};
+ require(try_read_box_header(moov.data(), 0, moov.size(), mh) && mh.size == moov.size(), "moov header");
+ bool saw_direct = false, saw_udta = false;
+ for (size_t p = mh.header_size; p < moov.size(); ) {
+  isobmff_box_header ch{};
+  require(try_read_box_header(moov.data(), p, moov.size(), ch) && !ch.extends_to_end, "moov child");
+  if (!std::memcmp(moov.data() + p + 4, "meta", 4)) {
+   saw_direct = true;
+   require(ch.size >= ch.header_size + 4 &&
+       moov[p + ch.header_size] == 0 && moov[p + ch.header_size + 1] == 0 &&
+       moov[p + ch.header_size + 2] == 0 && moov[p + ch.header_size + 3] == 0,
+       "direct moov/meta must be normalized to ISO FullBox");
+  } else if (!std::memcmp(moov.data() + p + 4, "udta", 4)) {
+   for (size_t q = p + ch.header_size; q < p + ch.size; ) {
+    isobmff_box_header uh{};
+    require(try_read_box_header(moov.data(), q, p + ch.size, uh) && !uh.extends_to_end, "udta child");
+    if (!std::memcmp(moov.data() + q + 4, "meta", 4)) {
+     saw_udta = true;
+     require(uh.size >= uh.header_size + 4 &&
+         moov[q + uh.header_size] == 0 && moov[q + uh.header_size + 1] == 0 &&
+         moov[q + uh.header_size + 2] == 0 && moov[q + uh.header_size + 3] == 0,
+         "moov/udta/meta must be normalized to ISO FullBox");
+    }
+    q += uh.size;
+   }
+  }
+  p += ch.size;
+ }
+ require(saw_direct == expect_direct_meta && saw_udta == expect_udta_meta, "expected moov/meta and moov/udta/meta presence");
+}
+void sibling_meta_fullbox_cases(const std::vector<uint8_t>& original) {
+ // Case 1: !use_direct with sibling QuickTime non-FullBox moov/meta (before mdat -> tests delta +4 relocation).
+ const auto case1 = inject_moov_children_front(original, { make_qt_nonfullbox_itunes_meta() });
+ // Case 2: use_direct with extensible moov/meta AND sibling QuickTime non-FullBox moov/udta/meta (before mdat).
+ const auto case2 = inject_moov_children_front(original, { make_extensible_mdta_meta(), wrap_box("udta", make_qt_nonfullbox_itunes_meta()) });
+ const std::pair<std::vector<uint8_t>, std::string> cases[] = {
+  { case1, "moov/udta" },
+  { case2, "moov" }
+ };
+ for (const auto& [input, expected_owner] : cases) {
+  lpb::memory_random_access mem{input}; auto reader = mem.view();
+  lpb::target::huawei_movie_plan plan; std::string error;
+  require(lpb::target::prepare_huawei_movie(reader, 100000LL, plan, error), error.c_str());
+  assert_all_moov_metas_fullbox(plan.moov, true, true);
+  planned p{reader, plan}; const auto rewritten = p.view();
+  lpb::media::target_video_observation before, after; lpb::media::target_video_diagnostic why; lpb::media::target_covertime_observation cover;
+  require(lpb::media::observe_target_video(reader, true, before, why), "sibling input observe");
+  require(lpb::media::observe_target_video(rewritten, true, after, why, &cover), why.reason.c_str());
+  require(cover.properties.size() == 1 && cover.properties[0].owner == expected_owner, "sibling covertime owner");
+  int64_t observed_us = -1;
+  require(lpb::media::observe_huawei_covertime(cover, observed_us) && observed_us == 100000LL, "sibling covertime value");
+  require(before.media.sample_tables.size() == after.media.sample_tables.size(), "sibling track count");
+  for (size_t t = 0; t < before.media.sample_tables.size(); ++t) {
+   const auto& a = before.media.sample_tables[t]; const auto& b = after.media.sample_tables[t];
+   require(a.chunks.size() == b.chunks.size(), "sibling chunk count");
+   for (size_t i = 0; i < a.chunks.size(); ++i) {
+    require(a.chunks[i].size == b.chunks[i].size, "sibling chunk size");
+    std::vector<uint8_t> x(static_cast<size_t>(a.chunks[i].size)), y(x.size());
+    require(reader.read_exact(a.chunks[i].offset, x) && rewritten.read_exact(b.chunks[i].offset, y) && x == y,
+        "sibling audio/video chunk byte equality after FullBox delta relocation");
+   }
+  }
+ }
+}
 }
 int main(int argc,char** argv) {
  try {
   envelope_cases();
   require(argc==2,"qualified input directory required");
   auto original=load(std::filesystem::path(argv[1])/"neutral-audio.mp4");
+  sibling_meta_fullbox_cases(original);
   for(const auto& input:{original,layout(original,true,false),layout(original,false,false),layout(original,true,true),layout(original,false,true)}) {
   lpb::memory_random_access memory{input};auto reader=memory.view();
   for(const int64_t us:{0LL,100000LL,599999LL}) {

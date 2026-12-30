@@ -509,7 +509,8 @@ public sealed partial class NeutralMediaService : INeutralMediaService
             // KeepSource strips the live wrapper, not pixels, auxiliary tracks or display metadata.
             // Explicit compatible targets can still materialize the display area.
             bool keepSource = requirement is { ImageContainer: ImageContainer.Unknown,
-                VideoContainer: VideoContainer.Unknown, VideoCodec: VideoCodec.Copy };
+                VideoContainer: VideoContainer.Unknown, VideoCodec: VideoCodec.Copy,
+                TargetFps: null or <= 0 };
             bool prepareDisplay = !keepSource && preservationPolicy != PreservationPolicy.Strict &&
                 (resolvedVideoFacts is { RotationDegrees: not 0 } or { Reflection: not 0 } or { HasDisplayAperture: true });
             // The existing compatible MP4 preparation inventories actual audio:

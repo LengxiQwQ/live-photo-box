@@ -24,7 +24,8 @@ inline bool normalize_unspecified_zero_exif_orientation(std::vector<uint8_t>& pa
     jpeg_observation_failure failure{};
     if (!observe_exif(payload, orientation, exif, failure, true, true) || !exif.orientation_unspecified || orientation != 1)
         return false;
-    auto tiff = std::span<uint8_t>(payload).subspan(6);
+    std::vector<uint8_t> patched = payload;
+    auto tiff = std::span<uint8_t>(patched).subspan(6);
     const bool be = exif.big_endian;
     const auto read = [&](size_t at, size_t size) -> uint32_t {
         uint32_t value{};
@@ -52,8 +53,11 @@ inline bool normalize_unspecified_zero_exif_orientation(std::vector<uint8_t>& pa
     store(selected + 8, 4, be ? 0x00010000u : 1u);
     uint32_t normalized = 0;
     exif_observation after{};
-    return observe_exif(payload, normalized, after, failure, true, false) &&
-        normalized == 1 && !after.orientation_unspecified;
+    if (!observe_exif(patched, normalized, after, failure, true, false) ||
+        normalized != 1 || after.orientation_unspecified)
+        return false;
+    payload = std::move(patched);
+    return true;
 }
 
 // Patches a unique, explicit IFD0 Orientation=0 to upright SHORT 1 in-place inside

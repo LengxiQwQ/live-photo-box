@@ -254,6 +254,50 @@ void test_multi_ipma(lpb_context* ctx) {
     REQUIRE((pobs.flags & LPB_POBS_HEIC_AUX_AMBIGUOUS) == 0);
     REQUIRE((pobs.flags & LPB_POBS_HAS_HEIC_GAINMAP_SEMANTIC) != 0);
 
+    // Also verify preservation_orientation.cpp observes multi-ipma identity & irot/imir transforms!
+    lpb_image_orientation_observation_v1 orient{};
+    orient.struct_size = sizeof(orient);
+    orient.api_version = LPB_IMAGE_ORIENTATION_API_V1;
+    REQUIRE(lpb_observe_image_orientation_v1(ctx, path.string().c_str(), LPB_IMAGE_CONTAINER_HEIC, &orient) == LPB_RESULT_OK);
+    REQUIRE(orient.status == LPB_IMAGE_ORIENTATION_STATUS_VERIFIED);
+    REQUIRE(orient.clockwise_rotation_degrees == 0);
+    REQUIRE(orient.reflection == LPB_IMAGE_ORIENTATION_REFLECTION_NONE);
+
+    // Split irot (prop 3 in ipma flags=0, angle=3 -> 270 CCW / 90 CW) and imir (prop 129 in ipma flags=1, axis=1 -> H-flip).
+    bytes orient_ipco_body;
+    append(orient_ipco_body, make_ispe(4032, 3024));                                       // prop 1
+    append(orient_ipco_body, make_colr_prof(bytes{1, 2, 3, 4, 5, 6, 7, 8}));               // prop 2
+    append(orient_ipco_body, make_box("irot", {3}));                                       // prop 3 (90 deg CW)
+    for (int i = 4; i <= 128; ++i) append(orient_ipco_body, make_box("free", {0, 0}));     // props 4..128
+    append(orient_ipco_body, make_box("imir", {1}));                                       // prop 129 (H-mirror)
+    append(orient_ipco_body, make_auxc("urn:com:apple:photo:2020:aux:hdrgainmap"));        // prop 130
+
+    bytes orient_ipma0_body;
+    put_u32(orient_ipma0_body, 1);
+    put_u16(orient_ipma0_body, 1);
+    orient_ipma0_body.push_back(3);
+    orient_ipma0_body.push_back(1);
+    orient_ipma0_body.push_back(2);
+    orient_ipma0_body.push_back(3); // irot
+    bytes orient_iprp_body;
+    append(orient_iprp_body, make_box("ipco", orient_ipco_body));
+    append(orient_iprp_body, make_fullbox("ipma", 0, 0, orient_ipma0_body));
+    append(orient_iprp_body, ipma1); // item 1 -> prop 129 (imir), item 2 -> prop 130 (auxC)
+
+    const bytes orient_data = build_heif(
+        1,
+        { {1, "hvc1", {1, 2, 3, 4}}, {2, "hvc1", {5, 6, 7, 8}} },
+        { make_ref("auxl", 2, {1}) },
+        make_box("iprp", orient_iprp_body));
+    auto orient_path = write_temp("multi_ipma_orient_valid.heic", orient_data);
+    orient = {};
+    orient.struct_size = sizeof(orient);
+    orient.api_version = LPB_IMAGE_ORIENTATION_API_V1;
+    REQUIRE(lpb_observe_image_orientation_v1(ctx, orient_path.string().c_str(), LPB_IMAGE_CONTAINER_HEIC, &orient) == LPB_RESULT_OK);
+    REQUIRE(orient.status == LPB_IMAGE_ORIENTATION_STATUS_VERIFIED);
+    REQUIRE(orient.clockwise_rotation_degrees == 90);
+    REQUIRE(orient.reflection == LPB_IMAGE_ORIENTATION_REFLECTION_HORIZONTAL);
+
     // Negative: duplicate (version=0, flags=0) ipma boxes must fail closed with HeifDupIpma.
     bytes dup_iprp_body;
     append(dup_iprp_body, make_box("ipco", ipco_body));
@@ -269,8 +313,14 @@ void test_multi_ipma(lpb_context* ctx) {
         { {1, "hvc1", {1, 2, 3, 4}}, {2, "hvc1", {5, 6, 7, 8}} },
         { make_ref("auxl", 2, {1}) },
         make_box("iprp", dup_iprp_body));
-    inspect_expect_fail(ctx, write_temp("multi_ipma_dup_vf.heic", dup_ipma_data),
+    auto dup_vf_path = write_temp("multi_ipma_dup_vf.heic", dup_ipma_data);
+    inspect_expect_fail(ctx, dup_vf_path,
         LPB_INSPECTION_FAILURE_AMBIGUOUS, LPB_INSPECTION_SUBCODE_HEIF_DUP_IPMA);
+    orient = {};
+    orient.struct_size = sizeof(orient);
+    orient.api_version = LPB_IMAGE_ORIENTATION_API_V1;
+    REQUIRE(lpb_observe_image_orientation_v1(ctx, dup_vf_path.string().c_str(), LPB_IMAGE_CONTAINER_HEIC, &orient) == LPB_RESULT_OK);
+    REQUIRE(orient.status == LPB_IMAGE_ORIENTATION_STATUS_UNKNOWN);
 
     // Negative: duplicate (item_id, property_index) across two distinct (version, flags) ipma boxes -> HeifDupIpmaAssoc.
     bytes cross_dup_body;
@@ -287,8 +337,14 @@ void test_multi_ipma(lpb_context* ctx) {
         { {1, "hvc1", {1, 2, 3, 4}}, {2, "hvc1", {5, 6, 7, 8}} },
         { make_ref("auxl", 2, {1}) },
         make_box("iprp", cross_iprp_body));
-    inspect_expect_fail(ctx, write_temp("multi_ipma_dup_assoc.heic", cross_dup_data),
+    auto cross_dup_path = write_temp("multi_ipma_dup_assoc.heic", cross_dup_data);
+    inspect_expect_fail(ctx, cross_dup_path,
         LPB_INSPECTION_FAILURE_AMBIGUOUS, LPB_INSPECTION_SUBCODE_HEIF_DUP_IPMA_ASSOC);
+    orient = {};
+    orient.struct_size = sizeof(orient);
+    orient.api_version = LPB_IMAGE_ORIENTATION_API_V1;
+    REQUIRE(lpb_observe_image_orientation_v1(ctx, cross_dup_path.string().c_str(), LPB_IMAGE_CONTAINER_HEIC, &orient) == LPB_RESULT_OK);
+    REQUIRE(orient.status == LPB_IMAGE_ORIENTATION_STATUS_UNKNOWN);
 }
 
 void test_multi_target_auxl_and_non_gainmap_urn(lpb_context* ctx) {

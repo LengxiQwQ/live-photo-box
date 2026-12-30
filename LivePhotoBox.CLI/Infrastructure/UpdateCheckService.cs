@@ -285,7 +285,11 @@ namespace LivePhotoBox.Cli.Infrastructure
                         _lastFetchError = "invalid response";
                         return null;
                     }
-                    if (statusCode is 403 or 429)
+                    bool isRateLimited = statusCode == 429 ||
+                        (statusCode == 403 &&
+                         response.Headers.TryGetValues("X-RateLimit-Remaining", out var remainingValues) &&
+                         string.Equals(remainingValues.FirstOrDefault(), "0", StringComparison.Ordinal));
+                    if (isRateLimited)
                     {
                         _lastFetchError = $"rate limited (HTTP {statusCode})";
                         return null;
