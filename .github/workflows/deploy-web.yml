@@ -1,5 +1,10 @@
 name: Deploy Web
 
+# Commit message flags (case-insensitive, read from the pushed head commit):
+#   [skip web] / [app only]   Do not build or deploy the website for this push.
+#   [skip ci]                 GitHub built-in: run no workflow at all.
+# Manual runs (workflow_dispatch) always deploy.
+
 on:
   push:
     branches: [master]
@@ -23,6 +28,10 @@ concurrency:
 jobs:
   build:
     name: Build & Deploy Cloudflare Pages
+    if: >-
+      github.event_name != 'push' || (
+        !contains(github.event.head_commit.message, '[skip web]') &&
+        !contains(github.event.head_commit.message, '[app only]'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:

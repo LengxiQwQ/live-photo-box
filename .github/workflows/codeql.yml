@@ -28,7 +28,13 @@ concurrency:
 
 jobs:
   analyze:
-    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip verify]')
+    # Commit flags: [skip verify], [skip app], [web only], [skip codeql] (see build.yml header).
+    if: >-
+      github.event_name != 'push' || (
+        !contains(github.event.head_commit.message, '[skip verify]') &&
+        !contains(github.event.head_commit.message, '[skip app]') &&
+        !contains(github.event.head_commit.message, '[web only]') &&
+        !contains(github.event.head_commit.message, '[skip codeql]'))
     name: Analyze ${{ matrix.language }}
     runs-on: windows-latest
     timeout-minutes: 120
