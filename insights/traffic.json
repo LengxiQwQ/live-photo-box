@@ -599,6 +599,10 @@
     "2026-12-29": {
       "count": 70,
       "uniques": 24
+    },
+    "2026-12-30": {
+      "count": 38,
+      "uniques": 26
     }
   },
   "clones": {
@@ -1201,6 +1205,10 @@
     "2026-12-29": {
       "count": 78,
       "uniques": 33
+    },
+    "2026-12-30": {
+      "count": 72,
+      "uniques": 25
     }
   },
   "referrer_snapshots": [
@@ -9316,6 +9324,61 @@
           "referrer": "chatgpt.com",
           "count": 7,
           "uniques": 5
+        },
+        {
+          "referrer": "lengxiqwq.com",
+          "count": 4,
+          "uniques": 4
+        },
+        {
+          "referrer": "doubao.com",
+          "count": 4,
+          "uniques": 1
+        },
+        {
+          "referrer": "developer.huawei.com",
+          "count": 2,
+          "uniques": 2
+        },
+        {
+          "referrer": "jira.wycx.com",
+          "count": 2,
+          "uniques": 2
+        },
+        {
+          "referrer": "apps.microsoft.com",
+          "count": 1,
+          "uniques": 1
+        }
+      ]
+    },
+    {
+      "fetched_at": "2026-12-31T09:25:16Z",
+      "referrers": [
+        {
+          "referrer": "Google",
+          "count": 57,
+          "uniques": 40
+        },
+        {
+          "referrer": "github.com",
+          "count": 52,
+          "uniques": 35
+        },
+        {
+          "referrer": "Bing",
+          "count": 39,
+          "uniques": 35
+        },
+        {
+          "referrer": "gh-proxy.at9.net",
+          "count": 8,
+          "uniques": 1
+        },
+        {
+          "referrer": "chatgpt.com",
+          "count": 4,
+          "uniques": 4
         },
         {
           "referrer": "lengxiqwq.com",
@@ -19875,6 +19938,71 @@
           "uniques": 3
         }
       ]
+    },
+    {
+      "fetched_at": "2026-12-31T09:25:16Z",
+      "paths": [
+        {
+          "path": "/LengxiQwQ/live-photo-box",
+          "title": "Overview",
+          "count": 237,
+          "uniques": 175
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases",
+          "title": "/releases",
+          "count": 51,
+          "uniques": 45
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v2.2.1",
+          "title": "/releases/tag/v2.2.1",
+          "count": 43,
+          "uniques": 35
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.2",
+          "title": "/releases/tag/v3.0.0-beta.2",
+          "count": 23,
+          "uniques": 20
+        },
+        {
+          "path": "/lengxiqwq/live-photo-box/releases",
+          "title": "/releases",
+          "count": 20,
+          "uniques": 17
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/README.en.md",
+          "title": "/blob/master/README.en.md",
+          "count": 10,
+          "uniques": 10
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues",
+          "title": "/issues",
+          "count": 10,
+          "uniques": 8
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/screenshots/编辑页.png",
+          "title": "/blob/master/screenshots/编辑页.png",
+          "count": 8,
+          "uniques": 7
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/docs/项目总览.md",
+          "title": "/blob/master/docs/项目总览.md",
+          "count": 7,
+          "uniques": 5
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.1",
+          "title": "/releases/tag/v3.0.0-beta.1",
+          "count": 6,
+          "uniques": 3
+        }
+      ]
     }
   ],
   "repo_meta_snapshots": [
@@ -21317,7 +21445,16 @@
       "open_issues": 3,
       "network": 4,
       "pushed_at": "2026-12-27T08:49:23Z"
+    },
+    {
+      "fetched_at": "2026-12-31T09:25:16Z",
+      "stars": 84,
+      "forks": 4,
+      "watchers": 2,
+      "open_issues": 3,
+      "network": 4,
+      "pushed_at": "2026-12-30T13:39:18Z"
     }
   ],
-  "updated_at": "2026-12-30T09:19:43Z"
+  "updated_at": "2026-12-31T09:25:16Z"
 }
