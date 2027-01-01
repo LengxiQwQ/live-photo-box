@@ -45,6 +45,8 @@ internal sealed record TargetValidationReport(NativeResult InvocationResult,
     internal NativeTargetValidationResultV2? ObservedV2 { get; init; }
     internal NativeTargetValidationResultV3? ObservedV3 {get;init;}
     internal string? ErrorDetail { get; init; }
+    internal long? ValidatedCoverTimestampUs { get; init; }
+    internal long? ValidatedPrimaryTimestampUs { get; init; }
     internal bool CanPublish => InvocationResult == NativeResult.Ok &&
         Observed.StructuralStatus == 1 && Observed.GenericMediaStatus == 1 &&
         Observed.PreservationStatus == 0 && Observed.DeviceStatus == 0&&
@@ -198,7 +200,14 @@ internal static class NativeTargetValidator
             }
             string? errDetail = context.GetLastError();
 
-            return new TargetValidationReport(result, observed, observed.GetSha256()) { ObservedV2 = actualV2, ObservedV3 = actualV3, ErrorDetail = errDetail };
+            return new TargetValidationReport(result, observed, observed.GetSha256())
+            {
+                ObservedV2 = actualV2,
+                ObservedV3 = actualV3,
+                ErrorDetail = errDetail,
+                ValidatedCoverTimestampUs = expected.CoverTimestampUs,
+                ValidatedPrimaryTimestampUs = expected.PrimaryTimestampUs
+            };
         }
         finally
         {
@@ -217,11 +226,25 @@ internal static class NativeTargetValidator
     {
         if(report.InvocationResult==NativeResult.Cancelled)return new OperationCanceledException("Native target validation was cancelled.");
         var facts = report.Observed;
+        // Security invariant: the 0 <= observed <= requested checks below rely strictly on
+        // lpb_target_validate_v2 having already verified observed == expected || observed == last_frame_pts_us
+        // for the exact ValidatedCoverTimestampUs / ValidatedPrimaryTimestampUs (failing closed via CanPublish).
+        bool allowEofCoverClamp = expected.UseV2 &&
+            expected.TargetProfile is 1 or 2 or 3 or 4 or 5 &&
+            expected.CoverTimestampUs is long requestedCover &&
+            report.ValidatedCoverTimestampUs == requestedCover;
+        bool allowEofPrimaryClamp = expected.UseV2 &&
+            expected.TargetProfile == 3 &&
+            expected.PrimaryTimestampUs is long requestedPrimary &&
+            report.ValidatedPrimaryTimestampUs == requestedPrimary;
         if (!report.CanPublish || facts.ObservedTargetProfile != expected.TargetProfile ||
             facts.ObservedTargetVersion != expected.TargetVersion || facts.ObservedMediaFormat != expected.MediaFormat ||
             facts.ObservedVideoCodec != expected.VideoCodec || facts.ObservedAuxiliaryCount != expected.Auxiliaries.Count ||
             (expected.CoverTimestampUs is long cover &&
-                (facts.CoverEncoding != 1 || facts.ObservedCoverTimestampUs != cover)) ||
+                (facts.CoverEncoding != 1 ||
+                    (allowEofCoverClamp
+                        ? facts.ObservedCoverTimestampUs < 0 || facts.ObservedCoverTimestampUs > cover
+                        : facts.ObservedCoverTimestampUs != cover))) ||
             (!expected.CoverTimestampUs.HasValue && (expected.UseV2 ? facts.CoverEncoding is not (2 or 3) : facts.CoverEncoding != 2)) ||
             !Matches(expected.ImageWidth, facts.ImageWidth) || !Matches(expected.ImageHeight, facts.ImageHeight) ||
             !Matches(expected.ImageOrientation, facts.ImageOrientation) ||
@@ -237,7 +260,10 @@ internal static class NativeTargetValidator
             if (report.ObservedV2 is not { } actual || actual.StructSize != Marshal.SizeOf<NativeTargetValidationResultV2>() ||
                 actual.Version != 2 || actual.AuxiliaryCount != expected.Auxiliaries.Count ||
                 (expected.PrimaryTimestampUs.HasValue
-                    ? actual.PrimaryTimestampEncoding != 1 || actual.ObservedPrimaryTimestampUs != expected.PrimaryTimestampUs.Value
+                    ? actual.PrimaryTimestampEncoding != 1 ||
+                        (allowEofPrimaryClamp
+                            ? actual.ObservedPrimaryTimestampUs < 0 || actual.ObservedPrimaryTimestampUs > expected.PrimaryTimestampUs.Value
+                            : actual.ObservedPrimaryTimestampUs != expected.PrimaryTimestampUs.Value)
                     : actual.PrimaryTimestampEncoding is not (0 or 2 or 3)))
                 return new TargetValidationException("Fresh version two target timing or auxiliary observations differ from expectations.");
             NativeTargetAuxiliaryObservedV2[] rows = [actual.Auxiliary0, actual.Auxiliary1];

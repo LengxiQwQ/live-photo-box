@@ -367,6 +367,22 @@ bool observe_target_video(const lpb::random_access_reader& reader,bool require_f
         const auto f=profile==video_profile_failure::io?target_video_failure::io:profile==video_profile_failure::unsupported?target_video_failure::unsupported:profile==video_profile_failure::ambiguous?target_video_failure::ambiguous:target_video_failure::malformed;
         d={f,target_video_stage::profile,UINT64_MAX,"Independent video profile rejected at stage "+std::to_string(static_cast<unsigned>(why))};return false;
     }
+    const isobmff_video_presentation_sample* last_visible = nullptr;
+    for (const auto& s : out.media.timeline.presentation_order) {
+        if (s.visible && s.normalized_time_100ns >= 0 && s.duration_100ns > 0) {
+            last_visible = &s;
+        }
+    }
+    if (last_visible && last_visible->normalized_time_100ns <= INT64_MAX - last_visible->duration_100ns) {
+        const int64_t start_us = last_visible->normalized_time_100ns / 10 +
+            (last_visible->normalized_time_100ns % 10 != 0 ? 1 : 0);
+        const int64_t end_100ns = last_visible->normalized_time_100ns + last_visible->duration_100ns;
+        if (start_us <= INT64_MAX / 10 && start_us * 10 < end_100ns) {
+            out.has_last_frame_pts = true;
+            out.last_frame_pts_us = start_us;
+            out.video_duration_us = end_100ns / 10;
+        }
+    }
     d={};return true;
 }
 }

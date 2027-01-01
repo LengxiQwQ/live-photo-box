@@ -248,8 +248,8 @@ namespace LivePhotoBox.Services
         }
 
         // Combine an image and video into a live photo file.
-        // Detects HEIC input → dispatches to the HEIC-native writer when the protocol
-        // is Motion Photo V2; otherwise falls back to the JPEG writer.
+        // Dispatches to the structured writer matching the target protocol and container
+        // (HEIC targets are Samsung/Huawei/Apple; Motion Photo V2 outputs JPEG only).
         // XMP already contains the LivePhotoBox namespace marker (WrapXmp), so no
         // post-write exiftool dc:subject patch is needed.
         // sourceImg: Source image path (JPEG or HEIC).

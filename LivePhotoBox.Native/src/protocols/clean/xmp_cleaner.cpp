@@ -980,6 +980,95 @@ static bool parse_neutral_directory(std::string_view xml,
     return true;
 }
 
+static bool is_vendor_camera_namespace(std::string_view uri) noexcept
+{
+    return uri == vivo_camera_namespace ||
+        uri == oppo_camera_namespace ||
+        uri == xiaomi_camera_namespace;
+}
+
+static std::string_view name_prefix(std::string_view name) noexcept
+{
+    const size_t colon = name.find(':');
+    return colon == std::string_view::npos ? std::string_view{} : name.substr(0, colon);
+}
+
+static void strip_unused_vendor_xmlns_declarations(std::string& xml)
+{
+    std::vector<parsed_element> elements;
+    if (!parse_xml_elements(xml, elements)) return;
+
+    std::vector<std::pair<size_t, size_t>> erase_spans;
+    for (const auto& owner : elements)
+    {
+        const size_t tag_name_end = owner.start + 1 + owner.name.size();
+        for (const auto& attr : owner.attributes)
+        {
+            if (attr.name.size() <= 6 || !attr.name.starts_with("xmlns:")) continue;
+            if (!is_vendor_camera_namespace(attr.value)) continue;
+            const std::string_view prefix = attr.name.substr(6);
+            if (prefix.empty()) continue;
+
+            bool used = false;
+            for (const auto& node : elements)
+            {
+                if (node.start < owner.start || node.end > owner.end) continue;
+                if (name_prefix(node.name) == prefix)
+                {
+                    used = true;
+                    break;
+                }
+                for (const auto& na : node.attributes)
+                {
+                    if (na.name == "xmlns" || na.name.starts_with("xmlns:")) continue;
+                    if (name_prefix(na.name) == prefix)
+                    {
+                        used = true;
+                        break;
+                    }
+                }
+                if (used) break;
+            }
+            if (used) continue;
+
+            size_t erase_start = attr.start;
+            if (attr.end < xml.size() &&
+                (std::isspace(static_cast<unsigned char>(xml[attr.end])) ||
+                 xml[attr.end] == '>' || xml[attr.end] == '/'))
+            {
+                while (erase_start > tag_name_end &&
+                    std::isspace(static_cast<unsigned char>(xml[erase_start - 1])))
+                {
+                    --erase_start;
+                }
+            }
+            if (erase_start < attr.end && attr.end <= xml.size())
+            {
+                erase_spans.push_back({ erase_start, attr.end });
+            }
+        }
+    }
+
+    if (erase_spans.empty()) return;
+    std::sort(erase_spans.begin(), erase_spans.end());
+    for (size_t i = 1; i < erase_spans.size(); ++i)
+    {
+        if (erase_spans[i - 1].second > erase_spans[i].first) return;
+    }
+
+    std::string candidate = xml;
+    for (auto it = erase_spans.rbegin(); it != erase_spans.rend(); ++it)
+    {
+        candidate.erase(it->first, it->second - it->first);
+    }
+
+    std::vector<parsed_element> verify;
+    if (parse_xml_elements(candidate, verify))
+    {
+        xml.swap(candidate);
+    }
+}
+
 } // namespace
 
 bool canonicalize_neutral_gainmap_directory(
@@ -1174,6 +1263,7 @@ xmp_clean_status clean_xmp_metadata_with_plan_status(
     }
 
     if (!removed_attribute && motion_ranges.empty()) return xmp_clean_status::no_change;
+    strip_unused_vendor_xmlns_declarations(cleaned);
     if (cleaned == input_xmp) return fail_xmp("Authorized XMP cleanup produced no modification.");
     output_xmp = std::move(cleaned);
 

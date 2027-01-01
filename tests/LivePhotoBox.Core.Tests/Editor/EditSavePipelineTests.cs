@@ -20,7 +20,7 @@ public sealed class EditSavePipelineTests
     [Theory]
     [InlineData(SourceProtocol.GoogleMicroVideoV1, ImageContainer.Jpeg, VideoContainer.Mp4, TargetProtocol.GoogleMicroVideoV1, OutputMediaFormat.JpegMp4)]
     [InlineData(SourceProtocol.GoogleMotionPhotoV2, ImageContainer.Jpeg, VideoContainer.Mp4, TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.JpegMp4)]
-    [InlineData(SourceProtocol.GoogleMotionPhotoV2, ImageContainer.Heic, VideoContainer.Mov, TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.HeicMov)]
+    [InlineData(SourceProtocol.GoogleMotionPhotoV2, ImageContainer.Heic, VideoContainer.Mov, TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.JpegMp4)]
     [InlineData(SourceProtocol.OppoLivePhoto, ImageContainer.Jpeg, VideoContainer.Mp4, TargetProtocol.OppoLivePhoto, OutputMediaFormat.JpegMp4)]
     [InlineData(SourceProtocol.VivoLivePhoto, ImageContainer.Jpeg, VideoContainer.Mp4, TargetProtocol.VivoLivePhoto, OutputMediaFormat.JpegMp4)]
     [InlineData(SourceProtocol.VivoLegacyDualFile, ImageContainer.Jpeg, VideoContainer.Mp4, TargetProtocol.VivoLegacyDualFile, OutputMediaFormat.JpegMp4)]
@@ -66,6 +66,27 @@ public sealed class EditSavePipelineTests
         Assert.Equal(TargetProtocol.OppoLivePhoto, oppoFallback.TargetProtocol);
         Assert.Equal(OutputMediaFormat.JpegMp4, oppoFallback.Format);
         Assert.Equal(".jpg", EditSavePipeline.GetRecommendedOutputExtension(oppoFallback));
+
+        // Disabled Google V2 HEIC+MOV target falls back smoothly to JPEG+MP4 for both explicit and default format requests.
+        OutputProfile gv2ExplicitFallback = EditSavePipeline.ResolveOutputProfile(
+            SourceProtocol.GoogleMotionPhotoV2,
+            ImageContainer.Heic,
+            VideoContainer.Mov,
+            TargetProtocol.GoogleMotionPhotoV2,
+            OutputMediaFormat.HeicMov);
+        Assert.Equal(TargetProtocol.GoogleMotionPhotoV2, gv2ExplicitFallback.TargetProtocol);
+        Assert.Equal(OutputMediaFormat.JpegMp4, gv2ExplicitFallback.Format);
+        Assert.Equal(".jpg", EditSavePipeline.GetRecommendedOutputExtension(gv2ExplicitFallback));
+
+        OutputProfile gv2DefaultFallback = EditSavePipeline.ResolveOutputProfile(
+            SourceProtocol.AppleLivePhoto,
+            ImageContainer.Heic,
+            VideoContainer.Mov,
+            TargetProtocol.GoogleMotionPhotoV2,
+            requestedFormat: null);
+        Assert.Equal(TargetProtocol.GoogleMotionPhotoV2, gv2DefaultFallback.TargetProtocol);
+        Assert.Equal(OutputMediaFormat.JpegMp4, gv2DefaultFallback.Format);
+        Assert.Equal(".jpg", EditSavePipeline.GetRecommendedOutputExtension(gv2DefaultFallback));
     }
 
     [Fact]
@@ -607,7 +628,7 @@ public sealed class EditSavePipelineTests
         Directory.CreateDirectory(bundleDir);
         var bundle = P9TargetTestInputs.Bundle(bundleDir, cover: 0L);
 
-        // Source is a JPEG+MP4 Live Photo; target requests Apple HEIC+MOV with a replaced HEIC cover.
+        // Source is a JPEG+MP4 Live Photo; target requests Samsung HEIC+MP4 with a replaced HEIC cover.
         // Because the original JPEG cover is discarded, NeutralMediaService receives ImageContainer.Unknown
         // and never cross-converts the discarded JPEG source cover to HEIC.
         string sourceLive = Path.Combine(ws.RootDirectory, "source_gv2.jpg");
@@ -628,7 +649,7 @@ public sealed class EditSavePipelineTests
 
         var draft = EditDraftState.CreateInitial(doc)
             .WithReplacedCover(replacedHeicCover)
-            .WithTargetOutput(TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.HeicMov);
+            .WithTargetOutput(TargetProtocol.SamsungMotionPhoto, OutputMediaFormat.HeicMp4);
 
         string outHeic = Path.Combine(ws.RootDirectory, "replaced_heic_live.heic");
         var result = await EditSavePipeline.SaveCopyAsync(new EditSaveRequest
@@ -640,13 +661,13 @@ public sealed class EditSavePipelineTests
         }, CancellationToken.None);
 
         Assert.True(File.Exists(result.OutputImagePath));
-        Assert.Equal(OutputMediaFormat.HeicMov, result.AppliedProfile.Format);
+        Assert.Equal(OutputMediaFormat.HeicMp4, result.AppliedProfile.Format);
         Assert.False(result.PreTranscodeHdrDegraded);
 
         var reinspected = await new SourceInspector().InspectAsync(result.OutputImagePath, null, CancellationToken.None);
-        Assert.Equal(SourceProtocol.GoogleMotionPhotoV2, reinspected.Protocol);
+        Assert.Equal(SourceProtocol.SamsungMotionPhotoHeic, reinspected.Protocol);
         Assert.Equal(ImageContainer.Heic, reinspected.PrimaryImage.Container);
-        Assert.True(reinspected.MotionVideo is { IsPresent: true, Container: VideoContainer.Mov });
+        Assert.True(reinspected.MotionVideo is { IsPresent: true, Container: VideoContainer.Mp4 });
     }
 
     private static byte[] BuildFtypHeader(string majorBrand, params string[] compatibleBrands)

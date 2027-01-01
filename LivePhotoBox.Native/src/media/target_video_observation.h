@@ -22,6 +22,9 @@ struct target_video_observation {
     isobmff_reader_observation media;
     isobmff_video_profile profile;
     target_vivo_observation vivo;
+    bool has_last_frame_pts{};
+    int64_t last_frame_pts_us{};
+    int64_t video_duration_us{};
 };
 // Optional factual capture for a target output. Default Neutral eligibility
 // still rejects this source binding. Callers apply independent owner/type/time

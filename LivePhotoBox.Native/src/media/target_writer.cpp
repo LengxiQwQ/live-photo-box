@@ -79,6 +79,9 @@ struct lpb_target_writer_session {
     std::unique_ptr<windows_owned_output> video_stage;
     lpb_target_writer_output_v1 video_output{};
     uint32_t cover_frame{};
+    uint64_t trimmed_video_length{};
+    int64_t effective_cover_timestamp_us{};
+    int64_t effective_primary_timestamp_us{};
     std::string pairing_id;
     lpb_target_writer_output_v1 output{};
     void* directory{};
@@ -145,6 +148,62 @@ lpb_result hash_reader(lpb_context* context,const lpb::random_access_reader& rea
         hash.update(buffer.data(),count);p+=count;
     }
     hash.finalize(output);return LPB_RESULT_OK;
+}
+struct prefix_reader_slice {
+    lpb::random_access_reader base{};
+    uint64_t prefix_length{};
+    static bool read(void* user,uint64_t offset,std::span<uint8_t> out) noexcept {
+        const auto* self=static_cast<const prefix_reader_slice*>(user);
+        if(!self||offset>self->prefix_length||out.size()>self->prefix_length-offset)return false;
+        return self->base.read_exact(offset,out);
+    }
+    lpb::random_access_reader view() noexcept { return {prefix_length,this,read}; }
+};
+// Strip recognized foreign vendor trailing top-level UUID boxes that occur
+// strictly after the final moov/mdat boxes (preserving zero stco/co64 shift):
+// - Non-vivo targets strip trailing `vivoMediaEStream` and `vivoMediaExtInfo`.
+// - Non-Huawei/Honor targets strip trailing Honor `extend_type_matr` ("ix...").
+uint64_t compute_target_video_trimmed_length(const lpb::random_access_reader& source,uint32_t target_profile) noexcept {
+    const bool strip_vivo=(target_profile!=LPB_TARGET_VIVO_MODERN&&target_profile!=LPB_TARGET_VIVO_LEGACY);
+    const bool strip_honor=(target_profile!=LPB_TARGET_HUAWEI);
+    if(!strip_vivo&&!strip_honor)return source.length;
+    try {
+        const auto boxes=scan_top_level_boxes(source);
+        if(boxes.empty()||boxes.back().offset+boxes.back().size!=source.length)return source.length;
+        constexpr std::array<uint8_t,16> vivo_estream{
+            0x76,0x69,0x76,0x6f,0x4d,0x65,0x64,0x69,0x61,0x45,0x53,0x74,0x72,0x65,0x61,0x6d};
+        constexpr std::array<uint8_t,16> vivo_extinfo{
+            0x76,0x69,0x76,0x6f,0x4d,0x65,0x64,0x69,0x61,0x45,0x78,0x74,0x49,0x6e,0x66,0x6f};
+        constexpr std::array<uint8_t,16> honor_extend_matr{
+            0x65,0x78,0x74,0x65,0x6e,0x64,0x5f,0x74,0x79,0x70,0x65,0x5f,0x6d,0x61,0x74,0x72};
+        size_t keep_count=boxes.size();
+        while(keep_count>0) {
+            const auto& box=boxes[keep_count-1];
+            if(std::memcmp(box.type,"uuid",4)!=0||box.size<box.header_size+16)break;
+            std::array<uint8_t,16> user{};
+            if(!source.read_exact(box.offset+box.header_size,user))return source.length;
+            bool is_foreign=false;
+            if(strip_vivo&&(user==vivo_estream||user==vivo_extinfo)) {
+                is_foreign=true;
+            } else if(strip_honor&&user==honor_extend_matr&&box.size>=box.header_size+18) {
+                std::array<uint8_t,2> suffix{};
+                if(!source.read_exact(box.offset+box.header_size+16,suffix))return source.length;
+                if(suffix[0]=='i'&&suffix[1]=='x')is_foreign=true;
+            }
+            if(!is_foreign)break;
+            --keep_count;
+        }
+        if(keep_count==boxes.size()||keep_count==0)return source.length;
+        bool saw_moov=false,saw_mdat=false;
+        for(size_t i=0;i<keep_count;++i) {
+            if(std::memcmp(boxes[i].type,"moov",4)==0)saw_moov=true;
+            else if(std::memcmp(boxes[i].type,"mdat",4)==0)saw_mdat=true;
+        }
+        if(!saw_moov||!saw_mdat)return source.length;
+        return boxes[keep_count].offset;
+    } catch(...) {
+        return source.length;
+    }
 }
 lpb_result observe_extended_primary(lpb_context* context,lpb_target_writer_session& session,
     std::span<const uint8_t> primary) {
@@ -312,6 +371,15 @@ lpb_result observe_inputs(lpb_context* context,lpb_target_writer_session& sessio
     }
     const auto& timeline=video.media.timeline;
     if(!timeline.visible_sample_count)return LPB_RESULT_INVALID_ARGUMENT;
+    session.trimmed_video_length=compute_target_video_trimmed_length(session.inputs[1].reader(),session.request.target_profile);
+    session.effective_cover_timestamp_us=session.request.cover_timestamp_us;
+    session.effective_primary_timestamp_us=session.primary_timestamp_us;
+    const bool clamp_target_xmp_eof=
+        session.request.target_profile==LPB_TARGET_GOOGLE_V1||
+        session.request.target_profile==LPB_TARGET_GOOGLE_V2||
+        session.request.target_profile==LPB_TARGET_OPPO||
+        session.request.target_profile==LPB_TARGET_VIVO_MODERN||
+        session.request.target_profile==LPB_TARGET_SAMSUNG;
     if(session.request.cover_timestamp_present) {
         const auto requested=session.request.cover_timestamp_us;
         if(requested<0||requested>INT64_MAX/10) {
@@ -323,48 +391,71 @@ lpb_result observe_inputs(lpb_context* context,lpb_target_writer_session& sessio
             const int64_t stamp=requested*10;
             if(stamp>=sample.normalized_time_100ns && stamp-sample.normalized_time_100ns<sample.duration_100ns)found=true;
         }
+        if(!found&&clamp_target_xmp_eof&&video.has_last_frame_pts&&requested==video.video_duration_us) {
+            found=true;
+        }
         if(!found) {
             set_error(context,"[Malformed] Writer cover timestamp does not select an observed visible video sample.");
             return LPB_RESULT_INVALID_ARGUMENT;
         }
+        if(clamp_target_xmp_eof&&video.has_last_frame_pts&&requested>video.last_frame_pts_us) {
+            session.effective_cover_timestamp_us=video.last_frame_pts_us;
+        }
     }
+    // Sub-millisecond forward snap matching neutral_timing.cpp (500 us): absorbs
+    // clock-rounding deficits just below a frame's PTS (e.g. OPPO's 12.4 us
+    // shortfall below frame 40) so emitted cover_frame agrees with Neutral Timing.
+    constexpr int64_t kCoverBoundaryForwardSnap100ns = 5000;
+    const auto resolve_cover_frame = [&](int64_t cover_timestamp_us, uint32_t& out_frame) -> lpb_result {
+        std::vector<const isobmff_video_presentation_sample*> visible_samples;
+        visible_samples.reserve(timeline.presentation_order.size());
+        for(const auto& sample:timeline.presentation_order)if(sample.visible) {
+            if(sample.normalized_time_100ns<0||sample.duration_100ns<=0)return LPB_RESULT_UNSUPPORTED;
+            visible_samples.push_back(&sample);
+        }
+        const int64_t stamp=cover_timestamp_us*10;
+        size_t matched=0U;
+        uint32_t hits=0U;
+        for(size_t i=0U;i<visible_samples.size();++i) {
+            const auto* sample=visible_samples[i];
+            if(stamp>=sample->normalized_time_100ns&&stamp-sample->normalized_time_100ns<sample->duration_100ns) {
+                matched=i;++hits;
+            }
+        }
+        if(hits!=1U)return LPB_RESULT_INVALID_ARGUMENT;
+        if(matched+1U<visible_samples.size()) {
+            const int64_t next_time=visible_samples[matched+1U]->normalized_time_100ns;
+            if(next_time>stamp&&(next_time-stamp)<=kCoverBoundaryForwardSnap100ns)++matched;
+        }
+        out_frame=static_cast<uint32_t>(matched);
+        return LPB_RESULT_OK;
+    };
     if(pair) {
         if(!session.extended||!session.request.cover_timestamp_present||session.primary_timestamp_present||session.ordinary_present)
             return LPB_RESULT_UNSUPPORTED;
-        uint32_t frame=0,hits=0;
-        for(const auto& sample:timeline.presentation_order)if(sample.visible) {
-            if(sample.normalized_time_100ns<0||sample.duration_100ns<=0)return LPB_RESULT_UNSUPPORTED;
-            const auto stamp=session.request.cover_timestamp_us*10;
-            if(stamp>=sample.normalized_time_100ns&&stamp-sample.normalized_time_100ns<sample.duration_100ns) {
-                session.cover_frame=frame;++hits;
-            }
-            ++frame;
-        }
-        if(hits!=1)return LPB_RESULT_INVALID_ARGUMENT;
+        const auto frame_res=resolve_cover_frame(session.request.cover_timestamp_us,session.cover_frame);
+        if(frame_res!=LPB_RESULT_OK)return frame_res;
     }
     if(vivo_modern&&session.request.cover_timestamp_present) {
-        uint32_t frame=0,hits=0;
-        for(const auto& sample:timeline.presentation_order)if(sample.visible) {
-            if(sample.normalized_time_100ns<0||sample.duration_100ns<=0)return LPB_RESULT_UNSUPPORTED;
-            const auto stamp=session.request.cover_timestamp_us*10;
-            if(stamp>=sample.normalized_time_100ns&&stamp-sample.normalized_time_100ns<sample.duration_100ns) {
-                session.cover_frame=frame;++hits;
-            }
-            ++frame;
-        }
-        if(hits!=1)return LPB_RESULT_INVALID_ARGUMENT;
+        const auto frame_res=resolve_cover_frame(session.effective_cover_timestamp_us,session.cover_frame);
+        if(frame_res!=LPB_RESULT_OK)return frame_res;
     }
     if(session.extended&&session.primary_timestamp_present) {
         if(session.primary_timestamp_us<0||session.primary_timestamp_us>INT64_MAX/10)return LPB_RESULT_INVALID_ARGUMENT;
         const auto stamp=session.primary_timestamp_us*10;
-        if(std::none_of(timeline.presentation_order.begin(),timeline.presentation_order.end(),[&](const auto& sample){
+        const bool primary_found=std::any_of(timeline.presentation_order.begin(),timeline.presentation_order.end(),[&](const auto& sample){
             return sample.visible&&sample.normalized_time_100ns>=0&&sample.duration_100ns>0&&
                 stamp>=sample.normalized_time_100ns&&stamp-sample.normalized_time_100ns<sample.duration_100ns;
-        }))return LPB_RESULT_INVALID_ARGUMENT;
+        })||(clamp_target_xmp_eof&&video.has_last_frame_pts&&session.primary_timestamp_us==video.video_duration_us);
+        if(!primary_found)return LPB_RESULT_INVALID_ARGUMENT;
+        if(clamp_target_xmp_eof&&video.has_last_frame_pts&&session.primary_timestamp_us>video.last_frame_pts_us) {
+            session.effective_primary_timestamp_us=video.last_frame_pts_us;
+        }
     }
     if(session.request.target_profile==LPB_TARGET_OPPO&&(!session.extended||!session.primary_timestamp_present)) {
         if(session.request.cover_timestamp_present) {
             session.primary_timestamp_us = session.request.cover_timestamp_us;
+            session.effective_primary_timestamp_us = session.effective_cover_timestamp_us;
             session.primary_timestamp_present = true;
         } else {
             set_error(context,"OPlus original capture timestamp is unknown; cannot invent one from current cover.");return LPB_RESULT_UNSUPPORTED;
@@ -381,7 +472,8 @@ lpb_result observe_inputs(lpb_context* context,lpb_target_writer_session& sessio
             set_error(context,"[Unsupported] Detached Huawei image auxiliaries require explicit primary representation.");return LPB_RESULT_UNSUPPORTED;
         }
         std::string error;
-        if(!lpb::target::prepare_huawei_movie(session.inputs[1].reader(),session.request.cover_timestamp_us,session.huawei_movie,error)) {
+        prefix_reader_slice video_slice{session.inputs[1].reader(),session.trimmed_video_length};
+        if(!lpb::target::prepare_huawei_movie(video_slice.view(),session.request.cover_timestamp_us,session.huawei_movie,error)) {
             set_error(context,error.c_str());return LPB_RESULT_INVALID_ARGUMENT;
         }
     }
@@ -660,8 +752,8 @@ lpb_result serialize_extended_primary(lpb_context* context,lpb_target_writer_ses
     lpb::target::google_xmp_request request;
     request.target=session.request.target_profile;request.format=session.request.media_format;
     request.video_length=video_length;request.cover_present=session.request.cover_timestamp_present!=0;
-    request.cover_us=session.request.cover_timestamp_us;
-    request.primary_cover_present=session.primary_timestamp_present;request.primary_cover_us=session.primary_timestamp_us;
+    request.cover_us=session.effective_cover_timestamp_us;
+    request.primary_cover_present=session.primary_timestamp_present;request.primary_cover_us=session.effective_primary_timestamp_us;
     request.primary_mime=session.primary_facts.container==LPB_IMAGE_CONTAINER_HEIC?"image/heic":"image/jpeg";
     request.hdr_relationship_validated=std::any_of(session.auxiliaries.begin(),session.auxiliaries.end(),
         [](const auto& asset){return std::string_view(asset.semantic)=="GainMap";});
@@ -864,9 +956,11 @@ lpb_result stage_pair(lpb_context* context,lpb_target_writer_session& s) {
     const auto image=image_mapping.bytes();
     std::vector<uint8_t> video,image_out,video_out;
     if(!s.inputs[1].read_all_bounded(8,512ULL*1024*1024,video))return LPB_RESULT_UNSUPPORTED;
+    if(s.trimmed_video_length<video.size())video.resize(static_cast<size_t>(s.trimmed_video_length));
     if(s.request.target_profile==LPB_TARGET_APPLE) {
+        prefix_reader_slice video_slice{s.inputs[1].reader(),s.trimmed_video_length};
         lpb::media::target_video_observation source;lpb::media::target_video_diagnostic diagnostic;
-        if(!lpb::media::observe_target_video(s.inputs[1].reader(),false,source,diagnostic))return LPB_RESULT_INVALID_ARGUMENT;
+        if(!lpb::media::observe_target_video(video_slice.view(),false,source,diagnostic))return LPB_RESULT_INVALID_ARGUMENT;
         const bool all_intra=lpb::media::all_video_samples_sync(source.media.moov_bytes);
         if(!all_intra||source.media.other_audio_tracks!=0) {
             if(!s.request.reserved0) {
@@ -875,7 +969,7 @@ lpb_result stage_pair(lpb_context* context,lpb_target_writer_session& s) {
             windows_owned_output converted;
             const auto path=utf8_to_path(s.request.staging_directory_utf8)/L"all-intra.mov";
             if(!converted.create(path,L"lpb-intra-",L".stage",true))return LPB_RESULT_INTERNAL_ERROR;
-            const auto conversion=lpb::media::run_video_sidecar_transcode(context,s.inputs[1].reader(),converted,
+            const auto conversion=lpb::media::run_video_sidecar_transcode(context,video_slice.view(),converted,
                 LPB_VIDEO_CONTAINER_MOV,all_intra?LPB_VIDEO_CODEC_COPY:static_cast<lpb_video_codec>(s.artifacts[1].video_codec),18,false,source.profile,true,!all_intra,true);
             auto outcome=conversion.native_result;
             std::string preparation_failure=conversion.reason.data();
@@ -1189,12 +1283,13 @@ lpb_result LPB_CALL lpb_target_writer_stage_v1(lpb_context* context,lpb_target_w
                 const bool samsung=session->request.target_profile==LPB_TARGET_SAMSUNG;
                 const bool vivo=session->request.target_profile==LPB_TARGET_VIVO_MODERN;
                 vivo_movie_plan vivo_movie;
-                if(vivo&&!prepare_vivo_movie(session->inputs[1].reader(),session->request.cover_timestamp_present!=0,session->cover_frame,vivo_movie)) {
+                prefix_reader_slice video_slice{session->inputs[1].reader(),session->trimmed_video_length};
+                if(vivo&&!prepare_vivo_movie(video_slice.view(),session->request.cover_timestamp_present!=0,session->cover_frame,vivo_movie)) {
                     set_error(context,"[Stage] Cannot prepare the vivo single-file compatibility UUID.");
                     return finish(context,session,LPB_RESULT_UNSUPPORTED);
                 }
                 const uint64_t movie_length=huawei?session->huawei_movie.output_length:
-                    vivo?vivo_movie.copy_length+vivo_movie.suffix.size():session->inputs[1].size();
+                    vivo?vivo_movie.copy_length+vivo_movie.suffix.size():session->trimmed_video_length;
                 const bool huawei_strip_sef = huawei && session->primary_facts.container == LPB_IMAGE_CONTAINER_JPEG &&
                     session->primary_facts.samsung_metadata.length > 0;
                 const bool normalize_zero_jpeg_ori = !session->compound &&
@@ -1209,8 +1304,8 @@ lpb_result LPB_CALL lpb_target_writer_stage_v1(lpb_context* context,lpb_target_w
                     std::string error;
                     windows_readonly_mapping mapped;
                     if(!mapped.open(session->inputs[0]))result=LPB_RESULT_INTERNAL_ERROR;
-                    else if(!lpb::target::prepare_samsung_target(context,mapped.bytes(),session->primary_facts,session->inputs[1].size(),session->request.target_version,
-                        session->request.cover_timestamp_present!=0,session->request.cover_timestamp_us,serialized,session->samsung_suffix,error)) {
+                    else if(!lpb::target::prepare_samsung_target(context,mapped.bytes(),session->primary_facts,movie_length,session->request.target_version,
+                        session->request.cover_timestamp_present!=0,session->effective_cover_timestamp_us,serialized,session->samsung_suffix,error)) {
                         set_error(context,error.c_str());result=LPB_RESULT_INVALID_ARGUMENT;
                     }
                 }else if(huawei) {
@@ -1298,8 +1393,8 @@ lpb_result LPB_CALL lpb_target_writer_stage_v1(lpb_context* context,lpb_target_w
                 }
                 else if(session->extended)result=serialize_extended_primary(context,*session,movie_length,serialized);
                 else if(!session->inputs[0].read_all_bounded(4,32ULL*1024*1024,primary))result=LPB_RESULT_INTERNAL_ERROR;
-                else result=lpb::target::build_google_v2_primary(context,primary,session->inputs[1].size(),
-                    session->request.media_format,session->request.cover_timestamp_present!=0,session->request.cover_timestamp_us,serialized,session->request.target_profile);
+                else result=lpb::target::build_google_v2_primary(context,primary,movie_length,
+                    session->request.media_format,session->request.cover_timestamp_present!=0,session->effective_cover_timestamp_us,serialized,session->request.target_profile);
                 if(result==LPB_RESULT_OK&&session->primary_facts.singleton_mpf&&!session->compound) {
                     // Reconcile the redundant self-size on every newly written
                     // JPEG target. Source bytes stay pinned and unchanged; only
@@ -1380,7 +1475,7 @@ lpb_result LPB_CALL lpb_target_writer_stage_v1(lpb_context* context,lpb_target_w
                     for(uint64_t at=0;result==LPB_RESULT_OK&&at<copy_length;) {
                         result=check_cancel(context);if(result!=LPB_RESULT_OK)break;
                         const size_t n=static_cast<size_t>(std::min<uint64_t>(buffer.size(),copy_length-at));
-                        const bool read=huawei?session->huawei_movie.read(session->inputs[1].reader(),at,std::span<uint8_t>(buffer.data(),n)):
+                        const bool read=huawei?session->huawei_movie.read(video_slice.view(),at,std::span<uint8_t>(buffer.data(),n)):
                             session->inputs[1].read_at(at,std::span<uint8_t>(buffer.data(),n));
                         if(!read){result=LPB_RESULT_INTERNAL_ERROR;break;}
                         for(const auto& patch:vivo_movie.patches) {

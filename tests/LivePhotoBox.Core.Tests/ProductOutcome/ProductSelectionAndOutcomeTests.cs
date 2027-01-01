@@ -631,7 +631,7 @@ public sealed class P8ProductSelectionTests
     [Theory]
     [InlineData(1, 0, TargetProtocol.GoogleMicroVideoV1, ImageContainer.Jpeg, VideoContainer.Mp4, VideoCodec.Copy)]
     [InlineData(2, 1, TargetProtocol.GoogleMotionPhotoV2, ImageContainer.Jpeg, VideoContainer.Mov, VideoCodec.Copy)]
-    [InlineData(2, 3, TargetProtocol.GoogleMotionPhotoV2, ImageContainer.Heic, VideoContainer.Mov, VideoCodec.Copy)]
+    [InlineData(7, 3, TargetProtocol.AppleLivePhoto, ImageContainer.Heic, VideoContainer.Mov, VideoCodec.Copy)]
     [InlineData(3, 0, TargetProtocol.OppoLivePhoto, ImageContainer.Jpeg, VideoContainer.Mp4, VideoCodec.Copy)]
     [InlineData(4, 0, TargetProtocol.VivoLivePhoto, ImageContainer.Jpeg, VideoContainer.Mp4, VideoCodec.Copy)]
     [InlineData(5, 2, TargetProtocol.SamsungMotionPhoto, ImageContainer.Heic, VideoContainer.Mp4, VideoCodec.Copy)]
@@ -650,6 +650,7 @@ public sealed class P8ProductSelectionTests
     [InlineData(-1, 0)]
     [InlineData(7, 0)]
     [InlineData(2, -1)]
+    [InlineData(2, 3)]
     [InlineData(2, 5)]
     [InlineData(3, 1)]
     [InlineData(4, 3)]
@@ -701,6 +702,7 @@ public sealed class P8ProductSelectionTests
     {
         Assert.Throws<ArgumentException>(() => OutputProfile.Create((TargetProtocol)int.MaxValue, OutputMediaFormat.JpegMp4));
         Assert.Throws<ArgumentException>(() => OutputProfile.Create(TargetProtocol.GoogleMotionPhotoV2, (OutputMediaFormat)int.MaxValue));
+        Assert.Throws<ArgumentException>(() => OutputProfile.Create(TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.HeicMov));
         Assert.Throws<ArgumentException>(() => OutputProfile.Create(TargetProtocol.OppoLivePhoto, OutputMediaFormat.HeicMov));
         var profile = OutputProfile.Create(TargetProtocol.HuaweiMovingPhoto, OutputMediaFormat.HeicMp4Hevc);
         var changedRequirement = profile.MediaRequirement with { ImageContainer = ImageContainer.Jpeg };

@@ -513,12 +513,16 @@ public sealed partial class NeutralMediaService : INeutralMediaService
                 TargetFps: null or <= 0 };
             bool prepareDisplay = !keepSource && preservationPolicy != PreservationPolicy.Strict &&
                 (resolvedVideoFacts is { RotationDegrees: not 0 } or { Reflection: not 0 } or { HasDisplayAperture: true });
-            // The existing compatible MP4 preparation inventories actual audio:
+            // Strict preservation never lossily transcodes non-AAC audio;
+            // compatible (BestEffort) MP4 preparation inventories actual audio:
             // AAC is copied; supported non-AAC is encoded once. Do not infer
             // audio compatibility merely from matching video/container facts.
             // An explicit companion has already traversed the compatible target
             // container path, including its actual AAC inventory/preparation.
-            bool prepareAudio = requirement.RequireAacAudio && resolvedVideoFacts?.HasAudio == true && explicitVideoPreparation is null;
+            bool prepareAudio = requirement.RequireAacAudio &&
+                preservationPolicy != PreservationPolicy.Strict &&
+                resolvedVideoFacts?.HasAudio == true &&
+                explicitVideoPreparation is null;
             bool prepareAllIntra = requirement.RequireAllIntra && explicitVideoPreparation is null;
             bool prepareContainerCleanup = false;
             if (!keepSource && preservationPolicy != PreservationPolicy.Strict &&

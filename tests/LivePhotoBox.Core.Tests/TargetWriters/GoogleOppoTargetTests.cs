@@ -161,27 +161,31 @@ public sealed class P9R3RealFamilyTests
 
     [Fact]
     [Trait("Category", "Synthetic")]
-    public async Task ApprovedProductionBackendPreparesRealHeicMovAndStructuredV2Publishes()
+    public async Task ApprovedProductionBackendPreparesRealHeicAndRejectsDisabledGoogleV2HeicMov()
     {
-        string evidence = CaseDirectory(nameof(ApprovedProductionBackendPreparesRealHeicMovAndStructuredV2Publishes));
+        Assert.False(OutputProfile.IsSupported(TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.HeicMov));
+        Assert.Throws<ArgumentException>(() =>
+            OutputProfile.Create(TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.HeicMov));
+
+        string evidence = CaseDirectory(nameof(ApprovedProductionBackendPreparesRealHeicAndRejectsDisabledGoogleV2HeicMov));
         string image = Path.Combine(P9TargetTestInputs.Root, "neutral.jpg");
-        string video = Path.Combine(P9TargetTestInputs.Root, "neutral.mov");
+        string video = Path.Combine(P9TargetTestInputs.Root, "neutral.mp4");
         Assert.True(File.Exists(image), image); Assert.True(File.Exists(video), video);
         string imageBefore = Hash(image), videoBefore = Hash(video);
         using var workspace = new MediaWorkspace();
         NeutralMediaBundle? bundle = null;
         try
         {
-            var profile = OutputProfile.Create(TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.HeicMov);
+            var profile = OutputProfile.Create(TargetProtocol.SamsungMotionPhoto, OutputMediaFormat.HeicMp4);
             bundle = await new NeutralMediaService().CreateNeutralBundleAsync(image, video, workspace,
                 profile.MediaRequirement, PreservationPolicy.BestEffort);
             Assert.Equal(ImageContainer.Heic, bundle.PrimaryImage.ImageContainer);
-            Assert.Equal(VideoContainer.Mov, bundle.MotionVideo!.VideoContainer);
+            Assert.Equal(VideoContainer.Mp4, bundle.MotionVideo!.VideoContainer);
             Assert.NotNull(bundle.PreparationExecution?.Image);
             Assert.Equal(SourceProtocol.NonLive, (await new SourceInspector().InspectAsync(bundle.PrimaryImage.Path)).Protocol);
             SavePrepared(bundle, evidence, "before");
             var report = await PublishAndCheck(bundle, profile, evidence);
-            Assert.Equal(3u, report.Observed.ObservedMediaFormat);
+            Assert.Equal(2u, report.Observed.ObservedMediaFormat);
             // Derived negative: retain the actual produced HEVC image and all
             // extents, changing only the same-width major brand to AVIF.
             byte[] wrongBrand = File.ReadAllBytes(Path.Combine(evidence, "target.heic"));
@@ -191,8 +195,8 @@ public sealed class P9R3RealFamilyTests
             File.WriteAllBytes(wrongPath, wrongBrand);
             using (var wrongReader = File.OpenRead(wrongPath))
             {
-                var expected = new TargetValidationExpectations(2, 3, (uint)bundle.MotionVideo.VideoCodec,
-                    bundle.Semantics.Timing.CoverTimestampUs) { UseV2 = true };
+                var expected = new TargetValidationExpectations(5, 2, (uint)bundle.MotionVideo.VideoCodec,
+                    bundle.Semantics.Timing.CoverTimestampUs) { UseV2 = true, TargetVersion = 3u };
                 var rejected = NativeTargetValidator.Observe(wrongReader, expected, CancellationToken.None);
                 Assert.False(rejected.CanPublish);
                 Assert.Throws<TargetValidationException>(() => NativeTargetValidator.RequirePass(rejected, expected));
@@ -215,7 +219,7 @@ public sealed class P9R3RealFamilyTests
         uint target = profile.TargetProtocol switch
         {
             TargetProtocol.GoogleMicroVideoV1 => 1u, TargetProtocol.GoogleMotionPhotoV2 => 2u,
-            TargetProtocol.OppoLivePhoto => 3u, _ => throw new InvalidDataException()
+            TargetProtocol.OppoLivePhoto => 3u, TargetProtocol.SamsungMotionPhoto => 5u, _ => throw new InvalidDataException()
         };
         var aux = bundle.Semantics.AuxiliaryMedia.ToList();
         if (bundle.Semantics.GainMap is { } gain) aux.Add(gain);
@@ -230,7 +234,7 @@ public sealed class P9R3RealFamilyTests
             return new TargetAuxiliaryExpectation(code,
                 (uint)row.ImageContainer, checked((ulong)row.ByteLength), row.Sha256);
         }).ToArray();
-        string final = Path.Combine(evidence, profile.Format == OutputMediaFormat.HeicMov ? "target.heic" : "target.jpg");
+        string final = Path.Combine(evidence, profile.MediaRequirement.ImageContainer == ImageContainer.Heic ? "target.heic" : "target.jpg");
         var before = new[] { bundle.PrimaryImage, bundle.MotionVideo! }.Select(a => new { a.Path, hash = Hash(a.Path) }).ToArray();
         string staging = Path.Combine(evidence, "stage"); Directory.CreateDirectory(staging);
         bool fresh = false;
@@ -242,7 +246,7 @@ public sealed class P9R3RealFamilyTests
         var expected = new TargetValidationExpectations(target, (uint)profile.Format, (uint)bundle.MotionVideo!.VideoCodec,
             bundle.Semantics.Timing.CoverTimestampUs)
         {
-            UseV2 = true, PrimaryTimestampUs = target == 3 ? bundle.Semantics.Timing.PrimaryTimestampUs : null,
+            UseV2 = true, TargetVersion = target == 5u ? 3u : 1u, PrimaryTimestampUs = target == 3 ? bundle.Semantics.Timing.PrimaryTimestampUs : null,
             Auxiliaries = expectations
         };
         var report = NativeTargetValidator.Observe(output, expected, CancellationToken.None);

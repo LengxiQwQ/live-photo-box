@@ -290,7 +290,7 @@ namespace LivePhotoBox.Cli.Commands
                 string? fullSourceVideo = resolution.VideoPath != null ? Path.GetFullPath(resolution.VideoPath) : null;
                 string outputDir = Path.GetFullPath(output?.FullName ?? Path.GetDirectoryName(fullSourceImage)!);
                 string plannedOutput = BuildPlannedOutputPath(
-                    fullSourceImage, outputDir, facts.Protocol, namingRuleIndex, customPattern, frameNumber, overwrite);
+                    fullSourceImage, outputDir, facts, namingRuleIndex, customPattern, frameNumber, overwrite);
 
                 string? companionExt = facts.Protocol switch
                 {
@@ -507,16 +507,38 @@ namespace LivePhotoBox.Cli.Commands
         private static string BuildPlannedOutputPath(
             string fullSourceImage,
             string outputDir,
-            SourceProtocol sourceProtocol,
+            SourceMediaFacts facts,
             int namingRuleIndex,
             string? customPattern,
             int? frameNumber,
             bool overwrite)
         {
+            SourceProtocol sourceProtocol = facts.Protocol;
             string baseName = Path.GetFileNameWithoutExtension(fullSourceImage);
             string ext = Path.GetExtension(fullSourceImage);
-            if (string.Equals(ext, ".heif", StringComparison.OrdinalIgnoreCase))
+            var resolvedProfile = OutputProfileResolver.TryMapKeepOriginal(
+                facts.Protocol,
+                facts.PrimaryImage.Container,
+                facts.MotionVideo?.Container ?? VideoContainer.Unknown,
+                facts.MotionVideo?.Codec ?? VideoCodec.Unknown);
+            if (resolvedProfile is { } mapped)
+            {
+                if (mapped.Profile.MediaRequirement.ImageContainer == ImageContainer.Jpeg &&
+                    !string.Equals(ext, ".jpg", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(ext, ".jpeg", StringComparison.OrdinalIgnoreCase))
+                {
+                    ext = ".jpg";
+                }
+                else if (mapped.Profile.MediaRequirement.ImageContainer == ImageContainer.Heic &&
+                    !string.Equals(ext, ".heic", StringComparison.OrdinalIgnoreCase))
+                {
+                    ext = ".heic";
+                }
+            }
+            else if (string.Equals(ext, ".heif", StringComparison.OrdinalIgnoreCase))
+            {
                 ext = ".heic";
+            }
 
             string candidateBase = namingRuleIndex switch
             {

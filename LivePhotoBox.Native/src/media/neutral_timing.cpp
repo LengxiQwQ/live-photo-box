@@ -262,15 +262,24 @@ std::vector<const isobmff_video_presentation_sample*> visible(const timeline& t)
 int64_t ceiling_microseconds(int64_t time_100ns) noexcept {
     return time_100ns/10+(time_100ns%10!=0?1:0);
 }
-bool time_index_100ns(const std::vector<const isobmff_video_presentation_sample*>& samples,int64_t t,size_t& index) {
+// Sub-millisecond forward snap tolerance for explicit protocol timestamps:
+// absorbs clock-rounding deficits just below a frame's PTS (e.g. OPPO's 12.4 us
+// shortfall below frame 40) without jumping across intentional frame intervals.
+constexpr int64_t kCoverBoundaryForwardSnap100ns = 5000; // 500 us
+bool time_index_100ns(const std::vector<const isobmff_video_presentation_sample*>& samples,
+    int64_t t,size_t& index,bool allow_forward_snap=false) {
     if(samples.empty()||t<0)return false;
     const auto* last=samples.back();
     if(last->normalized_time_100ns>INT64_MAX-last->duration_100ns||t>=last->normalized_time_100ns+last->duration_100ns||t<samples.front()->normalized_time_100ns)return false;
     index=0;for(size_t i=1;i<samples.size()&&samples[i]->normalized_time_100ns<=t;++i)index=i;
+    if(allow_forward_snap&&index+1U<samples.size()) {
+        const int64_t next_time=samples[index+1U]->normalized_time_100ns;
+        if(next_time>t&&(next_time-t)<=kCoverBoundaryForwardSnap100ns)index=index+1U;
+    }
     return true;
 }
 bool time_index(const std::vector<const isobmff_video_presentation_sample*>& samples,int64_t us,size_t& index) {
-    return us>=0&&us<=INT64_MAX/10&&time_index_100ns(samples,us*10,index);
+    return us>=0&&us<=INT64_MAX/10&&time_index_100ns(samples,us*10,index,true);
 }
 bool schedules_equal(const std::vector<const isobmff_video_presentation_sample*>& a,
     const std::vector<const isobmff_video_presentation_sample*>& b) {

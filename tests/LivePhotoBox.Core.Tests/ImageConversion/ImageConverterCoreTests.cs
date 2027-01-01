@@ -2633,7 +2633,6 @@ public sealed class P5R6ConverterIntegrationTests
         new(1, 1, ImageContainer.Jpeg, VideoContainer.Mov, VideoCodec.Copy),
         new(2, 0, ImageContainer.Jpeg, VideoContainer.Mp4, VideoCodec.Copy),
         new(2, 1, ImageContainer.Jpeg, VideoContainer.Mov, VideoCodec.Copy),
-        new(2, 3, ImageContainer.Heic, VideoContainer.Mov, VideoCodec.Copy),
         new(3, 0, ImageContainer.Jpeg, VideoContainer.Mp4, VideoCodec.Copy),
         new(4, 0, ImageContainer.Jpeg, VideoContainer.Mp4, VideoCodec.Copy),
         new(5, 0, ImageContainer.Jpeg, VideoContainer.Mp4, VideoCodec.Copy),
@@ -2715,7 +2714,7 @@ public sealed class P5R6ConverterIntegrationTests
     public void P5R6_MergeAvailableSet_MatchesFrozenFourteenCells()
     {
         // ProtocolFormatMatrix.Matrix keeps 9 protocol rows (index 0 is the hidden MotionPhotoFusion placeholder,
-        // returning false for all formats -> 15 genuinely writable cells across protocols 1..8).
+        // returning false for all formats -> 14 genuinely writable cells across protocols 1..8 after disabling Google V2 HEIC+MOV).
         Assert.Equal(9, ProtocolFormatMatrix.Matrix.Length);
         Assert.Equal(Enumerable.Repeat(5, 9), ProtocolFormatMatrix.Matrix.Select(static row => row.Length));
 
@@ -2726,7 +2725,7 @@ public sealed class P5R6ConverterIntegrationTests
             .ToArray();
         (int ProtocolIndex, int FormatIndex)[] actual = GetAvailableCells(ProtocolFormatMatrix.Matrix);
 
-        Assert.Equal(15, actual.Length);
+        Assert.Equal(14, actual.Length);
         Assert.Equal(expected, actual);
     }
 

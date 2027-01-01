@@ -602,7 +602,6 @@ $script:TargetVariantMap = @{
     'MicroVideo_JPEG+MOV'                            = @{ Device = 'Google';  Tag = 'Google[MicroVideoV1-JPG+MOV]' }
     'MotionPhoto_JPEG+MP4'                           = @{ Device = 'Google';  Tag = 'Google[MotionPhotoV2-JPG+MP4]' }
     'MotionPhoto_JPEG+MOV'                           = @{ Device = 'Google';  Tag = 'Google[MotionPhotoV2-JPG+MOV]' }
-    'MotionPhoto_HEIC+MOV'                           = @{ Device = 'Google';  Tag = 'Google[MotionPhotoV2-HEIC+MOV]' }
     'OPPO_OLive_JPEG+MP4'                            = @{ Device = 'OPPO';    Tag = 'OPPO[OLive-JPG+MP4]' }
     'Samsung_MotionPhoto_JPEG+MP4'                   = @{ Device = 'Samsung'; Tag = 'Samsung[MotionPhotoV1-JPG+MP4]' }
     'Samsung_MotionPhoto_HEIC+MP4'                   = @{ Device = 'Samsung'; Tag = 'Samsung[MotionPhotoV1-HEIC+MP4]' }

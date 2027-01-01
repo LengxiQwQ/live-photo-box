@@ -19,7 +19,7 @@ public sealed class EditAndCoverBoundaryTests
     [InlineData(SourceProtocol.GoogleMicroVideoV1, ImageContainer.Jpeg, VideoContainer.Mov, TargetProtocol.GoogleMicroVideoV1, OutputMediaFormat.JpegMov, 1u, 3u)]
     [InlineData(SourceProtocol.GoogleMotionPhotoV2, ImageContainer.Jpeg, VideoContainer.Mp4, TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.JpegMp4, 1u, 3u)]
     [InlineData(SourceProtocol.GoogleMotionPhotoV2, ImageContainer.Jpeg, VideoContainer.Mov, TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.JpegMov, 1u, 3u)]
-    [InlineData(SourceProtocol.GoogleMotionPhotoV2, ImageContainer.Heic, VideoContainer.Mov, TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.HeicMov, 1u, 3u)]
+    [InlineData(SourceProtocol.GoogleMotionPhotoV2, ImageContainer.Heic, VideoContainer.Mov, TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.JpegMp4, 1u, 3u)]
     [InlineData(SourceProtocol.OppoLivePhoto, ImageContainer.Jpeg, VideoContainer.Mp4, TargetProtocol.OppoLivePhoto, OutputMediaFormat.JpegMp4, 1u, 3u)]
     [InlineData(SourceProtocol.VivoLivePhoto, ImageContainer.Jpeg, VideoContainer.Mp4, TargetProtocol.VivoLivePhoto, OutputMediaFormat.JpegMp4, 1u, 3u)]
     [InlineData(SourceProtocol.VivoLegacyDualFile, ImageContainer.Jpeg, VideoContainer.Mp4, TargetProtocol.VivoLegacyDualFile, OutputMediaFormat.JpegMp4, 1u, 3u)]
@@ -62,7 +62,7 @@ public sealed class EditAndCoverBoundaryTests
     [Theory]
     [InlineData(SourceProtocol.Unknown, ImageContainer.Jpeg, OutputMediaFormat.JpegMp4)]
     [InlineData(SourceProtocol.NonLive, ImageContainer.Jpeg, OutputMediaFormat.JpegMp4)]
-    [InlineData(SourceProtocol.NonLive, ImageContainer.Heic, OutputMediaFormat.HeicMov)]
+    [InlineData(SourceProtocol.NonLive, ImageContainer.Heic, OutputMediaFormat.JpegMp4)]
     public void TryMapKeepOriginalProfile_ReturnsNullForNonLive_WhileResolveFallsBackToGoogleV2(
         SourceProtocol sourceProtocol,
         ImageContainer imageContainer,

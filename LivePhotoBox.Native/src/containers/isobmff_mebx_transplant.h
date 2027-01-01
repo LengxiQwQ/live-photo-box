@@ -104,6 +104,33 @@ bool combine_isobmff_video_audio(std::span<const uint8_t> video,
     std::span<const uint8_t> audio, std::vector<uint8_t>& output) noexcept;
 bool preserve_isobmff_additional_tracks(std::span<const uint8_t> source,
     std::span<const uint8_t> stage, std::vector<uint8_t>& output, uint32_t rotation = 0U) noexcept;
+
+struct isobmff_nominal_frame_rate {
+    uint32_t num{30U};
+    uint32_t den{1U};
+};
+// Derive a nominal encoder/VUI frame rate from observed visible samples and
+// duration, rejecting bogus VFR delta-GCD rates (such as 150/1 on ~29.52fps
+// QuickTime clips) while retaining accurate candidate rates when consistent.
+isobmff_nominal_frame_rate compute_nominal_video_frame_rate(
+    const isobmff_video_presentation_timeline& timeline,
+    uint32_t candidate_num = 0U,
+    uint32_t candidate_den = 0U) noexcept;
+// Strip QuickTime-only scaffolding (tapt, minf/hdlr data handlers, and Apple
+// live-photo/still-image-time mdta keys) from non-QuickTime MP4 containers,
+// preserving ordinary device metadata (e.g. com.apple.quicktime.make/model).
+bool strip_isobmff_mp4_quicktime_scaffolding(
+    std::span<const uint8_t> input,
+    std::vector<uint8_t>& output,
+    bool& changed) noexcept;
+// Normalize an MP4 video track's mdhd.timescale (default 90000), rescaling
+// mdhd.duration, stts, optional ctts, and optional edts/elst media_time with
+// cumulative-endpoint rounding so per-frame PTS and sample payloads stay exact.
+bool normalize_isobmff_mp4_video_timescale(
+    std::span<const uint8_t> input,
+    std::vector<uint8_t>& output,
+    bool& changed,
+    uint32_t target_timescale = 90000U) noexcept;
 bool preserve_isobmff_static_metadata(std::span<const uint8_t> source,
     std::span<const uint8_t> stage, std::vector<uint8_t>& output,
     bool& changed, const char** reason = nullptr, bool remove_aperture = false,

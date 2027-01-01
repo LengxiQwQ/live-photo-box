@@ -104,6 +104,87 @@ bool rewrite_bound_image_xmp_impl(std::string_view xml,std::string_view source_m
     }catch(...){output.clear();return false;}
 }
 
+struct resolved_attribute_prefix {
+    std::string prefix;
+    bool needs_xmlns{false};
+};
+
+std::string_view lookup_prefix_uri_in_scope(
+    const std::vector<xmp_node>& nodes,
+    size_t node_index,
+    std::string_view prefix) noexcept {
+    for (size_t i = node_index; i != k_no_parent; i = nodes[i].parent_index) {
+        for (const auto& a : nodes[i].attributes) {
+            if (a.name.size() == 6 + prefix.size() &&
+                a.name.starts_with("xmlns:") &&
+                a.name.substr(6) == prefix) {
+                return a.value;
+            }
+        }
+    }
+    return {};
+}
+
+bool prefix_collides_on_subtree(
+    const std::vector<xmp_node>& nodes,
+    size_t node_index,
+    std::string_view prefix) noexcept {
+    const auto check_node = [&](const xmp_node& node) {
+        const size_t colon = node.tag_name.find(':');
+        if (colon != std::string_view::npos && node.tag_name.substr(0, colon) == prefix) return true;
+        for (const auto& a : node.attributes) {
+            if (a.name.size() == 6 + prefix.size() &&
+                a.name.starts_with("xmlns:") &&
+                a.name.substr(6) == prefix) {
+                return true;
+            }
+            const size_t ac = a.name.find(':');
+            if (ac != std::string_view::npos && a.name.substr(0, ac) == prefix) return true;
+        }
+        return false;
+    };
+    if (check_node(nodes[node_index])) return true;
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        if (i != node_index && xmp_node_is_descendant_of(nodes, i, node_index) && check_node(nodes[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+resolved_attribute_prefix resolve_attribute_prefix_in_scope(
+    const std::vector<xmp_node>& nodes,
+    size_t node_index,
+    std::string_view target_uri,
+    std::string_view preferred_prefix) {
+    if (lookup_prefix_uri_in_scope(nodes, node_index, preferred_prefix) == target_uri) {
+        return { std::string(preferred_prefix), false };
+    }
+    std::vector<std::string_view> shadowed;
+    for (size_t i = node_index; i != k_no_parent; i = nodes[i].parent_index) {
+        for (const auto& a : nodes[i].attributes) {
+            if (!a.name.starts_with("xmlns:") || a.name.size() <= 6) continue;
+            const std::string_view p = a.name.substr(6);
+            if (std::find(shadowed.begin(), shadowed.end(), p) != shadowed.end()) continue;
+            shadowed.push_back(p);
+            if (a.value == target_uri) {
+                return { std::string(p), false };
+            }
+        }
+    }
+    if (lookup_prefix_uri_in_scope(nodes, node_index, preferred_prefix).empty() &&
+        !prefix_collides_on_subtree(nodes, node_index, preferred_prefix)) {
+        return { std::string(preferred_prefix), true };
+    }
+    for (unsigned n = 0;; ++n) {
+        std::string candidate = std::string(preferred_prefix) + std::to_string(n);
+        if (lookup_prefix_uri_in_scope(nodes, node_index, candidate).empty() &&
+            !prefix_collides_on_subtree(nodes, node_index, candidate)) {
+            return { std::move(candidate), true };
+        }
+    }
+}
+
 } // namespace
 
 bool rewrite_target_vivo_primary_shape(std::string_view xml,std::string& output,xmp_observation_failure& failure) noexcept {
@@ -148,13 +229,12 @@ bool normalize_bound_primary_subject(std::string_view xml,std::string& output,xm
         output=xml;
         if(status==node_property_result::absent) {
             if(!subject->content_start||subject->content_start>xml.size())return false;
-            std::string prefix="lpbSubject";
-            for(unsigned n=0;;++n){bool collision=false;for(const auto& a:subject->attributes)
-                if(a.name=="xmlns:"+prefix||a.name.starts_with(prefix+":")){collision=true;break;}
-                if(!collision)break;prefix="lpbSubject"+std::to_string(n);
-            }
+            const auto binding=resolve_attribute_prefix_in_scope(nodes,subject->node_index,rdf_namespace,"rdf");
             size_t at=subject->content_start-1U;if(at&&xml[at-1U]=='/')--at;
-            output.insert(at," xmlns:"+prefix+"=\""+std::string(rdf_namespace)+"\" "+prefix+":about=\"\"");
+            std::string insertion;
+            if(binding.needs_xmlns)insertion+=" xmlns:"+binding.prefix+"=\""+std::string(rdf_namespace)+"\"";
+            insertion+=" "+binding.prefix+":about=\"\"";
+            output.insert(at,insertion);
         }
         target_xmp_observation checked;if(!observe_target_xmp(output,checked,failure))return false;
         failure=xmp_observation_failure::none;return true;
@@ -301,15 +381,13 @@ bool rewrite_target_primary_padding(std::string_view xml,uint64_t padding,std::s
             if(start>xml.size()||value.size()>xml.size()-start){output.clear();return false;}
             output.replace(start,value.size(),std::to_string(padding));
         }else{
-            // A fresh locally bound prefix avoids inheriting a hostile binding.
-            std::string prefix="lpbPrimaryPadding";
-            for(unsigned n=0;;++n){bool collision=false;for(const auto& attr:primary.attributes)
-                if(attr.name=="xmlns:"+prefix||attr.name.starts_with(prefix+":")){collision=true;break;}
-                if(!collision)break;prefix="lpbPrimaryPadding"+std::to_string(n);
-            }
+            const auto binding=resolve_attribute_prefix_in_scope(nodes,primary.node_index,google_item_namespace,"Item");
             if(!primary.content_start||primary.content_start>xml.size())return false;
             size_t insert=primary.content_start-1;if(insert&&xml[insert-1]=='/')--insert;
-            output.insert(insert," xmlns:"+prefix+"=\""+std::string(google_item_namespace)+"\" "+prefix+":Padding=\""+std::to_string(padding)+"\"");
+            std::string insertion;
+            if(binding.needs_xmlns)insertion+=" xmlns:"+binding.prefix+"=\""+std::string(google_item_namespace)+"\"";
+            insertion+=" "+binding.prefix+":Padding=\""+std::to_string(padding)+"\"";
+            output.insert(insert,insertion);
         }
         target_xmp_observation checked;
         if(!observe_target_xmp(output,checked,failure)||checked.items.empty()||checked.items[0].padding!=padding){output.clear();return false;}

@@ -1435,7 +1435,7 @@ public sealed class InsightsV2Tests : IDisposable
             SourceProtocol = SourceProtocol.AppleLivePhoto,
             RequestedSelection = new ProductRequestedSelection
             {
-                TargetProtocol = TargetProtocol.GoogleMotionPhotoV2,
+                TargetProtocol = TargetProtocol.AppleLivePhoto,
                 OutputFormat = OutputMediaFormat.HeicMov
             },
             CommittedOutputs = [new ProductCommittedArtifact { Role = "TargetLivePhoto", Path = "out.heic" }],

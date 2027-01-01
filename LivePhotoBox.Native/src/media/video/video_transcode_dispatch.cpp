@@ -211,7 +211,9 @@ lpb_result transcode_video_file(
             isobmff_reader_observation audio_inventory{};
             isobmff_reader_diagnostic audio_diag{};
             if (!inspect_isobmff_reader(semantic_reader, true, audio_inventory, audio_diag) ||
-                audio_inventory.other_audio_tracks) {
+                audio_inventory.other_audio_tracks ||
+                !audio_inventory.auxiliary_video_tracks.empty() ||
+                audio_inventory.quicktime) {
                 owner = video_conversion_owner::minimal_libav_sidecar;
             }
         }
@@ -920,6 +922,25 @@ lpb_result transcode_video_file(
             }
         }
 
+        if (sidecar_container == LPB_VIDEO_CONTAINER_MP4 && !repair_orientation) {
+            std::vector<uint8_t> ts_current, ts_normalized;
+            bool ts_changed = false;
+            if (read_all_bytes(final_staged_reader, ts_current) &&
+                normalize_isobmff_mp4_video_timescale(ts_current, ts_normalized, ts_changed, 90000U) &&
+                ts_changed) {
+                windows_owned_output* ts_stage = (publish_stage == &stage_b) ? &stage_c : &stage_b;
+                if (!ts_stage->path().empty() && !ts_stage->abort_and_confirm()) {
+                    return fail_sidecar(LPB_RESULT_INTERNAL_ERROR, "Cannot retire previous timescale staging.");
+                }
+                if (!ts_stage->create(p_out, L"lpb-video-timescale", L".tmp", true) ||
+                    !ts_stage->write_all(ts_normalized) || !ts_stage->ready_to_consume()) {
+                    return fail_sidecar(LPB_RESULT_INTERNAL_ERROR, "Cannot stage 90kHz-normalized MP4 video.");
+                }
+                publish_stage = ts_stage;
+                final_staged_reader = ts_stage->reader();
+            }
+        }
+
         lpb_video_item_facts output_facts{};
         output_facts.struct_size = sizeof(output_facts);
         isobmff_video_profile output_profile{};
@@ -1176,6 +1197,7 @@ lpb_result transcode_video_file(
     const bool needs_mov_remux = (target_container == LPB_VIDEO_CONTAINER_MOV);
     windows_owned_output output;
     windows_owned_output metadata_output;
+    windows_owned_output timescale_output;
     if (!output.create(p_out, L"lpb-transcode", L".mp4")) {
         static_cast<void>(abort_owned_output_and_report(context, output,
             "Failed to create an owned transcoding staging file."));
@@ -1206,6 +1228,7 @@ lpb_result transcode_video_file(
         inspect_isobmff_video_profile(transcoded_reader, transcoded_profile, transcoded_profile_failure,
             &transcoded_profile_diagnostic);
     const auto report_output_validation_failure = [&](const char* detail) noexcept {
+        static_cast<void>(abort_owned_output_and_report(context, timescale_output, detail));
         static_cast<void>(abort_owned_output_and_report(context, metadata_output, detail));
         static_cast<void>(abort_owned_output_and_report(context, output, detail));
         return LPB_RESULT_INTERNAL_ERROR;
@@ -1307,6 +1330,33 @@ lpb_result transcode_video_file(
             return LPB_RESULT_INTERNAL_ERROR;
         }
         final_output = &metadata_output;
+    }
+
+    if (!needs_mov_remux) {
+        std::vector<uint8_t> mf_norm_input, mf_clean_bytes, mf_ts_bytes;
+        bool mf_qt_changed = false;
+        bool mf_ts_changed = false;
+        if (final_output->ready_to_consume() && read_all_bytes(final_output->reader(), mf_norm_input)) {
+            std::span<const uint8_t> current_span(mf_norm_input);
+            if (compatible_profile &&
+                strip_isobmff_mp4_quicktime_scaffolding(current_span, mf_clean_bytes, mf_qt_changed) &&
+                mf_qt_changed) {
+                current_span = mf_clean_bytes;
+            }
+            const bool mf_ts_ok = normalize_isobmff_mp4_video_timescale(current_span, mf_ts_bytes, mf_ts_changed, 90000U);
+            if ((mf_ts_ok && mf_ts_changed) || mf_qt_changed) {
+                const std::vector<uint8_t>& staged_bytes = (mf_ts_ok && mf_ts_changed) ? mf_ts_bytes : mf_clean_bytes;
+                if (!timescale_output.create(p_out, L"lpb-mf-timescale", L".mp4", true) ||
+                    !timescale_output.write_all(staged_bytes) || !timescale_output.ready_to_consume()) {
+                    return report_output_validation_failure("OutputValidation: MF 90kHz timescale staging failed.");
+                }
+                if (!abort_owned_output_and_report(context, *final_output, nullptr)) {
+                    static_cast<void>(abort_owned_output_and_report(context, timescale_output, nullptr));
+                    return LPB_RESULT_INTERNAL_ERROR;
+                }
+                final_output = &timescale_output;
+            }
+        }
     }
 
     lpb_video_item_facts final_transcoded_facts{};

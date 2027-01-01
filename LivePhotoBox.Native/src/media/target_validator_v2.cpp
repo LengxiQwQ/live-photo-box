@@ -15,6 +15,7 @@
 #include <array>
 #include <cstring>
 #include <set>
+#include <vector>
 
 namespace {
 using adapter = lpb::media::target_reader_adapter;
@@ -216,7 +217,7 @@ static lpb_result validate_target_extended(lpb_context* context,const lpb_target
    if(!x.micro_claim||x.micro_video!=1||x.micro_version!=1||x.micro_offset!=video_length||x.live_claim||x.oppo_claim||x.vivo_claim)
     return reject(2,4,115,"V1 binding/version/offset or foreign ownership mismatch");
    if(!expected.cover_timestamp_present)return reject(4,6,116,"Unknown V1 cover has no established writable semantic",true);
-   if(!x.micro_cover_present||x.micro_cover_us!=expected.cover_timestamp_us)return reject(2,6,116,"V1 cover expectation mismatch");
+   if(!x.micro_cover_present||x.micro_cover_us>expected.cover_timestamp_us)return reject(2,6,116,"V1 cover expectation mismatch");
    result.observed_cover_timestamp_us=x.micro_cover_us;result.cover_encoding=1;
   }else {
    // Legacy MicroVideo fields are deliberately ignored as V2 location authority.
@@ -228,7 +229,7 @@ static lpb_result validate_target_extended(lpb_context* context,const lpb_target
     return reject(2,4,118,"V2 primary/video cardinality or order mismatch");
    const auto& p=x.items.front();const auto& v=x.items.back();
    if(p.mime!=(heif?"image/heic":"image/jpeg")||(p.has_length&&p.length)||v.mime!=(expected.media_format==0||samsung?"video/mp4":"video/quicktime")||
-      !v.has_length||v.length!=(samsung?samsung_resource:video_length)||(vivo?v.padding:v.has_padding)||(heif&&p.padding!=video_header))return reject(2,4,119,"Target XMP MIME/extent/padding does not match actual placement");
+      !v.has_length||v.length!=(samsung?samsung_resource:video_length)||((vivo||v2||samsung)?v.padding:v.has_padding)||(heif&&p.padding!=video_header))return reject(2,4,119,"Target XMP MIME/extent/padding does not match actual placement");
    if(!vivo) { for(size_t i=1;i+1<x.items.size();++i) if(x.items[i].has_padding) return reject(2,4,119,"Target XMP secondary item cannot contain Padding attribute"); }
     if(heif&&x.items.size()!=2) {
     const bool embedded_samsung=samsung&&x.items.size()==3&&x.items[1].semantic=="GainMap"&&x.items[1].mime=="image/heic"&&
@@ -237,7 +238,7 @@ static lpb_result validate_target_extended(lpb_context* context,const lpb_target
     if(!embedded_samsung)return reject(2,4,119,"HEIF embedded auxiliaries belong to its item graph; external directory items would change placement");
    }
    if(expected.cover_timestamp_present) {
-    if(!x.cover_present||x.cover_us!=expected.cover_timestamp_us)return reject(2,6,120,"Current cover expectation mismatch");
+    if(!x.cover_present||x.cover_us>expected.cover_timestamp_us)return reject(2,6,120,"Current cover expectation mismatch");
    }else if(x.cover_present&&x.cover_us!=-1)return reject(2,6,120,"Unknown cover must remain unset or absent");
    result.observed_cover_timestamp_us=x.cover_us;result.cover_encoding=!x.cover_present?3:x.cover_us==-1?2:1;
   }
@@ -245,7 +246,7 @@ static lpb_result validate_target_extended(lpb_context* context,const lpb_target
    if(!x.oppo_claim||x.oppo_owner!="oplus"||!x.oppo_version_present||x.oppo_version!=2||!x.oppo_length_present||x.oppo_video_length!=video_length||x.edit_flag_present)
     return reject(2,4,121,"OPlus synthetic binding/version/video length or fabricated edit history");
    if(!request->primary_timestamp_present)return reject(4,6,122,"OPlus original timestamp is unknown and cannot be inferred",true);
-   if(!x.primary_cover_present||x.primary_cover_us!=request->primary_timestamp_us)return reject(2,6,122,"OPlus original timestamp expectation mismatch");
+   if(!x.primary_cover_present||x.primary_cover_us>request->primary_timestamp_us)return reject(2,6,122,"OPlus original timestamp expectation mismatch");
    constexpr char comment[]="ASCII\0\0\0oplus_10485792";
    const auto& raw=primary.jpeg.exif.user_comment;
    constexpr char observed_oppo[]="ASCII\0\0\0oplus_8388640";
@@ -315,18 +316,45 @@ static lpb_result validate_target_extended(lpb_context* context,const lpb_target
   if(media.profile.classification!=lpb::media::video_profile_class::ordinary_sdr &&
      media.profile.classification!=lpb::media::video_profile_class::preservation_critical)
    return reject(4,5,127,"Observed video color/HDR profile classification is unsupported",true);
-  if(expected.cover_timestamp_present&&!selects(media.media.timeline,expected.cover_timestamp_us))return reject(2,6,128,"Current cover does not select an observed visible sample");
+  const auto matches_eof_clamped_timestamp = [&](int64_t observed_us, int64_t expected_us) -> bool {
+   if (observed_us == expected_us) return true;
+   return media.has_last_frame_pts &&
+    expected_us > media.last_frame_pts_us &&
+    observed_us == media.last_frame_pts_us &&
+    (selects(media.media.timeline, expected_us) || expected_us == media.video_duration_us);
+  };
+  if(expected.cover_timestamp_present) {
+   const bool expected_valid = selects(media.media.timeline,expected.cover_timestamp_us) ||
+    (!huawei && media.has_last_frame_pts && expected.cover_timestamp_us == media.video_duration_us);
+   if(!expected_valid)return reject(2,6,128,"Current cover does not select an observed visible sample");
+   if(v1 && !matches_eof_clamped_timestamp(x.micro_cover_us, expected.cover_timestamp_us))
+    return reject(2,6,116,"V1 cover expectation mismatch");
+   if((v2||oppo||vivo||samsung) && !matches_eof_clamped_timestamp(x.cover_us, expected.cover_timestamp_us))
+    return reject(2,6,120,"Current cover expectation mismatch");
+  }
   if(vivo) {
    if(expected.cover_timestamp_present) {
-    uint32_t expected_frame=0,hits=0,idx=0;
-    const int64_t stamp=expected.cover_timestamp_us*10;
-    for(const auto& s:media.media.timeline.presentation_order)if(s.visible) {
-     if(s.normalized_time_100ns>=0&&s.duration_100ns>0&&
-        stamp>=s.normalized_time_100ns&&stamp-s.normalized_time_100ns<s.duration_100ns) {
-      expected_frame=idx;++hits;
+    constexpr int64_t kCoverBoundaryForwardSnap100ns = 5000;
+    std::vector<const isobmff_video_presentation_sample*> visible_samples;
+    visible_samples.reserve(media.media.timeline.presentation_order.size());
+    for(const auto& s:media.media.timeline.presentation_order)if(s.visible)visible_samples.push_back(&s);
+    const int64_t vivo_expected_us = (media.has_last_frame_pts && expected.cover_timestamp_us > media.last_frame_pts_us &&
+      (selects(media.media.timeline, expected.cover_timestamp_us) || expected.cover_timestamp_us == media.video_duration_us))
+     ? media.last_frame_pts_us : expected.cover_timestamp_us;
+    const int64_t stamp=vivo_expected_us*10;
+    size_t matched=0U;uint32_t hits=0U;
+    for(size_t i=0U;i<visible_samples.size();++i) {
+     const auto* s=visible_samples[i];
+     if(s->normalized_time_100ns>=0&&s->duration_100ns>0&&
+        stamp>=s->normalized_time_100ns&&stamp-s->normalized_time_100ns<s->duration_100ns) {
+      matched=i;++hits;
      }
-     ++idx;
     }
+    if(hits==1U&&matched+1U<visible_samples.size()) {
+     const int64_t next_time=visible_samples[matched+1U]->normalized_time_100ns;
+     if(next_time>stamp&&(next_time-stamp)<=kCoverBoundaryForwardSnap100ns)++matched;
+    }
+    const uint32_t expected_frame=static_cast<uint32_t>(matched);
     if(hits!=1||!media.vivo.present||!media.vivo.has_livephoto_key||!media.vivo.has_image_time||media.vivo.image_time!=expected_frame)
      return reject(2,6,164,"Vivo target UUID livephoto key or imageTime frame disagrees with expected cover");
    }else {
@@ -334,7 +362,13 @@ static lpb_result validate_target_extended(lpb_context* context,const lpb_target
      return reject(2,6,164,"Vivo target UUID must not declare imageTime when cover timestamp is absent");
    }
   }
-  if(oppo&&!selects(media.media.timeline,request->primary_timestamp_us))return reject(2,6,129,"Original timestamp does not select an observed visible sample");
+  if(oppo) {
+   const bool primary_valid = selects(media.media.timeline,request->primary_timestamp_us) ||
+    (media.has_last_frame_pts && request->primary_timestamp_us == media.video_duration_us);
+   if(!primary_valid)return reject(2,6,129,"Original timestamp does not select an observed visible sample");
+   if(!matches_eof_clamped_timestamp(x.primary_cover_us, request->primary_timestamp_us))
+    return reject(2,6,122,"OPlus original timestamp expectation mismatch");
+  }
   if(huawei) {
    int64_t observed_time=0;uint32_t frame_index=0,frame_count=0;
    if(media.media.aac_audio_tracks>1||media.media.other_audio_tracks!=0||!lpb::media::observe_huawei_covertime(cover_properties,observed_time)||

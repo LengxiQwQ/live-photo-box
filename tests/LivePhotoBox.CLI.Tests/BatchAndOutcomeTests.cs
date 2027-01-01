@@ -225,8 +225,9 @@ public sealed class P8ProductOutcomeTests
                 Assert.Equal(JsonValueKind.Null, row.GetProperty("Outcome").ValueKind);
             if (merge)
             {
-                Assert.Equal(20, rows.Length);
-                Assert.Equal(20, rows.Select(row => row.GetProperty("Name").GetString()).Distinct().Count());
+                Assert.Equal(19, rows.Length);
+                Assert.Equal(19, rows.Select(row => row.GetProperty("Name").GetString()).Distinct().Count());
+                Assert.DoesNotContain(rows, row => string.Equals(row.GetProperty("Name").GetString(), "MotionPhoto_HEIC+MOV", StringComparison.Ordinal));
                 Assert.Equal(2, rows.Count(row => row.GetProperty("TargetVersion").GetString() == "mpv2"));
                 Assert.Equal(2, rows.Count(row => row.GetProperty("TargetVersion").GetString() == "mpv3"));
                 Assert.Equal(3, rows.Count(row => row.GetProperty("TargetVersion").GetString() == "v6"));

@@ -65,11 +65,32 @@ bool decode_micamera_xml_attribute(std::string_view encoded, std::string& decode
     return true;
 }
 
+bool strip_optional_micamera_xml_declaration(std::string_view& xml) noexcept {
+    if (xml.size() > 64 * 1024) return false;
+    while (!xml.empty() && std::isspace(static_cast<unsigned char>(xml.front()))) xml.remove_prefix(1);
+    if (xml.substr(0, 5) == "<?xml") {
+        if (xml.size() <= 5 ||
+            !std::isspace(static_cast<unsigned char>(xml[5]))) return false;
+        const size_t declaration_end = xml.find("?>", 5);
+        if (declaration_end == std::string_view::npos || declaration_end > 512) return false;
+        const std::string_view declaration = xml.substr(5, declaration_end - 5);
+        if (declaration.find('<') != std::string_view::npos ||
+            declaration.find('?') != std::string_view::npos ||
+            std::any_of(declaration.begin(), declaration.end(),
+                [](char ch) { const unsigned char c = static_cast<unsigned char>(ch); return c < 0x20 && c != 9 && c != 10 && c != 13; })) {
+            return false;
+        }
+        xml.remove_prefix(declaration_end + 2);
+        while (!xml.empty() && std::isspace(static_cast<unsigned char>(xml.front()))) xml.remove_prefix(1);
+    }
+    return true;
+}
+
 bool micamera_description_has_no_assets(std::string_view xml) {
     // This documented camera-description form contains no referenced bytes.
     // Preserve its ordinary attributes; it is never an asset/range authority.
-    while(!xml.empty()&&std::isspace(static_cast<unsigned char>(xml.front())))xml.remove_prefix(1);
-    while(!xml.empty()&&std::isspace(static_cast<unsigned char>(xml.back())))xml.remove_suffix(1);
+    if (!strip_optional_micamera_xml_declaration(xml)) return false;
+    while (!xml.empty() && std::isspace(static_cast<unsigned char>(xml.back()))) xml.remove_suffix(1);
     size_t end=0;std::string_view name;std::vector<xmp_attribute> attributes;
     if(xml.size()>64*1024||!find_tag_end(xml,0,end)||end!=xml.size()||end<2||xml[end-2]!='/'||
        !parse_start_tag(xml,0,end,name,attributes)||name!="video_madrid_image")return false;
@@ -92,22 +113,11 @@ bool micamera_description_has_no_assets(std::string_view xml) {
 
 bool parse_micamera_xmpmeta_fragment(std::string_view xml, micamera_embedded_pair& out_pair) {
     out_pair = {};
-    if (xml.size() > 64 * 1024) return false;
+    if (!strip_optional_micamera_xml_declaration(xml)) return false;
     size_t position = 0;
     const auto skip_space = [&]() {
         while (position < xml.size() && std::isspace(static_cast<unsigned char>(xml[position]))) ++position;
     };
-    skip_space();
-    if (xml.substr(position, 5) == "<?xml") {
-        if (position + 5 >= xml.size() ||
-            !std::isspace(static_cast<unsigned char>(xml[position + 5]))) return false;
-        const size_t declaration_end = xml.find("?>", position + 5);
-        if (declaration_end == std::string_view::npos || declaration_end - position > 512) return false;
-        const std::string_view declaration = xml.substr(position + 5, declaration_end - (position + 5));
-        if (declaration.find('<') != std::string_view::npos ||
-            declaration.find('?') != std::string_view::npos) return false;
-        position = declaration_end + 2;
-    }
 
     bool found_subimage = false;
     bool found_lenswatermark = false;
@@ -592,7 +602,8 @@ lpb_result inspect_google_motion_photo_v2(
 
     const container_item_info* motion_item = nullptr;
     const container_item_info* gainmap_item = nullptr;
-    size_t primary_count = 0, motion_count = 0, gainmap_count = 0;
+    const container_item_info* original_item = nullptr;
+    size_t primary_count = 0, motion_count = 0, gainmap_count = 0, original_count = 0;
     for (const auto& item : dir.items) {
         if (item.semantic == "Primary") {
             ++primary_count;
@@ -602,6 +613,9 @@ lpb_result inspect_google_motion_photo_v2(
         } else if (item.semantic == "GainMap") {
             ++gainmap_count;
             gainmap_item = &item;
+        } else if (item.semantic == "Original") {
+            ++original_count;
+            original_item = &item;
         } else {
             set_error(context, "Google Motion Photo V2 Container:Directory contains unrecognized item.");
             return LPB_RESULT_INVALID_ARGUMENT;
@@ -620,13 +634,18 @@ lpb_result inspect_google_motion_photo_v2(
         set_error(context, "Google Motion Photo V2 Container:Directory contains duplicate GainMap items.");
         return LPB_RESULT_INVALID_ARGUMENT;
     }
+    if (original_count > 1) {
+        set_error(context, "Google Motion Photo V2 Container:Directory contains duplicate Original items.");
+        return LPB_RESULT_INVALID_ARGUMENT;
+    }
 
     if (motion_item->mime != "video/mp4" && motion_item->mime != "video/quicktime") {
         set_error(context, "Google Motion Photo V2 MotionPhoto item MIME must be video/mp4 or video/quicktime.");
         return LPB_RESULT_INVALID_ARGUMENT;
     }
-    if (!motion_item->has_length || motion_item->length == 0 || motion_item->malformed_length) {
-        set_error(context, "Google Motion Photo V2 missing or malformed MotionPhoto item length.");
+    if (!motion_item->has_length || motion_item->length == 0 || motion_item->malformed_length ||
+        motion_item->malformed_padding || (motion_item->has_padding && motion_item->padding != 0)) {
+        set_error(context, "Google Motion Photo V2 missing, malformed, or nonzero-padding MotionPhoto item.");
         return LPB_RESULT_INVALID_ARGUMENT;
     }
 
@@ -635,8 +654,19 @@ lpb_result inspect_google_motion_photo_v2(
             set_error(context, "Google Motion Photo V2 GainMap item MIME must be image/jpeg.");
             return LPB_RESULT_INVALID_ARGUMENT;
         }
-        if (!gainmap_item->has_length || gainmap_item->length == 0 || gainmap_item->malformed_length) {
+        if (!gainmap_item->has_length || gainmap_item->length == 0 || gainmap_item->malformed_length || gainmap_item->malformed_padding) {
             set_error(context, "Google Motion Photo V2 GainMap item length must be greater than zero.");
+            return LPB_RESULT_INVALID_ARGUMENT;
+        }
+    }
+
+    if (original_item != nullptr) {
+        if (original_item->mime != "image/jpeg") {
+            set_error(context, "Google Motion Photo V2 Original item MIME must be image/jpeg.");
+            return LPB_RESULT_INVALID_ARGUMENT;
+        }
+        if (!original_item->has_length || original_item->length == 0 || original_item->malformed_length || original_item->malformed_padding) {
+            set_error(context, "Google Motion Photo V2 Original item length must be greater than zero.");
             return LPB_RESULT_INVALID_ARGUMENT;
         }
     }
@@ -655,18 +685,42 @@ lpb_result inspect_google_motion_photo_v2(
     uint64_t next_resource_offset = vid_offset;
     uint64_t gm_offset = 0;
     uint64_t gm_len = 0;
-    if (gainmap_item != nullptr) {
-        gm_len = gainmap_item->length;
-        if (gm_len >= vid_offset) {
-            set_error(context, "Google Motion Photo V2 GainMap length exceeds image offset.");
+    uint64_t orig_offset = 0;
+    uint64_t orig_len = 0;
+    for (size_t idx = dir.items.size() - 1; idx > 1; --idx) {
+        const auto& item = dir.items[idx - 1];
+        const uint64_t pad = item.has_padding ? item.padding : 0;
+        if (pad >= next_resource_offset) {
+            set_error(context, "Google Motion Photo V2 auxiliary item padding exceeds image offset.");
             return LPB_RESULT_INVALID_ARGUMENT;
         }
-        gm_offset = vid_offset - gm_len;
-        if (!is_valid_jpeg_media_range(primary_data.data(), primary_data.size(), gm_offset, gm_len)) {
-            set_error(context, "Google Motion Photo V2 GainMap range is not a valid JPEG.");
-            return LPB_RESULT_INVALID_ARGUMENT;
+        next_resource_offset -= pad;
+
+        if (item.semantic == "Original") {
+            orig_len = item.length;
+            if (orig_len >= next_resource_offset) {
+                set_error(context, "Google Motion Photo V2 Original length exceeds image offset.");
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
+            orig_offset = next_resource_offset - orig_len;
+            if (!is_valid_jpeg_or_composite_media_range(primary_data.data(), primary_data.size(), orig_offset, orig_len)) {
+                set_error(context, "Google Motion Photo V2 Original range is not a valid JPEG.");
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
+            next_resource_offset = orig_offset;
+        } else if (item.semantic == "GainMap") {
+            gm_len = item.length;
+            if (gm_len >= next_resource_offset) {
+                set_error(context, "Google Motion Photo V2 GainMap length exceeds image offset.");
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
+            gm_offset = next_resource_offset - gm_len;
+            if (!is_valid_jpeg_media_range(primary_data.data(), primary_data.size(), gm_offset, gm_len)) {
+                set_error(context, "Google Motion Photo V2 GainMap range is not a valid JPEG.");
+                return LPB_RESULT_INVALID_ARGUMENT;
+            }
+            next_resource_offset = gm_offset;
         }
-        next_resource_offset = gm_offset;
     }
 
     uint64_t pri_len = 0;
@@ -736,6 +790,17 @@ lpb_result inspect_google_motion_photo_v2(
         if (!publish_gainmap_auxiliary(out_facts, primary_data, LPB_IMAGE_CONTAINER_JPEG,
                 out_facts->gain_map.file_range)) {
             set_error(context, "Google Motion Photo GainMap could not be bound to an auxiliary identity.");
+            return LPB_RESULT_INVALID_ARGUMENT;
+        }
+    }
+
+    if (original_item != nullptr) {
+        if (!publish_auxiliary_item(
+                out_facts, primary_data, LPB_IMAGE_CONTAINER_JPEG,
+                { orig_offset, orig_len }, LPB_AUX_REPRESENTATION_MATERIALIZED,
+                LPB_AUX_OWNER_PRIMARY, 0, "Original", "Original",
+                "google-v2:container:item:Original", "primary:0", LPB_AUX_CODEC_JPEG)) {
+            set_error(context, "Google Motion Photo Original could not be bound to a unique auxiliary identity.");
             return LPB_RESULT_INVALID_ARGUMENT;
         }
     }

@@ -172,7 +172,7 @@ public static class OutputProfileResolver
                 OutputProfile.Create(
                     TargetProtocol.GoogleMotionPhotoV2,
                     img == ImageContainer.Heic
-                        ? OutputMediaFormat.HeicMov
+                        ? OutputMediaFormat.JpegMp4
                         : (vid == VideoContainer.Mov ? OutputMediaFormat.JpegMov : OutputMediaFormat.JpegMp4)),
                 new StructuredMergeOptions()),
 
@@ -246,9 +246,7 @@ public static class OutputProfileResolver
         VideoCodec vidCodec)
     {
         return TryMapKeepOriginal(sourceProtocol, img, vid, vidCodec) ?? (
-            OutputProfile.Create(
-                TargetProtocol.GoogleMotionPhotoV2,
-                img == ImageContainer.Heic ? OutputMediaFormat.HeicMov : OutputMediaFormat.JpegMp4),
+            OutputProfile.Create(TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.JpegMp4),
             new StructuredMergeOptions());
     }
 

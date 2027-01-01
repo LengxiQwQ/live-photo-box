@@ -472,11 +472,16 @@ lpb_result transcode_sdr_video_to_owned_staging(
     }
     UINT32 width = source_facts.width > 0U ? source_facts.width : 1920U;
     UINT32 height = source_facts.height > 0U ? source_facts.height : 1080U;
-    UINT32 fps_num = 0U;
-    UINT32 fps_den = 0U;
-    const bool source_rate_valid =
-        SUCCEEDED(MFGetAttributeRatio(native_video_type.get(), MF_MT_FRAME_RATE, &fps_num, &fps_den)) &&
-        fps_num != 0U && fps_den != 0U;
+    UINT32 raw_fps_num = 0U;
+    UINT32 raw_fps_den = 0U;
+    const bool raw_rate_valid =
+        SUCCEEDED(MFGetAttributeRatio(native_video_type.get(), MF_MT_FRAME_RATE, &raw_fps_num, &raw_fps_den)) &&
+        raw_fps_num != 0U && raw_fps_den != 0U;
+    const isobmff_nominal_frame_rate nominal_rate = compute_nominal_video_frame_rate(
+        source_timeline, raw_rate_valid ? raw_fps_num : 0U, raw_rate_valid ? raw_fps_den : 0U);
+    const UINT32 fps_num = nominal_rate.num;
+    const UINT32 fps_den = nominal_rate.den;
+    const bool source_rate_valid = (fps_num != 0U && fps_den != 0U);
     UINT32 native_width = 0U;
     UINT32 native_height = 0U;
     if (SUCCEEDED(MFGetAttributeSize(native_video_type.get(), MF_MT_FRAME_SIZE, &native_width, &native_height)) &&

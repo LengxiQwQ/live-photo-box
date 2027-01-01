@@ -159,7 +159,7 @@ lpb cover photo.jpg --at 1.5 -y
 | 协议 | JPEG + MP4 | JPEG + MOV | HEIC + MP4 | HEIC + MOV | HEIC + MP4 (H.265) |
 |---|---|---|---|---|---|
 | Google Micro Video (v1) | ✅ | ✅ | ✖️ | ✖️ | ✖️ |
-| Google Motion Photo (v2) | ✅ | ✅ | ✖️ | ✅ | ✖️ |
+| Google Motion Photo (v2) | ✅ | ✅ | ✖️ | ✖️ | ✖️ |
 | OPPO O-Live Photo | ✅ | ✖️ | ✖️ | ✖️ | ✖️ |
 | vivo Live Photo | ✅ | ✖️ | ✖️ | ✖️ | ✖️ |
 | Samsung Motion Photo | ✅ | ✖️ | ✅ | ✖️ | ✖️ |
@@ -293,7 +293,7 @@ lpb merge photo.jpg video.mp4 --all-variants
 lpb merge photo.jpg video.mp4 --all-variants -o ./Out
 ```
 
-输出：`photo_variants/`（或指定目录下的 `photo_variants/`）生成全部 20 组变体（共 23 个文件）：
+输出：`photo_variants/`（或指定目录下的 `photo_variants/`）生成全部 19 组变体（共 22 个文件）：
 ```
 photo_MicroVideo_JPEG+MP4.jpg
 ...

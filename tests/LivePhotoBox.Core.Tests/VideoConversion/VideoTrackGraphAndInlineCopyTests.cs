@@ -21,7 +21,6 @@ public sealed class P9R8TrackGraphPassthroughTests
     [Trait("Category", "RealSamples")]
     [InlineData("苹果-双文件.JPG", "苹果-双文件.MOV", TargetProtocol.GoogleMicroVideoV1, OutputMediaFormat.JpegMov, 1u)]
     [InlineData("苹果-双文件.JPG", "苹果-双文件.MOV", TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.JpegMov, 2u)]
-    [InlineData("苹果双文件.HEIC", "苹果双文件.MOV", TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.HeicMov, 2u)]
     public async Task OrdinaryMetadataAuxiliaryTracksAndPcmRemainInTargetMovie(string primaryName, string companionName,
         TargetProtocol target, OutputMediaFormat format, uint nativeTarget)
     {

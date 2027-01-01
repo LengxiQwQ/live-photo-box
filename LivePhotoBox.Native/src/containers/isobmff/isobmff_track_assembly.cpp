@@ -1,4 +1,6 @@
 #include "containers/isobmff/isobmff_transplant_internal.h"
+#include "media/video_presentation_timing.h"
+#include <cmath>
 
 namespace lpb::media {
 
@@ -23,6 +25,324 @@ size_t trailing_top_metadata_split(std::span<const uint8_t> data, size_t moov_en
         }
     }
     return split;
+}
+
+bool is_apple_quicktime_live_key(std::string_view key) noexcept {
+    return key == "com.apple.quicktime.content.identifier" ||
+        key == "com.apple.quicktime.still-image-time" ||
+        key == "com.apple.quicktime.live-photo" ||
+        key.starts_with("com.apple.quicktime.live-photo.") ||
+        key.starts_with("com.apple.quicktime.live-photo-");
+}
+
+bool append_box_u32(std::vector<uint8_t>& out, const char type[4], std::span<const uint8_t> body) {
+    if (body.size() > UINT32_MAX - 8U) return false;
+    const size_t pos = out.size();
+    out.resize(pos + 8U);
+    write_u32(out.data() + pos, static_cast<uint32_t>(body.size() + 8U));
+    std::memcpy(out.data() + pos + 4U, type, 4U);
+    out.insert(out.end(), body.begin(), body.end());
+    return true;
+}
+
+bool filter_apple_live_mdta_meta(std::span<const uint8_t> data, const isobmff_box_header& meta,
+    std::vector<uint8_t>& rebuilt, bool& changed) {
+    rebuilt.clear();
+    changed = false;
+    size_t begin = meta.start + meta.header_size;
+    const size_t end = meta.start + meta.size;
+    if (end < begin) return false;
+    if (end == begin) return true; // Valid empty QuickTime meta.
+    if (end - begin == 4U) {
+        return read_u32(data.data() + begin) == 0U; // Valid empty ISO FullBox meta.
+    }
+    if (end - begin < 8U) return false;
+    const bool full_box = read_u32(data.data() + begin) == 0U;
+    if (full_box) begin += 4U;
+    static_boxes children;
+    if (!children_of(data, begin, end, children)) return false;
+    const isobmff_box_header* hdlr = nullptr;
+    const isobmff_box_header* keys = nullptr;
+    const isobmff_box_header* ilst = nullptr;
+    for (const auto& c : children) {
+        if (box_type(data, c.start, "hdlr") && hdlr == nullptr) hdlr = &c;
+        else if (box_type(data, c.start, "keys") && keys == nullptr) keys = &c;
+        else if (box_type(data, c.start, "ilst") && ilst == nullptr) ilst = &c;
+    }
+    if (hdlr == nullptr || hdlr->size < hdlr->header_size + 12U) return true;
+    if (std::memcmp(data.data() + hdlr->start + hdlr->header_size + 8U, "mdta", 4U) != 0) return true;
+    if (keys == nullptr || ilst == nullptr || keys->size < keys->header_size + 8U) return true;
+
+    size_t kp = keys->start + keys->header_size;
+    const size_t ke = keys->start + keys->size;
+    if (read_u32(data.data() + kp) != 0U) return false;
+    const uint32_t key_count = read_u32(data.data() + kp + 4U);
+    kp += 8U;
+    if (key_count > (ke - kp) / 9U) return false;
+    struct key_entry {
+        std::array<char, 4> ns{};
+        std::span<const uint8_t> payload;
+        bool is_apple_live = false;
+    };
+    std::vector<key_entry> entries;
+    entries.reserve(key_count);
+    bool has_live_key = false;
+    for (uint32_t i = 0U; i < key_count; ++i) {
+        if (ke - kp < 9U) return false;
+        const size_t length = read_u32(data.data() + kp);
+        if (length < 9U || length > ke - kp) return false;
+        key_entry entry{};
+        std::memcpy(entry.ns.data(), data.data() + kp + 4U, 4U);
+        entry.payload = data.subspan(kp + 8U, length - 8U);
+        if (std::memcmp(entry.ns.data(), "mdta", 4U) == 0) {
+            const std::string_view name(reinterpret_cast<const char*>(entry.payload.data()), entry.payload.size());
+            if (is_apple_quicktime_live_key(name)) {
+                entry.is_apple_live = true;
+                has_live_key = true;
+            }
+        }
+        entries.push_back(entry);
+        kp += length;
+    }
+    if (kp != ke) return false;
+    if (!has_live_key) return true;
+
+    changed = true;
+    std::vector<const key_entry*> kept_keys;
+    kept_keys.reserve(entries.size());
+    std::vector<uint32_t> remap(static_cast<size_t>(key_count) + 1U, 0U);
+    for (uint32_t i = 0U; i < key_count; ++i) {
+        if (entries[i].is_apple_live) continue;
+        kept_keys.push_back(&entries[i]);
+        remap[static_cast<size_t>(i) + 1U] = static_cast<uint32_t>(kept_keys.size());
+    }
+    const bool has_other_siblings = std::any_of(children.begin(), children.end(), [&](const isobmff_box_header& c) {
+        return c.start != hdlr->start && c.start != keys->start && c.start != ilst->start;
+    });
+    if (kept_keys.empty() && !has_other_siblings) return true;
+
+    static_boxes items;
+    if (!children_of(data, ilst->start + ilst->header_size, ilst->start + ilst->size, items)) return false;
+    std::vector<uint8_t> ilst_body;
+    for (const auto& item : items) {
+        const uint32_t old_id = read_u32(data.data() + item.start + 4U);
+        if (old_id == 0U || old_id > key_count) return false;
+        const uint32_t new_id = remap[old_id];
+        if (new_id == 0U) continue;
+        const size_t payload_len = item.size - item.header_size;
+        if (payload_len > UINT32_MAX - 8U) return false;
+        const size_t pos = ilst_body.size();
+        ilst_body.resize(pos + 8U);
+        write_u32(ilst_body.data() + pos, static_cast<uint32_t>(payload_len + 8U));
+        write_u32(ilst_body.data() + pos + 4U, new_id);
+        ilst_body.insert(ilst_body.end(), data.begin() + item.start + item.header_size, data.begin() + item.start + item.size);
+    }
+
+    std::vector<uint8_t> keys_body(8U, 0U);
+    write_u32(keys_body.data() + 4U, static_cast<uint32_t>(kept_keys.size()));
+    for (const auto* entry : kept_keys) {
+        if (!append_box_u32(keys_body, entry->ns.data(), entry->payload)) {
+            return false;
+        }
+    }
+
+    std::vector<uint8_t> meta_body(full_box ? 4U : 0U, 0U);
+    for (const auto& c : children) {
+        if (c.start == keys->start) {
+            if (!append_box_u32(meta_body, "keys", keys_body)) {
+                rebuilt.clear();
+                return false;
+            }
+        } else if (c.start == ilst->start) {
+            if (!append_box_u32(meta_body, "ilst", ilst_body)) {
+                rebuilt.clear();
+                return false;
+            }
+        } else {
+            meta_body.insert(meta_body.end(), data.begin() + c.start, data.begin() + c.start + c.size);
+        }
+    }
+    if (!append_box_u32(rebuilt, "meta", meta_body)) {
+        rebuilt.clear();
+        return false;
+    }
+    return true;
+}
+
+bool filter_apple_live_keys_in_udta(std::span<const uint8_t> data, const isobmff_box_header& udta,
+    std::vector<uint8_t>& rebuilt, bool& changed) {
+    rebuilt.clear();
+    changed = false;
+    static_boxes children;
+    if (!children_of(data, udta.start + udta.header_size, udta.start + udta.size, children)) return false;
+    std::vector<uint8_t> body;
+    for (const auto& c : children) {
+        if (box_type(data, c.start, "meta")) {
+            std::vector<uint8_t> filtered_meta;
+            bool meta_changed = false;
+            if (!filter_apple_live_mdta_meta(data, c, filtered_meta, meta_changed)) return false;
+            if (meta_changed) {
+                changed = true;
+                body.insert(body.end(), filtered_meta.begin(), filtered_meta.end());
+                continue;
+            }
+        }
+        body.insert(body.end(), data.begin() + c.start, data.begin() + c.start + c.size);
+    }
+    if (!changed) return true;
+    if (body.empty()) return true;
+    return append_box_u32(rebuilt, "udta", body);
+}
+
+bool sanitize_mp4_container_children(std::vector<uint8_t>& container, bool strip_tapt, bool& changed) {
+    changed = false;
+    isobmff_box_header hdr{};
+    if (!try_read_box_header(container.data(), 0U, container.size(), hdr) ||
+        hdr.header_size != 8U || hdr.size != container.size()) {
+        return false;
+    }
+    static_boxes children;
+    if (!children_of(container, hdr.header_size, container.size(), children)) return false;
+    std::vector<uint8_t> rebuilt(container.begin(), container.begin() + hdr.header_size);
+    for (const auto& c : children) {
+        if (strip_tapt && box_type(container, c.start, "tapt")) {
+            changed = true;
+            continue;
+        }
+        if (box_type(container, c.start, "meta")) {
+            std::vector<uint8_t> filtered_meta;
+            bool meta_changed = false;
+            if (!filter_apple_live_mdta_meta(container, c, filtered_meta, meta_changed)) return false;
+            if (meta_changed) {
+                changed = true;
+                rebuilt.insert(rebuilt.end(), filtered_meta.begin(), filtered_meta.end());
+                continue;
+            }
+        } else if (box_type(container, c.start, "udta")) {
+            std::vector<uint8_t> filtered_udta;
+            bool udta_changed = false;
+            if (!filter_apple_live_keys_in_udta(container, c, filtered_udta, udta_changed)) return false;
+            if (udta_changed) {
+                changed = true;
+                rebuilt.insert(rebuilt.end(), filtered_udta.begin(), filtered_udta.end());
+                continue;
+            }
+        }
+        rebuilt.insert(rebuilt.end(), container.begin() + c.start, container.begin() + c.start + c.size);
+    }
+    if (!changed) return true;
+    if (rebuilt.size() > UINT32_MAX) return false;
+    write_u32(rebuilt.data(), static_cast<uint32_t>(rebuilt.size()));
+    container.swap(rebuilt);
+    return true;
+}
+
+bool strip_quicktime_minf_data_handler(std::vector<uint8_t>& trak, bool& changed) {
+    changed = false;
+    isobmff_box_header trak_h{}, mdia_h{}, minf_h{};
+    size_t mdia_at = 0U, minf_at = 0U;
+    if (!try_read_box_header(trak.data(), 0U, trak.size(), trak_h) || trak_h.size != trak.size() ||
+        !unique_child(trak, trak_h.header_size, trak.size(), "mdia", mdia_h, mdia_at) ||
+        !unique_child(trak, mdia_at + mdia_h.header_size, mdia_at + mdia_h.size, "minf", minf_h, minf_at)) {
+        return false;
+    }
+    static_boxes minf_children;
+    if (!children_of(trak, minf_at + minf_h.header_size, minf_at + minf_h.size, minf_children)) return false;
+    const auto is_qt_data_handler = [&](const isobmff_box_header& b) noexcept {
+        if (!box_type(trak, b.start, "hdlr") || b.size < b.header_size + 12U) return false;
+        const uint8_t* body = trak.data() + b.start + b.header_size;
+        return std::memcmp(body + 4U, "dhlr", 4U) == 0 ||
+            std::memcmp(body + 8U, "alis", 4U) == 0 ||
+            std::memcmp(body + 8U, "url ", 4U) == 0;
+    };
+    bool found_qt_hdlr = false;
+    for (const auto& c : minf_children) {
+        if (is_qt_data_handler(c)) {
+            found_qt_hdlr = true;
+            break;
+        }
+    }
+    if (!found_qt_hdlr) return true;
+
+    std::vector<uint8_t> new_minf(trak.begin() + minf_h.start, trak.begin() + minf_h.start + minf_h.header_size);
+    for (const auto& c : minf_children) {
+        if (is_qt_data_handler(c)) continue;
+        new_minf.insert(new_minf.end(), trak.begin() + c.start, trak.begin() + c.start + c.size);
+    }
+    if (minf_h.header_size == 16U) {
+        write_u64(new_minf.data() + 8U, new_minf.size());
+    } else {
+        if (new_minf.size() > UINT32_MAX) return false;
+        write_u32(new_minf.data(), static_cast<uint32_t>(new_minf.size()));
+    }
+    std::vector<uint8_t> new_mdia, new_trak;
+    if (!replace_child_bytes(trak, mdia_h, minf_h, new_minf, new_mdia) ||
+        !replace_child_bytes(trak, trak_h, mdia_h, new_mdia, new_trak)) {
+        return false;
+    }
+    trak.swap(new_trak);
+    changed = true;
+    return true;
+}
+
+// ISO/IEC 14496-12 §8.4.3 requires hdlr.pre_defined == 0 in MP4 containers.
+// QuickTime media tracks store component_type = "mhlr" in those 4 bytes.
+bool zero_mp4_quicktime_media_handler_predefined(std::vector<uint8_t>& trak, bool& changed) {
+    changed = false;
+    isobmff_box_header trak_h{}, mdia_h{}, hdlr_h{};
+    size_t mdia_at = 0U, hdlr_at = 0U;
+    if (!try_read_box_header(trak.data(), 0U, trak.size(), trak_h) || trak_h.size != trak.size() ||
+        !unique_child(trak, trak_h.header_size, trak.size(), "mdia", mdia_h, mdia_at) ||
+        !unique_child(trak, mdia_at + mdia_h.header_size, mdia_at + mdia_h.size, "hdlr", hdlr_h, hdlr_at)) {
+        return false;
+    }
+    if (hdlr_h.size < hdlr_h.header_size + 12U) return false;
+    uint8_t* body = trak.data() + hdlr_at + hdlr_h.header_size;
+    if (std::memcmp(body + 4U, "mhlr", 4U) == 0) {
+        std::memset(body + 4U, 0, 4U);
+        changed = true;
+    }
+    return true;
+}
+
+bool mul_div_round_u64(uint64_t value, uint32_t num, uint32_t den, uint64_t& result) noexcept {
+    result = 0U;
+    if (den == 0U) return false;
+    if (value == 0U || num == 0U) return true;
+    const uint64_t q = value / den;
+    const uint64_t r = value % den;
+    // r <= den - 1 <= UINT32_MAX - 1 and num <= UINT32_MAX, so r * num + den / 2
+    // is strictly bounded below UINT64_MAX and cannot overflow.
+    const uint64_t rem_term = (r * static_cast<uint64_t>(num) + (static_cast<uint64_t>(den) / 2U)) / den;
+    if (q > ((std::numeric_limits<uint64_t>::max)() - rem_term) / num) return false;
+    result = q * static_cast<uint64_t>(num) + rem_term;
+    return true;
+}
+
+bool mul_div_round_i64(int64_t value, uint32_t num, uint32_t den, int64_t& result) noexcept {
+    result = 0;
+    if (den == 0U) return false;
+    if (value == 0 || num == 0U) return true;
+    if (value > 0) {
+        uint64_t scaled = 0U;
+        if (!mul_div_round_u64(static_cast<uint64_t>(value), num, den, scaled) ||
+            scaled > static_cast<uint64_t>((std::numeric_limits<int64_t>::max)())) {
+            return false;
+        }
+        result = static_cast<int64_t>(scaled);
+        return true;
+    }
+    const uint64_t magnitude = static_cast<uint64_t>(-(value + 1)) + 1ULL;
+    uint64_t scaled = 0U;
+    if (!mul_div_round_u64(magnitude, num, den, scaled)) return false;
+    const uint64_t max_neg = static_cast<uint64_t>((std::numeric_limits<int64_t>::max)()) + 1ULL;
+    if (scaled > max_neg) return false;
+    if (scaled == max_neg) {
+        result = (std::numeric_limits<int64_t>::min)();
+    } else {
+        result = -static_cast<int64_t>(scaled);
+    }
+    return true;
 }
 } // namespace
 
@@ -120,6 +440,7 @@ bool replace_isobmff_audio_track(std::span<const uint8_t> source,uint32_t id,
         bool source_qt=false,target_qt=false;
         if(!quicktime_file(source,source_qt)||!quicktime_file(encoded,target_qt))return false;
         if(!normalize_mapped_track_handler_names(source,*original,mapped,source_qt,target_qt))return false;
+        if(!source_qt){bool hdlr_zeroed=false;if(!zero_mp4_quicktime_media_handler_predefined(mapped,hdlr_zeroed))return false;}
         track.swap(mapped);
         static_boxes source_children,ordinary;
         if(!children_of(source,original->start+8U,original->end,source_children))return false;
@@ -245,6 +566,7 @@ bool replace_isobmff_main_video(std::span<const uint8_t> source,
         bool source_qt=false,target_qt=false;
         if(!quicktime_file(source,source_qt)||!quicktime_file(encoded,target_qt))return false;
         if(!normalize_mapped_track_handler_names(source,*original,mapped,source_qt,target_qt))return false;
+        if(!source_qt){bool hdlr_zeroed=false;if(!zero_mp4_quicktime_media_handler_predefined(mapped,hdlr_zeroed))return false;}
         track.swap(mapped);
         static_boxes source_children,ordinary;
         if(!children_of(source,original->start+8U,original->end,source_children))return false;
@@ -362,6 +684,7 @@ bool combine_isobmff_video_audio(std::span<const uint8_t> video,
         if(!quicktime_file(video,source_qt)||!quicktime_file(audio,target_qt))return false;
         track_record local{};local.end=track.size();auto normalized=track;
         if(!normalize_track_handler_names(track,local,source_qt,target_qt,normalized))return false;
+        if(!target_qt){bool hdlr_zeroed=false;if(!zero_mp4_quicktime_media_handler_predefined(normalized,hdlr_zeroed))return false;}
         track.swap(normalized);
         std::vector<uint8_t> movie(audio.begin()+af.moov_start,audio.begin()+af.moov_end);
         if(movie.size()>UINT32_MAX-track.size()||track.size()>INT64_MAX)return false;
@@ -545,6 +868,10 @@ bool preserve_isobmff_additional_tracks(std::span<const uint8_t> source,
         std::vector<uint8_t> mapped_movie;
         if (!rewrite_static_parent(source,metadata,movie,0U,movie.size(),nullptr,nullptr,mapped_movie)) return false;
         movie.swap(mapped_movie);
+        if (!target_qt) {
+            bool movie_sanitized = false;
+            if (!sanitize_mp4_container_children(movie, false, movie_sanitized)) return false;
+        }
         isobmff_box_header source_mvhd{},target_mvhd{};size_t source_m=0,target_m=0;
         std::vector<uint8_t> mapped_mvhd,movie_with_header;
         if(!unique_child(source,input.moov_start+input.moov_header_size,input.moov_end,"mvhd",source_mvhd,source_m)||
@@ -567,7 +894,13 @@ bool preserve_isobmff_additional_tracks(std::span<const uint8_t> source,
             } else if (std::memcmp(t.handler, "meta", 4U) == 0) {
                 auto observed = t;
                 if (!copy_opaque_timed_track(source, observed, input.mdats)) continue;
-            } else if (std::memcmp(t.handler, "auxv", 4U) != 0) {
+            } else if (std::memcmp(t.handler, "auxv", 4U) == 0) {
+                // Apple QuickTime auxiliary video tracks (sky/person/skin/thumbnail maps)
+                // are QuickTime-only. Transplanting them into MP4 targets causes Android
+                // gallery players (e.g. vivo VMediaKit) to see multiple HEVC video streams
+                // and miscompute cover frame bounds. Keep auxv ONLY for MOV targets.
+                if (!target_qt) continue;
+            } else {
                 // Non-AV track handlers (e.g., QuickTime tmcd/text/sbtl/hint) are
                 // outside the Neutral video handler allowlist (vide/soun/meta/auxv)
                 // and would otherwise be rejected by observe_target_video.
@@ -615,7 +948,7 @@ bool preserve_isobmff_additional_tracks(std::span<const uint8_t> source,
                     if(seen_tref||!build_filtered_tref(source,c,filtered_tref))return false;
                     seen_tref = true;
                 }
-                else if(box_type(source,c.start,"udta")||box_type(source,c.start,"meta")||box_type(source,c.start,"uuid")||box_type(source,c.start,"tapt")) {
+                else if(box_type(source,c.start,"udta")||box_type(source,c.start,"meta")||box_type(source,c.start,"uuid")||(target_qt&&box_type(source,c.start,"tapt"))) {
                     if(!box_type(source,c.start,"uuid")&&!offset_free_static(source,c,true))return false;
                     ordinary.push_back(c);
                 }
@@ -639,21 +972,34 @@ bool preserve_isobmff_additional_tracks(std::span<const uint8_t> source,
                 std::memcpy(mapped_headers.data()+mapped_at+mapped_tkhd.size-44U,current_tkhd.data()+current_tkhd.size()-44U,44U);
                 if(!normalize_mapped_track_handler_names(source,*original,mapped_headers,source_qt,target_qt)||
                     !rewrite_static_parent(source,ordinary,mapped_headers,0U,mapped_headers.size(),nullptr,nullptr,merged_track))return false;
-                // Strip any pre-existing tref from stage before conditionally appending
-                // source's filtered_tref so stage cannot leave stale or duplicate tref boxes.
+                // Strip any pre-existing tref from stage (and QuickTime-only tapt on MP4
+                // targets) before conditionally appending source's filtered_tref.
                 static_boxes merged_children;
                 if (!children_of(merged_track, 8U, merged_track.size(), merged_children)) return false;
                 if (std::any_of(merged_children.begin(), merged_children.end(),
-                        [&](const isobmff_box_header& mc) { return box_type(merged_track, mc.start, "tref"); })) {
+                        [&](const isobmff_box_header& mc) {
+                            return box_type(merged_track, mc.start, "tref") ||
+                                (!target_qt && box_type(merged_track, mc.start, "tapt"));
+                        })) {
                     std::vector<uint8_t> without_tref(merged_track.begin(), merged_track.begin() + 8U);
                     for (const auto& mc : merged_children) {
-                        if (!box_type(merged_track, mc.start, "tref"))
+                        if (!box_type(merged_track, mc.start, "tref") &&
+                            (target_qt || !box_type(merged_track, mc.start, "tapt")))
                             without_tref.insert(without_tref.end(), merged_track.begin() + mc.start,
                                 merged_track.begin() + mc.start + mc.size);
                     }
                     if (without_tref.size() > UINT32_MAX) return false;
                     write_u32(without_tref.data(), uint32_t(without_tref.size()));
                     merged_track.swap(without_tref);
+                }
+                if (!target_qt) {
+                    bool track_sanitized = false;
+                    bool hdlr_zeroed = false;
+                    if (!strip_quicktime_minf_data_handler(merged_track, track_sanitized) ||
+                        !zero_mp4_quicktime_media_handler_predefined(merged_track, hdlr_zeroed) ||
+                        !sanitize_mp4_container_children(merged_track, true, track_sanitized)) {
+                        return false;
+                    }
                 }
                 if(!filtered_tref.empty()) {
                     if(merged_track.size()<8U||merged_track.size()>UINT32_MAX-filtered_tref.size())return false;
@@ -717,6 +1063,15 @@ bool preserve_isobmff_additional_tracks(std::span<const uint8_t> source,
                 }
             }
             if (rebuilt_additional) bytes.swap(rebuilt_bytes);
+            if (!target_qt) {
+                bool add_sanitized = false;
+                bool hdlr_zeroed = false;
+                if (!strip_quicktime_minf_data_handler(bytes, add_sanitized) ||
+                    !zero_mp4_quicktime_media_handler_predefined(bytes, hdlr_zeroed) ||
+                    !sanitize_mp4_container_children(bytes, true, add_sanitized)) {
+                    return false;
+                }
+            }
             for (const auto& c:record.sample_table.chunks)
                 if (!safe_add_u64(payload_size,c.size,payload_size)) return false;
             max_id=std::max(max_id,t.track_id);
@@ -796,12 +1151,25 @@ bool preserve_isobmff_additional_tracks(std::span<const uint8_t> source,
         for(const auto& owner:top_source) {
             if(!box_type(source,owner.start,"uuid")&&!box_type(source,owner.start,"meta")&&!box_type(source,owner.start,"udta"))continue;
             if((box_type(source,owner.start,"uuid")?owner.size<owner.header_size+16U:!offset_free_static(source,owner,true))||read_u32(source.data()+owner.start)==0U)return false;
+            std::vector<uint8_t> filtered_owner;
+            bool owner_filtered = false;
+            if (!target_qt) {
+                if (box_type(source, owner.start, "meta")) {
+                    if (!filter_apple_live_mdta_meta(source, owner, filtered_owner, owner_filtered)) return false;
+                } else if (box_type(source, owner.start, "udta")) {
+                    if (!filter_apple_live_keys_in_udta(source, owner, filtered_owner, owner_filtered)) return false;
+                }
+            }
+            if (owner_filtered && filtered_owner.empty()) continue;
+            const std::span<const uint8_t> candidate_bytes = owner_filtered
+                ? std::span<const uint8_t>(filtered_owner)
+                : source.subspan(owner.start, owner.size);
             bool exists=false;
             for(const auto& current:top_target)if(same_metadata_key(source,owner,output,current)) {
-                if(owner.size!=current.size||!std::equal(source.begin()+owner.start,source.begin()+owner.start+owner.size,output.begin()+current.start))return false;
+                if(candidate_bytes.size()!=current.size||!std::equal(candidate_bytes.begin(),candidate_bytes.end(),output.begin()+current.start))return false;
                 exists=true;
             }
-            if(!exists)output.insert(output.end(),source.begin()+owner.start,source.begin()+owner.start+owner.size);
+            if(!exists)output.insert(output.end(),candidate_bytes.begin(),candidate_bytes.end());
         }
         file_record final{};
         if(!parse_file(output,final)||final.tracks.size()!=kept_track_ids.size())return false;
@@ -818,6 +1186,575 @@ bool preserve_isobmff_additional_tracks(std::span<const uint8_t> source,
         }
         return true;
     } catch (...) {output.clear();return false;}
+}
+
+isobmff_nominal_frame_rate compute_nominal_video_frame_rate(
+    const isobmff_video_presentation_timeline& timeline,
+    uint32_t candidate_num,
+    uint32_t candidate_den) noexcept {
+    const auto reduce_rate = [](uint32_t num, uint32_t den) noexcept -> isobmff_nominal_frame_rate {
+        if (num == 0U || den == 0U) return {30U, 1U};
+        const uint32_t g = std::gcd(num, den);
+        return {num / g, den / g};
+    };
+
+    uint64_t visible_count = 0U;
+    int64_t total_duration_100ns = 0;
+    bool duration_overflow = false;
+    for (const auto& sample : timeline.presentation_order) {
+        if (!sample.visible) continue;
+        if (sample.duration_100ns <= 0 ||
+            total_duration_100ns > (std::numeric_limits<int64_t>::max)() - sample.duration_100ns) {
+            duration_overflow = true;
+            break;
+        }
+        total_duration_100ns += sample.duration_100ns;
+        ++visible_count;
+    }
+
+    const bool has_candidate = candidate_num > 0U && candidate_den > 0U;
+    const double candidate_fps = has_candidate
+        ? static_cast<double>(candidate_num) / static_cast<double>(candidate_den)
+        : 0.0;
+    const bool candidate_plausible = has_candidate && std::isfinite(candidate_fps) &&
+        candidate_fps >= 1.0 && candidate_fps <= 240.0;
+
+    if (duration_overflow || visible_count == 0U || total_duration_100ns <= 0) {
+        return candidate_plausible ? reduce_rate(candidate_num, candidate_den) : isobmff_nominal_frame_rate{30U, 1U};
+    }
+
+    const double avg_fps = (static_cast<double>(visible_count) * 10000000.0) /
+        static_cast<double>(total_duration_100ns);
+    if (!std::isfinite(avg_fps) || avg_fps <= 0.0) {
+        return candidate_plausible ? reduce_rate(candidate_num, candidate_den) : isobmff_nominal_frame_rate{30U, 1U};
+    }
+
+    if (candidate_plausible) {
+        const double tolerance = (std::max)(1.5, avg_fps * 0.10);
+        if (std::fabs(candidate_fps - avg_fps) <= tolerance) {
+            return reduce_rate(candidate_num, candidate_den);
+        }
+    }
+
+    const double clamped = std::clamp(avg_fps, 1.0, 240.0);
+    constexpr std::array<uint32_t, 8> standard_rates = {15U, 24U, 25U, 30U, 48U, 50U, 60U, 120U};
+    uint32_t best_rate = 0U;
+    double best_rel_err = 0.05;
+    for (const uint32_t rate : standard_rates) {
+        const double rel_err = std::fabs(clamped - static_cast<double>(rate)) / static_cast<double>(rate);
+        if (rel_err <= best_rel_err) {
+            best_rel_err = rel_err;
+            best_rate = rate;
+        }
+    }
+    if (best_rate != 0U) return {best_rate, 1U};
+
+    const double rounded_int = std::round(clamped);
+    if (rounded_int >= 1.0 && rounded_int <= 240.0 && std::fabs(clamped - rounded_int) <= 0.02) {
+        return {static_cast<uint32_t>(rounded_int), 1U};
+    }
+    const long long scaled_ll = std::llround(clamped * 1000.0);
+    const uint32_t scaled = (scaled_ll > 0 && scaled_ll <= static_cast<long long>(UINT32_MAX))
+        ? static_cast<uint32_t>(scaled_ll) : 30000U;
+    return reduce_rate(scaled, 1000U);
+}
+
+bool strip_isobmff_mp4_quicktime_scaffolding(
+    std::span<const uint8_t> input,
+    std::vector<uint8_t>& output,
+    bool& changed) noexcept {
+    output.clear();
+    changed = false;
+    try {
+        bool is_qt = false;
+        if (!quicktime_file(input, is_qt)) return false;
+        if (is_qt) {
+            output.assign(input.begin(), input.end());
+            return true;
+        }
+        file_record file{};
+        if (!parse_file(input, file) || file.moov_header_size != 8U) return false;
+        std::vector<uint8_t> movie(input.begin() + file.moov_start, input.begin() + file.moov_end);
+        bool any_changed = false;
+        bool moov_changed = false;
+        if (!sanitize_mp4_container_children(movie, false, moov_changed)) return false;
+        any_changed = any_changed || moov_changed;
+
+        static_boxes children;
+        if (!children_of(movie, 8U, movie.size(), children)) return false;
+        std::vector<uint8_t> rebuilt_movie(movie.begin(), movie.begin() + 8U);
+        for (const auto& c : children) {
+            if (box_type(movie, c.start, "trak")) {
+                std::vector<uint8_t> trak(movie.begin() + c.start, movie.begin() + c.start + c.size);
+                bool hdlr_changed = false;
+                bool predef_changed = false;
+                bool meta_changed = false;
+                if (!strip_quicktime_minf_data_handler(trak, hdlr_changed) ||
+                    !zero_mp4_quicktime_media_handler_predefined(trak, predef_changed) ||
+                    !sanitize_mp4_container_children(trak, true, meta_changed)) {
+                    return false;
+                }
+                if (hdlr_changed || predef_changed || meta_changed) any_changed = true;
+                rebuilt_movie.insert(rebuilt_movie.end(), trak.begin(), trak.end());
+            } else {
+                rebuilt_movie.insert(rebuilt_movie.end(), movie.begin() + c.start, movie.begin() + c.start + c.size);
+            }
+        }
+        if (!any_changed) {
+            output.assign(input.begin(), input.end());
+            return true;
+        }
+        if (rebuilt_movie.size() > UINT32_MAX) return false;
+        write_u32(rebuilt_movie.data(), static_cast<uint32_t>(rebuilt_movie.size()));
+        const int64_t delta = static_cast<int64_t>(rebuilt_movie.size()) -
+            static_cast<int64_t>(file.moov_end - file.moov_start);
+        if (delta != 0 && !shift_chunk_offsets(rebuilt_movie, 0U, file.moov_end, delta)) return false;
+
+        std::vector<uint8_t> result;
+        result.reserve(input.size() - (file.moov_end - file.moov_start) + rebuilt_movie.size());
+        result.insert(result.end(), input.begin(), input.begin() + file.moov_start);
+        result.insert(result.end(), rebuilt_movie.begin(), rebuilt_movie.end());
+        result.insert(result.end(), input.begin() + file.moov_end, input.end());
+
+        file_record final_rec{};
+        if (!parse_file(result, final_rec) || final_rec.tracks.size() != file.tracks.size()) return false;
+        for (size_t i = 0U; i < file.tracks.size(); ++i) {
+            auto before_track = file.tracks[i];
+            auto after_track = final_rec.tracks[i];
+            if (before_track.stbl_start == before_track.stbl_end && before_track.media_duration == 0U) continue;
+            uint64_t bad = 0U;
+            const bool before_ok = inspect_isobmff_strict_sample_table(input, before_track.stbl_box_start, before_track.stbl_end, file.mdats, 0U, before_track.sample_table, bad);
+            const bool after_ok = inspect_isobmff_strict_sample_table(result, after_track.stbl_box_start, after_track.stbl_end, final_rec.mdats, 0U, after_track.sample_table, bad);
+            if (!before_ok && !after_ok && before_track.media_duration == 0U && after_track.media_duration == 0U) continue;
+            if (!before_ok || !after_ok || !compare_payloads(input, before_track, result, after_track)) {
+                return false;
+            }
+        }
+        changed = true;
+        output.swap(result);
+        return true;
+    } catch (...) {
+        output.clear();
+        changed = false;
+        return false;
+    }
+}
+
+bool normalize_isobmff_mp4_video_timescale(
+    std::span<const uint8_t> input,
+    std::vector<uint8_t>& output,
+    bool& changed,
+    uint32_t target_timescale) noexcept {
+    output.clear();
+    changed = false;
+    try {
+        if (target_timescale == 0U) return false;
+        bool is_qt = false;
+        if (!quicktime_file(input, is_qt)) return false;
+        if (is_qt) {
+            output.assign(input.begin(), input.end());
+            return true;
+        }
+        file_record file{};
+        if (!parse_file(input, file) || file.moov_header_size != 8U) return false;
+        const auto* video = unique_video(file);
+        if (video == nullptr || video->time_scale == 0U) return false;
+        if (video->time_scale == target_timescale) {
+            output.assign(input.begin(), input.end());
+            return true;
+        }
+        const uint32_t old_ts = video->time_scale;
+
+        isobmff_video_presentation_timeline before_tl{};
+        if (!inspect_isobmff_video_presentation_timeline(input, before_tl) ||
+            before_tl.sample_count == 0U || before_tl.sample_count > 1000000U) {
+            return false;
+        }
+
+        isobmff_box_header moov_h{}, trak_h{}, mdia_h{}, mdhd_h{}, minf_h{}, stbl_h{}, stts_h{}, ctts_h{}, cslg_h{}, edts_h{}, elst_h{};
+        size_t mdia_at = 0U, mdhd_at = 0U, minf_at = 0U, stbl_at = 0U, stts_at = 0U, ctts_at = 0U, cslg_at = 0U, edts_at = 0U, elst_at = 0U;
+        if (!try_read_box_header(input.data(), file.moov_start, file.moov_end, moov_h) ||
+            !try_read_box_header(input.data(), video->start, video->end, trak_h) ||
+            trak_h.header_size != 8U ||
+            !unique_child(input, trak_h.start + trak_h.header_size, trak_h.start + trak_h.size, "mdia", mdia_h, mdia_at) ||
+            mdia_h.header_size != 8U ||
+            !unique_child(input, mdia_at + mdia_h.header_size, mdia_at + mdia_h.size, "mdhd", mdhd_h, mdhd_at) ||
+            !unique_child(input, mdia_at + mdia_h.header_size, mdia_at + mdia_h.size, "minf", minf_h, minf_at) ||
+            minf_h.header_size != 8U ||
+            !unique_child(input, minf_at + minf_h.header_size, minf_at + minf_h.size, "stbl", stbl_h, stbl_at) ||
+            stbl_h.header_size != 8U ||
+            !unique_child(input, stbl_at + stbl_h.header_size, stbl_at + stbl_h.size, "stts", stts_h, stts_at) ||
+            !unique_child(input, stbl_at + stbl_h.header_size, stbl_at + stbl_h.size, "ctts", ctts_h, ctts_at, false) ||
+            !unique_child(input, stbl_at + stbl_h.header_size, stbl_at + stbl_h.size, "cslg", cslg_h, cslg_at, false) ||
+            !unique_child(input, trak_h.start + trak_h.header_size, trak_h.start + trak_h.size, "edts", edts_h, edts_at, false)) {
+            return false;
+        }
+        const bool has_ctts = ctts_h.size > 0U;
+        const bool has_cslg = cslg_h.size > 0U;
+        const bool has_edts = edts_h.size > 0U;
+        if (has_edts) {
+            if (edts_h.header_size != 8U ||
+                !unique_child(input, edts_at + edts_h.header_size, edts_at + edts_h.size, "elst", elst_h, elst_at)) {
+                return false;
+            }
+        }
+
+        // 1. Rescale stts with cumulative-endpoint rounding to avoid drift.
+        const size_t stts_body = stts_h.start + stts_h.header_size;
+        if (stts_h.size < stts_h.header_size + 8U || read_u32(input.data() + stts_body) != 0U) return false;
+        const uint32_t stts_count = read_u32(input.data() + stts_body + 4U);
+        if (stts_count > (stts_h.size - stts_h.header_size - 8U) / 8U ||
+            stts_h.size != stts_h.header_size + 8U + static_cast<size_t>(stts_count) * 8U) return false;
+
+        std::vector<uint64_t> old_dts_vec;
+        std::vector<uint64_t> new_dts_vec;
+        if (has_ctts) {
+            old_dts_vec.reserve(before_tl.sample_count);
+            new_dts_vec.reserve(before_tl.sample_count);
+        }
+        std::vector<std::pair<uint32_t, uint32_t>> stts_runs;
+        uint64_t old_dts_cur = 0U;
+        uint64_t new_dts_cur = 0U;
+        uint64_t stts_total_samples = 0U;
+        for (uint32_t i = 0U; i < stts_count; ++i) {
+            const size_t entry_off = stts_body + 8U + static_cast<size_t>(i) * 8U;
+            const uint32_t run_count = read_u32(input.data() + entry_off);
+            const uint32_t old_delta = read_u32(input.data() + entry_off + 4U);
+            if (!safe_add_u64(stts_total_samples, run_count, stts_total_samples) ||
+                stts_total_samples > before_tl.sample_count) {
+                return false;
+            }
+            for (uint32_t s = 0U; s < run_count; ++s) {
+                uint64_t old_dts_next = 0U;
+                uint64_t target_dts_next = 0U;
+                if (!safe_add_u64(old_dts_cur, old_delta, old_dts_next) ||
+                    !mul_div_round_u64(old_dts_next, target_timescale, old_ts, target_dts_next)) {
+                    return false;
+                }
+                uint64_t new_delta = 0U;
+                if (target_dts_next > new_dts_cur) {
+                    new_delta = target_dts_next - new_dts_cur;
+                } else if (old_delta > 0U) {
+                    new_delta = 1U;
+                }
+                if (new_delta > UINT32_MAX) return false;
+                uint64_t new_dts_next = 0U;
+                if (!safe_add_u64(new_dts_cur, new_delta, new_dts_next)) return false;
+                if (has_ctts) {
+                    old_dts_vec.push_back(old_dts_cur);
+                    new_dts_vec.push_back(new_dts_cur);
+                }
+                const uint32_t delta32 = static_cast<uint32_t>(new_delta);
+                if (!stts_runs.empty() && stts_runs.back().second == delta32 && stts_runs.back().first < UINT32_MAX) {
+                    ++stts_runs.back().first;
+                } else {
+                    stts_runs.emplace_back(1U, delta32);
+                }
+                old_dts_cur = old_dts_next;
+                new_dts_cur = new_dts_next;
+            }
+        }
+        if (stts_total_samples != before_tl.sample_count) return false;
+        const uint64_t new_media_duration = new_dts_cur;
+
+        std::vector<uint8_t> stts_payload(8U + stts_runs.size() * 8U, 0U);
+        write_u32(stts_payload.data() + 4U, static_cast<uint32_t>(stts_runs.size()));
+        for (size_t i = 0U; i < stts_runs.size(); ++i) {
+            write_u32(stts_payload.data() + 8U + i * 8U, stts_runs[i].first);
+            write_u32(stts_payload.data() + 12U + i * 8U, stts_runs[i].second);
+        }
+        std::vector<uint8_t> new_stts;
+        if (!append_box_u32(new_stts, "stts", stts_payload)) return false;
+
+        // 2. Rescale optional ctts from exact presentation time (new_pts - new_dts).
+        std::vector<uint8_t> new_ctts;
+        if (has_ctts) {
+            const size_t ctts_body = ctts_h.start + ctts_h.header_size;
+            if (ctts_h.size < ctts_h.header_size + 8U) return false;
+            const uint8_t ctts_ver = input[ctts_body];
+            if (ctts_ver > 1U || (read_u32(input.data() + ctts_body) & 0x00FFFFFFU) != 0U) return false;
+            const uint32_t ctts_count = read_u32(input.data() + ctts_body + 4U);
+            if (ctts_count > (ctts_h.size - ctts_h.header_size - 8U) / 8U ||
+                ctts_h.size != ctts_h.header_size + 8U + static_cast<size_t>(ctts_count) * 8U) return false;
+
+            std::vector<std::pair<uint32_t, int64_t>> ctts_runs;
+            bool has_negative = false;
+            uint64_t sample_idx = 0U;
+            for (uint32_t i = 0U; i < ctts_count; ++i) {
+                const size_t entry_off = ctts_body + 8U + static_cast<size_t>(i) * 8U;
+                const uint32_t run_count = read_u32(input.data() + entry_off);
+                const uint32_t raw_off = read_u32(input.data() + entry_off + 4U);
+                const int64_t old_off = (ctts_ver == 0U)
+                    ? static_cast<int64_t>(raw_off)
+                    : static_cast<int64_t>(static_cast<int32_t>(raw_off));
+                if (run_count > before_tl.sample_count - sample_idx) return false;
+                for (uint32_t s = 0U; s < run_count; ++s, ++sample_idx) {
+                    const uint64_t odts = old_dts_vec[static_cast<size_t>(sample_idx)];
+                    const uint64_t ndts = new_dts_vec[static_cast<size_t>(sample_idx)];
+                    if (odts > static_cast<uint64_t>((std::numeric_limits<int64_t>::max)()) ||
+                        ndts > static_cast<uint64_t>((std::numeric_limits<int64_t>::max)())) {
+                        return false;
+                    }
+                    int64_t old_pts = 0, new_pts = 0, new_off = 0;
+                    if (!safe_add_i64(static_cast<int64_t>(odts), old_off, old_pts) ||
+                        !mul_div_round_i64(old_pts, target_timescale, old_ts, new_pts) ||
+                        !safe_sub_i64(new_pts, static_cast<int64_t>(ndts), new_off)) {
+                        return false;
+                    }
+                    if (new_off < 0) has_negative = true;
+                    if (!ctts_runs.empty() && ctts_runs.back().second == new_off && ctts_runs.back().first < UINT32_MAX) {
+                        ++ctts_runs.back().first;
+                    } else {
+                        ctts_runs.emplace_back(1U, new_off);
+                    }
+                }
+            }
+            if (sample_idx != before_tl.sample_count) return false;
+            const uint8_t new_ctts_ver = (has_negative || ctts_ver == 1U) ? 1U : 0U;
+            std::vector<uint8_t> ctts_payload(8U + ctts_runs.size() * 8U, 0U);
+            ctts_payload[0] = new_ctts_ver;
+            write_u32(ctts_payload.data() + 4U, static_cast<uint32_t>(ctts_runs.size()));
+            for (size_t i = 0U; i < ctts_runs.size(); ++i) {
+                const int64_t off_val = ctts_runs[i].second;
+                if (new_ctts_ver == 1U) {
+                    if (off_val < (std::numeric_limits<int32_t>::min)() ||
+                        off_val > (std::numeric_limits<int32_t>::max)()) {
+                        return false;
+                    }
+                    write_u32(ctts_payload.data() + 8U + i * 8U, ctts_runs[i].first);
+                    write_u32(ctts_payload.data() + 12U + i * 8U, static_cast<uint32_t>(static_cast<int32_t>(off_val)));
+                } else {
+                    if (off_val < 0 || off_val > static_cast<int64_t>(UINT32_MAX)) return false;
+                    write_u32(ctts_payload.data() + 8U + i * 8U, ctts_runs[i].first);
+                    write_u32(ctts_payload.data() + 12U + i * 8U, static_cast<uint32_t>(off_val));
+                }
+            }
+            if (!append_box_u32(new_ctts, "ctts", ctts_payload)) return false;
+        }
+
+        // 2b. Rescale optional cslg (ISO/IEC 14496-12 §8.6.1.4) signed media-timescale fields.
+        std::vector<uint8_t> new_cslg;
+        if (has_cslg) {
+            const size_t cslg_body = cslg_h.start + cslg_h.header_size;
+            if (cslg_h.size < cslg_h.header_size + 4U) return false;
+            const uint8_t cslg_ver = input[cslg_body];
+            if (cslg_ver > 1U || (read_u32(input.data() + cslg_body) & 0x00FFFFFFU) != 0U) return false;
+            const size_t expected_cslg_body = (cslg_ver == 0U) ? 24U : 44U;
+            if (cslg_h.size - cslg_h.header_size != expected_cslg_body) return false;
+            std::array<int64_t, 5> scaled_fields{};
+            bool need_v1 = (cslg_ver == 1U);
+            for (size_t i = 0U; i < 5U; ++i) {
+                const int64_t raw_val = (cslg_ver == 0U)
+                    ? static_cast<int64_t>(static_cast<int32_t>(read_u32(input.data() + cslg_body + 4U + i * 4U)))
+                    : static_cast<int64_t>(read_u64(input.data() + cslg_body + 4U + i * 8U));
+                int64_t scaled = 0;
+                if (!mul_div_round_i64(raw_val, target_timescale, old_ts, scaled)) return false;
+                if (scaled < (std::numeric_limits<int32_t>::min)() ||
+                    scaled > (std::numeric_limits<int32_t>::max)()) {
+                    need_v1 = true;
+                }
+                scaled_fields[i] = scaled;
+            }
+            const uint8_t out_ver = need_v1 ? 1U : 0U;
+            std::vector<uint8_t> cslg_payload(out_ver == 0U ? 24U : 44U, 0U);
+            cslg_payload[0] = out_ver;
+            for (size_t i = 0U; i < 5U; ++i) {
+                if (out_ver == 0U) {
+                    write_u32(cslg_payload.data() + 4U + i * 4U,
+                        static_cast<uint32_t>(static_cast<int32_t>(scaled_fields[i])));
+                } else {
+                    write_u64(cslg_payload.data() + 4U + i * 8U,
+                        static_cast<uint64_t>(scaled_fields[i]));
+                }
+            }
+            if (!append_box_u32(new_cslg, "cslg", cslg_payload)) return false;
+        }
+
+        // 3. Rebuild mdhd with target_timescale and new_media_duration.
+        const size_t mdhd_body = mdhd_h.start + mdhd_h.header_size;
+        if (mdhd_h.size < mdhd_h.header_size + 24U) return false;
+        const uint8_t mdhd_ver = input[mdhd_body];
+        if (mdhd_ver > 1U || (read_u32(input.data() + mdhd_body) & 0x00FFFFFFU) != 0U) return false;
+        const size_t expected_mdhd_body = mdhd_ver == 0U ? 24U : 36U;
+        if (mdhd_h.size - mdhd_h.header_size != expected_mdhd_body) return false;
+        std::vector<uint8_t> new_mdhd;
+        if (mdhd_ver == 0U && new_media_duration <= UINT32_MAX) {
+            new_mdhd.assign(input.begin() + mdhd_h.start, input.begin() + mdhd_h.start + mdhd_h.size);
+            write_u32(new_mdhd.data() + mdhd_h.header_size + 12U, target_timescale);
+            write_u32(new_mdhd.data() + mdhd_h.header_size + 16U, static_cast<uint32_t>(new_media_duration));
+        } else if (mdhd_ver == 1U) {
+            new_mdhd.assign(input.begin() + mdhd_h.start, input.begin() + mdhd_h.start + mdhd_h.size);
+            write_u32(new_mdhd.data() + mdhd_h.header_size + 20U, target_timescale);
+            write_u64(new_mdhd.data() + mdhd_h.header_size + 24U, new_media_duration);
+        } else {
+            std::vector<uint8_t> mdhd_v1(36U, 0U);
+            mdhd_v1[0] = 1U;
+            write_u64(mdhd_v1.data() + 4U, static_cast<uint64_t>(read_u32(input.data() + mdhd_body + 4U)));
+            write_u64(mdhd_v1.data() + 12U, static_cast<uint64_t>(read_u32(input.data() + mdhd_body + 8U)));
+            write_u32(mdhd_v1.data() + 20U, target_timescale);
+            write_u64(mdhd_v1.data() + 24U, new_media_duration);
+            std::memcpy(mdhd_v1.data() + 32U, input.data() + mdhd_body + 20U, 4U);
+            if (!append_box_u32(new_mdhd, "mdhd", mdhd_v1)) return false;
+        }
+
+        // 4. Rebuild optional edts/elst, rescaling media_time (segment_duration stays in movie timescale).
+        std::vector<uint8_t> new_edts;
+        if (has_edts) {
+            const size_t elst_body = elst_h.start + elst_h.header_size;
+            if (elst_h.size < elst_h.header_size + 8U) return false;
+            const uint8_t elst_ver = input[elst_body];
+            if (elst_ver > 1U || (read_u32(input.data() + elst_body) & 0x00FFFFFFU) != 0U) return false;
+            const uint32_t elst_count = read_u32(input.data() + elst_body + 4U);
+            const size_t entry_size = elst_ver == 0U ? 12U : 20U;
+            if (elst_count > (elst_h.size - elst_h.header_size - 8U) / entry_size ||
+                elst_h.size != elst_h.header_size + 8U + static_cast<size_t>(elst_count) * entry_size) return false;
+            struct edit_entry { uint64_t dur{}; int64_t media_time{}; uint32_t rate{}; };
+            std::vector<edit_entry> edits;
+            edits.reserve(elst_count);
+            bool need_v1 = (elst_ver == 1U);
+            for (uint32_t i = 0U; i < elst_count; ++i) {
+                const size_t off = elst_body + 8U + static_cast<size_t>(i) * entry_size;
+                uint64_t dur = 0U;
+                int64_t mt = 0;
+                uint32_t rate = 0U;
+                if (elst_ver == 0U) {
+                    dur = read_u32(input.data() + off);
+                    mt = static_cast<int32_t>(read_u32(input.data() + off + 4U));
+                    rate = read_u32(input.data() + off + 8U);
+                } else {
+                    dur = read_u64(input.data() + off);
+                    mt = static_cast<int64_t>(read_u64(input.data() + off + 8U));
+                    rate = read_u32(input.data() + off + 16U);
+                }
+                int64_t scaled_mt = mt;
+                if (mt >= 0) {
+                    if (!mul_div_round_i64(mt, target_timescale, old_ts, scaled_mt) || scaled_mt < 0) return false;
+                }
+                if (dur > UINT32_MAX ||
+                    scaled_mt > (std::numeric_limits<int32_t>::max)() ||
+                    scaled_mt < (std::numeric_limits<int32_t>::min)()) {
+                    need_v1 = true;
+                }
+                edits.push_back({dur, scaled_mt, rate});
+            }
+            const uint8_t out_ver = need_v1 ? 1U : 0U;
+            const size_t out_entry_size = out_ver == 0U ? 12U : 20U;
+            std::vector<uint8_t> elst_payload(8U + edits.size() * out_entry_size, 0U);
+            elst_payload[0] = out_ver;
+            write_u32(elst_payload.data() + 4U, static_cast<uint32_t>(edits.size()));
+            for (size_t i = 0U; i < edits.size(); ++i) {
+                const size_t off = 8U + i * out_entry_size;
+                if (out_ver == 0U) {
+                    write_u32(elst_payload.data() + off, static_cast<uint32_t>(edits[i].dur));
+                    write_u32(elst_payload.data() + off + 4U, static_cast<uint32_t>(static_cast<int32_t>(edits[i].media_time)));
+                    write_u32(elst_payload.data() + off + 8U, edits[i].rate);
+                } else {
+                    write_u64(elst_payload.data() + off, edits[i].dur);
+                    write_u64(elst_payload.data() + off + 8U, static_cast<uint64_t>(edits[i].media_time));
+                    write_u32(elst_payload.data() + off + 16U, edits[i].rate);
+                }
+            }
+            std::vector<uint8_t> new_elst;
+            if (!append_box_u32(new_elst, "elst", elst_payload) ||
+                !replace_child_bytes(input, edts_h, elst_h, new_elst, new_edts)) {
+                return false;
+            }
+        }
+
+        // 5. Reassemble stbl -> minf -> mdia -> trak -> moov and shift chunk offsets.
+        static_boxes stbl_children;
+        if (!children_of(input, stbl_at + stbl_h.header_size, stbl_at + stbl_h.size, stbl_children)) return false;
+        std::vector<uint8_t> new_stbl_body;
+        for (const auto& c : stbl_children) {
+            if (c.start == stts_h.start) {
+                new_stbl_body.insert(new_stbl_body.end(), new_stts.begin(), new_stts.end());
+            } else if (has_ctts && c.start == ctts_h.start) {
+                new_stbl_body.insert(new_stbl_body.end(), new_ctts.begin(), new_ctts.end());
+            } else if (has_cslg && c.start == cslg_h.start) {
+                new_stbl_body.insert(new_stbl_body.end(), new_cslg.begin(), new_cslg.end());
+            } else {
+                new_stbl_body.insert(new_stbl_body.end(), input.begin() + c.start, input.begin() + c.start + c.size);
+            }
+        }
+        std::vector<uint8_t> new_stbl, new_minf;
+        if (!append_box_u32(new_stbl, "stbl", new_stbl_body) ||
+            !replace_child_bytes(input, minf_h, stbl_h, new_stbl, new_minf)) {
+            return false;
+        }
+
+        static_boxes mdia_children;
+        if (!children_of(input, mdia_at + mdia_h.header_size, mdia_at + mdia_h.size, mdia_children)) return false;
+        std::vector<uint8_t> new_mdia_body;
+        for (const auto& c : mdia_children) {
+            if (c.start == mdhd_h.start) {
+                new_mdia_body.insert(new_mdia_body.end(), new_mdhd.begin(), new_mdhd.end());
+            } else if (c.start == minf_h.start) {
+                new_mdia_body.insert(new_mdia_body.end(), new_minf.begin(), new_minf.end());
+            } else {
+                new_mdia_body.insert(new_mdia_body.end(), input.begin() + c.start, input.begin() + c.start + c.size);
+            }
+        }
+        std::vector<uint8_t> new_mdia;
+        if (!append_box_u32(new_mdia, "mdia", new_mdia_body)) return false;
+
+        static_boxes trak_children;
+        if (!children_of(input, trak_h.start + trak_h.header_size, trak_h.start + trak_h.size, trak_children)) return false;
+        std::vector<uint8_t> new_trak_body;
+        for (const auto& c : trak_children) {
+            if (c.start == mdia_h.start) {
+                new_trak_body.insert(new_trak_body.end(), new_mdia.begin(), new_mdia.end());
+            } else if (has_edts && c.start == edts_h.start) {
+                new_trak_body.insert(new_trak_body.end(), new_edts.begin(), new_edts.end());
+            } else {
+                new_trak_body.insert(new_trak_body.end(), input.begin() + c.start, input.begin() + c.start + c.size);
+            }
+        }
+        std::vector<uint8_t> new_trak, new_moov;
+        if (!append_box_u32(new_trak, "trak", new_trak_body) ||
+            !replace_child_bytes(input, moov_h, trak_h, new_trak, new_moov)) {
+            return false;
+        }
+
+        const int64_t delta = static_cast<int64_t>(new_moov.size()) -
+            static_cast<int64_t>(file.moov_end - file.moov_start);
+        if (delta != 0 && !shift_chunk_offsets(new_moov, 0U, file.moov_end, delta)) return false;
+
+        std::vector<uint8_t> result;
+        result.reserve(input.size() - (file.moov_end - file.moov_start) + new_moov.size());
+        result.insert(result.end(), input.begin(), input.begin() + file.moov_start);
+        result.insert(result.end(), new_moov.begin(), new_moov.end());
+        result.insert(result.end(), input.begin() + file.moov_end, input.end());
+
+        // 6. Verify structural integrity, exact timescale, frame intervals, and sample payloads.
+        file_record final_rec{};
+        isobmff_video_presentation_timeline after_tl{};
+        uint32_t failed_frame = 0U;
+        if (!parse_file(result, final_rec) || final_rec.tracks.size() != file.tracks.size() ||
+            !inspect_isobmff_video_presentation_timeline(result, after_tl) ||
+            after_tl.media_timescale != target_timescale ||
+            !presentation_timing_within_source_frame_intervals(before_tl, after_tl, failed_frame)) {
+            return false;
+        }
+        for (size_t i = 0U; i < file.tracks.size(); ++i) {
+            auto before_track = file.tracks[i];
+            auto after_track = final_rec.tracks[i];
+            if (before_track.stbl_start == before_track.stbl_end && before_track.media_duration == 0U) continue;
+            uint64_t bad = 0U;
+            const bool before_ok = inspect_isobmff_strict_sample_table(input, before_track.stbl_box_start, before_track.stbl_end, file.mdats, 0U, before_track.sample_table, bad);
+            const bool after_ok = inspect_isobmff_strict_sample_table(result, after_track.stbl_box_start, after_track.stbl_end, final_rec.mdats, 0U, after_track.sample_table, bad);
+            if (!before_ok && !after_ok && before_track.media_duration == 0U && after_track.media_duration == 0U) continue;
+            if (!before_ok || !after_ok || !compare_payloads(input, before_track, result, after_track)) {
+                return false;
+            }
+        }
+        changed = true;
+        output.swap(result);
+        return true;
+    } catch (...) {
+        output.clear();
+        changed = false;
+        return false;
+    }
 }
 
 } // namespace lpb::media

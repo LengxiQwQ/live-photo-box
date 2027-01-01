@@ -22,7 +22,8 @@ namespace LivePhotoBox.Core.Tests.Media
     {
         [Theory]
         [InlineData(0L, 0u)]
-        [InlineData(599999L, 5u)]
+        [InlineData(599000L, 5u)]
+        [InlineData(599999L, 6u)]
         [InlineData(1500000L, 15u)]
         [InlineData(null, null)]
         public async Task ExperimentalSdrHasRawCommentFreshValidationAndNoInventedCameraHistory(long? cover, uint? expectedFrame)
@@ -256,7 +257,7 @@ namespace LivePhotoBox.Core.Tests.Media
         public async Task ModernVivoGalleryEditPathsAndFlags_AreStrippedFromNeutralAndTargetOutputs()
         {
             using var folder = new P9TargetTestInputs.Folder(nameof(ModernVivoGalleryEditPathsAndFlags_AreStrippedFromNeutralAndTargetOutputs));
-            var baseBundle = P9TargetTestInputs.Bundle(folder.Path, cover: 599999L);
+            var baseBundle = P9TargetTestInputs.Bundle(folder.Path, cover: 599000L);
             var vivoProfile = OutputProfile.Create(TargetProtocol.VivoLivePhoto, OutputMediaFormat.JpegMp4);
             string basePath = Path.Combine(folder.Path, "base_vivo.jpg");
             await StructuredTargetWriterService.WriteAsync(baseBundle, vivoProfile, basePath, folder.Path, false, CancellationToken.None);

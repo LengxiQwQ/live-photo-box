@@ -26,8 +26,33 @@ public sealed class NamingAndProfileAlignmentTests
         Assert.False(ProtocolFormatMatrix.IsAvailable(0, ProtocolFormatMatrix.FormatJpgMov));
     }
 
+    [Fact]
+    public void GoogleMotionPhotoV2_HeicMov_IsDisabledAndThrowsOnCreate()
+    {
+        Assert.False(OutputProfile.IsSupported(TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.HeicMov));
+        Assert.False(ProtocolFormatMatrix.IsAvailable(2, ProtocolFormatMatrix.FormatHeicMov));
+        Assert.Throws<ArgumentException>(() =>
+            OutputProfile.Create(TargetProtocol.GoogleMotionPhotoV2, OutputMediaFormat.HeicMov));
+        Assert.DoesNotContain(
+            OutputProfile.GetSupportedProfiles(),
+            static p => p.TargetProtocol == TargetProtocol.GoogleMotionPhotoV2 &&
+                        p.Format == OutputMediaFormat.HeicMov);
+    }
+
+    [Fact]
+    public void OutputProfile_RequireAacAudio_MatchesMp4ContainerTargets()
+    {
+        var profiles = OutputProfile.GetSupportedProfiles();
+        Assert.NotEmpty(profiles);
+        foreach (var profile in profiles)
+        {
+            Assert.Equal(
+                profile.MediaRequirement.VideoContainer == VideoContainer.Mp4,
+                profile.MediaRequirement.RequireAacAudio);
+        }
+    }
+
     [Theory]
-    [InlineData(2, ProtocolFormatMatrix.FormatHeicMov)]
     [InlineData(5, ProtocolFormatMatrix.FormatHeicMp4)]
     [InlineData(6, ProtocolFormatMatrix.FormatHeicMp4)]
     [InlineData(6, ProtocolFormatMatrix.FormatHeicMp4H265)]
@@ -49,6 +74,7 @@ public sealed class NamingAndProfileAlignmentTests
     [InlineData(2, ProtocolFormatMatrix.FormatJpgMp4)]
     [InlineData(2, ProtocolFormatMatrix.FormatJpgMov)]
     [InlineData(2, ProtocolFormatMatrix.FormatHeicMp4)]
+    [InlineData(2, ProtocolFormatMatrix.FormatHeicMov)]
     [InlineData(2, ProtocolFormatMatrix.FormatHeicMp4H265)]
     [InlineData(3, ProtocolFormatMatrix.FormatJpgMp4)]
     [InlineData(4, ProtocolFormatMatrix.FormatJpgMp4)]
@@ -90,9 +116,9 @@ public sealed class NamingAndProfileAlignmentTests
 
             string result = LivePhotoMergeService.CreateOutputFileName(
                 "sample",
-                2,
+                5,
                 sourceImagePath: sourcePath,
-                outputFormatIndex: ProtocolFormatMatrix.FormatHeicMov,
+                outputFormatIndex: ProtocolFormatMatrix.FormatHeicMp4,
                 namingRuleIndex: 2,
                 customPattern: "{name}_{exif_date}_{exif_time}");
 

@@ -339,6 +339,22 @@ if(BUILD_TESTING)
   add_test(NAME W2A_Iso21496TmapGainMap COMMAND lpb_iso21496_tmap_gainmap_tests)
   set_tests_properties(W2A_Iso21496TmapGainMap PROPERTIES TIMEOUT 60
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:LivePhotoBoxNative>")
+
+  add_executable(lpb_w3_video_hygiene_tests LivePhotoBox.Native/tests/w3_video_hygiene_tests.cpp)
+  target_include_directories(lpb_w3_video_hygiene_tests PRIVATE LivePhotoBox.Native/include LivePhotoBox.Native/src)
+  target_compile_options(lpb_w3_video_hygiene_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
+  target_link_libraries(lpb_w3_video_hygiene_tests PRIVATE LivePhotoBoxNative livephotobox_portable_core)
+  add_test(NAME W3_VideoHygiene COMMAND lpb_w3_video_hygiene_tests)
+  set_tests_properties(W3_VideoHygiene PROPERTIES TIMEOUT 60
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:LivePhotoBoxNative>")
+
+  add_executable(lpb_w3_xiaomi_gv2_tests LivePhotoBox.Native/tests/w3_xiaomi_gv2_tests.cpp)
+  target_include_directories(lpb_w3_xiaomi_gv2_tests PRIVATE LivePhotoBox.Native/include LivePhotoBox.Native/src)
+  target_compile_options(lpb_w3_xiaomi_gv2_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
+  target_link_libraries(lpb_w3_xiaomi_gv2_tests PRIVATE LivePhotoBoxNative livephotobox_portable_core)
+  add_test(NAME W3_XiaomiGoogleV2 COMMAND lpb_w3_xiaomi_gv2_tests)
+  set_tests_properties(W3_XiaomiGoogleV2 PROPERTIES TIMEOUT 60
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:LivePhotoBoxNative>")
   add_executable(lpb_vivo_modern_inventory_tests tests/native/vivo_modern_inventory_tests.cpp)
   target_include_directories(lpb_vivo_modern_inventory_tests PRIVATE LivePhotoBox.Native/include LivePhotoBox.Native/src)
   target_compile_options(lpb_vivo_modern_inventory_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)

@@ -316,12 +316,21 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
 
     public int OutputFormatIndex
     {
-        get => AppSettingsService.GetValue(nameof(OutputFormatIndex), 0);
+        get
+        {
+            int raw = AppSettingsService.GetValue(nameof(OutputFormatIndex), 0);
+            return ProtocolFormatMatrix.IsAvailable(SelectedModeIndex, raw)
+                ? raw
+                : ProtocolFormatMatrix.GetDefaultFormat(SelectedModeIndex);
+        }
         set
         {
-            AppSettingsService.SetValue(nameof(OutputFormatIndex), value);
-            if (SelectedOutputFormat?.Id != value)
-                SelectedOutputFormat = AvailableOutputFormats.FirstOrDefault(f => f.Id == value);
+            int effective = ProtocolFormatMatrix.IsAvailable(SelectedModeIndex, value)
+                ? value
+                : ProtocolFormatMatrix.GetDefaultFormat(SelectedModeIndex);
+            AppSettingsService.SetValue(nameof(OutputFormatIndex), effective);
+            if (SelectedOutputFormat?.Id != effective)
+                SelectedOutputFormat = AvailableOutputFormats.FirstOrDefault(f => f.Id == effective);
             OnPropertyChanged();
         }
     }
@@ -744,13 +753,14 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
         int[] available = ProtocolFormatMatrix.GetAvailableFormats(protocolIndex);
         AvailableOutputFormats.Clear();
         foreach (int formatIndex in available)
-            AvailableOutputFormats.Add(CreateMergeFormatOption(formatIndex));
+            AvailableOutputFormats.Add(CreateMergeFormatOption(formatIndex, protocolIndex));
 
-        int targetFormat = available.Contains(OutputFormatIndex)
-            ? OutputFormatIndex
+        int persistedFormat = AppSettingsService.GetValue(nameof(OutputFormatIndex), 0);
+        int targetFormat = available.Contains(persistedFormat)
+            ? persistedFormat
             : ProtocolFormatMatrix.GetDefaultFormat(protocolIndex);
 
-        if (targetFormat != OutputFormatIndex)
+        if (targetFormat != persistedFormat)
             OutputFormatIndex = targetFormat;
         else
             SelectedOutputFormat = AvailableOutputFormats.FirstOrDefault(f => f.Id == targetFormat);
@@ -758,27 +768,44 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
         OnPropertyChanged(nameof(OutputFormatIndex));
     }
 
-    private static BatchSelectOption CreateMergeFormatOption(int formatIndex)
+    private static BatchSelectOption CreateMergeFormatOption(int formatIndex, int protocolIndex)
     {
-        string nameKey = formatIndex switch
-        {
-            ProtocolFormatMatrix.FormatJpgMp4 => "MergePage_OutputFormat_JPEG_MP4.Content",
-            ProtocolFormatMatrix.FormatJpgMov => "MergePage_OutputFormat_JPEG_MOV.Content",
-            ProtocolFormatMatrix.FormatHeicMp4 => "MergePage_OutputFormat_HEIC_MP4.Content",
-            ProtocolFormatMatrix.FormatHeicMov => "MergePage_OutputFormat_HEIC_MOV.Content",
-            ProtocolFormatMatrix.FormatHeicMp4H265 => "MergePage_OutputFormat_HEIC_MP4_H265.Content",
-            _ => string.Empty
-        };
+        bool isDualFile = protocolIndex is 7 or 8;
+        string nameKey = isDualFile
+            ? formatIndex switch
+            {
+                ProtocolFormatMatrix.FormatJpgMp4 => "SplitPage_OutputFormat_JpgMp4.Content",
+                ProtocolFormatMatrix.FormatJpgMov => "SplitPage_OutputFormat_JpgMov.Content",
+                ProtocolFormatMatrix.FormatHeicMov => "SplitPage_OutputFormat_HeicMov.Content",
+                _ => string.Empty
+            }
+            : formatIndex switch
+            {
+                ProtocolFormatMatrix.FormatJpgMp4 => "MergePage_OutputFormat_JPEG_MP4.Content",
+                ProtocolFormatMatrix.FormatJpgMov => "MergePage_OutputFormat_JPEG_MOV.Content",
+                ProtocolFormatMatrix.FormatHeicMp4 => "MergePage_OutputFormat_HEIC_MP4.Content",
+                ProtocolFormatMatrix.FormatHeicMov => "MergePage_OutputFormat_HEIC_MOV.Content",
+                ProtocolFormatMatrix.FormatHeicMp4H265 => "MergePage_OutputFormat_HEIC_MP4_H265.Content",
+                _ => string.Empty
+            };
 
-        string hintKey = formatIndex switch
-        {
-            ProtocolFormatMatrix.FormatJpgMp4 => "MergePage_FormatHint_BestCompat",
-            ProtocolFormatMatrix.FormatJpgMov => "MergePage_FormatHint_GoodCompat",
-            ProtocolFormatMatrix.FormatHeicMp4 => "MergePage_FormatHint_Efficient",
-            ProtocolFormatMatrix.FormatHeicMov => "MergePage_FormatHint_GoogleOnly",
-            ProtocolFormatMatrix.FormatHeicMp4H265 => "MergePage_FormatHint_HEVC",
-            _ => string.Empty
-        };
+        string hintKey = isDualFile
+            ? formatIndex switch
+            {
+                ProtocolFormatMatrix.FormatJpgMp4 => "SplitPage_FormatHint_JpgMp4",
+                ProtocolFormatMatrix.FormatJpgMov => "SplitPage_FormatHint_JpgMov",
+                ProtocolFormatMatrix.FormatHeicMov => "SplitPage_FormatHint_HeicMov",
+                _ => string.Empty
+            }
+            : formatIndex switch
+            {
+                ProtocolFormatMatrix.FormatJpgMp4 => "MergePage_FormatHint_BestCompat",
+                ProtocolFormatMatrix.FormatJpgMov => "MergePage_FormatHint_GoodCompat",
+                ProtocolFormatMatrix.FormatHeicMp4 => "MergePage_FormatHint_Efficient",
+                ProtocolFormatMatrix.FormatHeicMov => "SplitPage_FormatHint_HeicMov",
+                ProtocolFormatMatrix.FormatHeicMp4H265 => "MergePage_FormatHint_HEVC",
+                _ => string.Empty
+            };
 
         string fallback = formatIndex >= 0 && formatIndex < ProtocolFormatMatrix.FormatNames.Length
             ? ProtocolFormatMatrix.FormatNames[formatIndex]
@@ -793,7 +820,7 @@ public sealed partial class MergeViewModel : BatchWorkViewModelBase
             Id = formatIndex,
             DisplayName = name,
             Hint = ResolveHint(hintKey),
-            HasWarning = formatIndex == ProtocolFormatMatrix.FormatHeicMov
+            HasWarning = false
         };
     }
 

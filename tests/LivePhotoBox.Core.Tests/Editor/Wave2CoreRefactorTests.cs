@@ -972,7 +972,7 @@ public sealed class Wave2CoreRefactorTests
 
     [Fact]
     [Trait("Category", "RealSamples")]
-    public async Task SaveCopyAsync_GoogleMotionPhotoV2Heic_CaptureDateAndLosslessPrivacyStrip_PassesVerificationAndStripsAllLeaks()
+    public async Task SaveCopyAsync_SamsungMotionPhotoHeic_CaptureDateAndLosslessPrivacyStrip_PassesVerificationAndStripsAllLeaks()
     {
         using var ws = new TestFixtureWorkspace();
         var doc = await OpenSampleDocumentAsync("苹果双文件.HEIC", "苹果双文件.MOV");
@@ -980,31 +980,38 @@ public sealed class Wave2CoreRefactorTests
         string srcPhotoHash = await ws.ComputeFileSha256Async(doc.PrimaryPath);
         string srcVideoHash = await ws.ComputeFileSha256Async(doc.MotionPath!);
 
+        // Verify disabled Google V2 HEIC smoothly falls back to JPEG+MP4 for HEIC sources.
+        var gv2FallbackProfile = EditSavePipeline.ResolveEffectiveOutputProfile(
+            doc, EditDraftState.CreateInitial(doc).WithTargetOutput(TargetProtocol.GoogleMotionPhotoV2, null));
+        Assert.Equal(TargetProtocol.GoogleMotionPhotoV2, gv2FallbackProfile.TargetProtocol);
+        Assert.Equal(OutputMediaFormat.JpegMp4, gv2FallbackProfile.Format);
+        Assert.Equal(".jpg", EditSavePipeline.GetRecommendedOutputExtension(gv2FallbackProfile), ignoreCase: true);
+
         var captureTime = new DateTime(2024, 6, 15, 12, 34, 56, DateTimeKind.Unspecified);
         string privacyPatch = PhotoMetadata.WithPrivacyStrip("", doc.Metadata.Photo, stripGps: true, stripCamera: true);
-        var gv2Draft = (EditDraftState.CreateInitial(doc) with
+        var samsungHeicDraft = (EditDraftState.CreateInitial(doc) with
         {
             PhotoMetadataChanges = privacyPatch,
             CaptureDateTimeOverride = captureTime
-        }).WithTargetOutput(TargetProtocol.GoogleMotionPhotoV2, null);
+        }).WithTargetOutput(TargetProtocol.SamsungMotionPhoto, OutputMediaFormat.HeicMp4);
 
-        var profile = EditSavePipeline.ResolveEffectiveOutputProfile(doc, gv2Draft);
+        var profile = EditSavePipeline.ResolveEffectiveOutputProfile(doc, samsungHeicDraft);
         string ext = EditSavePipeline.GetRecommendedOutputExtension(profile);
         Assert.Equal(".heic", ext, ignoreCase: true);
 
-        string outPath = Path.Combine(ws.RootDirectory, "apple_as_gv2" + ext);
+        string outPath = Path.Combine(ws.RootDirectory, "apple_as_samsung" + ext);
         var saved = await EditSavePipeline.SaveCopyAsync(new EditSaveRequest
         {
             Document = doc,
-            Draft = gv2Draft,
+            Draft = samsungHeicDraft,
             OutputImagePath = outPath
         }, CancellationToken.None);
 
         Assert.True(File.Exists(saved.OutputImagePath));
 
-        // 1. SourceInspector confirms valid GoogleMotionPhotoV2 HEIC with mpvd
+        // 1. SourceInspector confirms valid SamsungMotionPhotoHeic with mpvd + sefd
         var inspected = await new SourceInspector().InspectAsync(saved.OutputImagePath, null, CancellationToken.None);
-        Assert.Equal(SourceProtocol.GoogleMotionPhotoV2, inspected.Protocol);
+        Assert.Equal(SourceProtocol.SamsungMotionPhotoHeic, inspected.Protocol);
 
         // 2. Native read_photo_tags cleanly reads back the edited capture time from the mpvd-extended HEIC
         var readBack = await NativeMediaService.ReadPhotoMetadataAsync(saved.OutputImagePath, CancellationToken.None);
@@ -1029,7 +1036,7 @@ public sealed class Wave2CoreRefactorTests
             Assert.Equal("2024:06:15 12:34:56", exif.GetValue(ExifTag.DateTimeDigitized)?.Value);
         }
 
-        // 4. Embedded motion video inside GV2 HEIC has zero LocationAccuracyHorizontal & zero VideoKeys:LensModel
+        // 4. Embedded motion video inside Samsung HEIC has zero LocationAccuracyHorizontal & zero VideoKeys:LensModel
         string embeddedVideoPath = await ExtractEmbeddedVideoAsync(saved.OutputImagePath, ws.RootDirectory);
         string videoAscii = Encoding.Latin1.GetString(await File.ReadAllBytesAsync(embeddedVideoPath));
         Assert.DoesNotContain("com.apple.quicktime.location.ISO6709", videoAscii, StringComparison.OrdinalIgnoreCase);

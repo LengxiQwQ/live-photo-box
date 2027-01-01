@@ -33,7 +33,7 @@ public sealed class P5R6NeutralConsumptionIntegrationTests
         { 2, 0, ImageContainer.Jpeg, VideoContainer.Mp4, VideoCodec.Copy },
         { 2, 1, ImageContainer.Jpeg, VideoContainer.Mov, VideoCodec.Copy },
         { 6, 2, ImageContainer.Heic, VideoContainer.Mp4, VideoCodec.Copy },
-        { 2, 3, ImageContainer.Heic, VideoContainer.Mov, VideoCodec.Copy },
+        { 7, 3, ImageContainer.Heic, VideoContainer.Mov, VideoCodec.Copy },
         { 6, 4, ImageContainer.Heic, VideoContainer.Mp4, VideoCodec.Hevc }
     };
 
@@ -115,7 +115,7 @@ public sealed class P5R6NeutralConsumptionIntegrationTests
             Assert.Null(neutralFacts.PairingIdentifier);
 
             AssertImageDispatch(imageConverter, imageContainer);
-            AssertVideoDispatch(videoConverter, videoContainer, videoCodec, requirement.RequireAacAudio);
+            AssertVideoDispatch(videoConverter, videoContainer, videoCodec, requirement.RequireAacAudio, requirement.RequireAllIntra);
         }
 
         Assert.Equal(imageBefore, await ComputeSha256Async(imagePath));
@@ -149,6 +149,12 @@ public sealed class P5R6NeutralConsumptionIntegrationTests
             Assert.True(isSuccess, details);
             Assert.True(File.Exists(outputPath));
             Assert.True(new FileInfo(outputPath).Length > 0);
+            if (protocolIndex == 7)
+            {
+                string companionMov = Path.ChangeExtension(outputPath, ".MOV");
+                Assert.True(File.Exists(companionMov));
+                Assert.True(new FileInfo(companionMov).Length > 0);
+            }
         }
 
         Assert.Equal(imageBefore, await ComputeSha256Async(imagePath));
@@ -1464,9 +1470,10 @@ public sealed class P5R6NeutralConsumptionIntegrationTests
         CapturingVideoConverter capture,
         VideoContainer targetContainer,
         VideoCodec targetCodec,
-        bool requireAacAudio = false)
+        bool requireAacAudio = false,
+        bool requireAllIntra = false)
     {
-        if (targetContainer == VideoContainer.Mp4 && targetCodec == VideoCodec.Copy && !requireAacAudio)
+        if (targetContainer == VideoContainer.Mp4 && targetCodec == VideoCodec.Copy && !requireAacAudio && !requireAllIntra)
         {
             Assert.Empty(capture.Calls);
             return;
@@ -1488,7 +1495,15 @@ public sealed class P5R6NeutralConsumptionIntegrationTests
         Assert.False(call.Result.ExecutionRecord.HardwareFallbackOccurred);
         Assert.False(call.Result.ExecutionRecord.Truth.FallbackOccurred);
 
-        if (targetCodec == VideoCodec.Copy)
+        if (requireAllIntra)
+        {
+            Assert.Equal(VideoContainer.Mov, targetContainer);
+            Assert.True(call.Request.RequireAllIntra);
+            Assert.False(call.Result.ExecutionRecord.RemuxUsed);
+            Assert.Equal(ConversionOperationKind.LossyReencode, call.Result.ExecutionRecord.Truth.ActualOperationKind);
+            Assert.Equal(VideoBackend.MinimalLibav, call.Result.ExecutionRecord.Backend);
+        }
+        else if (targetCodec == VideoCodec.Copy)
         {
             // Covers both MP4->MOV container remux and RequireAacAudio MP4 lossless verification (Huawei, 86c05e88).
             Assert.True(call.Result.ExecutionRecord.RemuxUsed);

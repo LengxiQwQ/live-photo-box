@@ -156,7 +156,7 @@ Run `lpb protocols` to view this interactively, or `lpb protocols --json` for st
 | Protocol | JPEG + MP4 | JPEG + MOV | HEIC + MP4 | HEIC + MOV | HEIC + MP4 (H.265) |
 |---|---|---|---|---|---|
 | Google Micro Video (v1) | ✅ | ✅ | ✖️ | ✖️ | ✖️ |
-| Google Motion Photo (v2) | ✅ | ✅ | ✖️ | ✅ | ✖️ |
+| Google Motion Photo (v2) | ✅ | ✅ | ✖️ | ✖️ | ✖️ |
 | OPPO O-Live Photo | ✅ | ✖️ | ✖️ | ✖️ | ✖️ |
 | vivo Live Photo | ✅ | ✖️ | ✖️ | ✖️ | ✖️ |
 | Samsung Motion Photo | ✅ | ✖️ | ✅ | ✖️ | ✖️ |
@@ -290,7 +290,7 @@ lpb merge photo.jpg video.mp4 --all-variants
 lpb merge photo.jpg video.mp4 --all-variants -o ./Out
 ```
 
-Output: `photo_variants/` (in the image's directory or specified output) contains all enabled protocol × format variants (20 variants / 23 files):
+Output: `photo_variants/` (in the image's directory or specified output) contains all enabled protocol × format variants (19 variants / 22 files):
 ```
 photo_MicroVideo_JPEG+MP4.jpg
 ...

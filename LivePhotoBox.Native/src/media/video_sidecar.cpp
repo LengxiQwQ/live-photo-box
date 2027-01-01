@@ -56,6 +56,87 @@ constexpr uint32_t kMebxCodecTag = static_cast<uint32_t>('m') |
     (static_cast<uint32_t>('b') << 16U) |
     (static_cast<uint32_t>('x') << 24U);
 
+AVRational compute_nominal_sidecar_frame_rate(AVFormatContext* input, AVStream* stream) noexcept
+{
+    const auto reduce_rate = [](int64_t num, int64_t den) noexcept -> AVRational {
+        if (num <= 0 || den <= 0) return AVRational{30, 1};
+        AVRational out{30, 1};
+        static_cast<void>(av_reduce(&out.num, &out.den, num, den, INT_MAX));
+        return (out.num > 0 && out.den > 0) ? out : AVRational{30, 1};
+    };
+
+    const AVRational guessed = (input != nullptr && stream != nullptr)
+        ? av_guess_frame_rate(input, stream, nullptr)
+        : AVRational{0, 1};
+    const bool has_candidate = guessed.num > 0 && guessed.den > 0;
+    const double candidate_fps = has_candidate ? av_q2d(guessed) : 0.0;
+    const bool candidate_plausible = has_candidate && std::isfinite(candidate_fps) &&
+        candidate_fps >= 1.0 && candidate_fps <= 240.0;
+
+    double avg_fps = 0.0;
+    if (stream != nullptr)
+    {
+        if (stream->avg_frame_rate.num > 0 && stream->avg_frame_rate.den > 0)
+        {
+            avg_fps = av_q2d(stream->avg_frame_rate);
+        }
+        else if (stream->nb_frames > 0 && stream->duration > 0 &&
+                 stream->time_base.num > 0 && stream->time_base.den > 0)
+        {
+            const double dur_sec = static_cast<double>(stream->duration) * av_q2d(stream->time_base);
+            if (std::isfinite(dur_sec) && dur_sec > 0.0)
+                avg_fps = static_cast<double>(stream->nb_frames) / dur_sec;
+        }
+        else if (stream->nb_frames > 0 && input != nullptr && input->duration > 0)
+        {
+            const double dur_sec = static_cast<double>(input->duration) / static_cast<double>(AV_TIME_BASE);
+            if (std::isfinite(dur_sec) && dur_sec > 0.0)
+                avg_fps = static_cast<double>(stream->nb_frames) / dur_sec;
+        }
+    }
+
+    if (!std::isfinite(avg_fps) || avg_fps <= 0.0)
+    {
+        return candidate_plausible ? reduce_rate(guessed.num, guessed.den) : AVRational{30, 1};
+    }
+
+    if (candidate_plausible)
+    {
+        const double tolerance = std::max(1.5, avg_fps * 0.10);
+        if (std::fabs(candidate_fps - avg_fps) <= tolerance)
+        {
+            return reduce_rate(guessed.num, guessed.den);
+        }
+    }
+
+    const double clamped = std::clamp(avg_fps, 1.0, 240.0);
+    constexpr std::array<int, 8> standard_rates = {15, 24, 25, 30, 48, 50, 60, 120};
+    int best_rate = 0;
+    double best_rel_err = 0.05;
+    for (const int rate : standard_rates)
+    {
+        const double rel_err = std::fabs(clamped - static_cast<double>(rate)) / static_cast<double>(rate);
+        if (rel_err <= best_rel_err)
+        {
+            best_rel_err = rel_err;
+            best_rate = rate;
+        }
+    }
+    if (best_rate != 0)
+        return AVRational{best_rate, 1};
+
+    const double rounded_int = std::round(clamped);
+    if (rounded_int >= 1.0 && rounded_int <= 240.0 && std::fabs(clamped - rounded_int) <= 0.02)
+    {
+        return AVRational{static_cast<int>(rounded_int), 1};
+    }
+    const long long scaled_ll = std::llround(clamped * 1000.0);
+    const int64_t scaled = (scaled_ll > 0 && scaled_ll <= static_cast<long long>(INT_MAX))
+        ? static_cast<int64_t>(scaled_ll)
+        : 30000;
+    return reduce_rate(scaled, 1000);
+}
+
 bool same_mastering(const AVMasteringDisplayMetadata& a, const AVMasteringDisplayMetadata& b) noexcept {
     if (a.has_primaries != b.has_primaries || a.has_luminance != b.has_luminance) return false;
     if (a.has_primaries) {
@@ -1491,7 +1572,7 @@ int transcode_impl(
         AVRational target_sar = input_video->codecpar->sample_aspect_ratio;
         if ((rot_cw == 90 || rot_cw == 270) && target_sar.num > 0 && target_sar.den > 0)
             target_sar = av_inv_q(target_sar);
-        const AVRational target_fps = av_guess_frame_rate(input.get(), input_video, nullptr);
+        const AVRational target_fps = compute_nominal_sidecar_frame_rate(input.get(), input_video);
         AVColorRange target_color_range = input_video->codecpar->color_range;
         AVColorPrimaries target_color_primaries = input_video->codecpar->color_primaries;
         AVColorTransferCharacteristic target_color_trc = input_video->codecpar->color_trc;
@@ -1733,7 +1814,9 @@ int transcode_impl(
             result_info->library_error = operation_result;
             return LPB_VIDEO_SIDECAR_MUX_FAILURE;
         }
-        output_video->time_base = encoder_context->time_base;
+        output_video->time_base = (request->target_container == LPB_VIDEO_SIDECAR_CONTAINER_MP4)
+            ? AVRational{1, 90000}
+            : encoder_context->time_base;
         output_video->avg_frame_rate = input_video->avg_frame_rate;
         output_video->sample_aspect_ratio = input_video->sample_aspect_ratio;
         if ((rot_cw == 90 || rot_cw == 270) && output_video->sample_aspect_ratio.num > 0 && output_video->sample_aspect_ratio.den > 0)
@@ -2092,8 +2175,8 @@ int transcode_impl(
         result_info->color_primaries = encoder_context->color_primaries;
         result_info->color_transfer = encoder_context->color_trc;
         result_info->color_matrix = encoder_context->colorspace;
-        result_info->time_base_numerator = encoder_context->time_base.num;
-        result_info->time_base_denominator = encoder_context->time_base.den;
+        result_info->time_base_numerator = output_video->time_base.num;
+        result_info->time_base_denominator = output_video->time_base.den;
     }
     copy_fixed_string(result_info->encoder_name, selected_encoder_name);
     copy_fixed_string(result_info->library_version, LPB_VIDEO_SIDECAR_BUILD_VERSION);
@@ -4567,7 +4650,7 @@ int32_t edit_video_common_impl(
 
     const int crf = (request->crf >= 1 && request->crf <= 51) ? request->crf : 20;
     const auto workers = std::clamp(std::thread::hardware_concurrency(), 1U, 4U);
-    const AVRational target_fps = av_guess_frame_rate(input.get(), input_video, nullptr);
+    const AVRational target_fps = compute_nominal_sidecar_frame_rate(input.get(), input_video);
 
     CodecContext encoder_context(nullptr, free_codec);
     const char* selected_encoder_name = nullptr;
@@ -4704,7 +4787,9 @@ int32_t edit_video_common_impl(
         result_info->library_error = op;
         return LPB_VIDEO_SIDECAR_MUX_FAILURE;
     }
-    output_video->time_base = encoder_context->time_base;
+    output_video->time_base = (request->target_container == LPB_VIDEO_SIDECAR_CONTAINER_MP4)
+        ? AVRational{1, 90000}
+        : encoder_context->time_base;
     output_video->avg_frame_rate = input_video->avg_frame_rate;
     output_video->sample_aspect_ratio = encoder_context->sample_aspect_ratio;
     output_video->codecpar->codec_tag =

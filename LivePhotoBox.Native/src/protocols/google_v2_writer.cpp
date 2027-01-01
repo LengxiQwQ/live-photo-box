@@ -10,20 +10,117 @@
 #include "metadata/jpeg.h"
 #include "metadata/target_exif.h"
 #include "foundation/portable_internal.h"
+#include <cctype>
+#include <utility>
 
 namespace lpb::target {
 namespace {
 constexpr std::string_view camera="http://ns.google.com/photos/1.0/camera/";
+constexpr std::string_view rdf_ns="http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+constexpr std::string_view container_ns="http://ns.google.com/photos/1.0/container/";
+constexpr std::string_view item_ns="http://ns.google.com/photos/1.0/container/item/";
+
+struct xmp_scope_bindings {
+ bool has_rdf{};
+ bool has_container{};
+ bool has_item{};
+};
+
+xmp_scope_bindings observe_scope_bindings_at(std::string_view xml,size_t at) {
+ struct frame {
+  std::vector<std::pair<std::string_view,std::string_view>> bindings;
+ };
+ std::vector<frame> stack;
+ std::vector<std::pair<std::string_view,std::string_view>> matched;
+ bool found_exact=false;
+ const auto is_name=[](char c) noexcept {
+  return std::isalnum(static_cast<unsigned char>(c))!=0||c==':'||c=='_'||c=='-'||c=='.';
+ };
+ const auto set_binding=[](std::vector<std::pair<std::string_view,std::string_view>>& list,
+  std::string_view prefix,std::string_view uri) {
+  for(auto& kv:list){if(kv.first==prefix){kv.second=uri;return;}}
+  list.emplace_back(prefix,uri);
+ };
+ size_t p=0;
+ while(p<xml.size()&&(p=xml.find('<',p))!=std::string_view::npos) {
+  if(p>at)break;
+  if(xml.substr(p,4)=="<!--") {
+   const size_t e=xml.find("-->",p+4);if(e==std::string_view::npos)break;
+   p=e+3;continue;
+  }
+  if(xml.substr(p,9)=="<![CDATA[") {
+   const size_t e=xml.find("]]>",p+9);if(e==std::string_view::npos)break;
+   p=e+3;continue;
+  }
+  if(p+1<xml.size()&&(xml[p+1]=='?'||xml[p+1]=='!')) {
+   const size_t e=xml[p+1]=='?'?xml.find("?>",p+2):xml.find('>',p+2);
+   if(e==std::string_view::npos)break;
+   p=e+(xml[p+1]=='?'?2:1);continue;
+  }
+  char quote=0;size_t tag_end=std::string_view::npos;
+  for(size_t i=p+1;i<xml.size();++i) {
+   if(quote){if(xml[i]==quote)quote=0;}
+   else if(xml[i]=='\''||xml[i]=='"')quote=xml[i];
+   else if(xml[i]=='>'){tag_end=i+1;break;}
+  }
+  if(tag_end==std::string_view::npos)break;
+  if(p+1<xml.size()&&xml[p+1]=='/') {
+   if(p==at&&!stack.empty()){matched=stack.back().bindings;found_exact=true;break;}
+   if(!stack.empty())stack.pop_back();
+   p=tag_end;continue;
+  }
+  std::vector<std::pair<std::string_view,std::string_view>> bindings=
+   stack.empty()?std::vector<std::pair<std::string_view,std::string_view>>{}:stack.back().bindings;
+  size_t q=p+1;
+  while(q<tag_end&&is_name(xml[q]))++q;
+  while(q<tag_end) {
+   while(q<tag_end&&(std::isspace(static_cast<unsigned char>(xml[q]))||xml[q]=='/'))++q;
+   if(q>=tag_end||xml[q]=='>')break;
+   const size_t ns=q;
+   while(q<tag_end&&is_name(xml[q]))++q;
+   const std::string_view aname=xml.substr(ns,q-ns);
+   while(q<tag_end&&std::isspace(static_cast<unsigned char>(xml[q])))++q;
+   if(q>=tag_end||xml[q]!='=')break;
+   ++q;
+   while(q<tag_end&&std::isspace(static_cast<unsigned char>(xml[q])))++q;
+   if(q>=tag_end||(xml[q]!='\''&&xml[q]!='"'))break;
+   const char aq=xml[q++];
+   const size_t vs=q;
+   while(q<tag_end&&xml[q]!=aq)++q;
+   if(q>=tag_end)break;
+   const std::string_view aval=xml.substr(vs,q-vs);
+   ++q;
+   if(aname.size()>6&&aname.starts_with("xmlns:"))set_binding(bindings,aname.substr(6),aval);
+  }
+  const bool self_closing=tag_end>=2&&xml[tag_end-2]=='/';
+  if(self_closing&&tag_end==at){matched=bindings;found_exact=true;break;}
+  if(!self_closing)stack.push_back({std::move(bindings)});
+  p=tag_end;
+ }
+ if(!found_exact&&!stack.empty())matched=stack.back().bindings;
+ xmp_scope_bindings out{};
+ for(const auto& [pfx,uri]:matched) {
+  if(pfx=="rdf"&&uri==rdf_ns)out.has_rdf=true;
+  else if(pfx=="Container"&&uri==container_ns)out.has_container=true;
+  else if(pfx=="Item"&&uri==item_ns)out.has_item=true;
+ }
+ return out;
+}
+
 std::string property(std::string_view name,std::string_view value,std::string_view ns=camera) {
  return "<lpbc:"+std::string(name)+" xmlns:lpbc=\""+std::string(ns)+"\">"+
   std::string(value)+"</lpbc:"+std::string(name)+">";
 }
-std::string resource(std::string_view semantic,std::string_view mime,uint64_t length,uint64_t padding=0,bool vivo=false) {
- std::string out="<rdf:li xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" rdf:parseType=\"Resource\">"
-  "<Container:Item xmlns:Container=\"http://ns.google.com/photos/1.0/container/\" xmlns:Item=\"http://ns.google.com/photos/1.0/container/item/\" Item:Mime=\""+
-  std::string(mime)+"\" Item:Semantic=\""+std::string(semantic)+"\"";
+std::string resource(std::string_view semantic,std::string_view mime,uint64_t length,uint64_t padding=0,
+ bool vivo=false,bool motion_padding=false,xmp_scope_bindings scope={}) {
+ std::string out="<rdf:li";
+ if(!scope.has_rdf)out+=" xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"";
+ out+=" rdf:parseType=\"Resource\"><Container:Item";
+ if(!scope.has_container)out+=" xmlns:Container=\"http://ns.google.com/photos/1.0/container/\"";
+ if(!scope.has_item)out+=" xmlns:Item=\"http://ns.google.com/photos/1.0/container/item/\"";
+ out+=" Item:Mime=\""+std::string(mime)+"\" Item:Semantic=\""+std::string(semantic)+"\"";
  if(!(vivo&&semantic=="Primary"))out+=" Item:Length=\""+std::to_string(length)+"\"";
- if((semantic=="Primary"&&!vivo)||(vivo&&semantic=="MotionPhoto"))out+=" Item:Padding=\""+std::to_string(padding)+"\"";
+ if((semantic=="Primary"&&!vivo)||((vivo||motion_padding)&&semantic=="MotionPhoto"))out+=" Item:Padding=\""+std::to_string(padding)+"\"";
  out+="/></rdf:li>";
  return out;
 }
@@ -32,7 +129,7 @@ std::string resource(std::string_view semantic,std::string_view mime,uint64_t le
 lpb_result build_google_xmp(std::string_view input,const google_xmp_request& request,std::string& output,std::string* error_out) noexcept {
  output.clear();
  try {
-  const bool samsung=request.target==5,vivo=request.target==4;
+  const bool samsung=request.target==5,vivo=request.target==4,google_v2=request.target==2;
   const auto finish=[&]() {
    std::string packet;lpb::media::xmp_observation_failure failure{};
    if(!lpb::media::serialize_target_camera_attributes(output,request.target,packet,failure)) {if(error_out)*error_out="attribute emission failed: "+std::to_string(static_cast<int>(failure));output.clear();return LPB_RESULT_INVALID_ARGUMENT;}
@@ -75,16 +172,42 @@ lpb_result build_google_xmp(std::string_view input,const google_xmp_request& req
   }
   if(vivo)properties+=property("VMotionPhotoVersion","1","http://ns.vivo.com/photos/1.0/camera/");
   // No camera-direct source flag or proprietary media-kit version is invented.
-  const std::string video=resource("MotionPhoto",request.format==0||samsung?"video/mp4":"video/quicktime",request.video_length,0,vivo);
-  std::string assets;for(const auto& item:request.auxiliary_items)assets+=resource(item.semantic,item.mime,item.length,0,false);
-  std::string directory=v1&&request.auxiliary_items.empty()?"":"<Container:Directory xmlns:Container=\"http://ns.google.com/photos/1.0/container/\">"
-   "<rdf:Seq xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"+
-   resource("Primary",request.primary_mime,0,request.primary_padding,vivo)+assets+(v1?"":video)+"</rdf:Seq></Container:Directory>";
-  std::string description="<rdf:Description xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" rdf:about=\"\">"+
-   properties+directory+"</rdf:Description>";
+  const std::string_view video_mime=request.format==0||samsung?"video/mp4":"video/quicktime";
+  const bool emit_directory=!(v1&&request.auxiliary_items.empty());
+  const auto make_video=[&](xmp_scope_bindings scope) {
+   return resource("MotionPhoto",video_mime,request.video_length,0,vivo,google_v2,scope);
+  };
+  const auto make_directory=[&](xmp_scope_bindings scope) -> std::string {
+   if(!emit_directory)return {};
+   std::string out="<Container:Directory";
+   if(!scope.has_container)out+=" xmlns:Container=\"http://ns.google.com/photos/1.0/container/\"";
+   if(!scope.has_item)out+=" xmlns:Item=\"http://ns.google.com/photos/1.0/container/item/\"";
+   out+="><rdf:Seq";
+   if(!scope.has_rdf)out+=" xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"";
+   out+=">";
+   const xmp_scope_bindings item_scope{true,true,true};
+   out+=resource("Primary",request.primary_mime,0,request.primary_padding,vivo,false,item_scope);
+   for(const auto& item:request.auxiliary_items)out+=resource(item.semantic,item.mime,item.length,0,false,false,item_scope);
+   if(!v1)out+=make_video(item_scope);
+   out+="</rdf:Seq></Container:Directory>";
+   return out;
+  };
+  const auto make_description=[&](xmp_scope_bindings scope) -> std::string {
+   std::string out="<rdf:Description";
+   if(!scope.has_rdf)out+=" xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"";
+   out+=" rdf:about=\"\"";
+   xmp_scope_bindings inner=scope;
+   inner.has_rdf=true;
+   if(emit_directory) {
+    if(!scope.has_container){out+=" xmlns:Container=\"http://ns.google.com/photos/1.0/container/\"";inner.has_container=true;}
+    if(!scope.has_item){out+=" xmlns:Item=\"http://ns.google.com/photos/1.0/container/item/\"";inner.has_item=true;}
+   }
+   out+=">"+properties+make_directory(inner)+"</rdf:Description>";
+   return out;
+  };
   if(input.empty()) {
    output="<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"+
-    description+"</rdf:RDF></x:xmpmeta>";
+    make_description({true,false,false})+"</rdf:RDF></x:xmpmeta>";
    return finish();
   }
   lpb::media::target_xmp_observation observed;lpb::media::xmp_observation_failure why{};
@@ -127,25 +250,32 @@ lpb_result build_google_xmp(std::string_view input,const google_xmp_request& req
     }
    }
    if(observed.sequence_close_offset>=observed.owner_close_offset)return LPB_RESULT_INVALID_ARGUMENT;
+   const xmp_scope_bindings seq_scope=observe_scope_bindings_at(input,observed.sequence_close_offset);
    output=input;
    output.insert(observed.owner_close_offset,properties);
-   std::string missing;for(size_t i=observed.items.size()-1;i<request.auxiliary_items.size();++i){const auto& item=request.auxiliary_items[i];missing+=resource(item.semantic,item.mime,item.length,0,false);}
-   output.insert(observed.sequence_close_offset,missing+(v1?"":video));
+   std::string missing;for(size_t i=observed.items.size()-1;i<request.auxiliary_items.size();++i){const auto& item=request.auxiliary_items[i];missing+=resource(item.semantic,item.mime,item.length,0,false,false,seq_scope);}
+   output.insert(observed.sequence_close_offset,missing+(v1?"":make_video(seq_scope)));
   }else if(!observed.micamera_owner_name.empty()) {
    output=input;
-   if(observed.micamera_owner_close_offset!=std::string::npos)
-    output.insert(observed.micamera_owner_close_offset,properties+directory);
-   else {
+   if(observed.micamera_owner_close_offset!=std::string::npos) {
+    const xmp_scope_bindings owner_scope=observe_scope_bindings_at(input,observed.micamera_owner_close_offset);
+    output.insert(observed.micamera_owner_close_offset,properties+make_directory(owner_scope));
+   } else {
     const auto end=observed.micamera_owner_content_offset;
     if(end<2||end>input.size()||input.substr(end-2,2)!="/>")return LPB_RESULT_INVALID_ARGUMENT;
-    output.replace(end-2,2,">"+properties+directory+"</"+observed.micamera_owner_name+">");
+    const xmp_scope_bindings owner_scope=observe_scope_bindings_at(input,end);
+    output.replace(end-2,2,">"+properties+make_directory(owner_scope)+"</"+observed.micamera_owner_name+">");
    }
-  }else if(observed.rdf_close_offset!=std::string::npos){output=input;output.insert(observed.rdf_close_offset,description);}
+  }else if(observed.rdf_close_offset!=std::string::npos){
+   const xmp_scope_bindings rdf_scope=observe_scope_bindings_at(input,observed.rdf_close_offset);
+   output=input;output.insert(observed.rdf_close_offset,make_description(rdf_scope));
+  }
   else {
    if(observed.rdf_content_offset<2||observed.rdf_content_offset>input.size()||observed.rdf_name.empty()||
       input.substr(observed.rdf_content_offset-2,2)!="/>")return LPB_RESULT_INVALID_ARGUMENT;
+   const xmp_scope_bindings rdf_scope=observe_scope_bindings_at(input,observed.rdf_content_offset);
    output=input;
-   output.replace(observed.rdf_content_offset-2,2,">"+description+"</"+observed.rdf_name+">");
+   output.replace(observed.rdf_content_offset-2,2,">"+make_description(rdf_scope)+"</"+observed.rdf_name+">");
   }
   return finish();
  }catch(...){output.clear();return LPB_RESULT_INTERNAL_ERROR;}

@@ -47,7 +47,7 @@ public sealed record OutputProfile
             OutputMediaFormat.HeicMp4Hevc => Requirement(ImageContainer.Heic, VideoContainer.Mp4, VideoCodec.Hevc),
             _ => throw new ArgumentOutOfRangeException(nameof(format))
         };
-        if (targetProtocol == TargetProtocol.HuaweiMovingPhoto)
+        if (MediaRequirement.VideoContainer == VideoContainer.Mp4)
             MediaRequirement = MediaRequirement with { RequireAacAudio = true };
         if (targetProtocol == TargetProtocol.AppleLivePhoto)
             MediaRequirement = MediaRequirement with { RequireAllIntra = true };
@@ -68,7 +68,7 @@ public sealed record OutputProfile
         TargetProtocol.GoogleMicroVideoV1 =>
             format is OutputMediaFormat.JpegMp4 or OutputMediaFormat.JpegMov,
         TargetProtocol.GoogleMotionPhotoV2 =>
-            format is OutputMediaFormat.JpegMp4 or OutputMediaFormat.JpegMov or OutputMediaFormat.HeicMov,
+            format is OutputMediaFormat.JpegMp4 or OutputMediaFormat.JpegMov,
         TargetProtocol.OppoLivePhoto or TargetProtocol.VivoLivePhoto or TargetProtocol.VivoLegacyDualFile => format == OutputMediaFormat.JpegMp4,
         TargetProtocol.AppleLivePhoto => format is OutputMediaFormat.JpegMov or OutputMediaFormat.HeicMov,
         TargetProtocol.SamsungMotionPhoto => format is OutputMediaFormat.JpegMp4 or OutputMediaFormat.HeicMp4,

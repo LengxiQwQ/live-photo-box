@@ -57,6 +57,11 @@ inline bool copy_inline_transform_metadata(std::string_view bytes) noexcept {
     reader json{bytes.substr(prefix.size())};if(!json.take('{'))return false;
     constexpr std::array<std::string_view,11> names={"coverFramePts","desc","matrixCount","photoCropFactor","photoCropRect",
         "photoEisCropFactor","photoEisMatrix","subVideoScaleFactor","version","videoOrientation","videoSize"};
+    // 7 core keys required by OPPO v1 lpex (including Reno17's minimal 7-key form);
+    // the 4 EIS/rect/size keys remain optional and strictly validated whenever present.
+    constexpr uint32_t required_mask =
+        (1U << 0U) | (1U << 1U) | (1U << 2U) | (1U << 3U) |
+        (1U << 7U) | (1U << 8U) | (1U << 9U);
     uint32_t seen=0;
     for(;;) {
         std::string_view name;if(!json.word(name)||!json.take(':'))return false;
@@ -88,6 +93,6 @@ inline bool copy_inline_transform_metadata(std::string_view bytes) noexcept {
         }
         if(json.take('}'))break;if(!json.take(','))return false;
     }
-    json.ws();return seen==0x7ffU&&json.at==json.text.size();
+    json.ws();return (seen&required_mask)==required_mask&&json.at==json.text.size();
 }
 }

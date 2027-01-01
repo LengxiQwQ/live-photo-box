@@ -168,6 +168,18 @@ public sealed class ProtocolsCommandTests
         Assert.Equal(0, result.ExitCode);
         Assert.Contains("\"backendMode\": \"rebuilt\"", result.StdOut);
         Assert.Contains("\"protocolCommands\": \"rebuilt\"", result.StdOut);
+
+        using JsonDocument doc = JsonDocument.Parse(result.StdOut);
+        JsonElement gv2 = doc.RootElement.GetProperty("protocols")
+            .EnumerateArray()
+            .Single(p => p.GetProperty("index").GetInt32() == 2);
+        string[] gv2Formats = gv2.GetProperty("formats")
+            .EnumerateArray()
+            .Select(f => f.GetString() ?? string.Empty)
+            .ToArray();
+        Assert.Contains("JPEG + MP4", gv2Formats);
+        Assert.Contains("JPEG + MOV", gv2Formats);
+        Assert.DoesNotContain("HEIC + MOV", gv2Formats);
     }
 }
 
