@@ -603,6 +603,10 @@
     "2026-12-30": {
       "count": 38,
       "uniques": 26
+    },
+    "2026-12-31": {
+      "count": 67,
+      "uniques": 41
     }
   },
   "clones": {
@@ -1208,6 +1212,10 @@
     },
     "2026-12-30": {
       "count": 72,
+      "uniques": 25
+    },
+    "2026-12-31": {
+      "count": 35,
       "uniques": 25
     }
   },
@@ -9394,6 +9402,61 @@
           "referrer": "developer.huawei.com",
           "count": 2,
           "uniques": 2
+        },
+        {
+          "referrer": "jira.wycx.com",
+          "count": 2,
+          "uniques": 2
+        },
+        {
+          "referrer": "apps.microsoft.com",
+          "count": 1,
+          "uniques": 1
+        }
+      ]
+    },
+    {
+      "fetched_at": "2027-01-01T09:46:08Z",
+      "referrers": [
+        {
+          "referrer": "Google",
+          "count": 57,
+          "uniques": 40
+        },
+        {
+          "referrer": "github.com",
+          "count": 57,
+          "uniques": 35
+        },
+        {
+          "referrer": "Bing",
+          "count": 39,
+          "uniques": 34
+        },
+        {
+          "referrer": "gh-proxy.at9.net",
+          "count": 8,
+          "uniques": 1
+        },
+        {
+          "referrer": "chatgpt.com",
+          "count": 4,
+          "uniques": 4
+        },
+        {
+          "referrer": "doubao.com",
+          "count": 4,
+          "uniques": 1
+        },
+        {
+          "referrer": "developer.huawei.com",
+          "count": 3,
+          "uniques": 3
+        },
+        {
+          "referrer": "lengxiqwq.com",
+          "count": 3,
+          "uniques": 3
         },
         {
           "referrer": "jira.wycx.com",
@@ -20003,6 +20066,71 @@
           "uniques": 3
         }
       ]
+    },
+    {
+      "fetched_at": "2027-01-01T09:46:08Z",
+      "paths": [
+        {
+          "path": "/LengxiQwQ/live-photo-box",
+          "title": "Overview",
+          "count": 244,
+          "uniques": 181
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases",
+          "title": "/releases",
+          "count": 55,
+          "uniques": 48
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v2.2.1",
+          "title": "/releases/tag/v2.2.1",
+          "count": 44,
+          "uniques": 36
+        },
+        {
+          "path": "/lengxiqwq/live-photo-box/releases",
+          "title": "/releases",
+          "count": 24,
+          "uniques": 19
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/releases/tag/v3.0.0-beta.2",
+          "title": "/releases/tag/v3.0.0-beta.2",
+          "count": 23,
+          "uniques": 20
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/README.en.md",
+          "title": "/blob/master/README.en.md",
+          "count": 13,
+          "uniques": 13
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues",
+          "title": "/issues",
+          "count": 13,
+          "uniques": 11
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/screenshots/编辑页.png",
+          "title": "/blob/master/screenshots/编辑页.png",
+          "count": 9,
+          "uniques": 8
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/blob/master/docs/项目总览.md",
+          "title": "/blob/master/docs/项目总览.md",
+          "count": 6,
+          "uniques": 4
+        },
+        {
+          "path": "/LengxiQwQ/live-photo-box/issues/11",
+          "title": "/issues/11",
+          "count": 5,
+          "uniques": 5
+        }
+      ]
     }
   ],
   "repo_meta_snapshots": [
@@ -21456,5 +21584,5 @@
       "pushed_at": "2026-12-30T13:39:18Z"
     }
   ],
-  "updated_at": "2026-12-31T09:25:16Z"
+  "updated_at": "2027-01-01T09:46:08Z"
 }
